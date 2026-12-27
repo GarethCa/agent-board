@@ -1,8 +1,9 @@
 // Checks for RPC params, which arrive untyped off the wire. Each throws an `invalidParams` error naming the bad field.
-import { ARRANGE_ITEM_KINDS, ARRANGE_PLACEMENTS, MAX_EDGE_POINTS, MAX_NAME_LENGTH, RPC_ERROR, type ArrangePlacements, type EdgePoint, type WorkCategorySet } from './protocol.ts';
+import { ARRANGE_ITEM_KINDS, ARRANGE_PLACEMENTS, MAX_EDGE_POINTS, MAX_NAME_LENGTH, RPC_ERROR, type ArrangePlacements, type EdgePoint, type WorkCategorySet, BOARD_ERROR } from './protocol.ts';
 import { RpcMethodError } from './rpc.ts';
 import { parseCharacter, type CharacterSet } from './character.ts';
 import { parseWorkCategorySet } from './work-category.ts';
+import { isAbsolute } from 'node:path';
 
 /** Largest terminal dimension accepted, in cells. */
 const MAX_DIMENSION = 1_000;
@@ -75,6 +76,19 @@ export function requiredNameParam(params: Record<string, unknown>, name: string)
   return value;
 }
 
+/** A colour as `#rrggbb`, in either case, kept in lower case. */
+export function colorParam(params: Record<string, unknown>): string {
+  const color = stringParam(params, 'color').toLowerCase();
+  if (!/^#[0-9a-f]{6}$/.test(color)) throw invalidParams(`color must be #rrggbb, got ${color}`);
+  return color;
+}
+
+export function absolutePathParam(params: Record<string, unknown>, name: string): string {
+  const path = stringParam(params, name);
+  if (!isAbsolute(path)) throw invalidParams(`${name} must be absolute, got ${path}`);
+  return path;
+}
+
 export function optionalStringParam(params: Record<string, unknown>, name: string): string | undefined {
   return params[name] === undefined ? undefined : stringParam(params, name);
 }
@@ -136,6 +150,11 @@ export function dimensionParam(params: Record<string, unknown>, name: string): n
 
 export function invalidParams(message: string, reason?: string): RpcMethodError {
   return new RpcMethodError(RPC_ERROR.invalidParams, message, reason);
+}
+
+/** A refusal of what the caller may not do; `reason` is the bare facts of it, for a caller that says for itself what to do. */
+export function outOfScope(message: string, reason?: string): RpcMethodError {
+  return new RpcMethodError(BOARD_ERROR.outOfScope, message, reason);
 }
 
 /** An id a client may pick for what it creates (a connector, a flow edge): letters, digits and -, at most 64. */

@@ -3,7 +3,7 @@ import { FolderOpen, X } from 'lucide-react';
 import { MAX_BOARD_NAME, ZONE_COLOR_NAMES, ZONE_COLORS, type Board } from '@agent-board/daemon/protocol';
 import { tildify } from '@agent-board/daemon/text-words';
 import { errorMessage } from '../../../shared/errors';
-import { useHomeDir } from '../session/SessionDetails';
+import { useHomeDir } from '../session/use-home-dir';
 import { Button, Dialog, ErrorText, Field, Fieldset, Hint, IconButton, Input, SwatchRadio } from '../ui';
 import { BoardDot } from './BoardDot';
 import { iconFits, placeFromFolder, settingsChanges, type BoardDraft } from './boards-menu';

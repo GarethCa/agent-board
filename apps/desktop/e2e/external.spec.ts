@@ -8,14 +8,9 @@ import { claudeInTerminal, tileAction, zones } from './agent-helpers.ts';
 import { scratch } from './scratch.ts';
 import { openSettings, settingsSection, showTileParts } from './settings-helpers.ts';
 
-function writeStatus(repo: string, status: Record<string, unknown>): void {
-  mkdirSync(join(repo, '.agent-board'), { recursive: true });
-  writeFileSync(join(repo, '.agent-board', 'status.json'), JSON.stringify({ version: 1, issue: 'ACME-99', role: 'implement', ...status }));
-}
-
 const externalTile = (window: Page) => window.getByTestId('external-tile');
 
-test('with global hooks on, claude sessions started in other terminals appear in their zone or the Unsorted group, with live state and their status file', async () => {
+test('with global hooks on, claude sessions started in other terminals appear in their zone or the Unsorted group, with live state', async () => {
   const { dir, repo, env } = scratch('waiting');
   const home = env.HOME!;
   const settings = join(home, '.claude', 'settings.json');
@@ -25,12 +20,7 @@ test('with global hooks on, claude sessions started in other terminals appear in
   writeFileSync(settings, JSON.stringify(own));
   const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'ab-e2e-elsewhere-')));
   const dataDir = tempDataDir();
-  const app = await launchApp(dataDir, {
-    ...env,
-    // Never the developer's own ~/.claude or ~/.codex.
-    CLAUDE_CONFIG_DIR: join(home, '.claude'),
-    CODEX_HOME: join(home, '.codex'),
-  });
+  const app = await launchApp(dataDir, env);
   const sessions: ChildProcessWithoutNullStreams[] = [];
   try {
     const window = await app.firstWindow();
@@ -54,19 +44,15 @@ test('with global hooks on, claude sessions started in other terminals appear in
     await expect(toggle).toBeChecked();
     expect(readFileSync(settings, 'utf8')).toContain('agent-board-hook');
 
-    writeStatus(repo, { state: 'running', summary: 'Writing the tests first' });
     const session = claudeInTerminal(join(repo, 'apps', 'web'), home, ['Pick a database'], 'waiting');
     sessions.push(session);
-    session.stdout.resume();
-    session.stderr.resume();
 
-    // In the folder's zone, named by its worker's status file, waiting for an answer.
+    // In the folder's zone, named by its worktree's folder, waiting for an answer.
     const tile = window.locator(`[data-testid="external-tile"][data-zone="${zone!.id}"]`);
     await expect(tile).toHaveCount(1);
-    await expect(tile).toContainText('ACME-99 implement');
+    await expect(tile).toContainText('monorepo');
     await expect(tile).toHaveAttribute('data-harness', 'claude');
     await expect(tile).toHaveAttribute('data-state', 'waiting');
-    await expect(tile.getByTestId('tile-status')).toContainText('Writing the tests first');
 
     // Still running elsewhere: removing it says so, and Cancel leaves it be.
     await tileAction(tile, 'Remove from board');
@@ -77,11 +63,6 @@ test('with global hooks on, claude sessions started in other terminals appear in
     await expect(tile).toHaveCount(1);
     expect(session.exitCode).toBeNull();
 
-    writeStatus(repo, { state: 'done', summary: 'Pushed the branch', handover: '.agent-board/handover.md' });
-    await expect(tile.getByTestId('tile-status')).toHaveAttribute('data-status-state', 'done');
-    await expect(tile.getByTestId('tile-status')).toContainText('Pushed the branch');
-    await expect(tile.getByTestId('tile-docs')).toContainText('.agent-board/handover.md');
-
     session.stdin.write('SQLite\n');
     session.stdin.end();
     await expect(tile).toHaveAttribute('data-state', 'done');
@@ -89,8 +70,6 @@ test('with global hooks on, claude sessions started in other terminals appear in
     // Outside every zone: in the Unsorted group, an ordinary group zone made for it.
     const loose = claudeInTerminal(elsewhere, home, ['-p', 'Say hello'], 'output');
     sessions.push(loose);
-    loose.stdout.resume();
-    loose.stderr.resume();
     const unsortedZone = window.getByTestId('zone').filter({ hasText: 'Unsorted' });
     await expect(unsortedZone).toHaveCount(1);
     await expect(unsortedZone).toHaveAttribute('data-kind', 'unbound');

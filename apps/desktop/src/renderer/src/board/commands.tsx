@@ -33,6 +33,8 @@ export interface BoardCommands {
   popUpIn(tile: TileRef): boolean;
   /** Closes the pop-up, if one is up. */
   closePopUp(): void;
+  /** Uncovers the board: closes the pop-up, if one is up, and minimises the session window shown on the board to the dock. */
+  uncover(): void;
   /**
    * Opens a pull request, page or session picked in ⌘K on the board, with nothing open: in the window of the agent whose
    * pull request it is, or `beside` (⇧↵) the agent selected, in a pane of its own there; else a pull request or page in
@@ -76,6 +78,7 @@ export function useBoardCommands(): BoardCommands {
       openTile: (tile) => commands.current?.openTile(tile) ?? false,
       popUpIn: (tile) => commands.current?.popUpIn(tile) ?? false,
       closePopUp: () => commands.current?.closePopUp(),
+      uncover: () => commands.current?.uncover(),
       openSurface: (surface, beside) => commands.current?.openSurface(surface, beside) ?? false,
       opensBeside: (surface) => commands.current?.opensBeside(surface) ?? false,
       showZone: (zoneId) => commands.current?.showZone(zoneId) ?? false,

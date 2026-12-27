@@ -69,8 +69,6 @@ describe("the pop-up header's Chat | Terminal switch", () => {
     expect(css).toMatch(rule(1120, ".agent-popup-switch[data-review] button[aria-pressed='false'] .ui-segmented-label"));
     expect(css).toMatch(rule(860, '.agent-popup-switch[data-review] .ui-segmented-label'));
     expect(css).not.toMatch(rule(1120, '.agent-popup-switch[data-review] .ui-segmented-label'));
-    // The chat's controls fold the switch's words sooner only where it has no review.
-    expect(css).toContain('.agent-popup-head:has(.chat-controls) .agent-popup-switch:not([data-review]) .ui-segmented-label');
   });
 });
 

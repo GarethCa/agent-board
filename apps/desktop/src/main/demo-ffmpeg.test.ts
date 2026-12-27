@@ -1,9 +1,9 @@
 import { afterAll, describe, expect, it } from 'vitest';
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { pickEncoder } from './demo-ffmpeg';
-import { ffmpegEnv, packagedBinary } from './packaged-binary';
+import { ffmpegEnv } from './packaged-binary';
 
 const dir = mkdtempSync(join(tmpdir(), 'demo-ffmpeg-'));
 afterAll(() => rmSync(dir, { recursive: true, force: true }));
@@ -15,44 +15,6 @@ function tree(root: string, files: Record<string, string>): void {
     writeFileSync(join(root, path), body);
   }
 }
-
-const pkg = (name: string) => JSON.stringify({ name, version: '1.0.0' });
-
-/** A project laid out as pnpm installs it: each package beside its own dependencies, none hoisted but the first. */
-function project(name: string, { binary = true } = {}): string {
-  const root = join(dir, name);
-  const store = 'node_modules/.pnpm';
-  tree(root, {
-    'package.json': pkg('project'),
-    'node_modules/@acme/cli/package.json': pkg('@acme/cli'),
-    [`${store}/cli/node_modules/@acme/renderer/package.json`]: pkg('@acme/renderer'),
-    [`${store}/renderer/node_modules/@acme/tools-darwin-arm64/package.json`]: pkg('@acme/tools-darwin-arm64'),
-    ...(binary ? { [`${store}/renderer/node_modules/@acme/tools-darwin-arm64/ffmpeg`]: '' } : {}),
-  });
-  // pnpm's links: the CLI's renderer beside it, and the renderer's tools beside that.
-  const link = (from: string, to: string) => {
-    mkdirSync(join(root, from, '..'), { recursive: true });
-    symlinkSync(join(root, to), join(root, from));
-  };
-  link('node_modules/@acme/cli/node_modules/@acme/renderer', `${store}/cli/node_modules/@acme/renderer`);
-  link(`${store}/cli/node_modules/@acme/renderer/node_modules/@acme/tools-darwin-arm64`, `${store}/renderer/node_modules/@acme/tools-darwin-arm64`);
-  return root;
-}
-
-const CHAIN = ['@acme/cli', '@acme/renderer', '@acme/tools-darwin-arm64'];
-
-describe('packagedBinary', () => {
-  it('finds the binary in the last package of the chain, through each dependency in turn', () => {
-    expect(packagedBinary(project('installed'), CHAIN, 'ffmpeg')).toMatch(/@acme\/tools-darwin-arm64\/ffmpeg$/);
-  });
-
-  it('finds nothing for a package not installed, a binary missing, or a project not installed at all', () => {
-    expect(packagedBinary(project('other'), ['@acme/cli', '@acme/renderer', '@acme/tools-darwin-x64'], 'ffmpeg')).toBeUndefined();
-    expect(packagedBinary(project('no-binary', { binary: false }), CHAIN, 'ffmpeg')).toBeUndefined();
-    tree(join(dir, 'bare'), { 'package.json': pkg('project') });
-    expect(packagedBinary(join(dir, 'bare'), CHAIN, 'ffmpeg')).toBeUndefined();
-  });
-});
 
 describe('ffmpegEnv', () => {
   it("puts the binary's own folder first on the library path when its libav libraries sit beside it", () => {

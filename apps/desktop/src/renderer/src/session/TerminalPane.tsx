@@ -1,12 +1,12 @@
 import { useEffect, useRef, useState, type ClipboardEvent, type RefObject } from 'react';
-import { Terminal, type ITerminalOptions } from '@xterm/xterm';
+import { Terminal, type IBufferRange, type ITerminalOptions } from '@xterm/xterm';
 import { FitAddon } from '@xterm/addon-fit';
 import { UnicodeGraphemesAddon } from '@xterm/addon-unicode-graphemes';
 import { WebglAddon } from '@xterm/addon-webgl';
 import '@xterm/xterm/css/xterm.css';
 import { eraseAboveSafely } from '@agent-board/daemon/erase-above';
 import { SCROLLBACK_LINES, prefabDraftOfLink, type Harness, type SessionInfo } from '@agent-board/daemon/protocol';
-import { DRAFT_LINK, bufferLinks, hyperlinkAddress, hyperlinkHint, linkHint, linkTarget, type BufferRow } from './terminal-links';
+import { DRAFT_LINK, bufferLinks, clickTarget, hyperlinkAddress, hyperlinkHint, linkHint, linkTarget, type BufferRow } from './terminal-links';
 import { commandKey, isMac } from '../keys';
 import { keyText } from '../keys/registry';
 import { token, tokenNumber } from '../theme';
@@ -16,6 +16,7 @@ import { keepPastedImages, pastedImages } from './composer-input';
 import { ipcErrorMessage } from '../../../shared/errors';
 import { throttled } from './throttle';
 import { openTerminal } from './open-terminal';
+import { keyHeld, linkPresses } from './link-press';
 import { refreshLinks } from './link-refresh';
 import { showSnapshot } from './terminal-snapshot';
 import { useWebLinkOpener } from './web-links';
@@ -233,15 +234,14 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
     eraseAboveSafely(terminal);
     const fit = new FitAddon();
     terminal.loadAddon(fit);
-    // A theme or design change (data-theme, data-design on <html>) restyles the terminal, which doesn't see CSS. The
-    // design changes its font, so its cells too: it refits, which resizes the session.
+    // A theme change (data-theme on <html>) restyles the terminal, which doesn't see CSS, and refits it.
     const themeChange = new MutationObserver(() => {
       Object.assign(terminal.options, look());
       fonts.drawing(terminalFonts(terminal.options));
       // A parked terminal has no size: it fits as it comes back.
       if (element.isConnected) fit.fit();
     });
-    themeChange.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme', 'data-design'] });
+    themeChange.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     // The text size is the terminal's own: ⌘+ ⌘- ⌘0 and a pinch over it change it, not the board's zoom or the page's.
     // A new size refits the terminal, which resizes the session.
     const resized = onFontSize(() => {
@@ -260,6 +260,7 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
     element.addEventListener('keydown', keyDown, true);
     // An address in the output (also one wrapped over rows) opens on a ⌘-click (Ctrl off macOS), a plain click staying
     // the terminal's: in a web tab of the window, or with Shift in the OS browser (https only), as Chat opens its links.
+    // A claude.ai link opens on a plain click too, in the OS browser: the user is signed in there, not in a web tab.
     const rowAt = (y: number): BufferRow | undefined => {
       const row = terminal.buffer.active.getLine(y - 1);
       if (row === undefined) return undefined;
@@ -269,17 +270,25 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
       });
       return { cells, wrapped: row.isWrapped };
     };
-    const openLink = (url: string, event: MouseEvent) => {
-      if (!commandKey(event)) return;
-      const target = linkTarget(url, event.shiftKey, binding.openWeb.current !== undefined);
+    const openLink = (url: string, event: MouseEvent): boolean => {
+      const plain = !keyHeld(event);
+      if (!plain && !commandKey(event)) return false;
+      const target = plain ? clickTarget(url) : linkTarget(url, event.shiftKey, binding.openWeb.current !== undefined);
       // Shift-click extends the terminal's selection, which is not what a click on a link means.
       if (event.shiftKey) terminal.clearSelection();
       if (target === DRAFT_LINK) void window.agentBoard.windows.requestBoard({ kind: 'prefabDraft', id: prefabDraftOfLink(url)! });
       else if (target === 'web-tab') binding.openWeb.current?.(url);
       else if (target === 'browser') void window.agentBoard.trackers.openLink(url).catch(() => {});
+      return target !== undefined;
     };
+    const press = (url: string, range: IBufferRange) => presses.hover(range, (event) => openLink(url, event), clickTarget(url) !== undefined);
     const hint = (url: string) => (element.title = linkHint(url, binding.openWeb.current !== undefined, { open: keyText('window.openLink'), browser: keyText('window.openLinkBrowser') }));
-    const leave = () => element.removeAttribute('title');
+    const leave = () => {
+      element.removeAttribute('title');
+      presses.leave();
+    };
+    // `presses` opens a link, not xterm, which loses one its program draws again while the button is held.
+    const activate = () => {};
     const links = terminal.registerLinkProvider({
       provideLinks(y, callback) {
         const found = bufferLinks(rowAt, y, terminal.cols).filter(({ url }) => linkTarget(url, false, binding.openWeb.current !== undefined) !== undefined || linkTarget(url, true, false) !== undefined);
@@ -290,8 +299,11 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
                 range: { start, end },
                 text: url,
                 decorations: { underline: true, pointerCursor: true },
-                activate: (event) => openLink(url, event),
-                hover: () => hint(url),
+                activate,
+                hover: () => {
+                  hint(url);
+                  press(url, { start, end });
+                },
                 leave,
               })),
         );
@@ -300,11 +312,10 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
     // An OSC 8 hyperlink (Claude Code writes its long addresses so, whole, however it wraps them) opens the same way,
     // by the same address rules. Without a handler of ours xterm would confirm and open a window of its own.
     terminal.options.linkHandler = {
-      activate(event, text) {
+      activate,
+      hover(_event, text, range) {
         const url = hyperlinkAddress(text);
-        if (url !== undefined) openLink(url, event);
-      },
-      hover(_event, text) {
+        if (url !== undefined) press(url, range);
         element.title = hyperlinkHint(text, binding.openWeb.current !== undefined, { open: keyText('window.openLink'), browser: keyText('window.openLinkBrowser') });
       },
       leave,
@@ -312,6 +323,10 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
     terminalRef.current = terminal;
     openTerminal(terminal, element);
     const freshLinks = refreshLinks(terminal);
+    const toProgram = (data: string) => {
+      if (inPane) api.write(sessionId, data);
+    };
+    const presses = linkPresses(terminal, freshLinks, toProgram);
     // It stays sharp under that zoom on WebGL, redrawn each time the board comes to rest.
     const sharp = sharpen(terminal, (startedAt) => timing('terminal.raster', startedAt, sessionId));
     let disposed = false;
@@ -419,7 +434,7 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
       });
     // xterm answers an agent's terminal queries by itself: only a terminal in a pane does, not a parked one as well.
     const input = terminal.onData((data) => {
-      if (inPane) api.write(sessionId, data);
+      if (!presses.holds(data)) toProgram(data);
     });
     // Shift+Enter and Option+Enter put a line break in an agent's message rather than sending it. Every event of the
     // key is kept from xterm, which would send its own CR; the sequence goes once, on keydown.
@@ -466,6 +481,7 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
       input.dispose();
       links.dispose();
       freshLinks.dispose();
+      presses.dispose();
       resize.dispose();
       detach?.();
       terminal.dispose();

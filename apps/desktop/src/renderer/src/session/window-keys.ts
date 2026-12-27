@@ -1,11 +1,12 @@
 // A session window's own keys for its panes and tabs, read from a key press. Pure, so both platforms are tested.
 import type { SplitDirection } from '@agent-board/daemon/pane-layout';
-import { paneFocusShortcut, windowShortcut } from '../keys';
+import { isMac as mac, paneFocusShortcut, windowShortcut } from '../keys';
 import { keyText, pressed } from '../keys/registry';
 import type { Direction } from './pane-geometry';
 
 export type WindowPaneKey =
   | { kind: 'newTab' }
+  | { kind: 'reopen' }
   | { kind: 'close' }
   | { kind: 'split'; direction: SplitDirection }
   | { kind: 'tab'; digit: number }
@@ -13,10 +14,8 @@ export type WindowPaneKey =
 
 type KeyPress = Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'code'>;
 
-const mac = navigator.platform.startsWith('Mac');
-
 /**
- * What a key press asks of the window's panes: ⌘T a new tab in the focused pane, ⌘W close its tab, ⌘D split it beside
+ * What a key press asks of the window's panes: ⌘T a new tab in the focused pane, ⇧⌘T the last closed tab back (macOS only), ⌘W close its tab, ⌘D split it beside
  * (⇧⌘D below), ⌘1–9 pick its tabs, ⌘⌥ and an arrow move to the pane that way. Off macOS the same with Ctrl+Shift, and
  * Ctrl+Shift+Alt+D below and Ctrl+Shift+Alt and an arrow, as Shift is already the chord's. Undefined for any other key.
  */
@@ -26,6 +25,7 @@ export function windowPaneKey(event: KeyPress, isMac = mac): WindowPaneKey | und
   const on = { isMac };
   if (pressed('window.splitBelow', event, on)) return { kind: 'split', direction: 'vertical' };
   if (pressed('window.newTab', event, on)) return { kind: 'newTab' };
+  if (pressed('window.reopenTab', event, on)) return { kind: 'reopen' };
   if (pressed('window.closeTab', event, on)) return { kind: 'close' };
   if (pressed('window.splitBeside', event, on)) return { kind: 'split', direction: 'horizontal' };
   const key = windowShortcut(event, isMac);
@@ -53,5 +53,14 @@ export function closesShownWindow(event: HeardPress, isMac = mac): boolean {
   return !event.defaultPrevented && !event.repeat && pressed('window.closeTab', event, { isMac });
 }
 
-/** What the window says when the close key meets a tab that can't be closed: the tile's own, which is its agent or its shell's only tab. */
-export const ownTabNotice = (owner: 'agent' | 'shell'): string => (owner === 'agent' ? "An agent's own tab can't be closed." : "A shell's only tab can't be closed.");
+/** A tab that can't be closed: the tile's own, which is its agent or its shell's only tab, or a view that stays (a huddle's Board, a whiteboard). */
+export type KeptTab = 'agent' | 'shell' | 'view';
+
+const KEPT_NOTICES: Record<KeptTab, string> = {
+  agent: "An agent's own tab can't be closed.",
+  shell: "A shell's only tab can't be closed.",
+  view: "This tab can't be closed.",
+};
+
+/** What the window says when the close key meets a tab that can't be closed. */
+export const ownTabNotice = (kept: KeptTab): string => KEPT_NOTICES[kept];

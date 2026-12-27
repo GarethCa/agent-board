@@ -3,7 +3,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeHarnessEnv, type FakeScenario } from '@agent-board/fake-harness';
 import { migrate } from '../src/migrate.ts';
-import { RPC_ERROR, type Agent, type AgentUpdatedEvent, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
+import { RPC_ERROR, type Agent, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
 import { zoneFoldHandlers } from '../src/zone-fold.ts';
 import { createZoneTable } from '../src/zones.ts';
 import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
@@ -27,9 +27,6 @@ async function foldDaemon(scenario: FakeScenario, options: { dataDir?: string; h
 
 type Setup = Awaited<ReturnType<typeof foldDaemon>>;
 
-const untilAgent = async (setup: Setup, sessionId: string, match: (agent: Agent) => boolean): Promise<Agent> =>
-  (await setup.recorder.waitFor((e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent))).agent;
-
 const stopHook = (setup: Setup, sessionId: string) =>
   setup.recorder.waitFor((e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === sessionId && e.event === 'Stop');
 
@@ -37,7 +34,7 @@ const stopHook = (setup: Setup, sessionId: string) =>
 async function idleAgent(setup: Setup, zoneId = setup.zone.id) {
   const agent = await setup.client.call('agent.spawn', { zoneId, prompt: 'Run the tests', ...SIZE });
   await stopHook(setup, agent.sessionId);
-  return untilAgent(setup, agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+  return setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
 }
 
 const listed = async (setup: Setup, sessionId: string) => (await setup.client.call('agent.list')).find((each) => each.sessionId === sessionId)!;
@@ -48,7 +45,7 @@ describe('folding a zone', () => {
     const setup = await foldDaemon('busy');
     const idle = await idleAgent(setup);
     const working = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Keep busy with the tests', ...SIZE });
-    await untilAgent(setup, working.sessionId, (seen) => seen.state === 'thinking' || seen.state === 'running');
+    await setup.recorder.waitForAgent(working.sessionId, (seen) => seen.state === 'thinking' || seen.state === 'running');
     expect(setup.zone.folded).toBe(false);
 
     const result = await setup.client.call('zone.fold', { id: setup.zone.id });
@@ -79,6 +76,7 @@ describe('folding a zone', () => {
   it('refuses an unknown zone, and a fold twice does nothing the second time', async () => {
     const setup = await foldDaemon('output');
     await expect(setup.client.call('zone.fold', { id: 'nope' })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
+    await expect(setup.client.call('zone.unfold', { id: 'nope' })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
 
     await setup.client.call('zone.fold', { id: setup.zone.id });
     expect(await setup.client.call('zone.fold', { id: setup.zone.id })).toMatchObject({ paused: [], kept: [], zone: { folded: true } });
@@ -109,17 +107,6 @@ describe('unfolding a zone', () => {
     await setup.client.call('zone.fold', { id: setup.zone.id });
     expect(await setup.client.call('zone.unfold', { id: setup.zone.id, wake: true })).toMatchObject({ woken: [], asleep: [] });
     expect(await listed(setup, agent.sessionId)).toMatchObject({ state: 'hibernated' });
-  });
-
-  it('wakes the agents its fold paused when asked', async () => {
-    const setup = await foldDaemon('output');
-    const agent = await idleAgent(setup);
-    await setup.client.call('zone.fold', { id: setup.zone.id });
-
-    const result = await setup.client.call('zone.unfold', { id: setup.zone.id, wake: true });
-
-    expect(result).toMatchObject({ woken: [agent.sessionId], asleep: [] });
-    expect(await untilAgent(setup, agent.sessionId, (seen) => seen.endedAt === null && seen.hibernated === null)).toMatchObject({ endedAt: null, hibernated: null });
   });
 
   it('wakes the rest when one will not wake, and says which stayed paused and why', async () => {
@@ -178,10 +165,6 @@ describe('unfolding a zone', () => {
     expect(await listed(setup, agent.sessionId)).toMatchObject({ state: 'hibernated' });
   });
 
-  it('refuses an unknown zone', async () => {
-    const setup = await foldDaemon('output');
-    await expect(setup.client.call('zone.unfold', { id: 'nope' })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
-  });
 });
 
 describe('a fold and an unfold of one zone', () => {

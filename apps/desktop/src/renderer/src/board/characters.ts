@@ -1,4 +1,4 @@
-// The Characters setting, one choice for the app under either design: picked in Settings › General › Design or the board
+// The Characters setting, one choice for the app: picked in Settings › General › Design or the board
 // menu's Quick settings, and heard by every window.
 
 import { useSyncExternalStore } from 'react';

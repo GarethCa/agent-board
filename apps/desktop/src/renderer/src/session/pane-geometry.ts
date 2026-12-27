@@ -42,6 +42,12 @@ export function paneGeometry<L extends { type: 'pane' }>(layout: SplitTree<L>, i
   };
 }
 
+/** A fraction of the window as CSS. */
+export const percent = (fraction: number) => `${fraction * 100}%`;
+
+/** A pane's box, as fractions of the window. */
+export const boxStyle = ({ x, y, width, height }: Rect) => ({ left: percent(x), top: percent(y), width: percent(width), height: percent(height) });
+
 /** A shell pane's id in its geometry: its session's. */
 export const bySession = (pane: { sessionId: string }) => pane.sessionId;
 

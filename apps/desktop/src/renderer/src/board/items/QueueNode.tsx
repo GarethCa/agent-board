@@ -4,7 +4,7 @@ import { Bot, Inbox, Ticket } from 'lucide-react';
 import { jobsFrom } from '@agent-board/daemon/queue-lines';
 import { QUEUE_CARD_SIZE, LIST_CARD_FOLDED_SIZE, LIST_CARD_MIN_SIZE, type QueueAudience, type QueueChange, type QueueJob, type StepsWho } from '@agent-board/daemon/protocol';
 import { IconButton, useToast } from '../../ui';
-import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
+import { ItemActionsContext, nodeElement, useOnlySelected, type ItemNodeType } from './items';
 import { scopeText } from './list-card-text';
 import { needsYouEntries } from '../../../../shared/needs-you';
 import { useNeedsYouShows } from '../../needs-you-setting';
@@ -20,7 +20,8 @@ import { CardResizer, FoldedPicture } from './CardSizing';
 import { foldTo } from './card-size';
 import { FlowLinksContext } from '../../flowboard/flow-links';
 import { QueueFedBy } from '../../flowboard/FlowLinkChips';
-import { ListCardPeekPopover, ListCardToolbar, useFocusOnce, useFresh, useFullKey, useRows, useZone, why } from './ListCardNodeParts';
+import { ListCardPeekPopover, ListCardToolbar, useFocusOnce, useFresh, useFullKey, useRows, useZone } from './ListCardNodeParts';
+import { errorMessage } from '../../../../shared/errors';
 
 /** A queue's jobs and notes as the daemon lists them, for the user. */
 const readJobs = (id: string) => window.agentBoard.items.readQueue(id).then((view) => view.jobs);
@@ -40,7 +41,7 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
   const zone = useZone(item.zoneId);
   const scope = scopeText(queue.noAgents, zone.name);
   const jobs = useRows(item.id, item.updatedAt, readJobs, (error) =>
-    toast.show({ tone: 'error', id: `queue-read-${item.id}`, message: `Could not read “${queue.title}”: ${why(error)}` }),
+    toast.show({ tone: 'error', id: `queue-read-${item.id}`, message: `Could not read “${queue.title}”: ${errorMessage(error)}` }),
   );
   // A queue just made opens with its add box focused.
   const focusAdd = useFocusOnce(nodeId, data.editing);
@@ -85,7 +86,7 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
       window.agentBoard.items.changeQueue(item.id, what).then(
         () => true,
         (error: unknown) => {
-          toast.show({ tone: 'error', id: `queue-${item.id}`, message: `Could not change “${queue.title}”: ${why(error)}` });
+          toast.show({ tone: 'error', id: `queue-${item.id}`, message: `Could not change “${queue.title}”: ${errorMessage(error)}` });
           return false;
         },
       ),
@@ -110,7 +111,7 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
                 // Back where it was, when the row that followed it is still open: else at the end, where restore puts it.
                 if (after !== undefined) await window.agentBoard.items.changeQueue(item.id, { action: 'move', job: job.id, before: after.id }).catch(() => undefined);
               },
-              (error: unknown) => toast.show({ tone: 'error', id: `queue-${item.id}`, message: `Could not put back “${jobLine(job)}”: ${why(error)}` }),
+              (error: unknown) => toast.show({ tone: 'error', id: `queue-${item.id}`, message: `Could not put back “${jobLine(job)}”: ${errorMessage(error)}` }),
             ),
         },
       });
@@ -305,7 +306,7 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
           paused={paused}
           onDrain={forYou ? undefined : () => openDrain(item.id)}
           onClose={() => setFull(false)}
-          object={() => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`)}
+          object={() => nodeElement(nodeId)}
           {...acts}
         />
       )}

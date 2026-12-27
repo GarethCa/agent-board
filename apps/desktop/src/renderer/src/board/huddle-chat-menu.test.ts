@@ -7,7 +7,7 @@ import { menuIds, type ModelEntry } from './menu-model';
 import { closeHuddleLines, closeHuddleTeam, newAgentsOnRow, prLabel, stopTeam, huddleChatMenu, huddleChatRow, tileMenuEntries, type HuddleChatMenuActions } from './huddle-chat-menu';
 
 const agent = (over: Partial<Agent> = {}) =>
-  ({ sessionId: 'chat', name: 'chat', huddleChat: true, chatKind: 'implementer', plainFolder: false, endedAt: null, state: 'idle', pullRequests: [], ...over }) as Agent;
+  ({ sessionId: 'chat', name: 'chat', huddleChat: true, chatKind: 'implementer', reviewOf: null, shellHarness: null, plainFolder: false, endedAt: null, state: 'idle', pullRequests: [], ...over }) as Agent;
 const chat = agent;
 const pr = (over: Partial<PullRequest> = {}): PullRequest => ({ number: 725, title: 'Fix it', url: 'https://github.com/o/r/pull/725', state: 'open', checks: 'pending', ...over });
 const watched = (number: number, passing: number, total: number) =>
@@ -226,16 +226,22 @@ describe('Close huddle…, confirmed', () => {
 describe('Close huddle?', () => {
   it('says what ends, and that the branches stay', () => {
     expect(closeHuddleLines(chat({ name: 'ACME-12' }), [])).toEqual([
-      'ACME-12 ends. Its worktree, branch and conversation stay, and Restart carries it on.',
+      'ACME-12 ends. Its worktree, branch and conversation stay, and Wake carries it on.',
     ]);
     expect(closeHuddleLines(chat({ name: 'ACME-12' }), [agent({ sessionId: 'h1' }), agent({ sessionId: 'h2', endedAt: '2026-11-20T00:00:00Z' })])).toEqual([
-      'ACME-12 and its 1 helper end. Their worktrees, branches and conversations stay, and Restart carries each on.',
+      'ACME-12 and its 1 helper end. Their worktrees, branches and conversations stay, and Wake carries each on.',
+    ]);
+  });
+
+  it('leaves Wake out when one that ends is a reviewer, which has none', () => {
+    expect(closeHuddleLines(chat({ name: 'ACME-12' }), [agent({ sessionId: 'h1', reviewOf: 'chat' })])).toEqual([
+      'ACME-12 and its 1 helper end. Their worktrees, branches and conversations stay.',
     ]);
   });
 
   it('names only the helpers once its chat has ended', () => {
     expect(closeHuddleLines(chat({ endedAt: '2026-11-20T00:00:00Z' }), [agent({ sessionId: 'h1' })])).toEqual([
-      'Its 1 helper ends. Its worktree, branch and conversation stay, and Restart carries it on.',
+      'Its 1 helper ends. Its worktree, branch and conversation stay, and Wake carries it on.',
     ]);
   });
 });

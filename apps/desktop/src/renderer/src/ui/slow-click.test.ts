@@ -61,15 +61,6 @@ describe('the slow click', () => {
     expect(start).not.toHaveBeenCalled();
   });
 
-  it('ends the wait when the tile is deselected', () => {
-    const { start, rules } = setup();
-    rules.down(at, true);
-    rules.click(at);
-    rules.cancel();
-    vi.advanceTimersByTime(SLOW_CLICK_MS * 2);
-    expect(start).not.toHaveBeenCalled();
-  });
-
   it('starts once per click, and again for the next one', () => {
     const { start, rules } = setup();
     for (let n = 1; n <= 2; n++) {

@@ -3,11 +3,10 @@ import { fakeBinDir } from '@agent-board/fake-harness';
 import { execFileSync } from 'node:child_process';
 import { appendFileSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, launch, setClickOpens, spawnAgent, tile } from './agent-helpers.ts';
+import { agents, expandedTile, launch, setClickOpens, spawnAgent, tile } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
-const expandedTile = (page: Page) => page.getByTestId('expanded-tile');
 const expandedScreen = (page: Page) => expandedTile(page).getByTestId('session-terminal').locator('.xterm-rows');
 
 /** The platform's default login shell, and the rc file only its interactive shells read. */

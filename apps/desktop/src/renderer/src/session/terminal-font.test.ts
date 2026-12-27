@@ -22,28 +22,28 @@ describe("a terminal's fonts", () => {
   });
 });
 
+beforeEach(() => {
+  vi.useFakeTimers();
+});
+afterEach(() => {
+  vi.useRealTimers();
+});
+
+/** A font set whose loads finish when the test says, and in which `loaded` fonts are in already. */
+function fonts(...loaded: string[]) {
+  const loads = new Map<string, { resolve: () => void; reject: () => void }>();
+  const load = vi.fn(
+    (font: string) =>
+      new Promise<FontFace[]>((resolve, reject) => {
+        loads.set(font, { resolve: () => resolve([]), reject: () => reject(new Error('no such font')) });
+      }),
+  );
+  const check = vi.fn((font: string) => loaded.includes(font));
+  const redraw = vi.fn();
+  return { set: { load, check }, load, loads, redraw };
+}
+
 describe('the font gate, which holds a terminal off the GPU until its font is in', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  /** A font set whose loads finish when the test says, and in which `loaded` fonts are in already. */
-  function fonts(...loaded: string[]) {
-    const loads = new Map<string, { resolve: () => void; reject: () => void }>();
-    const load = vi.fn(
-      (font: string) =>
-        new Promise<FontFace[]>((resolve, reject) => {
-          loads.set(font, { resolve: () => resolve([]), reject: () => reject(new Error('no such font')) });
-        }),
-    );
-    const check = vi.fn((font: string) => loaded.includes(font));
-    const redraw = vi.fn();
-    return { set: { load, check }, load, loads, redraw };
-  }
-
   it('waits for every font to load, then lets it through at once from then on', async () => {
     const { set, load, loads, redraw } = fonts();
     const gate = fontGate(set, redraw);
@@ -133,33 +133,13 @@ describe('the font gate, which holds a terminal off the GPU until its font is in
 });
 
 describe('the font gate, which redraws once a font that terminals drew without comes in', () => {
-  beforeEach(() => {
-    vi.useFakeTimers();
-  });
-  afterEach(() => {
-    vi.useRealTimers();
-  });
-
-  function fonts(...loaded: string[]) {
-    const loads = new Map<string, () => void>();
-    const failures = new Map<string, () => void>();
-    const load = vi.fn(
-      (font: string) =>
-        new Promise<FontFace[]>((resolve, reject) => {
-          loads.set(font, () => resolve([]));
-          failures.set(font, () => reject(new Error('no such font')));
-        }),
-    );
-    const redraw = vi.fn();
-    return { gate: fontGate({ load, check: (font) => loaded.includes(font) }, redraw), load, loads, failures, redraw };
-  }
-
   it('redraws once for every terminal that drew without it, and once for its regular and bold coming in together', async () => {
-    const { gate, load, loads, redraw } = fonts();
+    const { set, load, loads, redraw } = fonts();
+    const gate = fontGate(set, redraw);
     for (let terminal = 0; terminal < 30; terminal++) gate.drawing(['normal 15px a', 'bold 15px a']);
     expect(load).toHaveBeenCalledTimes(2);
-    loads.get('normal 15px a')!();
-    loads.get('bold 15px a')!();
+    loads.get('normal 15px a')!.resolve();
+    loads.get('bold 15px a')!.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(redraw).toHaveBeenCalledTimes(1);
 
@@ -169,31 +149,34 @@ describe('the font gate, which redraws once a font that terminals drew without c
   });
 
   it('never redraws for a font that was in already, or that terminals waited for', async () => {
-    const { gate, load, loads, redraw } = fonts('normal 13px a');
+    const { set, load, loads, redraw } = fonts('normal 13px a');
+    const gate = fontGate(set, redraw);
     gate.drawing(['normal 13px a']);
     expect(load).not.toHaveBeenCalled();
 
     void gate.ready(['normal 15px a']);
-    loads.get('normal 15px a')!();
+    loads.get('normal 15px a')!.resolve();
     await vi.advanceTimersByTimeAsync(FONT_WAIT_MS);
     expect(redraw).not.toHaveBeenCalled();
   });
 
   it('redraws for a font that came in after a terminal stopped waiting for it, and drew in the fallback', async () => {
-    const { gate, loads, redraw } = fonts();
+    const { set, loads, redraw } = fonts();
+    const gate = fontGate(set, redraw);
     void gate.ready(['normal 15px slow']);
     await vi.advanceTimersByTimeAsync(FONT_WAIT_MS);
     expect(gate.ready(['normal 15px slow'])).toBe(true);
     expect(redraw).not.toHaveBeenCalled();
-    loads.get('normal 15px slow')!();
+    loads.get('normal 15px slow')!.resolve();
     await vi.advanceTimersByTimeAsync(0);
     expect(redraw).toHaveBeenCalledTimes(1);
   });
 
   it('never redraws for a font that failed', async () => {
-    const { gate, load, failures, redraw } = fonts();
+    const { set, load, loads, redraw } = fonts();
+    const gate = fontGate(set, redraw);
     gate.drawing(['normal 15px gone']);
-    failures.get('normal 15px gone')!();
+    loads.get('normal 15px gone')!.reject();
     await vi.advanceTimersByTimeAsync(FONT_WAIT_MS);
     gate.drawing(['normal 15px gone']);
     expect(load).toHaveBeenCalledTimes(1);

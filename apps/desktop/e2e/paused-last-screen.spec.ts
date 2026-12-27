@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { launch, screen, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
+import { runRow, launch, screen, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, stopDaemon, tempDataDir, browseForZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 
@@ -15,7 +15,7 @@ const head = (window: Page) => sessionWindow(window).locator('.session-window-he
 
 async function pause(window: Page): Promise<void> {
   await head(window).getByRole('button', { name: 'More', exact: true }).click();
-  await window.getByRole('menuitem', { name: /^Pause/ }).click();
+  await (await runRow(window, 'Pause')).click();
 }
 /** The header's Wake, its one action while the agent is paused. */
 const wake = (window: Page) => head(window).getByRole('button', { name: 'Wake' });

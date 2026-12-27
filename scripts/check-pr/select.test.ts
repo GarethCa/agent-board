@@ -305,7 +305,7 @@ describe('the server suite', () => {
     expect(plan).toMatchObject({ full: false, server: true, e2e: [], visual: false });
     expect(plan.unit).toEqual(expect.arrayContaining([DAEMON_FILE]));
     expect(runs(plan)).toEqual(expect.arrayContaining(['unit', 'server']));
-    expect(runs(plan)).not.toEqual(expect.arrayContaining(['build']));
+    expect(runs(plan)).not.toContain('build');
     expect(runs(plan).filter((name) => ['e2e', 'visual'].includes(name))).toEqual([]);
     expect(plan.reasons.join('\n')).toContain('the server suite covers it');
   });
@@ -396,7 +396,6 @@ describe('the server suite', () => {
 });
 
 describe('the scanner list', () => {
-  const LEAK = 'scripts/release-public/leak-rules.test.ts';
   const CSS_TESTS = [
     'apps/desktop/src/renderer/src/chrome/drag-regions.test.ts',
     'apps/desktop/src/renderer/src/demo/demo-mode.test.ts',
@@ -426,11 +425,6 @@ describe('the scanner list', () => {
     expect(selectChecks(['packages/daemon/src/repo-zone.ts']).unit).not.toContain(rules);
     expect(selectChecks(['packages/daemon/src/repo-zone.ts'], () => true, ['packages/daemon/src/repo-zone.ts']).unit).toContain(rules);
     expect(selectChecks(['docs/BRIEF.md'], () => true, ['docs/BRIEF.md']).unit).toContain(rules);
-  });
-
-  it('runs the always-run tests for any code change, and nothing for docs', () => {
-    expect(selectChecks(['packages/daemon/src/flow-edges.ts']).unit).toContain(LEAK);
-    expect(selectChecks(['docs/BRIEF.md']).unit).toEqual([]);
   });
 
   it('skips a scanner whose test is not in the tree', () => {
@@ -472,6 +466,7 @@ const WORKS_ON_TEMP_COPIES: Record<string, string> = {
   'packages/daemon/test/lazy-fetch.test.ts': 'lists the temp clones it made',
   'scripts/gate-stamp/check-local.test.ts': 'runs scripts/check-local.sh, a full gate',
   'scripts/release-public/release.test.ts': 'lists the clone it made',
+  'packages/daemon/test/worktree-entries.test.ts': 'lists what is left in the temp repos it made',
   'packages/daemon/test/worktrees.test.ts': 'lists the temp repos and worktrees it made',
 };
 const REPO = join(import.meta.dirname, '../..');

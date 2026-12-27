@@ -1,9 +1,11 @@
 import { memo } from 'react';
 import { Layers } from 'lucide-react';
+import { plural } from '@agent-board/daemon/text-words';
 import type { ChatItem } from './chat';
 import { Beat, FoldLine, RunRow, StreamItem, timesOf } from './ChatStream';
 import { callStatus, useChatSetting, useOpen } from './chat-parts';
-import { chatTurns, counted, tallyWords, turnWork, workTally, type ChatTurn } from './chat-turns';
+import { ShellChips } from './ShellBadge';
+import { chatTurns, tallyWords, turnWork, workTally, type ChatTurn } from './chat-turns';
 
 /**
  * The conversation a turn at a time, for Folded, which sets the agent's work apart from its words: all of a turn's work
@@ -29,12 +31,13 @@ function useTurnWork({ turn, newest }: TurnProps) {
   const { atWork, liveCallId, toggled } = useChatSetting();
   const work = turnWork(turn, liveCallId, true);
   // A call opened while it was the live one stays in sight once it is tucked in here.
-  const [open, setOpen] = useOpen(`work ${turn.key}`, work.calls.some((call) => toggled?.get(call.id)));
+  const id = `work ${turn.key}`;
+  const [open, setOpen] = useOpen(id, work.calls.some((call) => toggled?.get(call.id)));
   const going = atWork && newest !== undefined;
   // Only its newest calls can still be running.
   const runningRows = going && newest.kind === 'tools' ? newest.rows : [];
   const statuses = work.calls.map((call) => callStatus(call, runningRows.includes(call)));
-  return { work, open, setOpen, runningRows, statuses };
+  return { id, work, open, setOpen, runningRows, statuses };
 }
 
 /**
@@ -60,7 +63,7 @@ function FoldedTurn(props: TurnProps) {
   );
 }
 
-function FoldedWork({ work, open, setOpen, runningRows, statuses }: ReturnType<typeof useTurnWork>) {
+function FoldedWork({ id, work, open, setOpen, runningRows, statuses }: ReturnType<typeof useTurnWork>) {
   const { liveCallId } = useChatSetting();
   if (work.steps === 0) return null;
   const tally = tallyWords(workTally(work.calls)).join(' · ');
@@ -73,13 +76,14 @@ function FoldedWork({ work, open, setOpen, runningRows, statuses }: ReturnType<t
         said={
           <>
             <Layers className="chat-folded-icon" aria-hidden />
-            <b>{counted(work.steps, 'step')}</b>
+            <b>{plural(work.steps, 'step')}</b>
             {tally !== '' && <span className="chat-folded-tally">{tally}</span>}
           </>
         }
         statuses={statuses}
         ms={work.ms}
       />
+      {!open && <ShellChips calls={work.calls.filter((call) => !work.apart.includes(call))} foldedIn={id} />}
       {open && (
         <ol className="chat-folded-steps">
           {work.items.map((item) =>

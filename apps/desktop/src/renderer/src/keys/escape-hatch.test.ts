@@ -54,7 +54,7 @@ describe('collapsing an expanded tile', () => {
   /** An expanded tile drawn in its board node, which takes the focus. */
   function expanded(log: string[]) {
     const node = { isConnected: true, dataset: { id: 'tile:agent:a' }, hasAttribute: () => true, matches: () => true, focus: () => log.push('focus tile') };
-    const surface = { matches: (selector: string) => selector === '.expanded-tile', closest: () => node, dataset: {} };
+    const surface = { matches: (selector: string) => selector === '.expanded-tile', closest: () => node, querySelector: () => null, dataset: {} };
     return { node, surface: surface as unknown as HTMLElement };
   }
 

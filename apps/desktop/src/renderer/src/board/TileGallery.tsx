@@ -145,6 +145,7 @@ export const galleryAgent = (state: AgentState): Agent => ({
   subagents: [],
   commands: [],
   shells: [],
+  workflows: [],
   lastMessage: null,
   compactingSince: null,
   // Three minutes in its state, so its pill says "3m" whenever the shot is taken; one waiting ended its turn then.
@@ -193,7 +194,6 @@ const CROWDED: Agent = {
   sessionId: 'gallery-crowded',
   name: 'Movable sessions follow-up for the dock',
   lastMessage: null,
-  compactingSince: null,
   muted: true,
   pullRequests: [
     { number: 214, title: 'Movable sessions', url: '', state: 'open', checks: 'passing' },
@@ -209,22 +209,13 @@ const CROWDED: Agent = {
  * line folds into the "+N", so none runs past the tile.
  */
 const CROWDED_ORCHESTRATOR: Agent = {
-  ...galleryAgent('waiting'),
+  ...CROWDED,
   sessionId: 'gallery-crowded-orchestrator',
   name: 'Release orchestrator',
   model: 'claude-opus-5-5',
   role: 'custom',
   roleName: 'orchestrator',
   issue: { provider: 'linear', id: 'ACME-18', title: 'Workbench light theme and brand assets', url: '' },
-  lastMessage: null,
-  compactingSince: null,
-  muted: true,
-  pullRequests: [
-    { number: 214, title: 'Movable sessions', url: '', state: 'open', checks: 'passing' },
-    { number: 215, title: 'Movable sessions, part two', url: '', state: 'open', checks: 'failing' },
-    { number: 216, title: 'Movable sessions, part three', url: '', state: 'draft', checks: 'pending' },
-  ],
-  schedule: { clockId: 'clock-1', cron: '0 9 * * 2', prompt: 'Follow up', enabled: true, nextRunAt: NEXT_RUN, lastRun: null, hibernates: false, startsFresh: false },
   plan: { id: 'plan', version: 3, title: 'Cut the release', format: 'markdown', presentedAt: JUST_NOW, expiresAt: null, left: true, decision: null, author: 'agent' } as PlanSummary,
   docs: [
     { id: 'doc-1', sessionId: 'gallery-crowded-orchestrator', path: '/docs/a.md', title: 'Status', format: 'markdown', version: 1, writtenAt: AT, writtenBy: 'agent' },
@@ -289,7 +280,7 @@ export const START: AgentStart = {
   error: null,
   confirm: false,
 };
-export const START_FAILED: AgentStart = {
+const START_FAILED: AgentStart = {
   ...START,
   sessionId: 'gallery-start-failed',
   name: 'Prune old jobs',
@@ -437,40 +428,25 @@ const GALLERY_PURPOSES: Partial<Record<GalleryState, string>> = {
   done: 'Make the checkout test pass every time',
 };
 
+/** An agent's tile at the size the board gives it. */
+function GalleryAgent({ agent }: { agent: Agent }) {
+  return (
+    <div style={AGENT_TILE_SIZE}>
+      <HybridTile id={agent.sessionId} tile={{ label: agent.name, harness: agent.harness, agent }} />
+    </div>
+  );
+}
+
 /** An agent tile in every agent state, a crowded one, two ended ones, one with a long description, one receiving a hand-off, a shell tile, and an agent starting, for checking how they look. The app shows it at `#gallery`. */
 export function TileGallery() {
   return (
     <HandoffsContext value={HANDOFFS}>
       <div className="tile-gallery" data-testid="tile-gallery">
-        {GALLERY_STATES.map((state) => {
-          const agent = { ...galleryAgent(state), purpose: GALLERY_PURPOSES[state] ?? null };
-          return (
-            <div key={state} style={AGENT_TILE_SIZE}>
-              <HybridTile id={agent.sessionId} tile={{ label: agent.name, harness: agent.harness, agent }} />
-            </div>
-          );
-        })}
-        <div style={AGENT_TILE_SIZE}>
-          <HybridTile id={CROWDED.sessionId} tile={{ label: CROWDED.name, harness: CROWDED.harness, agent: CROWDED }} />
-        </div>
-        <div style={AGENT_TILE_SIZE}>
-          <HybridTile
-            id={LONG_DESCRIPTION.sessionId}
-            tile={{ label: LONG_DESCRIPTION.name, harness: LONG_DESCRIPTION.harness, agent: LONG_DESCRIPTION }}
-          />
-        </div>
-        <div style={AGENT_TILE_SIZE}>
-          <HybridTile id={RECEIVING.sessionId} tile={{ label: RECEIVING.name, harness: RECEIVING.harness, agent: RECEIVING }} />
-        </div>
-        {NAMES.map((agent) => (
-          <div key={agent.sessionId} style={AGENT_TILE_SIZE}>
-            <HybridTile id={agent.sessionId} tile={{ label: agent.name, harness: agent.harness, agent }} />
-          </div>
+        {GALLERY_STATES.map((state) => (
+          <GalleryAgent key={state} agent={{ ...galleryAgent(state), purpose: GALLERY_PURPOSES[state] ?? null }} />
         ))}
-        {ENDED.map((agent) => (
-          <div key={agent.sessionId} style={AGENT_TILE_SIZE}>
-            <HybridTile id={agent.sessionId} tile={{ label: agent.name, harness: agent.harness, agent }} />
-          </div>
+        {[CROWDED, LONG_DESCRIPTION, RECEIVING, ...NAMES, ...ENDED].map((agent) => (
+          <GalleryAgent key={agent.sessionId} agent={agent} />
         ))}
         <div style={AGENT_TILE_SIZE}>
           <HybridTile id={SHELL.id} tile={{ label: SHELL.name, harness: null, shell: SHELL }} />
@@ -492,16 +468,8 @@ export function TileGallery() {
             }}
           />
         </div>
-        <div style={AGENT_TILE_SIZE}>
-          <HybridTile id={STARTING_REVIEWER.sessionId} tile={{ label: STARTING_REVIEWER.name, harness: STARTING_REVIEWER.harness, agent: STARTING_REVIEWER }} />
-        </div>
-        <div style={AGENT_TILE_SIZE}>
-          <HybridTile id={START_EXITED_BY_ORCHESTRATOR.sessionId} tile={{ label: START_EXITED_BY_ORCHESTRATOR.name, harness: START_EXITED_BY_ORCHESTRATOR.harness, agent: START_EXITED_BY_ORCHESTRATOR }} />
-        </div>
-        {[STARTING, START_EXITED, HOOKS_SILENT].map((agent) => (
-          <div key={agent.sessionId} style={AGENT_TILE_SIZE}>
-            <HybridTile id={agent.sessionId} tile={{ label: agent.name, harness: agent.harness, agent }} />
-          </div>
+        {[STARTING_REVIEWER, START_EXITED_BY_ORCHESTRATOR, STARTING, START_EXITED, HOOKS_SILENT].map((agent) => (
+          <GalleryAgent key={agent.sessionId} agent={agent} />
         ))}
         <HeaderCases />
       </div>

@@ -16,11 +16,6 @@
   outline: none;
 }
 
-/* Its toasts come under its bar, never over Save and Undo. */
-body:has(.prefab-board) .ui-toasts {
-  top: var(--prefab-side-top);
-}
-
 /* The arrowheads' shapes, drawn nowhere themselves. */
 .prefab-board-defs {
   position: absolute;
@@ -755,7 +750,7 @@ body:has(.prefab-board) .ui-toasts {
   gap: var(--space-2);
 }
 
-/* Settings › Prefabs: your prefabs as rows, the built-ins folded under them. */
+/* Settings › Crew library: your prefabs as rows, the built-ins folded under them. */
 .prefabs-setting {
   display: flex;
   flex-direction: column;
@@ -1148,7 +1143,7 @@ button.prefab-draft-assumption:hover,
   width: min(var(--size-crew-prompt), calc(100vw - var(--space-8)));
 }
 
-/* Settings › Prefabs › Drafts: what agents drafted, under your prefabs. */
+/* Settings › Crew library › Drafts: what agents drafted, under your prefabs. */
 .prefabs-drafts {
   display: flex;
   flex-direction: column;

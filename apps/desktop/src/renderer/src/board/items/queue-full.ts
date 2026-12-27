@@ -3,8 +3,8 @@
 import { isPutOff, isQueueWork, queueKindOn, type USER_QUEUE_KINDS, type HistoryVersion, type QueueAudience, type QueueJob } from '@agent-board/daemon/protocol';
 import type { NeedsYouEntry } from '../../../../shared/needs-you';
 import { needsLine } from './to-look-at';
-import { whenText, whoText } from './list-card-text';
-import { handable, isLaterRow, matchingJobs, moveTarget, ordinal, puttable } from './queue-card';
+import { hasEveryWord, whenText, whoText } from './list-card-text';
+import { handable, isLaterRow, isWaiting, matchingJobs, moveTarget, ordinal } from './queue-card';
 import type { JobActions } from './QueueCard';
 
 /** The groups a full screen lists: the user's queue by kind, an agents' queue by state. */
@@ -88,9 +88,7 @@ export function shownGroups(groups: readonly FullGroup[], filter: FullFilter): F
 
 function matches(row: FullRow, search: string): boolean {
   if (row.kind === 'job') return matchingJobs([row.job], search).length === 1;
-  const words = search.toLowerCase().split(/\s+/).filter((word) => word !== '');
-  const text = `${row.entry.agent.name} ${needsLine(row.entry).line}`.toLowerCase();
-  return words.every((word) => text.includes(word));
+  return hasEveryWord(`${row.entry.agent.name} ${needsLine(row.entry).line}`, search);
 }
 
 /**
@@ -120,12 +118,11 @@ export const jobsMark = (jobs: readonly QueueJob[]): string => jobs.map((job) =>
 
 /**
  * What a redraw does about the focus a key or button moving the picked row may have lost, the jobs marked as they were
- * when it was asked for (null: nothing asked). Lost: the row picked gets it back, and that's that. Kept, once the jobs
+ * when it was asked for. Lost: the row picked gets it back, and that's that. Kept, once the jobs
  * have changed (the move came in, up or down, and the focus stayed put): nothing is left waiting, so a later redraw
  * never takes the focus. Kept, with the jobs as they were: it waits for the change.
  */
-export function refocusStep(asked: string | null, mark: string, lost: boolean): { focus: boolean; asked: string | null } {
-  if (asked === null) return { focus: false, asked: null };
+function refocusStep(asked: string, mark: string, lost: boolean): { focus: boolean; asked: string | null } {
   if (lost) return { focus: true, asked: null };
   return { focus: false, asked: mark === asked ? asked : null };
 }
@@ -228,7 +225,7 @@ export function fullAction(key: FullKey, row: FullRow | undefined, groups: reado
     return target === undefined ? undefined : { op: 'move', job, before: target.before };
   }
   if (key === 'done') return isQueueWork(job.kind) && job.state !== 'done' ? { op: 'done', job } : undefined;
-  if (key === 'later' && can.later) return puttable(job) ? { op: 'later', job } : job.state === 'queued' && isLaterRow(job) ? { op: 'back', job } : undefined;
+  if (key === 'later' && can.later) return isWaiting(job) ? { op: 'later', job } : job.state === 'queued' && isLaterRow(job) ? { op: 'back', job } : undefined;
   if (key === 'hand') return can.hand && handable(job, audience) ? { op: 'hand', job } : undefined;
   if (key === 'edit') return { op: 'edit', job };
   return undefined;

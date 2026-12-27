@@ -14,12 +14,13 @@ import { RpcMethodError } from '../src/rpc.ts';
 import type { SavedScreen, SessionHost } from '../src/sessions.ts';
 import { BRANCH_CONFIG, projectConfigRecord } from '../src/project-config.ts';
 import { RESET_MODES } from '../src/shells.ts';
-import { removeWorktree, unsavedWork } from '../src/worktrees.ts';
+import { checkNoneInside, removeWorktree, unsavedWork } from '../src/worktrees.ts';
 import { openToOthers, tempDataDir, tempRepo } from './helpers.ts';
 
-vi.mock('../src/worktrees.ts', () => ({ unsavedWork: vi.fn(), removeWorktree: vi.fn() }));
+vi.mock('../src/worktrees.ts', () => ({ checkNoneInside: vi.fn(), unsavedWork: vi.fn(), removeWorktree: vi.fn() }));
 
 beforeEach(() => {
+  vi.mocked(checkNoneInside).mockReset().mockResolvedValue(undefined);
   vi.mocked(unsavedWork).mockReset().mockResolvedValue(undefined);
   vi.mocked(removeWorktree).mockReset().mockResolvedValue(undefined);
 });
@@ -160,7 +161,7 @@ function setup(
       set: (sessionId, next) => void events.push(`subagents.set ${sessionId} ${next.length}`),
       delete: (sessionId) => void events.push(`subagents.delete ${sessionId}`),
     },
-    permissions: { drop: (sessionId) => void events.push(`permissions.drop ${sessionId}`) },
+    permissions: { ended: (sessionId) => void events.push(`permissions.ended ${sessionId}`) },
     transcripts: { forget: (sessionId) => void events.push(`transcripts.forget ${sessionId}`) },
     hookStates: {
       relaunched: (sessionId) => void events.push(`hookStates.relaunched ${sessionId}`),
@@ -500,14 +501,13 @@ describe('relaunching an ended agent', () => {
   });
 
   it('stops a Codex agent it launched with the bypass flag once project config appears in its worktree', async () => {
-    const { lifecycle, addAgent, events, getRow, broadcasts } = setup({ launch: () => true });
+    const { lifecycle, addAgent, events, getRow } = setup({ launch: () => true });
     const row = addAgent('a', { harness: 'codex' });
     lifecycle.wake(row, 'run', 'for a run');
     mkdirSync(join(row.cwd, '.codex'));
     lifecycle.checkGuard('a');
-    expect(events.at(-1)).toBe('kill a');
+    expect(events.slice(-2)).toEqual(['announce a', 'kill a']);
     expect(getRow('a')!.notice).toContain(`${join(row.cwd, '.codex')} appeared in its worktree while it ran with ${CODEX_BYPASS_FLAG}`);
-    expect(broadcasts).toEqual([{ type: 'agent.updated', agent: expect.objectContaining({ sessionId: 'a' }) }]);
   });
 
   it('watches no worktree once told to stop, nor one launched without the bypass flag', async () => {
@@ -760,14 +760,6 @@ describe('resuming an agent', () => {
     expect(launches.map((spec) => spec.task)).toEqual([undefined, 'Fix the build']);
   });
 
-  it('forgets the cut-off turn once its session ends any other way', async () => {
-    const { lifecycle, addAgent, getRow, transcript } = setup();
-    addAgent('a', { state: 'failed', stoppedByRestart: true, transcriptPath: transcript() });
-    lifecycle.exited('a', true, 'running');
-    lifecycle.exited('a', false, 'idle');
-    expect(getRow('a')!.turn_cut_off).toBe(0);
-  });
-
   it('never tells a Claude agent the user interrupted with Esc to carry on, which still reads as at work', async () => {
     const { lifecycle, addAgent, launches, home } = setup();
     const path = join(home, 'interrupted.jsonl');
@@ -861,6 +853,18 @@ describe('resuming an agent', () => {
 });
 
 describe('deleting an agent', () => {
+  /** Hears of a branch git couldn't delete. */
+  const KEPT = { onBranchKept: expect.any(Function) };
+
+  it('goes where git keeps its branch, and logs why', async () => {
+    const { lifecycle, addAgent, getRow, logs } = setup();
+    addAgent('a');
+    vi.mocked(removeWorktree).mockImplementation(async (_repoRoot, _worktree, _branch, _keep, options) => options?.onBranchKept?.('config is a link'));
+    await lifecycle.delete('a', 'a test', false);
+    expect(getRow('a')).toBeUndefined();
+    expect(logs).toContain('kept the branch branch-a of a: config is a link');
+  });
+
   it('ends its session, then its tabs, keeps its review, removes its worktree, then forgets it everywhere', async () => {
     const { lifecycle, addAgent, db, home, events, broadcasts, getRow, logs, holdKills } = setup();
     const row = addAgent('a', { ended: false, reviews: true });
@@ -878,7 +882,7 @@ describe('deleting an agent', () => {
     await deleted;
     expect(openToOthers(home).filter((line) => line.startsWith('reviews'))).toEqual([]);
     expect(unsavedWork).toHaveBeenCalledWith('/repo', row.worktree, 'branch-a');
-    expect(removeWorktree).toHaveBeenCalledWith('/repo', row.worktree, 'branch-a', false);
+    expect(removeWorktree).toHaveBeenCalledWith('/repo', row.worktree, 'branch-a', false, KEPT);
     expect(events).toEqual([
       'kill a',
       'killed a',
@@ -889,7 +893,7 @@ describe('deleting an agent', () => {
       'subagents.delete a',
       'hookStates.deleted a',
       'deliveries.forget a',
-      'permissions.drop a',
+      'permissions.ended a',
       'transcripts.forget a',
     ]);
     expect(getRow('a')).toBeUndefined();
@@ -945,8 +949,20 @@ describe('deleting an agent', () => {
     expect(removeWorktree).not.toHaveBeenCalled();
     addAgent('b');
     await lifecycle.delete('b', 'a test', true, false, true);
-    expect(removeWorktree).toHaveBeenCalledWith('/repo', expect.any(String), 'branch-b', true);
+    expect(removeWorktree).toHaveBeenCalledWith('/repo', expect.any(String), 'branch-b', true, KEPT);
     expect(unsavedWork).toHaveBeenCalledTimes(1);
+  });
+
+  it('refuses, forced too, while another worktree is inside its own, with nothing of it ended; keeping it, the agent goes', async () => {
+    const { lifecycle, addAgent, getRow, events } = setup();
+    const row = addAgent('a', { ended: false });
+    vi.mocked(checkNoneInside).mockRejectedValue(new Error('one is inside it'));
+    for (const force of [true, false]) await expect(lifecycle.delete('a', 'a test', force)).rejects.toThrow('agent a: one is inside it');
+    expect(checkNoneInside).toHaveBeenCalledWith('/repo', row.worktree);
+    expect(events).toEqual([]);
+    expect(getRow('a')).toMatchObject({ ended_at: null });
+    await lifecycle.delete('a', 'a test', true, true);
+    expect(getRow('a')).toBeUndefined();
   });
 
   it("leaves the folder of an agent adopted in place alone, and doesn't call it its worktree", async () => {

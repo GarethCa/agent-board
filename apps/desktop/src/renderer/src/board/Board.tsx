@@ -49,6 +49,7 @@ import {
   type ZoneLayout,
   isLayoutRule,
   NO_CLUSTER_PLACES,
+  TILE_DELETE_UNDO_MS,
   zoneLayoutChoiceFields,
   zoneLayoutChoiceOf,
   zoneSnapshot,
@@ -73,7 +74,7 @@ import { motionDuration, tokenNumber } from '../theme';
 import { Button, Checkbox, Dialog, useToast } from '../ui';
 import { markSeen } from '../session/mark-seen';
 import { canRestartLive } from '../session/RestartAgent';
-import { wakeAct, wakeBusyText } from './paused';
+import { restartsInPlace, wakeAct, wakeBusyText } from './paused';
 import { boardMoving, boardSettled } from '../session/terminal-sharpness';
 import { handOffWebTabs, SessionWindowsLayer } from '../windows/SessionWindows';
 import type { NavSession } from '../windows/session-nav';
@@ -83,6 +84,7 @@ import { useAllReviewPages, useWrittenReviewPages } from '../review/ReviewPagesP
 import { useReviews } from '../review/ReviewsProvider';
 import { reviewedPullRequests } from '../review/reviews';
 import { requestTab } from '../session/tab-request';
+import { useHomeDir } from '../session/use-home-dir';
 import { boardOpening, openInHost, type SwitcherBoard } from './switcher-host';
 import { forgetViewsExcept } from '../session/session-view';
 import {
@@ -156,6 +158,7 @@ import { draggedJob, JOB_DRAG, openHandOn, QueueBoardContext, setJobDropOver, st
 import { HandOnHost } from './items/HandOn';
 import { WhiteboardFullHost } from './items/WhiteboardFull';
 import { WHITEBOARD_MIN_SIZE } from './items/whiteboard-frame';
+import { askStart } from '../whiteboard/sheet-starts';
 import { goingTooLine, leftBehind, stillLeftBehind } from '../whiteboard/whiteboard-moves';
 import { LeftBehindChoice } from '../whiteboard/WhiteboardMoves';
 import { useNewWhiteboard, WhiteboardStoreContext } from '../whiteboard/whiteboards';
@@ -205,13 +208,14 @@ import { TodoLookupContext } from './items/todo-lookup';
 import type { TodoLookup } from './items/todo-view';
 import type { StepsLookup } from './items/steps-view';
 import { useShownDocuments } from '../doc/use-shown-documents';
-import { CREW_STOP_LINE, agentLine, externalEnded, externalLine, sameDelete, type PendingDelete } from './editing/delete-plan';
+import { CREW_STOP_LINE, agentDeleteAsk, agentLine, busyDeleteAsk, externalEnded, externalLine, sameDelete, type PendingDelete } from './editing/delete-plan';
 import { useEditing } from './editing/use-editing';
 import { renameDirect, renameKey, paneLabel, RenameRequestContext, type RenameTarget } from './rename';
 import { zoneDeleteText, type ZoneToDelete } from './editing/delete-zones';
 import { agentDeleteChanges, deleteChanges, historyKey, itemChange, patched, useHistory, type BoardState, type Change, type DissolvedGroup } from './editing/use-history';
 import { cleanUpMessage, layoutChoiceStep, movedToDoneMessage, placedByHandPatch, placementStep, resizeMove, tileMoveStep, tileStepAction, zoneTidy } from './hand-moves';
 import { useSnapping } from './editing/use-snapping';
+import type { Size } from './popup-size';
 import { keptOnBoard as keptOnBoardOf, tidySize, VIEW_FOLLOW_DELAY_MS } from './expanded';
 import { expandedTrace, FIT_NOTED_MS } from './expanded-trace';
 import { movingLayer } from './moving-layer';
@@ -225,8 +229,7 @@ import { restoreViewSettings, setViewSetting, useViewSettings } from './view-set
 import { ConnectionCountsContext, drawnEdges, edgeCounts, nextConnectionsView, shownEdges, typingInTile } from './connections-view';
 import { railOf, withRailSelected } from './rails';
 import { CrewViewContext, type CrewView } from './crew-chip';
-import { AgentNoteLookContext, type AgentNoteLook } from './items/agent-note-look';
-import { isSimplified, useSimplified } from '../design';
+import { AgentNoteLookContext } from './items/agent-note-look';
 import { agentNoteTethers, isTether, TETHER_EDGE_TYPE } from './items/agent-note-tethers';
 import { TetherEdge } from './items/TetherEdge';
 import {
@@ -250,7 +253,8 @@ import { SHAPES } from './items/shapes/catalogue';
 import { QuickInsert } from './items/shapes/QuickInsert';
 import { lastShape, noteShapeUsed } from './items/shapes/recents';
 import { newShapeData } from './items/text-style';
-import { itemKind, ITEM_KINDS, ITEM_NODE_TYPES, type ItemKind } from './items/kinds';
+import { ITEM_KINDS, ITEM_NODE_TYPES, type ItemKind } from './items/kinds';
+import { itemKindLabel } from './items/kind-labels';
 import { liveRotations, LiveRotationsContext, withRotation } from './items/Rotatable';
 import type { BoardRequest, ScreenPoint, WindowTarget } from '../../../preload/api';
 import { VIEW_KEYS } from '../../../shared/view-saver';
@@ -276,12 +280,13 @@ import { RoleTemplatesDialog } from './RoleTemplatesDialog';
 import { DefaultRepoDialog } from './DefaultRepoDialog';
 import { useRestartBanner } from './RestartBanner';
 import { useBoardData, type SavedView } from './use-board-data';
+import { showDeleted, showKept } from '../chrome/deleted-toast';
 import { agentTitle, shellTitle, useBoardWindows, type KeptOnBoard } from './use-board-windows';
 import { useExpandedTiles } from './use-expanded-tiles';
 import { boxedCorner, clearRooms, coveredView, fitView, followView, topChrome, UNCOVERED } from './view-follow';
 import { DEFAULT_REPRESENTATION, RepresentationProvider } from './representations';
 import { TileNode } from './TileNode';
-import { TileMenuBoardContext } from './agent-tile-menu';
+import { TileMenuBoardContext } from './tile-menu-board';
 import { HandPlacedContext } from './HandPlacedMark';
 import { ClickOpensContext, ShellFoldersContext, HuddleViewsContext, TileActionsContext, type ShellFolders, type TileActions, type TileData, type TileNodeType } from './tile';
 import {
@@ -309,18 +314,12 @@ import { usePlaceSession } from './use-place-session';
 import { dropPlace, issueStartIn } from './place-session';
 import type { ZoneBindingActions } from './menu-model';
 import {
-  AddIssueContext,
-  BindZoneContext,
   ZoneBindingContext,
-  CancelCloneContext,
   DropTargetContext,
-  NewAgentContext,
-  NewShellContext,
   SaveZoneLayoutContext,
   whyNoAgents,
   ZoneLanesContext,
   ZoneResizeContext,
-  ZoneTrackerContext,
 } from './zone-contexts';
 import { ZoneNode, type ZoneNodeType } from './ZoneNode';
 import { ZoneTrackerDialog } from './ZoneTrackerDialog';
@@ -332,6 +331,7 @@ import { useDeleteSelection } from './use-delete-selection';
 import { useRenameRequests } from './use-rename-requests';
 import { CONTROLS, quickInsertAt, SESSION_SURFACES } from './board-shortcuts';
 import type { SheetContext } from '../keys/cheat-sheet';
+import { selectionSheet } from './selection-sheet';
 import { useCheatSheet } from '../keys/CheatSheet';
 import { keyText, pressed } from '../keys/registry';
 import { isTyping } from '../keys/typing';
@@ -346,7 +346,6 @@ import { arrival, boardStartPath, boardToSwitchTo, onBoard, sessionsOnBoard, sho
 import { useBoardSwitch, useCurrentBoard } from './use-current-board';
 import { useNeedsYouHere } from '../inbox/needs-you-here';
 import { useDemoCamera } from '../demo/use-demo-camera';
-import { NewNoteContext } from './ProjectWell';
 import { projectSummaries, ProjectSummaryContext } from './project-summary';
 import { useNeedsYouShows } from '../needs-you-setting';
 
@@ -357,7 +356,7 @@ const nodeTypes: NodeTypes = {
   // An item's connector handles turn with it.
   ...Object.fromEntries(Object.entries(ITEM_NODE_TYPES).map(([type, node]) => [type, withRotation(withConnectorHandles(node))])),
 };
-/** How long the toast a Clean up shows stays up: long enough to reach its Undo. */
+/** How long the toast a tidy shows stays up: long enough to reach its Undo. */
 const CLEAN_UP_TOAST_MS = 8000;
 /** How long the toast that an agent drafted a prefab stays up: long enough to reach its Open on its board. */
 const DRAFTED_TOAST_MS = 15000;
@@ -559,15 +558,15 @@ function BoardView() {
    * throw them away. Its own Save or Back does that, asking first.
    */
   // Read through the ref alone, never what was open when it was made, so a command kept from an older render guards too.
+  const prefabHeld = useCallback(() => {
+    if (prefabEdited.current) toasts.show({ id: 'prefab-open', tone: 'info', message: 'Save or leave the prefab that’s open first: its changes aren’t saved.' });
+    return prefabEdited.current;
+  }, [toasts]);
   const openPrefab = useCallback(
     (start: PrefabBoardStart) => {
-      if (prefabEdited.current) {
-        toasts.show({ id: 'prefab-open', tone: 'info', message: 'Save or leave the prefab that’s open first: its changes aren’t saved.' });
-        return;
-      }
-      setPrefabLevel(start);
+      if (!prefabHeld()) setPrefabLevel(start);
     },
-    [toasts],
+    [prefabHeld],
   );
   const leavePrefab = useCallback(() => {
     prefabEdited.current = false;
@@ -579,13 +578,10 @@ function BoardView() {
   /** Opens a draft an agent made on its prefab's board: not while another holds changes, as opening one closes a drafter started for it. */
   const openDraftById = useCallback(
     (id: string) => {
-      if (prefabEdited.current) {
-        toasts.show({ id: 'prefab-open', tone: 'info', message: 'Save or leave the prefab that’s open first: its changes aren’t saved.' });
-        return;
-      }
+      if (prefabHeld()) return;
       openDraft(id).then(openPrefab, (failure: unknown) => toasts.show({ id: 'prefab-open', tone: 'error', message: `Could not open the draft: ${errorMessage(failure)}` }));
     },
-    [openPrefab, toasts],
+    [openPrefab, prefabHeld, toasts],
   );
   // As an agent drafts a prefab, wherever it was asked: the toast opens it.
   useEffect(
@@ -615,9 +611,7 @@ function BoardView() {
   // Read when ⌘K opens a reviewer beside its pull request.
   const rounds = useReviews();
   /** The view settings every window shares: what a double-click opens, how agent notes look, which connections and tethers are drawn. */
-  const { clickOpens, connections, tethers, agentNoteLook: savedNoteLook, huddlesOpenAs } = useViewSettings();
-  // The Simplified design has one look for a note an agent writes, a card: the setting is Classic's alone.
-  const agentNoteLook: AgentNoteLook = useSimplified() ? 'document' : savedNoteLook;
+  const { clickOpens, connections, tethers, agentNoteLook, huddlesOpenAs } = useViewSettings();
   const connectionsRef = useRef(connections);
   connectionsRef.current = connections;
   const cycleConnections = useCallback(() => setViewSetting('connections', nextConnectionsView(connectionsRef.current)), []);
@@ -721,7 +715,7 @@ function BoardView() {
   const whiteboardStore = useContext(WhiteboardStoreContext);
   const leftBehindBy = useCallback((agents: readonly Agent[]) => leftBehind(whiteboardStore.all().values(), agents.map((agent) => agent.sessionId)), [whiteboardStore]);
   /** The home directory loose shells start in, for shell tiles' folder chips and `~` in paths; undefined until the daemon says. */
-  const [home, setHome] = useState<string>();
+  const home = useHomeDir();
   /** An ended agent to restart once the user says so, as the shell its pane dropped into is running something. */
   const [pendingRestart, setPendingRestart] = useState<{ sessionId: string; message: string }>();
   /** The agent whose ⋯ › Restart with… is open. */
@@ -783,8 +777,26 @@ function BoardView() {
   /** The board's nodes as last rendered, for callbacks that run as a node goes, before React Flow has caught up. */
   const nodesRef = useRef(nodes);
   nodesRef.current = nodes;
+  /** Zone `id`'s node, as last rendered. */
+  const zoneNodeOf = useCallback((id: string) => nodesRef.current.filter(isZone).find((node) => node.id === id), []);
+  /** Changes what zone `id` shows, ahead of the daemon. */
+  const patchZone = useCallback(
+    (id: string, changes: Partial<Zone>) =>
+      setNodes((current) => {
+        const known = current.filter(isZone).find((node) => node.id === id);
+        return known === undefined ? current : withZone(current, { ...known.data.zone, ...changes });
+      }),
+    [setNodes],
+  );
+  /** Shows a zone as the daemon has saved it. */
+  const takeZone = useCallback((zone: Zone) => setNodes((current) => withZone(current, zone)), [setNodes]);
   /** Items made here that the daemon hasn't confirmed yet: a change to one waits for it. */
   const pendingCreates = useRef(new Map<string, Promise<unknown>>());
+  const createPending = useCallback((id: string, created: Promise<unknown>) => {
+    pendingCreates.current.set(id, created);
+    // Unless a later create of the same id (a redo) has taken its place.
+    void created.catch(() => {}).finally(() => pendingCreates.current.get(id) === created && pendingCreates.current.delete(id));
+  }, []);
   /** Tiles moved here whose new place the daemon hasn't saved yet, by node id: they show there meanwhile. */
   const pendingPlaces = useRef(new Map<string, TileMove>());
   /** The zones of agents being started from an issue the New agent dialog picked, by session id, for their issue's card. */
@@ -840,7 +852,6 @@ function BoardView() {
     shells,
     shellsRef,
     shellHeard,
-    shellsHeard,
     shellPlaced,
     connectors,
     setConnectors,
@@ -957,8 +968,8 @@ function BoardView() {
   const openAsRef = useRef(huddlesOpenAs);
   openAsRef.current = huddlesOpenAs;
   const zoomsIn = useCallback((huddle: string) => zoomsInto(huddle, levelRef.current, huddleViewsRef.current, openAsRef.current), []);
-  // Each project's heading under the Simplified design: how many of its agents need you, and the rest by status. A
-  // folded zone's chip reads it in both designs, with the external sessions it hides counted too.
+  // What a folded zone's chip says of its agents: how many need you, and the rest by status, with the external sessions
+  // it hides counted too.
   const needsYouShows = useNeedsYouShows();
   const minimap = useMemo(() => minimapLook(needsYouShows), [needsYouShows]);
   const foldedZones = nodes.flatMap((node) => (isZone(node) && node.data.zone.folded ? [node.id] : [])).join('\n');
@@ -1002,6 +1013,11 @@ function BoardView() {
   const shelvedRef = useRef(shelved);
   shelvedRef.current = shelved;
   const dragFrom = useRef(new Map<string, { position: { x: number; y: number }; zIndex: number | undefined }>());
+  /** Draws the dragged nodes `ids` back where their drag took them from. */
+  const putBack = (ids: readonly string[]) => {
+    const from = new Map(ids.map((id) => [id, dragFrom.current.get(id)]));
+    setNodes((current) => current.map((node) => (from.get(node.id) === undefined ? node : ({ ...node, ...from.get(node.id) } as BoardNode))));
+  };
   const { openStack, showDone } = shelves;
   /**
    * An agent folded out of sight in a zone laid out by status, shown: Done shown if that is where it is, its stack fanned
@@ -1038,7 +1054,7 @@ function BoardView() {
       const failed = report('place the clusters');
       return window.agentBoard.zones.placeClusters(zoneId, clusterStyle, places).then(
         (saved) => {
-          setNodes((current) => withZone(current, saved));
+          takeZone(saved);
           // Let go once the board is drawn with the answer (the effect above), not before.
           sent.answered = true;
         },
@@ -1137,15 +1153,19 @@ function BoardView() {
     if (tooSmall) relayout();
   }, [loaded, nodes, relayout]);
 
+  /** What puts a delete's Undo on ⌘Z: none on a huddle's own board, where ⌘Z does nothing. */
+  const undoKeyHere = useCallback(() => (levelRef.current === null ? history : undefined), [history]);
   /**
    * Deletes the agent, keeping its worktree and branch if `keep`; without `force`, the daemon refuses if that would lose
-   * work, and the user is asked. `drop` are its huddle's whiteboards that go with it, once it has gone: the daemon puts
-   * any others that are only its tabs on the board.
+   * work, and the user is asked, as it does an `undoable` one that would end a command in a terminal. `drop` are its
+   * huddle's whiteboards that go with it, once it has gone: the daemon puts any others that are only its tabs on the
+   * board. `undoable` is for a delete nobody was asked about: its toast has Undo.
    */
   const deleteAgent = useCallback(
-    (sessionId: string, force: boolean, keep = false, drop: readonly Whiteboard[] = []) => {
+    (sessionId: string, force: boolean, keep = false, drop: readonly Whiteboard[] = [], undoable = false) => {
       const ids = drop.map((each) => each.id);
-      window.agentBoard.agents.delete(sessionId, force, keep, ids).then((result) => {
+      const agent = agentsRef.current.find((known) => known.sessionId === sessionId);
+      window.agentBoard.agents.delete(sessionId, force, keep, ids, undoable).then((result) => {
         if (result.status === 'unsaved') {
           const message = `${result.message}. Deleting the agent removes its worktree and branch, and that work with them.`;
           const going = stillLeftBehind(whiteboardStore.all().values(), sessionId, drop);
@@ -1157,11 +1177,17 @@ function BoardView() {
             run: (keepIt) => deleteAgent(sessionId, true, keepIt, going),
           });
         }
+        if (result.status === 'busy') {
+          const { lines, confirm } = busyDeleteAsk(result.message, agent, agentsRef.current, shellsRef.current ?? []);
+          return askDelete({ title: 'Delete agent?', lines: [...lines, DELETE_FINAL], confirm, run: () => deleteAgent(sessionId, force, keep, drop) });
+        }
         agentGone(sessionId);
         closeWindow(sessionId);
+        const { undo } = result;
+        if (undo !== null) showDeleted(toasts, { id: `delete ${sessionId}`, name: agent?.name ?? 'the agent', heldMs: TILE_DELETE_UNDO_MS, putBack: () => window.agentBoard.boards.undoTileDelete(undo), undoKey: undoKeyHere() });
       }, report('delete the agent'));
     },
-    [report, agentGone, closeWindow, askDelete, whiteboardStore],
+    [report, agentGone, closeWindow, askDelete, whiteboardStore, toasts, undoKeyHere],
   );
   /** An agent's Restart or Resume, pressed again while one is going: ignored. */
   const lifecycleOnce = useMemo(() => oneAtATime(), []);
@@ -1196,12 +1222,25 @@ function BoardView() {
       ),
     [agentHeard, lifecycleOnce],
   );
-  /** Deletes the shell tile and ends its panes. */
+  /** Deletes the shell tile and ends its panes. `undoable` is for a delete nobody was asked about: its toast has Undo. */
   const deleteShell = useCallback(
-    (shellId: string) => {
-      window.agentBoard.shells.delete(shellId).then(() => closeWindow(shellId), report('delete the shell'));
+    (shellId: string, undoable = false) => {
+      const shell = shellsRef.current?.find((known) => known.id === shellId);
+      window.agentBoard.shells.delete(shellId, undoable).then((held) => {
+        closeWindow(shellId);
+        if (held !== null) showDeleted(toasts, { id: `delete ${shellId}`, name: shell?.name ?? 'the shell', heldMs: TILE_DELETE_UNDO_MS, putBack: () => window.agentBoard.boards.undoTileDelete(held.undo), undoKey: undoKeyHere() });
+      }, report('delete the shell'));
     },
-    [report, closeWindow],
+    [report, closeWindow, toasts, undoKeyHere],
+  );
+  // A delete refused once its Undo ran out: the tile is back, and this takes the place of the toast that said it had gone.
+  useEffect(
+    () =>
+      window.agentBoard.boards.onTileDeleteRefused(({ id, name, reason }) => {
+        history.dropUndo(`delete ${id}`);
+        showKept(toasts, { id: `delete ${id}`, name, reason });
+      }),
+    [toasts, history],
   );
   /** Takes the external session's tile off the board, without touching the session. */
   const dismissExternal = useCallback(
@@ -1220,7 +1259,7 @@ function BoardView() {
   /** The name of what a rename target names now, as the board last heard it: '' for a pane without a label. */
   const nameOf = useCallback((target: RenameTarget): string | undefined => {
     if (target.kind === 'agent') return agentsRef.current.find((agent) => agent.sessionId === target.sessionId)?.name;
-    if (target.kind === 'zone') return nodesRef.current.filter(isZone).find((node) => node.id === target.zoneId)?.data.zone.name;
+    if (target.kind === 'zone') return zoneNodeOf(target.zoneId)?.data.zone.name;
     const shell = shellsRef.current?.find((known) => known.id === target.shellId);
     if (shell === undefined) return undefined;
     return target.kind === 'shell' ? shell.name : (paneLabel(shell, target.sessionId) ?? '');
@@ -1228,16 +1267,21 @@ function BoardView() {
   /** A zone's new name on the board: the daemon sends no change for it, so the board follows what it saved. */
   const showZoneName = useCallback((target: RenameTarget, name: string) => {
     if (target.kind !== 'zone') return;
-    setNodes((current) => {
-      const known = current.filter(isZone).find((node) => node.id === target.zoneId);
-      return known === undefined ? current : withZone(current, { ...known.data.zone, name });
-    });
+    patchZone(target.zoneId, { name });
   }, []);
   // Whom the pop-up shows, if it is up: its agent and the helpers its huddle holds. A tile's Open review asks it for its Review view.
   const popUpHolds = useRef<readonly string[]>([]);
   const reviewPages = useAllReviewPages();
   const reviewPagesRef = useRef(reviewPages);
   reviewPagesRef.current = reviewPages;
+  /** Shows `surface` as a tab of the agent's window. Its expanded tile shows its tabs as its window would, and takes the request there. */
+  const showTab = useCallback(
+    (agent: Agent, surface: Parameters<typeof requestTab>[1]) => {
+      if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, surface);
+      if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
+    },
+    [poppedOut],
+  );
   const tileActions = useMemo<TileActions>(
     () => ({
       expand(nodeId) {
@@ -1356,39 +1400,43 @@ function BoardView() {
       deleteShell(shellId) {
         const shell = shellsRef.current?.find((known) => known.id === shellId);
         // Its tabs' shells end with it too.
-        if (shell === undefined || liveShellCount({ kind: 'shell', shell }, shellsRef.current ?? []) === 0) return deleteShell(shellId);
+        if (shell === undefined || liveShellCount({ kind: 'shell', shell }, shellsRef.current ?? []) === 0) return deleteShell(shellId, true);
         askDelete({ title: 'Delete shell?', lines: [`${shell.name} still has running shells. Deleting it ends them.`, DELETE_FINAL], confirm: 'Delete anyway', run: () => deleteShell(shellId) });
       },
       // A live agent is never deleted on one click: it may be mid-task even with nothing to lose yet. One with a worktree
-      // of its own, live or ended, asks whether to remove it with its branch or keep them.
+      // of its own, live or ended, asks whether to remove it with its branch or keep them. One that would end a helper or
+      // a reviewer with it asks too, and names them.
       deleteAgent(sessionId) {
         const agent = agentsRef.current.find((known) => known.sessionId === sessionId);
-        const liveShells = agent === undefined ? 0 : liveShellCount({ kind: 'agent', agent }, shellsRef.current ?? []);
-        const whiteboards = agent === undefined ? [] : leftBehindBy([agent]);
-        if (agent === undefined || (agent.endedAt !== null && !agent.ownsWorktree && liveShells === 0 && whiteboards.length === 0)) return deleteAgent(sessionId, false);
+        if (agent === undefined) return deleteAgent(sessionId, false, false, [], true);
+        const whiteboards = leftBehindBy([agent]);
+        const ask = agentDeleteAsk(agent, agentsRef.current, shellsRef.current ?? []);
+        if (ask === undefined && whiteboards.length === 0) return deleteAgent(sessionId, false, false, [], true);
         askDelete({
           title: 'Delete agent?',
-          lines: [agentLine(agent, liveShells), DELETE_FINAL],
-          confirm: agent.endedAt === null ? 'Delete anyway' : 'Delete agent',
+          lines: [...(ask?.lines ?? [agentLine(agent)]), DELETE_FINAL],
+          confirm: ask?.confirm ?? 'Delete agent',
           keepLabel: agent.ownsWorktree ? 'Keep worktree and branch' : undefined,
           whiteboards,
           run: (keep, _clone, drop) => deleteAgent(sessionId, false, keep, drop ? whiteboards : []),
         });
       },
-      // A live agent may be mid-task: ask first. Its worktree, branch and conversation stay, for Restart to carry on.
+      // A live agent may be mid-task: ask first. Its worktree, branch and conversation stay, for Wake to carry on.
       // A paused one is closed for good as it is, never woken: asked about the same.
       stopAgent(sessionId) {
         const agent = agentsRef.current.find((known) => known.sessionId === sessionId);
         if (agent === undefined || (agent.endedAt !== null && agent.state !== 'hibernated')) return;
+        // A reviewer has no Wake once ended.
+        const stays = `its worktree, branch and conversation stay${restartsInPlace(agent) ? ', and Wake carries it on' : ''}.`;
         askDelete({
-          title: 'Stop agent?',
+          title: 'End session?',
           lines: [
             agent.state === 'hibernated'
-              ? `${agent.name} is paused. Stopping it closes it as it is, no longer paused; its worktree, branch and conversation stay, and Restart carries it on.`
-              : `${agent.name} is still running. Stopping it ends its session; its worktree, branch and conversation stay, and Restart carries it on.`,
+              ? `${agent.name} is paused. This ends it without waking it; ${stays}`
+              : `${agent.name} is still running. This ends its session; ${stays}`,
           ],
-          confirm: 'Stop agent',
-          run: () => void window.agentBoard.agents.stop(sessionId).catch(report('stop the agent')),
+          confirm: 'End session',
+          run: () => void window.agentBoard.agents.stop(sessionId).catch(report('end its session')),
         });
       },
       // A huddle's Close huddle…: asked first, as a stop is. Who it ends is read again at the confirm (`closeHuddleTeam`):
@@ -1417,7 +1465,7 @@ function BoardView() {
             }),
         });
       },
-      interruptAgent: (sessionId) => void window.agentBoard.agents.interrupt(sessionId).catch(report('interrupt the agent')),
+      interruptAgent: (sessionId) => void window.agentBoard.agents.interrupt(sessionId).catch(report('stop its turn')),
       // From its own repo's zone, wherever its tile sits, picked as the daemon picks it.
       linkIssue(agent) {
         const zones = getNodes()
@@ -1554,13 +1602,16 @@ function BoardView() {
         };
         askReview(openAsSet.current(agent, askReview));
       },
-      // In the window it is popped out in, the pop-up that holds it, or else its pop-up, opened on it.
-      openWhiteboard(chat, whiteboard) {
+      // In the window it is popped out in, the pop-up that holds it, or else its pop-up, opened on it. The window
+      // it is popped out in is told of a start too: it can't hear this one's.
+      openWhiteboard(chat, whiteboard, start) {
         const tab = whiteboardTab(whiteboard);
         const route = reviewRoute(chat.sessionId, popUpHolds.current, poppedOut(chat.sessionId));
-        if (route === 'pop-out') return void window.agentBoard.windows.askReview(chat.sessionId, tab);
-        if (route === 'pop-up') return requestPopUpReview(tab);
-        if (tileActions.popUp(chat)) requestPopUpReview(tab, { opening: true });
+        if (route === 'pop-out') return void window.agentBoard.windows.askReview(chat.sessionId, tab, start);
+        const inPopUp = route === 'pop-up';
+        if (!inPopUp && !tileActions.popUp(chat)) return;
+        if (start !== undefined) askStart(whiteboard, start);
+        requestPopUpReview(tab, inPopUp ? undefined : { opening: true });
       },
       openTab(agent, tab) {
         const show = (tabId: string) => {
@@ -1574,47 +1625,37 @@ function BoardView() {
         const surface = pullRequestSurfaceOf(pr);
         // One not on GitHub as gh names it has no tab to open in: it opens in the browser, as it did before PR tabs.
         if (surface === undefined) return void window.agentBoard.trackers.openLink(pr.url).catch(report('open the link'));
-        if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, surface);
-        // Its expanded tile shows its tabs as its window would, and takes the request there.
-        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
+        showTab(agent, surface);
       },
       openReviewPage(agent, page) {
         const surface = surfaceOfPage(page);
         if (surface === undefined) return;
         if (poppedOut(agent.sessionId)) return void window.agentBoard.windows.askReview(agent.sessionId, surfaceKey(surface));
-        requestTab(agent.sessionId, surface);
-        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
+        showTab(agent, surface);
       },
       openGate(agent, run) {
         if (run) void window.agentBoard.gates.run(agent.sessionId).catch(report('run the gate'));
-        if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, gateSurfaceOf(agent.sessionId));
-        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
+        showTab(agent, gateSurfaceOf(agent.sessionId));
       },
       openPlan(agent) {
-        if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, planSurfaceOf(agent.sessionId));
-        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
+        showTab(agent, planSurfaceOf(agent.sessionId));
       },
       showItem(itemId) {
         const nodeId = `${ITEM_NODE_PREFIX}${itemId}`;
-        const node = getInternalNode(nodeId);
-        if (node === undefined) return toBoardOfItem(itemId);
+        if (getInternalNode(nodeId) === undefined) return toBoardOfItem(itemId);
         setPoppedUp(undefined);
-        toMainBoard();
-        selectOnly(new Set([nodeId]));
-        bringIntoView({ ...node.internals.positionAbsolute, ...sizeOfNode(node) });
+        showNode(nodeId);
       },
       openSimulator(agent, device) {
         const surface = { kind: 'simulator' as const, udid: device.udid };
         const show = () => {
           if (poppedOut(agent.sessionId)) void addToWindow({ kind: 'agent', id: agent.sessionId }, surface).catch(report('show the simulator'));
-          else requestTab(agent.sessionId, surface);
-          if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
+          showTab(agent, surface);
         };
         turnOnSimulator(device, { on: show, failed: report(`boot ${device.name}`) });
       },
       openDoc(agent, document) {
-        if (!poppedOut(agent.sessionId)) requestTab(agent.sessionId, documentSurfaceOf(document));
-        if (!expandedRef.current.some((tile) => tile.id === tileNodeId('agent', agent.sessionId))) openAsSet.current(agent);
+        showTab(agent, documentSurfaceOf(document));
       },
       retryStart(start) {
         if (start.confirm) return setConfirmingStart(start);
@@ -1632,7 +1673,7 @@ function BoardView() {
         }
       },
     }),
-    [openAgent, minimiseWindow, openShell, showWindow, poppedOut, popOut, deleteAgent, deleteShell, dismissExternal, askDelete, restartAgent, getNodes, getInternalNode, flowStore, clearView, setViewport, report, setNotice, history, nameOf, showZoneName, expand, bringTileToFront, collapse, setHuddleView, sizeTile, setUnfolded, resizeExpandedTile, agentHeard, lifecycleOnce, dropStart, boardLevel.open, leftBehindBy, toBoardOfItem],
+    [openAgent, minimiseWindow, openShell, showWindow, poppedOut, popOut, deleteAgent, deleteShell, dismissExternal, askDelete, restartAgent, getNodes, getInternalNode, flowStore, clearView, setViewport, report, setNotice, history, nameOf, showZoneName, expand, bringTileToFront, collapse, setHuddleView, sizeTile, setUnfolded, resizeExpandedTile, agentHeard, lifecycleOnce, dropStart, boardLevel.open, leftBehindBy, toBoardOfItem, showTab],
   );
 
   const restartBanner = useRestartBanner(agents, shells, tileActions);
@@ -1703,8 +1744,6 @@ function BoardView() {
     onDialog: (zone, position) => setNewAgent({ zone, position }),
     report,
   });
-  /** A zone's + agent: the New agent dialog, with a repo field in a group. */
-  const newAgentInZone = setNewAgentZone;
 
   /** Asks the daemon to save the move of `tile`'s session, and takes in what it answers. */
   // The answer is taken as far as it is newer than what the board has heard meanwhile (see saved-place.ts). The daemon's
@@ -1853,12 +1892,12 @@ function BoardView() {
             })
           : move.kind === 'tab'
             ? window.agentBoard.shells.moveTab(move.shellId, move.to).then((moved) => {
-                shellsHeard(moved);
+                shellHeard(...moved);
                 history.record(tabMoveChanges(before, moved));
                 return moved.find((shell) => shell.id === move.shellId);
               })
             : window.agentBoard.shells.movePane(move.shellId, move.sessionId, move.to).then(({ moved, source, layoutBefore }) => {
-                shellsHeard([source, moved]);
+                shellHeard(source, moved);
                 const to = placeOf(moved);
                 if (to !== undefined) {
                   history.record([
@@ -1878,7 +1917,7 @@ function BoardView() {
         },
       );
     },
-    [history, report, shellsHeard],
+    [history, report, shellHeard],
   );
 
   // The windows and tiles make the moves dropped on them through the board, while it is there, and so do popped-out
@@ -1974,7 +2013,7 @@ function BoardView() {
   const itemLabel = useCallback(
     (id: string) => {
       const node = getNodes().find((known) => isItemNode(known) && known.data.item.id === id);
-      return node !== undefined && isItemNode(node) ? itemKind(node.data.item.kind).label : 'item';
+      return node !== undefined && isItemNode(node) ? itemKindLabel(node.data.item.kind) : 'item';
     },
     [getNodes],
   );
@@ -2112,15 +2151,13 @@ function BoardView() {
           (made) => setNodes((current) => withItem(current, made)),
           (error: unknown) => {
             setNodes((current) => withoutItem(current, id));
-            report(`add the ${itemKind(kind).label}`)(error);
+            report(`add the ${itemKindLabel(kind)}`)(error);
             throw error;
           },
         );
-      pendingCreates.current.set(id, created);
-      // Unless a later create of the same id (a redo) has taken its place.
-      void created.catch(() => {}).finally(() => pendingCreates.current.get(id) === created && pendingCreates.current.delete(id));
+      createPending(id, created);
     },
-    [history, setNodes, report],
+    [history, setNodes, report, createPending],
   );
 
   /** Selects the nodes `ids`, and nothing else on the board; then the connectors `connectorIds`, if given. */
@@ -2130,6 +2167,28 @@ function BoardView() {
       setSelectedConnectors((current) => (current.size === 0 && connectorIds.size === 0 ? current : connectorIds));
     },
     [setNodes],
+  );
+
+  /** Selects the node and moves the view to it with `show`, or to `stack`, the folded stack it is in. False if it is not there. */
+  const bringNode = useCallback(
+    (nodeId: string, show: (rect: Rect) => void, stack?: Rect) => {
+      const node = getInternalNode(nodeId);
+      const rect = stack ?? (node && { ...node.internals.positionAbsolute, ...sizeOfNode(node) });
+      if (rect === undefined) return false;
+      selectOnly(new Set([nodeId]));
+      show(rect);
+      return true;
+    },
+    [getInternalNode, selectOnly],
+  );
+  /** Selects the node on the main board and brings it into view. False if it is not there. */
+  const showNode = useCallback(
+    (nodeId: string) => {
+      if (getInternalNode(nodeId) === undefined) return false;
+      toMainBoard();
+      return bringNode(nodeId, bringIntoView);
+    },
+    [getInternalNode, toMainBoard, bringNode, bringIntoView],
   );
 
   /**
@@ -2203,13 +2262,12 @@ function BoardView() {
         onceCreated(id, () => window.agentBoard.connectors.delete(id)).catch(report('delete the connector'));
       },
       select(id) {
-        setNodes((current) => current.map((node) => (node.selected === true ? { ...node, selected: false } : node)));
-        setSelectedConnectors(new Set([id]));
+        selectOnly(new Set(), new Set([id]));
       },
       editing: editingConnector,
       edit: (id, place = 'label') => setEditingConnector(id === undefined ? undefined : { id, place }),
     }),
-    [onceCreated, report, editingConnector, setNodes, history],
+    [onceCreated, report, editingConnector, selectOnly, history],
   );
 
   // As a click on its line selects it: alone, with nothing else selected.
@@ -2217,12 +2275,11 @@ function BoardView() {
     () => ({
       ...flow.actions,
       select(id) {
-        setNodes((current) => current.map((node) => (node.selected === true ? { ...node, selected: false } : node)));
-        setSelectedConnectors(new Set());
+        selectOnly(new Set());
         flow.actions.select(id);
       },
     }),
-    [flow.actions, setNodes],
+    [flow.actions, selectOnly],
   );
 
   /**
@@ -2249,11 +2306,9 @@ function BoardView() {
             throw error;
           },
         );
-      pendingCreates.current.set(id, created);
-      // Unless a later create of the same id (a redo) has taken its place.
-      void created.catch(() => {}).finally(() => pendingCreates.current.get(id) === created && pendingCreates.current.delete(id));
+      createPending(id, created);
     },
-    [report, history],
+    [report, history, createPending],
   );
   /** Joins `from` to `to` with a new connector of the default look; its id. */
   const createConnector = useCallback(
@@ -2294,9 +2349,8 @@ function BoardView() {
       const [from, to] = [fromId, toId].map((id) => nodes.find((known) => known.id === id));
       const [fromRect, toRect] = [rectOf(fromId), rectOf(toId)];
       if (from === undefined || to === undefined || fromRect === undefined || toRect === undefined || fromId === toId) return;
-      const middle = (rect: { x: number; y: number; width: number; height: number }) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
-      const fromEnd = endOfNode(from, nearestSide(fromRect, middle(toRect)));
-      const toEnd = endOfNode(to, nearestSide(toRect, middle(fromRect)));
+      const fromEnd = endOfNode(from, nearestSide(fromRect, centreOf(toRect)));
+      const toEnd = endOfNode(to, nearestSide(toRect, centreOf(fromRect)));
       if (fromEnd !== undefined && toEnd !== undefined) createConnector(fromEnd, toEnd);
     },
     [getNodes, rectOf, createConnector],
@@ -2538,7 +2592,7 @@ function BoardView() {
         zone === undefined
           ? placeOnBoard(absolute, size, zoneLayouts())
           : stageBoardDropPlace(absolute, size, { id: zone.id, ...layoutOf(zone) }, zoneGrid(zone.data.zone.spacing).gaps.padding);
-      // An item the user drags stays where they put it: an arrange leaves it, and a Clean up no longer gathers it.
+      // An item the user drags stays where they put it: an arrange leaves it, and a tidy no longer gathers it.
       const { item } = node.data;
       itemActions.update({ id: item.id, ...place, ...placedByHandPatch(item) });
     },
@@ -2564,7 +2618,7 @@ function BoardView() {
    */
   const saveZoneLayout = useCallback(
     (id: string, layout: ZoneLayout, { move = false, record = true, lanes, byHand }: { move?: boolean; record?: boolean; lanes?: ZoneLayout | null; byHand?: true } = {}) => {
-      const zone = nodesRef.current.filter(isZone).find((node) => node.id === id)?.data.zone;
+      const zone = zoneNodeOf(id)?.data.zone;
       const before = savedZoneLayouts.current.get(id) ?? (zone && { x: zone.x, y: zone.y, width: zone.width, height: zone.height });
       const wasByHand = zone?.sizedByHand ?? false;
       if (record && before !== undefined) {
@@ -2598,7 +2652,8 @@ function BoardView() {
     (id: string, resized: ZoneLayout) => {
       const packed = finishResize(id, resized);
       // Never short of its tiles, whatever the resizer allowed: a resize packed them to fit.
-      const covers = packed === undefined ? nodesRef.current.filter(isZone).find((node) => node.id === id)?.data.covers : undefined;
+      const shown = zoneNodeOf(id)?.data;
+      const covers = packed === undefined ? shown?.covers : undefined;
       const layout = {
         ...resized,
         width: Math.max(resized.width, MIN_ZONE_SIZE.width, (covers?.right ?? -Infinity) - resized.x),
@@ -2606,7 +2661,7 @@ function BoardView() {
       };
       // Resized from its left or top, its lanes area stays where it was on the board, as its free tiles do: never moved
       // over them.
-      const before = nodesRef.current.filter(isZone).find((node) => node.id === id)?.data.zone;
+      const before = shown?.zone;
       const lanes = before?.lanes ?? null;
       const shifted =
         lanes === null || before === undefined || (before.x === layout.x && before.y === layout.y)
@@ -2615,7 +2670,7 @@ function BoardView() {
       saveZoneLayout(id, layout, { lanes: shifted, byHand: true });
       // Its tiles where the resize packed them; and resized from its left or top, its origin moved and React Flow kept
       // what is in it where it was on the board. Save their places in the zone's new terms.
-      const zone = nodesRef.current.filter(isZone).find((node) => node.id === id);
+      const zone = zoneNodeOf(id);
       // On shelves or in clusters, its layout draws its tiles: their saved places stay as they were, but in its free area.
       const laidOut = zone !== undefined && laysOutItsTiles(zone.data.zone);
       for (const node of nodesRef.current) {
@@ -2640,7 +2695,7 @@ function BoardView() {
     () => ({
       draft: (id: string, lanes: ZoneLayout | null) => setLanesDraft(lanes === null ? null : { zoneId: id, lanes }),
       save: (id: string, lanes: ZoneLayout) => {
-        const zone = nodesRef.current.filter(isZone).find((node) => node.id === id)?.data.zone;
+        const zone = zoneNodeOf(id)?.data.zone;
         if (zone === undefined) return;
         const width = Math.max(zone.width, lanes.x + lanes.width);
         const height = Math.max(zone.height, lanes.y + lanes.height);
@@ -2681,7 +2736,7 @@ function BoardView() {
     (kind: 'clock' | 'queue' | 'todo', centre: Point): string => {
       const { size } = ITEM_KINDS[kind];
       const { zoneId } = placeOnBoard({ x: centre.x - size.width / 2, y: centre.y - size.height / 2 }, size, zoneLayouts());
-      const zone = zoneId === null ? undefined : nodesRef.current.filter(isZone).find((node) => node.id === zoneId);
+      const zone = zoneId === null ? undefined : zoneNodeOf(zoneId);
       if (zone === undefined) return createItem(kind, centre);
       const layout = layoutOf(zone);
       const children = nodesRef.current.filter((node) => node.parentId === zone.id);
@@ -2714,12 +2769,7 @@ function BoardView() {
       const items = nodesRef.current.filter(isItemNode).map((node) => node.data.item);
       const onBoard = shown === undefined ? undefined : simulatorOnBoard(items, shown.udid);
       if (onBoard !== undefined) {
-        const nodeId = `${ITEM_NODE_PREFIX}${onBoard}`;
-        const node = getInternalNode(nodeId);
-        if (node === undefined) return;
-        toMainBoard();
-        selectOnly(new Set([nodeId]));
-        bringIntoView({ ...node.internals.positionAbsolute, ...sizeOfNode(node) });
+        showNode(`${ITEM_NODE_PREFIX}${onBoard}`);
         return;
       }
       createItem('simulator', centre, { data: { ...simulatorData(shown) } });
@@ -2727,7 +2777,7 @@ function BoardView() {
         window.agentBoard.simulators.boot(shown.udid).catch((error: unknown) => toasts.show({ tone: 'error', id: `simulator-boot-${shown.udid}`, message: `Could not boot ${shown.name}: ${errorMessage(error)}` }));
       }
     },
-    [bringIntoView, createItem, getInternalNode, selectOnly, toMainBoard, toasts],
+    [createItem, showNode, toasts],
   );
 
   /**
@@ -2735,23 +2785,21 @@ function BoardView() {
    * them, at its spacing (or `spacing`, one just picked). Saved, as one step to undo.
    */
   /**
-   * A Clean up of `zoneId` done (or a Move to Done of `sessionId`'s ticket): the zone as it left it, one step to undo,
+   * A tidy of `zoneId` done (or a Move to Done of `sessionId`'s ticket): the zone as it left it, one step to undo,
    * and the toast that says so, with its Undo.
    */
   const cleanedUp = useCallback(
     (zoneId: string, result: CleanUpResult, message: string, sessionId?: string) => {
-      setNodes((current) => withZone(current, result.zone));
+      takeZone(result.zone);
       const again = sessionId === undefined ? {} : { sessionId };
       history.record([[historyKey.cleanUp(zoneId), { type: 'cleanUp', undo: result.undo, ...again }, { type: 'cleanUp', undo: null, ...again }]]);
-      // Simplified keeps the toast to its words and its Undo: no key to learn, nothing to close.
-      const simplified = isSimplified();
       toasts.show({
         id: 'clean-up',
         tone: 'info',
         message,
         lingerMs: CLEAN_UP_TOAST_MS,
-        dismissible: !simplified,
-        action: { label: 'Undo', onClick: () => undoCleanUp(history, zoneId), ...(simplified ? {} : { shortcut: keyText('edit.undo') }) },
+        dismissible: true,
+        action: { label: 'Undo', onClick: () => undoCleanUp(history, zoneId), shortcut: keyText('edit.undo') },
       });
     },
     [history, setNodes, toasts],
@@ -2759,7 +2807,7 @@ function BoardView() {
 
   const tidyZone = useCallback(
     (zoneId: string, spacing?: ArrangeSpacing) => {
-      const zone = nodesRef.current.filter(isZone).find((node) => node.id === zoneId);
+      const zone = zoneNodeOf(zoneId);
       // On shelves the zone lays itself out: a tidy would move the places its tiles aren't drawn at, and Free would no
       // longer be as it was. Spine keeps the column each band went to, so a Tidy has the daemon lay them out
       // afresh; another rule lays the zone out itself.
@@ -2769,7 +2817,7 @@ function BoardView() {
       if (zone !== undefined && tidy?.kind === 'cleanUp') {
         window.agentBoard.zones
           .cleanUp(zoneId)
-          .then((result) => cleanedUp(zoneId, result, cleanUpMessage(zone.data.zone.name, result.moved, result.done)), report('clean the zone up'));
+          .then((result) => cleanedUp(zoneId, result, cleanUpMessage(zone.data.zone.name, result.moved, result.done)), report('tidy the zone'));
       }
       if (zone === undefined || tidy?.kind !== 'rows') return;
       const children = nodesRef.current.filter((node) => node.parentId === zoneId);
@@ -2984,7 +3032,12 @@ function BoardView() {
         else putItem(item);
       }
     }
+    const { zones } = window.agentBoard;
     for (const [key, state] of states) {
+      const undoOnZone = (prefix: string, save: (id: string) => Promise<Zone>, doing: string) => {
+        const id = key.slice(prefix.length);
+        if (nodeIds.has(id)) save(id).then(takeZone, report(doing));
+      };
       if (state?.type === 'zone') {
         const id = key.slice(historyKey.zone('').length);
         if (!nodeIds.has(id)) continue;
@@ -3004,15 +3057,15 @@ function BoardView() {
         if (nodeIds.has(zone.id)) continue;
         window.agentBoard.zones.restore(zone).then((restored) => {
           if (zone.repoRoot != null && restored.repoRoot === null) {
-            toasts.show({ message: `${restored.name} is back as a group: its repo is no longer there` });
+            toasts.show({ message: `${restored.name} is back with no repo: its repo is no longer there` });
           }
-          setNodes((current) => withZone(current, restored));
+          takeZone(restored);
           for (const { nodeId, at } of tiles) {
             const node = nodesRef.current.find((known): known is TileNodeType => known.id === nodeId && isSessionTile(known));
             if (node !== undefined) tileMoves.moveTile(nodeId, node.data, { zoneId: zone.id, ...at });
           }
           for (const { id, x, y } of items) {
-            if (nodesRef.current.some((known) => known.id === `${ITEM_NODE_PREFIX}${id}`)) window.agentBoard.items.update({ id, zoneId: zone.id, x, y }).catch(report('put a note back in its group'));
+            if (nodesRef.current.some((known) => known.id === `${ITEM_NODE_PREFIX}${id}`)) window.agentBoard.items.update({ id, zoneId: zone.id, x, y }).catch(report('put a note back in its zone'));
           }
           // The daemon deleted these with the group. Made straight away, not through putConnector, which would record.
           for (const connector of connectors) {
@@ -3025,34 +3078,26 @@ function BoardView() {
               report('put a connector back')(error);
             });
           }
-        }, report('bring the group back'));
+        }, report('bring the zone back'));
       } else if (state === null && key.startsWith(historyKey.zoneGroup(''))) {
         // Redoing a delete.
         const id = key.slice(historyKey.zoneGroup('').length);
         if (nodeIds.has(id)) window.agentBoard.zones.dissolve(id).catch(report('delete the zone'));
       } else if (state?.type === 'zoneLook') {
-        const id = key.slice(historyKey.zoneLook('').length);
-        if (!nodeIds.has(id)) continue;
-        window.agentBoard.zones.setLook(id, state.look).then((saved) => setNodes((current) => withZone(current, saved)), report('undo the zone’s look'));
+        undoOnZone(historyKey.zoneLook(''), (id) => zones.setLook(id, state.look), 'undo the zone’s look');
       } else if (state?.type === 'zoneSpacing') {
-        const id = key.slice(historyKey.zoneSpacing('').length);
-        if (!nodeIds.has(id)) continue;
-        window.agentBoard.zones.configure(id, { spacing: state.spacing }).then((saved) => setNodes((current) => withZone(current, saved)), report('undo the zone’s spacing'));
+        undoOnZone(historyKey.zoneSpacing(''), (id) => zones.configure(id, { spacing: state.spacing }), 'undo the zone’s spacing');
       } else if (state?.type === 'cleanUp') {
-        const id = key.slice(historyKey.cleanUp('').length);
-        if (!nodeIds.has(id)) continue;
-        const zones = window.agentBoard.zones;
-        const again = state.sessionId === undefined ? zones.cleanUp(id) : zones.moveToDone(id, state.sessionId);
-        const done = state.undo === null ? again.then((result) => result.zone) : zones.undoCleanUp(id, state.undo);
-        done.then((saved) => setNodes((current) => withZone(current, saved)), report(state.undo === null ? 'clean the zone up again' : 'undo the Clean up'));
+        const { undo, sessionId } = state;
+        const undone = (id: string) => {
+          const again = sessionId === undefined ? zones.cleanUp(id) : zones.moveToDone(id, sessionId);
+          return undo === null ? again.then((result) => result.zone) : zones.undoCleanUp(id, undo);
+        };
+        undoOnZone(historyKey.cleanUp(''), undone, undo === null ? 'tidy the zone again' : 'undo the tidy');
       } else if (state?.type === 'zoneLayoutChoice') {
-        const id = key.slice(historyKey.zoneLayoutChoice('').length);
-        if (!nodeIds.has(id)) continue;
-        window.agentBoard.zones.configure(id, zoneLayoutChoiceFields(state.choice)).then((saved) => setNodes((current) => withZone(current, saved)), report('undo the zone’s layout'));
+        undoOnZone(historyKey.zoneLayoutChoice(''), (id) => zones.configure(id, zoneLayoutChoiceFields(state.choice)), 'undo the zone’s layout');
       } else if (state?.type === 'zonePlacement') {
-        const id = key.slice(historyKey.zonePlacement('', state.kind).length);
-        if (!nodeIds.has(id)) continue;
-        window.agentBoard.zones.configure(id, { placements: { [state.kind]: state.placement } }).then((saved) => setNodes((current) => withZone(current, saved)), report('undo where the zone’s items go'));
+        undoOnZone(historyKey.zonePlacement('', state.kind), (id) => zones.configure(id, { placements: { [state.kind]: state.placement } }), 'undo where the zone’s items go');
       } else if (state?.type === 'tile') {
         const nodeId = key.slice(historyKey.tile('').length);
         const node = nodesRef.current.find((known): known is TileNodeType => known.id === nodeId && isSessionTile(known));
@@ -3060,7 +3105,7 @@ function BoardView() {
         if (action.kind === 'followRule') {
           // Its rule places it now: pushed with its row again, as any other move.
           freeOverlaps([nodeId]);
-          window.agentBoard.zones.followRule(action.zoneId, [nodeId]).then((saved) => setNodes((current) => withZone(current, saved)), report('put it back in place'));
+          window.agentBoard.zones.followRule(action.zoneId, [nodeId]).then(takeZone, report('put it back in place'));
         } else if (node !== undefined) {
           tileMoves.moveTile(nodeId, node.data, action.move);
           // A drop done again: put down beside those of its tiles still open.
@@ -3120,7 +3165,7 @@ function BoardView() {
     for (const place of shellPlaces) {
       then(async () => {
         if (!shellsRef.current?.some((shell) => shell.id === place.id) || placeGone(place.to)) return;
-        shellsHeard(await window.agentBoard.shells.moveTab(place.id, place.to, place.order));
+        shellHeard(...(await window.agentBoard.shells.moveTab(place.id, place.to, place.order)));
       });
     }
     for (const { sessionId, state } of panePlaces) {
@@ -3133,7 +3178,7 @@ function BoardView() {
         const holder = shellsRef.current?.find((shell) => paneIds(shell.layout).includes(sessionId));
         if (holder === undefined || placeGone(state.alone.to)) return;
         const { moved, source } = await window.agentBoard.shells.movePane(holder.id, sessionId, state.alone.to, state.alone.shellId);
-        shellsHeard([source, moved]);
+        shellHeard(source, moved);
       });
     }
     // Tabs that are only a place in a window, back into the window they were in, out of the one they are in
@@ -3151,7 +3196,7 @@ function BoardView() {
   /** Moves the zone's top-left corner to `at` on the board, what is in it with it, and saves it. */
   const moveZone = useCallback(
     (id: string, at: { x: number; y: number }) => {
-      const zone = nodesRef.current.filter(isZone).find((node) => node.id === id);
+      const zone = zoneNodeOf(id);
       if (zone === undefined) return;
       setNodes((current) => current.map((node) => (node.id === id ? { ...node, position: at } : node)));
       saveLayout(id, { ...layoutOf(zone), ...at });
@@ -3218,13 +3263,12 @@ function BoardView() {
   // How many times Getting started has closed: a flow board asks what is connected again after each.
   const [setUps, setSetUps] = useState(0);
 
-  // Where the cheat sheet opens: in a session window or expanded tile, on the one tile selected, or on the board.
+  // Where the cheat sheet opens: in a session window or expanded tile, on the one tile or card selected, or on the board.
   const cheatSheet = useCheatSheet(
     useCallback((): SheetContext => {
       if (document.activeElement?.closest('[data-testid="agent-popup"]') != null) return 'pop-up';
       if (document.activeElement?.closest(SESSION_SURFACES) != null) return 'window';
-      const [node, ...rest] = editing.selection().nodes;
-      return node !== undefined && rest.length === 0 && isSessionTile(node) ? 'tile' : 'board';
+      return selectionSheet(editing.selection().nodes);
     }, [editing.selection]),
   );
 
@@ -3257,6 +3301,7 @@ function BoardView() {
   const { deleteSelected, onBeforeDelete } = useDeleteSelection({
     editing,
     nodesRef: boardNodesRef,
+    agentsRef,
     shellsRef,
     selectedConnectorsRef,
     tileActions,
@@ -3316,6 +3361,26 @@ function BoardView() {
     arrangeBoard,
     selectOnly,
     nodeOf: (nodeId) => nodesRef.current.find((node) => node.id === nodeId),
+    addAgent: (at) => placeSession.placeAgent(screenToFlowPosition(at)),
+    addShell: (at) => placeSession.placeShell(screenToFlowPosition(at)),
+    addNote: (at) => void createItem('sticky', screenToFlowPosition(at)),
+    addZone: (at) => {
+      const centre = screenToFlowPosition(at);
+      setAddingZone({ layout: draggedZoneLayout(centre, centre), source: 'empty' });
+    },
+    pasteHere: (at) => {
+      // Onto the board, never into a field or a terminal that had the focus before the menu.
+      if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
+      // The pointer is on the menu's row by now, so the paste is told where the menu was opened as it lands.
+      const here = () => {
+        pointer.current = at;
+      };
+      window.addEventListener('paste', here, { capture: true, once: true });
+      window.agentBoard.items.paste().catch((error: unknown) => {
+        window.removeEventListener('paste', here, { capture: true });
+        report('paste')(error);
+      });
+    },
     addClock: (at) => {
       const clockId = createRowItem('clock', screenToFlowPosition(at));
       setClockEditing({ clockId, data: { ...clockData({}) } });
@@ -3343,7 +3408,7 @@ function BoardView() {
     handPlaced: (nodeId) => handPlacedIn(nodeId) !== undefined,
     followRule: (nodeId) => {
       const zoneId = handPlacedIn(nodeId);
-      if (zoneId !== undefined) window.agentBoard.zones.followRule(zoneId, [nodeId]).then((saved) => setNodes((current) => withZone(current, saved)), report('put it back in place'));
+      if (zoneId !== undefined) window.agentBoard.zones.followRule(zoneId, [nodeId]).then(takeZone, report('put it back in place'));
     },
     movableToDone: (nodeId) => movableToDone(nodeId) !== undefined,
     moveToDone: (nodeId) => {
@@ -3357,9 +3422,6 @@ function BoardView() {
   });
 
   const { onFilesDropped } = useIncoming({ loaded: loaded && !zoomedIn, createItem, report, pasteItems: editing.paste, pasteDiagram: editing.pasteDiagram, pointer, boardCentre, screenToFlowPosition });
-
-  /** A new sticky note where the screen point `at` is, from a project's right-click menu. */
-  const newNoteAt = useCallback((at: { x: number; y: number }) => void createItem('sticky', screenToFlowPosition(at)), [createItem, screenToFlowPosition]);
 
   /** Starts a shell tile in the zone and opens its window. */
   const newShell = useCallback(
@@ -3445,13 +3507,13 @@ function BoardView() {
   }, [loaded]);
 
   /**
-   * A free spot for a new zone, near the middle of the view, clear of the zones (a folded one by its chip, as an agent's
-   * new zone measures it) and loose tiles.
+   * A free spot for a new zone or loose tile of `size`, near the middle of the view, clear of the zones (a folded one by its
+   * chip, as an agent's new zone measures it) and loose tiles.
    */
-  const newZoneSpot = () => {
+  const spotAtCentre = (size: Size) => {
     const centre = boardCentre();
-    const wanted = { x: centre.x - DEFAULT_ZONE_SIZE.width / 2, y: centre.y - DEFAULT_ZONE_SIZE.height / 2 };
-    return freeZoneSpot(wanted, DEFAULT_ZONE_SIZE, [...zoneRooms(), ...looseTiles()]);
+    const wanted = { x: centre.x - size.width / 2, y: centre.y - size.height / 2 };
+    return freeZoneSpot(wanted, size, [...zoneRooms(), ...looseTiles()]);
   };
 
   /** Where Add zone sits by the outline of `layout`, as the view is now. */
@@ -3466,13 +3528,13 @@ function BoardView() {
   /** Opens Add zone on the source's tab, its outline in the middle of the view, clear of the zones and loose tiles. */
   const openAddZone = (source: ZoneSource = 'empty') => {
     setNotice(undefined);
-    setAddingZone({ layout: { ...newZoneSpot(), ...DEFAULT_ZONE_SIZE }, source });
+    setAddingZone({ layout: { ...spotAtCentre(DEFAULT_ZONE_SIZE), ...DEFAULT_ZONE_SIZE }, source });
   };
 
   /** Shows a zone Add zone made, and opens the New agent dialog in it if that is what it was made for. */
   const zoneAdded = (zone: Zone) => {
     setAddingZone(undefined);
-    setNodes((current) => withZone(current, zone));
+    takeZone(zone);
     // It may have been stepped off-screen past other zones: bring it into view without zooming in.
     bringIntoView(zone);
     if (zone.clone !== null) clonesWatched.current.add(zone.id);
@@ -3488,7 +3550,7 @@ function BoardView() {
         if (result.status === 'rejected') setNotice({ message: result.message });
         if (result.status === 'bound') {
           const bound = result.zone;
-          setNodes((current) => withZone(current, bound));
+          takeZone(bound);
           // External sessions in its folder move into it.
           void reloadExternals();
           toasts.show({ tone: 'success', message: `${bound.name} is bound to ${bound.repoRoot}` });
@@ -3499,9 +3561,6 @@ function BoardView() {
     },
     [report, reloadExternals, setNodes, toasts],
   );
-  useEffect(() => {
-    window.agentBoard.daemonHealth().then((health) => setHome(health.homeDir), () => {});
-  }, []);
   const shellFolders = useMemo<ShellFolders>(
     () => ({
       home,
@@ -3521,31 +3580,55 @@ function BoardView() {
     }),
     [home, openShell, report],
   );
+  const cancelClone = useCallback(
+    (zone: Zone) => {
+      clonesWatched.current.delete(zone.id);
+      window.agentBoard.zones.cancelClone(zone.id).catch(report('cancel the clone'));
+    },
+    [report],
+  );
+  /** The centre of the first spot of `size` in the zone clear of its tiles and items. */
+  const spotInZone = useCallback(
+    (zone: Zone, size: Size): Point => {
+      const taken = getNodes()
+        .filter((node) => node.parentId === zone.id && (isSessionTile(node) || isItemNode(node)))
+        .map((node) => (isItemNode(node) ? node.data.item : { ...node.position, ...sizeOfNode(node) }));
+      const at = freeItemSpot(zone.width, size, taken);
+      return { x: zone.x + at.x + size.width / 2, y: zone.y + at.y + size.height / 2 };
+    },
+    [getNodes],
+  );
   const zoneBinding = useMemo<ZoneBindingActions>(
     () => ({
+      newAgent: setNewAgentZone,
+      newShell,
+      pickTracker: setTrackerZone,
+      bind: bindZone,
+      cancelClone,
+      addIssue: setIssueZone,
       unbind(zone) {
         setNotice(undefined);
         window.agentBoard.zones.unbind(zone.id).then((group) => {
-          setNodes((current) => withZone(current, group));
+          takeZone(group);
           // External sessions in its folder go to the Unsorted group, or another zone of theirs.
           void reloadExternals();
-          toasts.show({ tone: 'success', message: `${group.name} is a group again: its agents keep their repos` });
+          toasts.show({ tone: 'success', message: `${group.name} is a zone with no repo again: its agents keep their repos` });
         }, report('unbind the zone'));
       },
       initRepo(zone) {
         setNotice(undefined);
         window.agentBoard.zones.initRepo(zone.id).then((bound) => {
-          setNodes((current) => withZone(current, bound));
+          takeZone(bound);
           toasts.show({ tone: 'success', message: `${bound.name} is a git repo now: new agents get worktrees of their own` });
         }, report('make it a git repo'));
       },
       pickDefaultRepo: setDefaultRepoZone,
       tidy: (zone) => tidyZone(zone.id),
       cleanUpUndoable: (zone) => history.undoKeys().has(historyKey.cleanUp(zone.id)),
-      undo: () => history.undo(),
+      undo: () => history.undoStep(),
       setSpacing(zone, spacing) {
         window.agentBoard.zones.configure(zone.id, { spacing }).then((saved) => {
-          setNodes((current) => withZone(current, saved));
+          takeZone(saved);
           // One step with the tidy it makes: an undo puts the spacing back with the tiles.
           history.record([[historyKey.zoneSpacing(zone.id), { type: 'zoneSpacing', spacing: zone.spacing }, { type: 'zoneSpacing', spacing }]]);
           tidyZone(zone.id, spacing);
@@ -3559,7 +3642,7 @@ function BoardView() {
         const ruledBefore = zone.layoutRule !== 'off';
         const places = isLayoutRule(choice) || ruledBefore ? zoneTilePlaces(zone.id) : [];
         window.agentBoard.zones.configure(zone.id, zoneLayoutChoiceFields(choice)).then((saved) => {
-          setNodes((current) => withZone(current, saved));
+          takeZone(saved);
           const step = layoutChoiceStep(zone.id, was, choice, ruledBefore, places);
           if (step.length > 0) history.record(step);
         }, report('change the zone’s layout'));
@@ -3567,13 +3650,13 @@ function BoardView() {
       setPlacement(zone, kind, placement) {
         const step = placementStep(zone, kind, placement);
         window.agentBoard.zones.configure(zone.id, { placements: { [kind]: placement } }).then((saved) => {
-          setNodes((current) => withZone(current, saved));
+          takeZone(saved);
           if (step.length > 0) history.record(step);
         }, report('change where the zone’s items go'));
       },
       fold(zone) {
         window.agentBoard.zones.fold(zone.id).then((result) => {
-          setNodes((current) => withZone(current, result.zone));
+          takeZone(result.zone);
           toasts.show(foldedToast(result));
         }, report('fold the zone'));
       },
@@ -3583,7 +3666,7 @@ function BoardView() {
         const putBack = makeRoomToUnfold(zone.id);
         window.agentBoard.zones.unfold(zone.id, wake).then(
           (result) => {
-            setNodes((current) => withZone(current, result.zone));
+            takeZone(result.zone);
             const woken = new Set(result.woken);
             const paused = agentsRef.current.filter((agent) => agent.zoneId === zone.id && agent.state === 'hibernated' && !woken.has(agent.sessionId)).length;
             toasts.show(unfoldedToast(result, paused));
@@ -3591,7 +3674,7 @@ function BoardView() {
           (error: unknown) => {
             // It did not open: what made room for it goes back. A call that failed once the zone was open (it is drawn
             // unfolded as the daemon says so) leaves them clear of it.
-            const now = nodesRef.current.filter(isZone).find((node) => node.id === zone.id)?.data.zone;
+            const now = zoneNodeOf(zone.id)?.data.zone;
             if (now?.folded !== false) putBack();
             report('unfold the zone')(error);
           },
@@ -3601,36 +3684,30 @@ function BoardView() {
       recolor(zone, color) {
         const { fillOpacity } = zone;
         history.record([[historyKey.zoneLook(zone.id), { type: 'zoneLook', look: { color: zone.color, fillOpacity } }, { type: 'zoneLook', look: { color, fillOpacity } }]]);
-        window.agentBoard.zones.setLook(zone.id, { color }).then((saved) => setNodes((current) => withZone(current, saved)), report('recolour the zone'));
+        window.agentBoard.zones.setLook(zone.id, { color }).then(takeZone, report('recolour the zone'));
       },
       previewFill(zone, fillOpacity) {
         // What the zone had before the drag, for the one step it is undone by.
         if (!fillBeforeDrag.current.has(zone.id)) fillBeforeDrag.current.set(zone.id, zone.fillOpacity);
-        setNodes((current) => {
-          const known = current.filter(isZone).find((node) => node.id === zone.id);
-          return known === undefined ? current : withZone(current, { ...known.data.zone, fillOpacity });
-        });
+        patchZone(zone.id, { fillOpacity });
       },
       cancelFill(zone) {
         if (!fillBeforeDrag.current.has(zone.id)) return;
         const before = fillBeforeDrag.current.get(zone.id)!;
         fillBeforeDrag.current.delete(zone.id);
-        setNodes((current) => {
-          const known = current.filter(isZone).find((node) => node.id === zone.id);
-          return known === undefined ? current : withZone(current, { ...known.data.zone, fillOpacity: before });
-        });
+        patchZone(zone.id, { fillOpacity: before });
       },
       setFill(zone, fillOpacity) {
         const before = fillBeforeDrag.current.has(zone.id) ? fillBeforeDrag.current.get(zone.id)! : zone.fillOpacity;
         fillBeforeDrag.current.delete(zone.id);
         history.record([[historyKey.zoneLook(zone.id), { type: 'zoneLook', look: { color: zone.color, fillOpacity: before } }, { type: 'zoneLook', look: { color: zone.color, fillOpacity } }]]);
-        window.agentBoard.zones.setLook(zone.id, { fillOpacity }).then((saved) => setNodes((current) => withZone(current, saved)), report("set the zone's fill opacity"));
+        window.agentBoard.zones.setLook(zone.id, { fillOpacity }).then(takeZone, report("set the zone's fill opacity"));
       },
       deleteZone: (zone: Zone) => deleteZones([zone]),
       setTrustsFolder(zone, trustsFolder) {
         window.agentBoard.zones.configure(zone.id, { trustsFolder }).then(
           (saved) => {
-            setNodes((current) => withZone(current, saved));
+            takeZone(saved);
             toasts.show({
               tone: 'success',
               message: trustsFolder
@@ -3644,7 +3721,7 @@ function BoardView() {
       setBoardMcp(zone, boardMcp) {
         window.agentBoard.zones.configure(zone.id, { boardMcp }).then(
           (saved) => {
-            setNodes((current) => withZone(current, saved));
+            takeZone(saved);
             toasts.show({ tone: 'success', message: `Agents started in ${saved.name} ${boardMcp ? 'get' : "don't get"} the board MCP server` });
           },
           report('change the zone’s board MCP setting'),
@@ -3662,12 +3739,7 @@ function BoardView() {
       newHuddle: (zone: Zone) => setCrewFlow({ kind: 'huddle', zone }),
       // In the first spot clear of what the zone holds, as an issue's card goes.
       newSimulator: (device, zone) => {
-        const { size } = ITEM_KINDS.simulator;
-        const taken = getNodes()
-          .filter((node) => node.parentId === zone.id && (isSessionTile(node) || isItemNode(node)))
-          .map((node) => (isItemNode(node) ? node.data.item : { ...node.position, ...sizeOfNode(node) }));
-        const at = freeItemSpot(zone.width, size, taken);
-        void addSimulator({ x: zone.x + at.x + size.width / 2, y: zone.y + at.y + size.height / 2 }, device, { boot: true });
+        void addSimulator(spotInZone(zone, ITEM_KINDS.simulator.size), device, { boot: true });
       },
       // Under what stays outside it, selected so it can be dragged where it is wanted; the daemon keeps it to one a zone.
       addStageBoard: (zone: Zone) => {
@@ -3678,7 +3750,7 @@ function BoardView() {
         selectOnly(new Set([`${ITEM_NODE_PREFIX}${id}`]));
       },
     }),
-    [setNodes, reloadExternals, toasts, report, tidyZone, deleteZones, history, makeRoomToUnfold, zoneTilePlaces, putItem, topZ, selectOnly, getNodes, addSimulator],
+    [setNodes, reloadExternals, toasts, report, tidyZone, deleteZones, history, makeRoomToUnfold, zoneTilePlaces, putItem, topZ, selectOnly, spotInZone, addSimulator, newShell, bindZone, cancelClone],
   );
   /**
    * Starts a shell tile loose on the board and opens its window, typing `command` into it if given (the PTY holds it
@@ -3686,10 +3758,7 @@ function BoardView() {
    */
   const startLooseShell = useCallback(
     (command?: string): Promise<string | undefined> => {
-        // In the middle of the view, clear of the zones and loose tiles there.
-        const centre = boardCentre();
-        const wanted = { x: centre.x - AGENT_TILE_SIZE.width / 2, y: centre.y - AGENT_TILE_SIZE.height / 2 };
-        const position = freeZoneSpot(wanted, AGENT_TILE_SIZE, [...zoneRooms(), ...looseTiles()]);
+        const position = spotAtCentre(AGENT_TILE_SIZE);
         const spot: { rect: ZoneLayout; shellId?: string } = { rect: { ...position, ...AGENT_TILE_SIZE } };
         looseSpots.current.add(spot);
         return window.agentBoard.shells.create({ zoneId: null, position }).then(
@@ -3731,7 +3800,7 @@ function BoardView() {
    */
   const showFoldedHome = (nodeId: string, show: (rect: Rect) => void) => {
     const parentId = nodesRef.current.find((known) => known.id === nodeId)?.parentId;
-    const home = parentId === undefined ? undefined : nodesRef.current.filter(isZone).find((known) => known.id === parentId);
+    const home = parentId === undefined ? undefined : zoneNodeOf(parentId);
     if (home?.data.zone.folded !== true) return false;
     selectOnly(new Set([home.id]));
     show(roomOf(home));
@@ -3805,12 +3874,7 @@ function BoardView() {
         if (getInternalNode(nodeId) !== undefined) selectOnly(new Set([nodeId]));
       },
       showItem(itemId) {
-        const nodeId = `${ITEM_NODE_PREFIX}${itemId}`;
-        const node = getInternalNode(nodeId);
-        if (node === undefined) return toBoardOfItem(itemId);
-        toMainBoard();
-        selectOnly(new Set([nodeId]));
-        bringIntoView({ ...node.internals.positionAbsolute, ...sizeOfNode(node) });
+        if (!showNode(`${ITEM_NODE_PREFIX}${itemId}`)) toBoardOfItem(itemId);
       },
       focusSession(sessionId) {
         const shell = shellWithPane(shellsRef.current, sessionId);
@@ -3820,16 +3884,7 @@ function BoardView() {
         // A helper its huddle holds is found on its huddle.
         const nodeId = shell !== undefined ? tileNodeId('shell', shell.id) : tileNodeId('agent', drawnIn(agentsRef.current, sessionId));
         if (showFoldedHome(nodeId, bringIntoView)) return;
-        const folded = shell === undefined ? unfoldStack(sessionId) : undefined;
-        if (folded !== undefined) {
-          selectOnly(new Set([nodeId]));
-          bringIntoView(folded);
-          return;
-        }
-        const node = getInternalNode(nodeId);
-        if (node === undefined) return;
-        selectOnly(new Set([nodeId]));
-        bringIntoView({ ...node.internals.positionAbsolute, ...sizeOfNode(node) });
+        bringNode(nodeId, bringIntoView, shell === undefined ? unfoldStack(sessionId) : undefined);
       },
       showTile({ kind, id: shown }, options) {
         const level = kind === 'agent' ? levelOf(shown, agentsRef.current, levelRef.current, zoomsIn) : null;
@@ -3841,21 +3896,12 @@ function BoardView() {
         const id = kind === 'agent' ? drawnIn(agentsRef.current, shown) : shown;
         const nodeId = tileNodeId(kind, id);
         if (showFoldedHome(nodeId, flyTo)) return true;
-        const folded = kind === 'agent' ? unfoldStack(id) : undefined;
-        const drawEye = (flightMs: number) => {
+        const flyAndDrawEye = (rect: Rect) => {
+          const flightMs = flyTo(rect);
           pulseTile(nodeId, flightMs);
           if (options?.focus === true) focusTile(nodeId, flightMs);
         };
-        if (folded !== undefined) {
-          selectOnly(new Set([nodeId]));
-          drawEye(flyTo(folded));
-          return true;
-        }
-        const node = getInternalNode(nodeId);
-        if (node === undefined) return false;
-        selectOnly(new Set([nodeId]));
-        drawEye(flyTo({ ...node.internals.positionAbsolute, ...sizeOfNode(node) }));
-        return true;
+        return bringNode(nodeId, flyAndDrawEye, kind === 'agent' ? unfoldStack(id) : undefined);
       },
       openTile({ kind, id }) {
         const agent = kind === 'agent' ? agentsRef.current.find((known) => known.sessionId === id) : undefined;
@@ -3880,6 +3926,11 @@ function BoardView() {
         return agent !== undefined && !keptOnBoard.current(id, 'popUp') && tileActions.popUp(agent);
       },
       closePopUp: () => setPoppedUp(undefined),
+      uncover() {
+        setPoppedUp(undefined);
+        const shown = shownWindow(windowsRef.current);
+        if (shown !== undefined) minimiseWindow(shown.id);
+      },
       openSurface(surface, beside) {
         const opening = boardOpening(surface, switcherBoard(beside), poppedOut);
         if (opening.opens === 'window') {
@@ -3925,7 +3976,7 @@ function BoardView() {
         if (prefab !== undefined) setCrewFlow({ kind: 'prompt', prefab, suggested });
       },
     }),
-    [getNodes, getInternalNode, zoneLayouts, openShell, openAgentAsSet, report, selectOnly, bringIntoView, flyTo, clickOpens, tileActions, collapse, boardCentre, unfoldStack, showOnHuddle, toMainBoard, toBoardOfItem, zoomsIn, switcherBoard, poppedOut, moveTab, popOutTabWindow],
+    [getNodes, getInternalNode, zoneLayouts, openShell, openAgentAsSet, report, selectOnly, bringIntoView, flyTo, clickOpens, tileActions, collapse, boardCentre, unfoldStack, showOnHuddle, toMainBoard, bringNode, showNode, toBoardOfItem, zoomsIn, switcherBoard, poppedOut, moveTab, popOutTabWindow, windowsRef, minimiseWindow],
   );
   useProvideBoardCommands(loaded ? boardCommands : undefined);
 
@@ -3937,11 +3988,18 @@ function BoardView() {
   // What a popped-out window's ⌘K switcher asked of the board, once it has loaded: a zone, New agent, a session's window.
   const [boardRequest, setBoardRequest] = useState<BoardRequest>();
   useEffect(() => window.agentBoard.windows.onBoardRequested(setBoardRequest), []);
+  /** Counts the asks to show the board itself, at each of which the Boards home over it closes. */
+  const [boardAsked, setBoardAsked] = useState(0);
   useEffect(() => {
     if (!loaded || boardRequest === undefined) return;
     setBoardRequest(undefined);
     if (boardRequest.kind === 'zone') boardCommands.showZone(boardRequest.zoneId);
     else if (boardRequest.kind === 'item') tileActions.showItem(boardRequest.id);
+    else if (boardRequest.kind === 'board') {
+      toMainBoard();
+      setPoppedUp(undefined);
+      setBoardAsked((count) => count + 1);
+    }
     else if (boardRequest.kind === 'newAgent') boardCommands.newAgentNamed(boardRequest.name, boardRequest.zoneId);
     // One already open may hold a typed prompt or unsaved edits, which a pop-out's request mustn't throw away.
     else if (boardRequest.kind === 'crew') {
@@ -3960,7 +4018,7 @@ function BoardView() {
       if (agent !== undefined) openAgentAsSet(agent);
       else showWindow(target);
     }
-  }, [loaded, boardRequest, boardCommands, showWindow, crewFlow, openPrefab, openDraftById, tileActions, openAgentAsSet]);
+  }, [loaded, boardRequest, boardCommands, showWindow, crewFlow, openPrefab, openDraftById, tileActions, openAgentAsSet, toMainBoard]);
 
   /** How an agent starts from the issue card `item`: the New agent dialog, the repo picker, or not now. */
   const issueStartOf = useCallback((item: BoardItem, card: IssueCardData) => {
@@ -3975,15 +4033,10 @@ function BoardView() {
   const placeIssueCard = useCallback(
     (zone: Zone, issue: IssueCardData) => {
       if (issueCardFor(getNodes(), issue, zone.id) !== undefined) return;
-      const size = ITEM_KINDS.issue.size;
-      const taken = getNodes()
-        .filter((node) => node.parentId === zone.id && (isSessionTile(node) || isItemNode(node)))
-        .map((node) => (isItemNode(node) ? node.data.item : { ...node.position, ...sizeOfNode(node) }));
-      const at = freeItemSpot(zone.width, size, taken);
       const { provider, id, title, url, state } = issue;
-      createItem('issue', { x: zone.x + at.x + size.width / 2, y: zone.y + at.y + size.height / 2 }, { data: { provider, id, title, url, state } });
+      createItem('issue', spotInZone(zone, ITEM_KINDS.issue.size), { data: { provider, id, title, url, state } });
     },
-    [createItem, getNodes],
+    [createItem, getNodes, spotInZone],
   );
 
   // An agent started from an issue the New agent dialog picked: its card feeds it all the same, in a spot clear of
@@ -4030,14 +4083,6 @@ function BoardView() {
 
   /** The Add issue dialog's Start agent: the New agent dialog, with a repo field in a group. */
   const startFromZoneIssue = startFromIssue;
-
-  const cancelClone = useCallback(
-    (zone: Zone) => {
-      clonesWatched.current.delete(zone.id);
-      window.agentBoard.zones.cancelClone(zone.id).catch(report('cancel the clone'));
-    },
-    [report],
-  );
 
   // As text, so a tile's move, which makes the items anew, redraws no queue.
   const fedCrewsText = useMemo(() => JSON.stringify(fedCrewsOf(boardItems)), [boardItems]);
@@ -4352,13 +4397,7 @@ function BoardView() {
           <SaveZoneLayoutContext value={saveLayout}>
             <ZoneResizeContext value={zoneResize}>
               <ZoneLanesContext value={zoneLanes}>
-              <NewShellContext value={newShell}>
-                <NewAgentContext value={newAgentInZone}>
-                  <ZoneTrackerContext value={setTrackerZone}>
-                    <BindZoneContext value={bindZone}>
                       <ZoneBindingContext value={zoneBinding}>
-                      <CancelCloneContext value={cancelClone}>
-                      <AddIssueContext value={setIssueZone}>
                       <IssueCardContext value={issueCards}>
                       <TileActionsContext value={tileActions}>
                       <ClickOpensContext value={clickOpens}>
@@ -4371,7 +4410,6 @@ function BoardView() {
                       <AgentNoteLookContext value={agentNoteLook}>
                       <ShelvesContext value={shelvesActions}>
                       <ProjectSummaryContext value={projectSummary}>
-                      <NewNoteContext value={newNoteAt}>
                       <ShellFoldersContext value={shellFolders}>
                       <RenameRequestContext value={renameRequests}>
                         <ItemActionsContext value={itemActions}>
@@ -4473,12 +4511,7 @@ function BoardView() {
                                 const toBoard = rowBoard === boardId ? undefined : currentBoard.boards.find((board) => board.id === rowBoard);
                                 const moving = toBoard === undefined ? undefined : moveRequestOf(dragged as BoardNode[]);
                                 if (moveToBoard !== undefined && toBoard !== undefined && moving !== undefined) {
-                                  setNodes((current) =>
-                                    current.map((known) => {
-                                      const from = dragFrom.current.get(known.id);
-                                      return from === undefined ? known : ({ ...known, ...from } as BoardNode);
-                                    }),
-                                  );
+                                  putBack([...dragFrom.current.keys()]);
                                   moveToBoard.move(moving, toBoard);
                                   return;
                                 }
@@ -4493,15 +4526,14 @@ function BoardView() {
                                 // until its tile goes, and for good if the move fails.
                                 const home = homeOf(dragged, pointOf(event));
                                 if (home !== undefined) {
-                                  const from = dragFrom.current.get(home.nodeId);
-                                  if (from !== undefined) setNodes((current) => current.map((known) => (known.id === home.nodeId ? ({ ...known, ...from } as BoardNode) : known)));
+                                  putBack([home.nodeId]);
                                   void window.agentBoard.simulators.bringBack(home.udid, home.owner.id).catch(report('bring the simulator back'));
                                   return;
                                 }
                                 // Where the drag last put it: snapped, and under the pointer, which React Flow's own reckoning
                                 // isn't. A busy window may not have drawn it there yet, so not where it was last drawn.
                                 for (const node of dragged.filter(isZone)) {
-                                  const drawnZone = nodesRef.current.filter(isZone).find((known) => known.id === node.id) ?? node;
+                                  const drawnZone = zoneNodeOf(node.id) ?? node;
                                   saveLayout(node.id, droppedLayout(drawnZone, placed.current.get(node.id)));
                                 }
                                 for (const node of dragged.filter(isItemNode)) itemDropped(node);
@@ -4516,8 +4548,7 @@ function BoardView() {
                                 for (const [zoneId, places] of inClusters.places) void placeClusters(zoneId, places);
                                 for (const node of dragged.filter(isSessionTile)) {
                                   if (inClusters.back.has(node.id)) {
-                                    const from = dragFrom.current.get(node.id);
-                                    if (from !== undefined) setNodes((current) => current.map((known) => (known.id === node.id ? ({ ...known, ...from } as BoardNode) : known)));
+                                    putBack([node.id]);
                                     continue;
                                   }
                                   // Dropped on a stage board's block, an agent joins it; dragged off the one it was on, it
@@ -4529,10 +4560,8 @@ function BoardView() {
                                   // The block's change and the tile's move undo as one step.
                                   const step = drop === undefined || drop.changes.length === 0 ? undefined : `stage-drop:${node.id}:${Date.now()}`;
                                   for (const change of drop?.changes ?? []) itemActions.update({ id: change.id, data: { ...change.data } }, step);
-                                  const from = dragFrom.current.get(node.id);
-                                  if (drop?.kept === true && from !== undefined) {
-                                    setNodes((current) => current.map((known) => (known.id === node.id ? ({ ...known, ...from } as BoardNode) : known)));
-                                  } else tileDropped(node, step);
+                                  if (drop?.kept === true && dragFrom.current.has(node.id)) putBack([node.id]);
+                                  else tileDropped(node, step);
                                 }
                                 // A start's tile goes where it was dropped, in a zone or out of one; it has no crew or undo yet.
                                 for (const node of dragged.filter(isStartTile)) {
@@ -4700,7 +4729,6 @@ function BoardView() {
                         </ItemActionsContext>
                       </RenameRequestContext>
                       </ShellFoldersContext>
-                      </NewNoteContext>
                       </ProjectSummaryContext>
                       </ShelvesContext>
                       </AgentNoteLookContext>
@@ -4713,13 +4741,7 @@ function BoardView() {
                       </ClickOpensContext>
                       </TileActionsContext>
                       </IssueCardContext>
-                      </AddIssueContext>
-                      </CancelCloneContext>
                       </ZoneBindingContext>
-                    </BindZoneContext>
-                  </ZoneTrackerContext>
-                </NewAgentContext>
-              </NewShellContext>
               </ZoneLanesContext>
             </ZoneResizeContext>
           </SaveZoneLayoutContext>
@@ -4733,6 +4755,7 @@ function BoardView() {
           {cheatSheet.sheet}
           <BoardChrome
             board={currentBoard.board}
+            boardAsked={boardAsked}
             boards={currentBoard.boards}
             allZones={zones}
             needs={needsYouHere}
@@ -4747,25 +4770,15 @@ function BoardView() {
             loadedEmpty={loadedEmpty}
             zones={zonesOnBoard}
             agents={agents}
-            pane={masterPanel.open ? masterPanel.side : undefined}
-            onMaster={() => masterPanel.toggle('captain')}
-            onNeedsYou={() => masterPanel.toggle('needs-you')}
+            masterOpen={masterPanel.open}
+            onMaster={masterPanel.toggle}
             onSettings={openSettings}
             shells={shells}
             onOpenShell={openShell}
             onAddZone={openAddZone}
             onArrangeBoard={arrangeBoard}
             onCrewLibrary={() => boardCommands.startCrew(null, null)}
-            onHuddle={() => setCrewFlow({ kind: 'huddle' })}
-            onCrew={(prefab) => boardCommands.startCrew(prefab, null)}
-            onJump={(zone) => {
-              // Where it is now: its node may have been moved or resized since the daemon sent it.
-              const node = getNodes().filter(isZone).find((known) => known.id === zone.id);
-              if (node === undefined) return;
-              toMainBoard();
-              bringIntoView(layoutOf(node));
-              setCurrentZone(zone.id);
-            }}
+            onJump={(zone) => void boardCommands.showZone(zone.id)}
             currentZone={currentZone}
             onOpenAgent={openAgentAsSet}
             onError={report}
@@ -4790,13 +4803,9 @@ function BoardView() {
             <MasterPanel
               agents={agents}
               zones={zones}
-              needs={needsYouHere}
-              onOpenBoard={(picked) => void currentBoard.open(picked.id)}
               items={boardItems}
-              side={masterPanel.side}
               focusRequest={masterPanel.focusRequest}
               onClose={masterPanel.close}
-              onSettings={openSettings}
               onShowAgent={(sessionId) => boardCommands.showTile({ kind: 'agent', id: sessionId })}
               onShowZone={(zoneId) => boardCommands.showZone(zoneId)}
               onOpenAgent={openAgentAsSet}
@@ -4805,7 +4814,7 @@ function BoardView() {
             />
           )}
           <HandOnHost queues={queues} board={queueBoard} onError={(message) => setNotice({ message })} />
-          <WhiteboardFullHost boardName={currentBoard.board?.name} agents={queueBoard.agents} onOpenAgent={queueBoard.openAgent} />
+          <WhiteboardFullHost boardName={currentBoard.board?.name} boardId={boardId} agents={queueBoard.agents} onOpenAgent={queueBoard.openAgent} />
           <DrainSheetHost queues={queues} zones={zones} onSave={(id, drain) => itemActions.update({ id, data: { drain: { ...drain } } })} />
           {/* Only while both its agents are on the board: one deleted takes the edge, which may not have been heard yet. */}
           {shownFlowEdge !== undefined && shownEnds?.from !== undefined && shownEnds.to !== undefined && (
@@ -4855,7 +4864,7 @@ function BoardView() {
               }}
               onZoneChanged={(zone) => {
                 changeNewAgent(zoneChanged(newAgent.id, zone));
-                setNodes((current) => withZone(current, zone));
+                takeZone(zone);
               }}
             />
           )}
@@ -4880,7 +4889,7 @@ function BoardView() {
               key={defaultRepoZone.id}
               zone={defaultRepoZone}
               onSaved={(zone) => {
-                setNodes((current) => withZone(current, zone));
+                takeZone(zone);
                 setDefaultRepoZone(undefined);
               }}
               onCancel={() => setDefaultRepoZone(undefined)}
@@ -4941,7 +4950,7 @@ function BoardView() {
               zone={gateCommandZone}
               onSaved={(saved) => {
                 setGateCommandZone(undefined);
-                setNodes((current) => withZone(current, saved));
+                takeZone(saved);
               }}
               onCancel={() => setGateCommandZone(undefined)}
             />
@@ -5080,28 +5089,32 @@ function BoardView() {
             </Dialog>
           )}
           <TileActionsContext value={tileActions}>
-            <SessionWindowsLayer
-              agents={agents}
-              shells={shells}
-              loaded={loaded}
-              notice={loaded ? restartBanner : null}
-              sessions={navSessions}
-              zones={zones}
-              opensMaximised={clickOpens === 'maximised'}
-            />
-            {popUpAgent && (
-              <AgentPopup
-                key={`${popUpAgent.sessionId} ${poppedUp?.opening}`}
-                agent={popUpAgent}
-                helpers={popUpHelpersHeld}
-                popped={popUpHelpersHeld === undefined ? undefined : poppedOutOf(popUpHelpersHeld, windows)}
-                on={poppedUp?.on}
-                reached={poppedUp?.reached}
-                nodeId={tileNodeId('agent', popUpAgent.sessionId)}
-                onClose={closePopUp}
-                board={popUpBoard}
-              />
-            )}
+            <TileMenuBoardContext value={tileBoard}>
+              <MoveToBoardContext value={moveToBoard}>
+                <SessionWindowsLayer
+                  agents={agents}
+                  shells={shells}
+                  loaded={loaded}
+                  notice={loaded ? restartBanner : null}
+                  sessions={navSessions}
+                  zones={zones}
+                  opensMaximised={clickOpens === 'maximised'}
+                />
+                {popUpAgent && (
+                  <AgentPopup
+                    key={`${popUpAgent.sessionId} ${poppedUp?.opening}`}
+                    agent={popUpAgent}
+                    helpers={popUpHelpersHeld}
+                    popped={popUpHelpersHeld === undefined ? undefined : poppedOutOf(popUpHelpersHeld, windows)}
+                    on={poppedUp?.on}
+                    reached={poppedUp?.reached}
+                    nodeId={tileNodeId('agent', popUpAgent.sessionId)}
+                    onClose={closePopUp}
+                    board={popUpBoard}
+                  />
+                )}
+              </MoveToBoardContext>
+            </TileMenuBoardContext>
           </TileActionsContext>
         </>
       )}

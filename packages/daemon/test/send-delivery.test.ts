@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
-import { RPC_ERROR, type Agent, type AgentUpdatedEvent, type DaemonEvent } from '../src/protocol.ts';
+import { RPC_ERROR, type Agent } from '../src/protocol.ts';
 import { runBoardCommand } from '../src/board-cli.ts';
 import { BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from '../src/board-env.ts';
 import { refOf } from '../src/crew-flags.ts';
@@ -33,21 +33,15 @@ async function sendDaemon(loseEnters = 3, log: (message: string) => void = () =>
 
 type Setup = Awaited<ReturnType<typeof sendDaemon>>;
 
-async function untilAgent(recorder: Setup['recorder'], sessionId: string, match: (agent: Agent) => boolean): Promise<Agent> {
-  const event = await recorder.waitFor(
-    (e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent),
-  );
-  return event.agent;
-}
-
 /** `text` as the lead sent it: headed with its sender mark. */
 const sentBy = (lead: Agent, text: string) => markSender('send', lead.name, refOf(lead), text);
 
 /**
  * An agent connected as itself, its board token presented, and a worker it started in its zone (`orchestrator.spawn`),
  * so the lead may act on it, that has finished its first turn: the next message typed at the worker loses its Enters.
+ * With `wait` false it returns at once, the worker's first turn still running.
  */
-async function leadAndWorker(setup: Setup, workerPrompt = 'Write the handover') {
+async function leadAndWorker(setup: Setup, workerPrompt = 'Write the handover', { wait = true } = {}) {
   const { daemon, client, recorder, zone } = setup;
   const lead = await client.call('agent.spawn', { zoneId: zone.id, name: 'lead', prompt: 'Print your board identity', ...SIZE });
   await client.call('session.attach', { sessionId: lead.sessionId });
@@ -58,6 +52,7 @@ async function leadAndWorker(setup: Setup, workerPrompt = 'Write the handover') 
   const worker = await connection.call('orchestrator.spawn', { token, zoneId: zone.id, name: 'worker', prompt: workerPrompt });
   await client.call('session.resize', { sessionId: worker.sessionId, ...SIZE });
   await client.call('session.attach', { sessionId: worker.sessionId });
+  if (wait) await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
   return { lead, token, connection, worker, ref: `agent:${worker.sessionId.slice(0, 8)}` };
 }
 
@@ -73,7 +68,6 @@ describe('a send whose Enter never starts a turn', () => {
   it('says it was typed at the prompt but not sent, never that it was sent', async () => {
     const setup = await sendDaemon();
     const { token, connection, worker, ref } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
 
     await expect(connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test' })).rejects.toMatchObject({
       code: RPC_ERROR.invalidParams,
@@ -87,7 +81,6 @@ describe('a send whose Enter never starts a turn', () => {
   it('answers a send tried again under its key, while the first is typed and after, with the first: not sent, never queued', async () => {
     const setup = await sendDaemon();
     const { token, connection, worker } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
     const send = () => connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test', key: 'send-1' });
 
     // The second comes while the first is still being typed: told how the first went once it has, not that it waits.
@@ -101,7 +94,6 @@ describe('a send whose Enter never starts a turn', () => {
   it('answers a delivered send tried again under its key with the first, typing nothing again', async () => {
     const setup = await sendDaemon(0);
     const { lead, token, connection, worker } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
     const send = () => connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test', key: 'send-2' });
 
     const [first, again] = await Promise.all([send(), send()]);
@@ -116,12 +108,11 @@ describe('a send whose Enter never starts a turn', () => {
   it('sends one refused with nothing typed afresh when tried again under its key, and once accepted never again', async () => {
     const setup = await sendDaemon(0);
     const { token, connection, worker } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
     const send = () => connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test', key: 'send-3' });
     await setup.client.call('agent.stop', { sessionId: worker.sessionId });
     await expect(send()).rejects.toThrow('worker has ended');
     await setup.client.call('agent.resume', { sessionId: worker.sessionId });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.endedAt === null && /^(idle|waiting)$/.test(seen.state));
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.endedAt === null && /^(idle|waiting)$/.test(seen.state));
 
     const sent = await send();
     expect(sent.duplicate).toBeUndefined();
@@ -134,8 +125,8 @@ describe('a send whose Enter never starts a turn', () => {
 
   it('says so in the CLI, exiting 1, after an interrupt as before it', async () => {
     const setup = await sendDaemon();
-    const { token, connection, worker, ref } = await leadAndWorker(setup, 'Work slowly');
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.state === 'running');
+    const { token, connection, worker, ref } = await leadAndWorker(setup, 'Work slowly', { wait: false });
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.state === 'running');
     expect(await connection.call('orchestrator.interrupt', { token, sessionId: worker.sessionId })).toMatchObject({ state: 'idle' });
 
     const sent = await board(setup, token, 'send', [ref, '--', 'Do it faster']);
@@ -146,7 +137,6 @@ describe('a send whose Enter never starts a turn', () => {
   it('is sent with --submit, which says its turn started', async () => {
     const setup = await sendDaemon();
     const { lead, token, connection, worker, ref } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
     await expect(connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test' })).rejects.toThrow(/not sent/);
 
     const submitted = await board(setup, token, 'send', [ref, '--submit']);
@@ -159,7 +149,6 @@ describe('a send whose Enter never starts a turn', () => {
   it('stays unsent when the Enters of --submit are lost too, so the next message is never typed onto it', async () => {
     const setup = await sendDaemon(6);
     const { lead, token, connection, worker, ref } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
     await expect(connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test' })).rejects.toThrow(/not sent/);
 
     expect(await board(setup, token, 'send', [ref, '--submit'])).toMatchObject({
@@ -178,9 +167,8 @@ describe('a send whose Enter never starts a turn', () => {
   it('says a send that wakes a paused agent is waking it, not sent: it is typed once the agent is up', async () => {
     const setup = await sendDaemon(0);
     const { lead, token, connection, worker, ref } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
     await connection.call('orchestrator.pause', { token, sessionId: worker.sessionId });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.state === 'hibernated');
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.state === 'hibernated');
 
     expect(await board(setup, token, 'send', [ref, '--', 'Rename the file'])).toMatchObject({ code: 0, out: expect.stringMatching(/^Waking it with the message, typed once it's up: /) });
     expect(await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] })).toMatchObject({ timedOut: false });
@@ -190,7 +178,6 @@ describe('a send whose Enter never starts a turn', () => {
   it('is cleared with --clear: its flag goes, and the next message goes up alone', async () => {
     const setup = await sendDaemon();
     const { lead, token, connection, worker, ref } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
     await expect(connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test' })).rejects.toThrow(/not sent/);
     expect((await setup.client.call('agent.list')).find((a) => a.sessionId === worker.sessionId)?.flag).toMatchObject({ reason: expect.stringContaining('not sent') });
 
@@ -209,7 +196,6 @@ describe('a send whose Enter never starts a turn', () => {
   it('is sent or cleared over the MCP send tool too, saying how it went', async () => {
     const setup = await sendDaemon();
     const { token, connection, worker, ref } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
     const mcp = new McpClient(
       { command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token } },
       tempDataDir(),
@@ -225,7 +211,6 @@ describe('a send whose Enter never starts a turn', () => {
   it('refuses --submit and --clear with nothing unsent, with a message too, or for an agent out of reach', async () => {
     const setup = await sendDaemon();
     const { token, connection, worker, ref } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
 
     await expect(connection.call('orchestrator.send', { token, sessionId: worker.sessionId, submit: true })).rejects.toMatchObject({
       code: RPC_ERROR.invalidParams,
@@ -245,8 +230,7 @@ describe('a send while the user is typing at the prompt', () => {
 
   it('is queued, never typed into their draft, and goes as a message of its own after the one they send', async () => {
     const setup = await sendDaemon(0);
-    const { lead, token, connection, worker, ref } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
+    const { lead, token, worker, ref } = await leadAndWorker(setup);
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: 'weird issue' });
 
     const sent = await board(setup, token, 'send', [ref, '--', 'Rename the file']);
@@ -257,28 +241,20 @@ describe('a send while the user is typing at the prompt', () => {
     expect(setup.recorder.screenText(worker.sessionId)).not.toContain('Rename the file');
 
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: ' here\r' });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage === 'Done: weird issue here.');
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.lastMessage === 'Done: weird issue here.');
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
     expect(await listed(setup, worker.sessionId)).toMatchObject({ messagesWaiting: 0, unsent: null });
   });
 
   it('waits for the user to stop typing, though they cleared their line, then goes', async () => {
     const setup = await sendDaemon(0);
     const { lead, token, connection, worker } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: 'never mind\x15' });
 
     expect(await connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Rename the file' })).toMatchObject({ delivery: 'queued-while-typing' });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
   });
 
-  it('goes at once to an empty prompt the user has not typed at lately', async () => {
-    const setup = await sendDaemon(0);
-    const { token, connection, worker } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
-
-    expect(await connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Rename the file' })).toMatchObject({ delivery: 'started' });
-  });
 });
 
 /** How long the fake Claude stays busy after a turn's Stop before it takes the lines queued in it, as one prompt. */
@@ -288,7 +264,7 @@ describe('a send queued until a turn ends that the user typed in', () => {
   /** An agent at work on its first turn, sent `Rename the file` by its lead mid-turn: kept until that turn ends. */
   async function sendMidTurn() {
     const setup = await sendDaemon(0, () => {}, JOIN_QUEUED_MS);
-    const { lead, token, connection, worker } = await leadAndWorker(setup, 'Work slowly');
+    const { lead, token, connection, worker } = await leadAndWorker(setup, 'Work slowly', { wait: false });
     await vi.waitFor(async () => expect((await setup.client.call('agent.list')).find((a) => a.sessionId === worker.sessionId)!.state).toMatch(/^(running|thinking)$/), {
       timeout: 5_000,
     });
@@ -302,10 +278,10 @@ describe('a send queued until a turn ends that the user typed in', () => {
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: 'my line\r' });
     await queue();
 
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage === 'Slow work done.');
-    const mine = await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage?.startsWith('Done: ') === true);
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.lastMessage === 'Slow work done.');
+    const mine = await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.lastMessage?.startsWith('Done: ') === true);
     expect(mine.lastMessage).toBe('Done: my line.');
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
   });
 
   it('waits on a line they typed mid-turn and have not sent, past its end, then goes after the one they send', async () => {
@@ -313,14 +289,14 @@ describe('a send queued until a turn ends that the user typed in', () => {
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: 'my line' });
     await queue();
 
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage === 'Slow work done.');
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.lastMessage === 'Slow work done.');
     await new Promise((resolve) => setTimeout(resolve, JOIN_QUEUED_MS + USER_IDLE_MS * 2));
     expect(setup.recorder.screenText(worker.sessionId)).not.toContain('Rename the file');
 
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: ' here\r' });
-    const mine = await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage?.startsWith('Done: ') === true);
+    const mine = await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.lastMessage?.startsWith('Done: ') === true);
     expect(mine.lastMessage).toBe('Done: my line here.');
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
   });
 
   it('waits on a draft of several lines at its prompt after the turn, through a ⌘⌫ that clears only its last line', async () => {
@@ -328,7 +304,7 @@ describe('a send queued until a turn ends that the user typed in', () => {
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: 'my line' });
     await queue();
 
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage === 'Slow work done.');
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.lastMessage === 'Slow work done.');
     // Shift+Enter twice, a word begun on the third line, and ⌘⌫ (Ctrl-U) to take it back: the first line stays.
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: '\x1b\r\x1b\rand' });
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: '\x15' });
@@ -336,9 +312,9 @@ describe('a send queued until a turn ends that the user typed in', () => {
     expect(setup.recorder.screenText(worker.sessionId)).not.toContain('Rename the file');
 
     await setup.client.call('session.write', { sessionId: worker.sessionId, data: 'here\r' });
-    const mine = await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.lastMessage?.startsWith('Done: ') === true);
+    const mine = await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.lastMessage?.startsWith('Done: ') === true);
     expect(mine.lastMessage).toBe('Done: my line\n\nhere.');
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => unkeyed(seen.lastMessage ?? '') === `Done: ${sentBy(lead, 'Rename the file')}.`);
   });
 });
 
@@ -356,7 +332,6 @@ describe("a send, in the daemon's log", () => {
   it('to an agent at its prompt says Sent only once the turn started on it is logged', async () => {
     const { setup, sendsTo } = await loggedSends();
     const { lead, token, connection, worker, ref } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
 
     expect(await board(setup, token, 'send', [ref, '--', 'Rename the file'])).toMatchObject({ code: 0, out: expect.stringMatching(/^Sent to /) });
 
@@ -368,7 +343,6 @@ describe("a send, in the daemon's log", () => {
   it('left typed at the prompt with no turn started on it is logged as a draft, and why', async () => {
     const { setup, sendsTo } = await loggedSends(3);
     const { token, connection, worker } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
 
     await expect(connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test' })).rejects.toThrow(/not sent/);
 
@@ -377,30 +351,21 @@ describe("a send, in the daemon's log", () => {
 
   it("logs a message from the app's composer by its own id, as it logs a send", async () => {
     const { setup, sendsTo } = await loggedSends();
-    const { token, connection, worker } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
+    const { worker } = await leadAndWorker(setup);
 
     expect(await setup.client.call('agent.answer', { sessionId: worker.sessionId, text: 'Rename the file' })).toEqual({ queued: false });
     expect(sendsTo(worker.sessionId)).toEqual([['15: typing at its prompt', '15: turn started on it']]);
   });
 
-  it("logs what became of a draft: sent on by --submit", async () => {
+  it.each([
+    ['sent on by --submit', { submit: true }, 'sent, turn started on it'],
+    ['cleared by --clear', { clear: true }, 'cleared'],
+  ])('logs what became of a draft: %s', async (_name, how, outcome) => {
     const { setup, draftAt } = await loggedSends(3);
     const { token, connection, worker } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
     await expect(connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test' })).rejects.toThrow(/not sent/);
 
-    await connection.call('orchestrator.send', { token, sessionId: worker.sessionId, submit: true });
-    expect(draftAt(worker.sessionId)).toEqual([`send draft at ${worker.sessionId}: sent, turn started on it`]);
-  });
-
-  it('logs a draft cleared', async () => {
-    const { setup, draftAt } = await loggedSends(3);
-    const { token, connection, worker } = await leadAndWorker(setup);
-    await connection.call('orchestrator.wait', { token, sessionIds: [worker.sessionId] });
-    await expect(connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Also add a test' })).rejects.toThrow(/not sent/);
-
-    await connection.call('orchestrator.send', { token, sessionId: worker.sessionId, clear: true });
-    expect(draftAt(worker.sessionId)).toEqual([`send draft at ${worker.sessionId}: cleared`]);
+    await connection.call('orchestrator.send', { token, sessionId: worker.sessionId, ...how });
+    expect(draftAt(worker.sessionId)).toEqual([`send draft at ${worker.sessionId}: ${outcome}`]);
   });
 });

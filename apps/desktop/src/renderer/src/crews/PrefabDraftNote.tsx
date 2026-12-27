@@ -1,11 +1,11 @@
 import { useState, type Ref } from 'react';
 import { Bot, ChevronDown, ChevronRight, Info, Pencil, Play } from 'lucide-react';
-import type { PrefabAssumption } from '@agent-board/daemon/protocol';
+import type { Assumption } from '@agent-board/daemon/protocol';
 import { Button } from '../ui';
 import type { DraftSummary } from './draft-review';
 
 interface PrefabDraftNoteProps {
-  assumptions: readonly PrefabAssumption[];
+  assumptions: readonly Assumption[];
   /** Who drafted it, by name. */
   drafter: string;
   /** What it will start, said plainly, for the user to review before they start it. */
@@ -35,7 +35,7 @@ export function PrefabDraftNote({ assumptions, drafter, summary, onSave, onStart
         <Pencil aria-hidden />
         <span>A draft · not saved yet</span>
         <Button size="sm" variant={onStart === undefined ? 'primary' : 'secondary'} data-testid="prefab-draft-save" onClick={onSave}>
-          Save to library
+          Save to Crew library
         </Button>
       </div>
       {summary !== undefined && (

@@ -7,7 +7,9 @@ import type { TodoData, TodoFullView, TodoLine } from '@agent-board/daemon/proto
 import { Button, IconButton, Kbd, Segmented, type SegmentedOption } from '../../ui';
 import { isTyping } from '../../keys/typing';
 import { FullScreen, type FullScreenKey } from './FullScreen';
+import { focusLost } from './full-screen';
 import { whenText } from './list-card-text';
+import { OneLineEdit } from './OneLineEdit';
 import { TodoBoard } from './TodoBoard';
 import { Box, WriterChip, type TodoCardActions } from './TodoCard';
 import { filterLines, fullKeyOwner, linesOf, lineStory, moveTo, NO_TODO_FILTER, todoFullKey, todoGroups, writerCounts, type TodoFilter } from './todo-full';
@@ -89,10 +91,7 @@ export function TodoFull({ data, lookup, zoneName, now, actions, onClose, inline
   // A tick or a move redraws the picked line's row in another place: it gets the focus back, unless the user went elsewhere.
   const refocus = useRef(false);
   useEffect(() => {
-    if (!refocus.current) return;
-    const active = document.activeElement;
-    const lost = !(active instanceof HTMLElement) || active === document.body || !active.isConnected || active.getAttribute('role') === 'dialog';
-    if (!lost) return;
+    if (!refocus.current || !focusLost()) return;
     refocus.current = false;
     list.current?.querySelector<HTMLElement>('.todo-full-item[aria-current="true"]')?.focus();
   });
@@ -319,24 +318,14 @@ export function TodoFull({ data, lookup, zoneName, now, actions, onClose, inline
               </span>
             </div>
             {editing?.line === current.id ? (
-              <textarea
+              <OneLineEdit
                 className="list-full-name queue-full-edit todo-full-edit"
                 value={editing.text}
                 maxLength={500}
-                autoFocus
-                aria-label={`Edit ${current.text}`}
-                // A line is one line: a line break typed or pasted becomes a space.
-                onChange={(event) => setEditing({ line: current.id, text: event.target.value.replace(/\s*\n\s*/g, ' ') })}
-                onKeyDown={(event) => {
-                  if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                    event.preventDefault();
-                    save(current);
-                  } else if (event.key === 'Escape') {
-                    event.preventDefault();
-                    setEditing(undefined);
-                  }
-                }}
-                onBlur={() => save(current)}
+                label={`Edit ${current.text}`}
+                onChange={(text) => setEditing({ line: current.id, text })}
+                onSave={() => save(current)}
+                onCancel={() => setEditing(undefined)}
               />
             ) : (
               <button type="button" className="queue-full-title todo-full-title" data-done={current.done !== null || undefined} aria-label={`Edit ${current.text}`} title="Click to edit · ↵" onClick={() => setEditing({ line: current.id, text: current.text })}>

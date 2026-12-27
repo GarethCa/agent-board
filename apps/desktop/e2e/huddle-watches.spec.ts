@@ -7,7 +7,7 @@ import { rmSync } from 'node:fs';
 import { launch, TURN_MS, zones } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
-import { openSettings } from './settings-helpers.ts';
+import { huddlesOpenAs } from './huddle-helpers.ts';
 
 const git = (repo: string, ...args: string[]) => execFileSync('git', ['-C', repo, ...args]);
 
@@ -39,11 +39,7 @@ for (const view of ['expanded', 'terminal'] as const) {
       const [zone] = await zones(window);
       if (view === 'terminal') {
         // Huddles rest as their card unless Settings says their terminal.
-        const settings = await openSettings(window, 'board.tiles');
-        const card = settings.getByRole('group', { name: 'Huddles open as' }).getByRole('button', { name: 'Terminal' });
-        await card.click();
-        await expect(card).toHaveAttribute('aria-pressed', 'true');
-        await settings.close();
+        await huddlesOpenAs(window, 'Terminal');
       }
       // The window has no way to start a huddle's chat yet: it starts as an agent's own `new` would.
       const chat = await daemon.call('agent.spawn', { zoneId: zone!.id, name: 'chat', huddleChat: true, cols: 120, rows: 40 });

@@ -69,7 +69,7 @@ A crew prefab may have a clock input (`{ kind: 'clock', schedule, line }`): a cr
 
 ## Orchestrators
 
-`agent-board schedule add|list|remove` and the MCP's `add_schedule`, `list_schedules` and `remove_schedule` reach `orchestrator.addClock` and `orchestrator.removeClock`, logged as `add-clock` and `remove-clock`. The agent a clock messages, a fresh agent's zone and a hand-off's agent must each be in the caller's scope; a clock is marked as made by its caller, and only its crew (or the user's side) removes it. A fresh agent an orchestrator's clock starts is in its crew (`spawnedBy` the orchestrator), as one the orchestrator starts itself is. Once that orchestrator is deleted its clock starts none (each fire time is skipped, saying why), while the user's clocks start the user's agents.
+`agent-board schedule add|list|remove` and the MCP's `add_schedule`, `list_schedules` and `remove_schedule` reach `orchestrator.addClock` and `orchestrator.removeClock`, logged as `add-clock` and `remove-clock`. The agent a clock messages, a fresh agent's zone and a hand-off's agent may be any on the board; a clock is marked as made by its caller, and only its crew (or the user's side) removes it. A fresh agent an orchestrator's clock starts is in its crew (`spawnedBy` the orchestrator), as one the orchestrator starts itself is. Once that orchestrator is deleted its clock starts none (each fire time is skipped, saying why), while the user's clocks start the user's agents.
 
 ## Considered options
 

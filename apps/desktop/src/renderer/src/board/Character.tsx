@@ -11,7 +11,6 @@ export const POSE_LABELS: Record<CharacterPose, string> = { ...STATE_LABELS, rea
 /** The body each harness's characters have: every agent shares one colour, so the shape tells them apart. */
 const BODIES: Record<Harness, CharacterBody> = { claude: 'bean', codex: 'block' };
 
-const INK = 'var(--figure-ink)';
 
 /**
  * A small robot standing for an agent or subagent: its pose and face show what it is doing, its body which harness it
@@ -60,39 +59,6 @@ export const Character = memo(function Character({
       height={tall}
     >
       {drawing}
-    </svg>
-  );
-});
-
-/** How tall the Captain is drawn in each place it appears, in px. */
-export const CAPTAIN_SIZES = { toolbar: 18, bubble: 22, avatar: 28, 'first-run': 200 } as const;
-
-/**
- * The Captain: Claude's character standing at ease in a pirate tricorn. The hat is near-black with a hairline of the
- * figure's ink, so it reads on a dark desk too, with a bone-white skull and crossbones on its crown.
- */
-export const Captain = memo(function Captain({ size }: { size: keyof typeof CAPTAIN_SIZES }) {
-  const height = CAPTAIN_SIZES[size];
-  return (
-    <svg
-      className="captain"
-      data-testid="captain"
-      data-size={size}
-      role="img"
-      aria-label="The Captain"
-      // Taller than a character's, for the crown of the hat.
-      viewBox="0 -4 32 40"
-      width={Math.round(height * 0.8)}
-      height={height}
-    >
-      <BeanBody body="bean" paint="var(--harness-claude)" />
-      {/* A hairline at every size: never wider than 1 px, so the large Captain's hat stays near-black. */}
-      <g style={{ fill: 'var(--figure-hat)', stroke: INK }} strokeWidth={Math.min(0.6, 40 / height)} strokeLinejoin="round">
-        <path d="M10.6 10 Q16 -2.2 21.4 10 Z" />
-        <path d="M4.5 11.2 Q16 5.4 27.5 11.2 Q22 9.2 16 9.5 Q10 9.2 4.5 11.2 Z" />
-      </g>
-      <circle cx="16" cy="5.4" r="1.4" style={{ fill: 'var(--figure-hat-emblem)' }} />
-      <path d="M14 8.1 L18 7.2 M14 7.2 L18 8.1" fill="none" style={{ stroke: 'var(--figure-hat-emblem)' }} strokeWidth="0.7" strokeLinecap="round" />
     </svg>
   );
 });

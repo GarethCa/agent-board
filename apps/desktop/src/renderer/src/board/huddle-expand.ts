@@ -41,7 +41,7 @@ export function withMemberExpanded<N extends Placed>(nodes: readonly N[], expand
  * Where an Esc is pressed: in a message box (with the text it holds), in any other field (a terminal, a search box), or
  * anywhere else on the board or the pop-up it is in.
  */
-export type EscAt = { in: 'message-box'; text: string } | { in: 'field' } | { in: 'board' };
+export type EscAt = { in: 'message-box'; empty: boolean } | { in: 'field' } | { in: 'board' };
 
 /**
  * What an Esc does on a huddle's board with a member expanded (`expanded`), one step a press: a message box holding text
@@ -50,5 +50,5 @@ export type EscAt = { in: 'message-box'; text: string } | { in: 'field' } | { in
  */
 export function memberEsc(expanded: boolean, at: EscAt): 'leave-box' | 'collapse' | undefined {
   if (!expanded || at.in === 'field') return undefined;
-  return at.in === 'message-box' && at.text !== '' ? 'leave-box' : 'collapse';
+  return at.in === 'message-box' && !at.empty ? 'leave-box' : 'collapse';
 }

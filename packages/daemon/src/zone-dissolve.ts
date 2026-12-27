@@ -6,6 +6,7 @@ import { runGit } from './git.ts';
 import { invalidParams, optionalBooleanParam, paramsObject, stringParam } from './params.ts';
 import { TILE_SLOT, type Agent, type AgentStart, type DaemonEvent, type DaemonMethods, type ExternalSession, type Shell, type TileMove, type Zone } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
+import { errorMessage } from './text-words.ts';
 
 interface Tile {
   position: { x: number; y: number } | null;
@@ -27,6 +28,10 @@ export interface ZoneDissolveOptions {
   broadcast(event: DaemonEvent): void;
   /** Removes the zone, telling clients of the board items that stay (`itemsLeavingZone`). */
   removeZone(id: string): Promise<unknown>;
+  /** Whether the agent is held behind an Undo: to the user, deleted already. */
+  held(sessionId: string): boolean;
+  /** Removes now the held agents that ran in the repo at `path`. */
+  removeHeld(path: string): Promise<void>;
   /** Deletes a managed clone's folder from disk (`removeManagedClone`). */
   removeClone(path: string): Promise<void>;
   /** The paths of the worktrees linked to the repo at `path`, its own checkout left out (`linkedWorktrees`). */
@@ -77,10 +82,13 @@ export function zoneDissolveHandlers<Context>(options: ZoneDissolveOptions): Rpc
       if (zone.clone !== null) throw invalidParams(`${zone.name} is still cloning: cancel the clone first`);
       if (deleteClone) {
         if (!zone.managedClone || zone.repoRoot === null) throw invalidParams(`${zone.name} is not a clone agent-board made, so its folder is left alone`);
-        const using = agents.list().filter((agent) => agent.repoRoot === zone.repoRoot);
-        if (using.length > 0) {
-          throw invalidParams(`${using.length === 1 ? 'An agent still uses' : `${using.length} agents still use`} worktrees in ${zone.name}'s clone: delete ${using.length === 1 ? 'it' : 'them'} first`);
-        }
+        const checkUnused = () => {
+          const using = agents.list().filter((agent) => agent.repoRoot === zone.repoRoot && !options.held(agent.sessionId));
+          if (using.length > 0) {
+            throw invalidParams(`${using.length === 1 ? 'An agent still uses' : `${using.length} agents still use`} worktrees in ${zone.name}'s clone: delete ${using.length === 1 ? 'it' : 'them'} first`);
+          }
+        };
+        checkUnused();
         // Their branches and commits live in the clone: worktrees an agent was deleted from, keeping them, count too.
         const linked = await options.linkedWorktrees(zone.repoRoot);
         if (linked.length > 0) {
@@ -88,6 +96,9 @@ export function zoneDissolveHandlers<Context>(options: ZoneDissolveOptions): Rpc
         }
         const sharing = zones.list().filter((other) => other.id !== id && [other.repoRoot, other.defaultRepo].some((path) => path !== null && under(path, zone.repoRoot!)));
         if (sharing.length > 0) throw invalidParams(`${sharing.map((other) => other.name).join(', ')} ${sharing.length === 1 ? 'is' : 'are'} on ${zone.name}'s clone too: delete ${sharing.length === 1 ? 'it' : 'them'} first, or keep the clone`);
+        // Only now that the clone is sure to go, and before it does. One whose removal is refused is back, and keeps it.
+        await options.removeHeld(zone.repoRoot);
+        checkUnused();
       }
 
       const inZone = {
@@ -141,7 +152,7 @@ export function zoneDissolveHandlers<Context>(options: ZoneDissolveOptions): Rpc
       externals.placeUnsorted();
       // The zone is gone for good: a clone that can't be removed is reported, not a failed delete.
       if (deleteClone) {
-        const cloneError = await options.removeClone(zone.repoRoot!).then(() => null, (error: unknown) => (error instanceof Error ? error.message : String(error)));
+        const cloneError = await options.removeClone(zone.repoRoot!).then(() => null, errorMessage);
         return { cloneError };
       }
       return { cloneError: null };

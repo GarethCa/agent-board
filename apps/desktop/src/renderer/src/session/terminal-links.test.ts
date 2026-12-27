@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { DRAFT_LINK, MAX_LINK_CHARS, bufferLinks, hyperlinkAddress, hyperlinkHint, linkHint, linkTarget, textLinks, type BufferRow } from './terminal-links';
+import { DRAFT_LINK, MAX_LINK_CHARS, bufferLinks, clickTarget, hyperlinkAddress, hyperlinkHint, linkHint, linkTarget, textLinks, type BufferRow } from './terminal-links';
 
 const urls = (text: string) => textLinks(text).map(({ url }) => url);
 
@@ -65,6 +65,43 @@ describe('where a click goes', () => {
     expect(linkHint('https://example.com/', true, keys)).toBe('⌘ click to open in a web tab, ⇧⌘ click for the browser');
     expect(linkHint('http://localhost:1/', true, keys)).toBe('⌘ click to open in a web tab');
     expect(linkHint('https://example.com/', false, keys)).toBe('⌘ click to open in the browser');
+  });
+});
+
+describe('a claude.ai link', () => {
+  const keys = { open: '⌘ click', browser: '⇧⌘ click' };
+
+  test.each(['https://claude.ai/', 'https://claude.ai/public/artifacts/0f8f?a=1#b', 'https://www.claude.ai/new', 'https://claude.ai:443/chat', 'HTTPS://CLAUDE.AI/new'])('%s goes to the browser on a plain click', (url) => {
+    expect(clickTarget(url)).toBe('browser');
+  });
+
+  test.each([
+    'https://example.com/',
+    'https://claude.com/',
+    'https://docs.claude.ai/',
+    'https://claude.ai.example.com/',
+    'https://notclaude.ai/',
+    'https://claude.ai:8443/',
+    'https://claude.ai@example.com/',
+    'https://user:pw@' + 'claude.ai/',
+    'https://example.com/?next=https://claude.ai/',
+    'http://claude.ai/',
+    'http://localhost:5173/',
+    'agent-board://draft/0f8fad5b-d9cb-469f-a165-70867728950e',
+    'not an address',
+  ])('a plain click on %s stays the terminal’s', (url) => {
+    expect(clickTarget(url)).toBeUndefined();
+  });
+
+  test('goes where any other does with ⌘', () => {
+    expect(linkTarget('https://claude.ai/new', false, true)).toBe('web-tab');
+    expect(linkTarget('https://claude.ai/new', true, true)).toBe('browser');
+  });
+
+  test('the hover says both ways, and only the one where the window has no tabs', () => {
+    expect(linkHint('https://claude.ai/new', true, keys)).toBe('click to open in the browser, ⌘ click for a web tab');
+    expect(linkHint('https://claude.ai/new', false, keys)).toBe('click to open in the browser');
+    expect(hyperlinkHint('https://claude.ai/new', true, keys)).toBe('https://claude.ai/new — click to open in the browser, ⌘ click for a web tab');
   });
 });
 

@@ -3,7 +3,7 @@ import type { Agent, AgentState, NeedsYouShows, PullRequest, HuddleWatch, Huddle
 import { galleryAgent } from './TileGallery';
 import { glanceFace, huddleGlanceFace } from './glance-tile';
 import { calmFace } from './calm-tile';
-import { crewLook, crewRow, crewTip, huddleHead, huddleStatus, huddleAsk, helperIcon, midRowFits, HUDDLE_ASK_KINDS, huddleAskKind, huddleFace, type HelperIcon, type HuddleAskKind } from './huddle';
+import { crewLook, crewRow, crewTip, huddleHead, huddleStatus, huddleAsk, helperIcon, midRowFits, huddleAskKind, huddleFace, type HelperIcon, type HuddleAskKind } from './huddle';
 
 const AT = '2026-11-14T09:00:00.000Z';
 const SHOWS: NeedsYouShows = 'explicit';
@@ -38,7 +38,6 @@ const ready = { category: 'ready-for-review' as const, label: null, waitingOn: n
 
 describe('the one thing a huddle asks for', () => {
   it('goes Needs you, then Ready to merge, then New review, then Working', () => {
-    expect(HUDDLE_ASK_KINDS).toEqual(['needs-you', 'ready-to-merge', 'new-review', 'working']);
     const cases: [boolean, boolean, boolean, HuddleAskKind][] = [
       [true, true, true, 'needs-you'],
       [true, false, false, 'needs-you'],
@@ -196,15 +195,6 @@ describe('the huddle’s watches', () => {
     ]);
   });
 
-  it('in Simplified, hides its grey watches, and gives who builds its word back once none is left', () => {
-    const review = watch({ news: [news('reviews', 'sam approved')], ask: 'new-review' });
-    const reading = huddleFace(chat('running', { status: status('Adding the retries'), watch: review }), [], SHOWS, { simplified: true });
-    expect(reading.watches.map(({ kind, tone }) => ({ kind, tone }))).toEqual([{ kind: 'reviews', tone: 'new' }]);
-    const quiet = huddleFace(chat('running', { status: status('Adding the retries'), watch: watch() }), [], SHOWS, { simplified: true });
-    expect(quiet).toMatchObject({ watches: [], buildsWord: true });
-    expect(huddleFace(chat('running', { status: status('Adding the retries'), watch: watch() }), [], SHOWS).watches).toHaveLength(2);
-  });
-
   it('marks a watch blue only while its tile offers Read', () => {
     const review = watch({ news: [news('reviews', 'sam approved')], ask: 'new-review' });
     const asking = huddleFace(chat('waiting', { ask, lastMessage: 'Which option?', watch: review }), [], SHOWS);
@@ -274,8 +264,9 @@ describe('a helper’s ask on its huddle’s tile', () => {
   it('names the helper who asks by its role, with what it asks, and Answer opens that helper', () => {
     const reviewer = helper('lens', 'waiting', { role: 'reviewer', ask, lastMessage: 'Keep the old order after a reload?' });
     const rolled = huddleAsk(chat('running'), [helper('builder', 'running'), reviewer], SHOWS);
-    expect(rolled).toMatchObject({ word: 'Reviewer needs you', dot: true, line: 'Keep the old order after a reload?', button: { kind: 'open', label: 'Answer', prominent: true }, needsYouNow: true });
+    expect(rolled).toMatchObject({ word: 'Reviewer needs you', dot: true, line: 'Keep the old order after a reload?', button: { kind: 'open', label: 'Answer', prominent: true }, needsYouNow: true, helperAwake: true });
     expect(rolled?.asker.sessionId).toBe('lens');
+    expect(rolled?.speaker.sessionId).toBe('lens');
   });
 
   it('calls a design helper its designer, and any other its builder', () => {
@@ -315,7 +306,7 @@ describe('a crew’s state on its huddle’s tile', () => {
 
   it('works while its reviewer does, though its chat is paused, saying who, and speaks for the reviewer', () => {
     const rolled = huddleAsk(chat('hibernated', { status: status('Opened #648.') }), [reviewer('running', { status: status('Reading the diff: 4 of 9 files') })], SHOWS);
-    expect(rolled).toMatchObject({ word: 'Reviewer working', wordKind: 'run', dot: false, line: 'Reading the diff: 4 of 9 files', awake: true });
+    expect(rolled).toMatchObject({ word: 'Reviewer working', wordKind: 'run', dot: false, line: 'Reading the diff: 4 of 9 files', helperAwake: true });
     expect(rolled?.speaker.sessionId).toBe('lens');
   });
 
@@ -357,7 +348,7 @@ describe('a crew’s state on its huddle’s tile', () => {
   it('is not paused while a helper is live at its prompt: that helper speaks, unfrosted, with its status', () => {
     const designer = helper('designer', 'idle', { roleName: 'designer', ledBy: null, stateSince: LATER, status: status('Three options drawn') });
     const rolled = huddleAsk(chat('hibernated'), [designer], SHOWS);
-    expect(rolled).toMatchObject({ word: 'Designer idle', wordKind: 'rest', crew: true, line: 'Three options drawn', awake: true, status: 'done' });
+    expect(rolled).toMatchObject({ word: 'Designer idle', wordKind: 'rest', crewWord: true, line: 'Three options drawn', helperAwake: true, status: 'done' });
     expect(rolled?.speaker.sessionId).toBe('designer');
     expect(huddleStatus(rolled!, 'paused')).toBe('done');
   });
@@ -371,18 +362,12 @@ describe('a crew’s state on its huddle’s tile', () => {
     expect(huddleAsk(chat('hibernated'), [reviewer('running')], SHOWS)?.button).toMatchObject({ kind: 'wake', label: 'Wake' });
   });
 
-  it('says which helper needs you, with what it asks, and stays awake for it', () => {
-    const rolled = huddleAsk(chat('running'), [reviewer('waiting', { ask, lastMessage: 'Two minutes or five?' })], SHOWS);
-    expect(rolled).toMatchObject({ word: 'Reviewer needs you', dot: true, line: 'Two minutes or five?', awake: true });
-    expect(rolled?.speaker.sessionId).toBe('lens');
-  });
-
   it('keeps a chat alone in its own words', () => {
     expect(huddleFace(chat('running'), [], SHOWS).word).toBe('Working');
   });
 });
 
-describe('a huddle’s own ask on a Simplified, Porthole or Shelf tile', () => {
+describe('a huddle’s own ask on a Porthole or Shelf tile', () => {
   const mergeChat = chat('idle', { workCategory: ready, pullRequests: [pr(647)], status: status('Approved. Checks pass.') });
   const reviewChat = chat('running', { watch: watch({ news: [news('reviews', 'sam reviewed')], ask: 'new-review' }) });
   const mergedChat = chat('idle', { pullRequests: [pr(645, 'merged')] });

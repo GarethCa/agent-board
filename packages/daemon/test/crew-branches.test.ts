@@ -1,13 +1,23 @@
 // A crew's own branch and worktree (ADR-0026), on temporary repos: cut from the builder's branch, makers' branches
-// merged into it with --no-ff, a conflict aborted with the files it was in, and removed with the crew.
+// merged into it with a merge commit, a conflict told with the files it is in, and removed with the crew.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFakeGitHub, FAKE_GITHUB_STATE, type FakeGitHubPullRequest } from '@agent-board/tracker/testing';
 import { gitCrewBranches, openCrewPullRequest, PullRequestAtAnotherCommit, upstreamMakers, type CrewBranch } from '../src/crew-branches.ts';
 import type { PrefabLine } from '../src/protocol.ts';
-import { git, gitWritesBefore, pushesTo, repoInside, tempDataDir, tempRepo, userGitConfig } from './helpers.ts';
+import { git, gitRunsBefore, gitWritesBefore, pushesTo, repoInside, tempDataDir, tempRepo, userGitConfig } from './helpers.ts';
+
+/** What the process that brings a merge's files in runs first. */
+const first = vi.hoisted(() => ({ script: '' }));
+vi.mock('../src/folder-walk.ts', async (importOriginal) => {
+  const real = await importOriginal<typeof import('../src/folder-walk.ts')>();
+  return { ...real, walkFolders: ((script, ...rest) => real.walkFolders(first.script + script, ...rest)) satisfies typeof real.walkFolders };
+});
+afterEach(() => {
+  first.script = '';
+});
 
 /** A repo with a branch for each maker, `api` and `ui`, cut from its first commit, and a committer of its own. */
 function makersRepo() {
@@ -29,6 +39,14 @@ function commit(repo: string, branch: string, file: string, text: string) {
 }
 
 describe("a crew's branch", () => {
+  it('is not cut by a git too old to merge into it', async () => {
+    const repo = realpathSync(tempRepo());
+    git(repo, 'branch', '-M', 'main');
+    gitRunsBefore('--version', () => "echo 'git version 2.37.9'; exit 0");
+    await expect(gitCrewBranches(tempDataDir()).cut(repo, 'main')).rejects.toThrow("a crew's merge needs git 2.38 or later");
+    expect(git(repo, 'branch', '--list', '--format=%(refname:short)')).toBe('main');
+  });
+
   it('is cut from the builder branch, in a worktree of its own, its name free in the repo', async () => {
     const repo = makersRepo();
     git(repo, 'branch', 'api-crew');
@@ -55,6 +73,111 @@ describe("a crew's branch", () => {
     expect(git(placed.worktree, 'rev-parse', '--abbrev-ref', 'HEAD')).toBe('api-crew');
   });
 
+  it.each([
+    { what: 'a folder of ignored files where it puts a file', ignored: 'build/out.o', made: 'build' },
+    { what: 'an ignored file where it puts a folder', ignored: 'gen', made: 'gen/x' },
+    { what: 'an ignored file in a folder it turns into a file', ignored: 'd/x.log', made: 'd' },
+  ])('is not merged into with $what, and nothing is touched', async ({ ignored, made }) => {
+    const repo = makersRepo();
+    commit(repo, 'main', '.gitignore', 'build/\n/gen\n*.log\n');
+    mkdirSync(join(repo, 'd'));
+    commit(repo, 'main', 'd/file', 'before\n');
+    git(repo, 'branch', '--force', 'api', 'main');
+    commit(repo, 'api', 'a', 'api\n');
+    git(repo, 'checkout', '--quiet', 'api');
+    if (made === 'd') git(repo, 'rm', '--quiet', '-r', 'd');
+    mkdirSync(dirname(join(repo, made)), { recursive: true });
+    writeFileSync(join(repo, made), 'api\n');
+    git(repo, 'add', '--force', made);
+    git(repo, 'commit', '--quiet', '-m', 'api');
+    git(repo, 'checkout', '--quiet', 'main');
+    const branches = gitCrewBranches(tempDataDir());
+    const crew = await branches.cut(repo, 'main');
+    mkdirSync(dirname(join(crew.worktree, ignored)), { recursive: true });
+    writeFileSync(join(crew.worktree, ignored), 'mine\n');
+
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringMatching(new RegExp(`^could not merge into its files: \\S*/${ignored} is in the way`)) });
+    expect(readFileSync(join(crew.worktree, ignored), 'utf8')).toBe('mine\n');
+    expect(git(crew.worktree, 'status', '--porcelain')).toBe('');
+    rmSync(join(crew.worktree, ignored.split('/')[0] === 'build' ? 'build' : ignored), { recursive: true });
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ merged: true, files: expect.any(Array) });
+    expect(git(crew.worktree, 'status', '--porcelain')).toBe('');
+  });
+
+  it('is as it was when a merge fails part way, and is merged into once it can be', async () => {
+    const repo = makersRepo();
+    mkdirSync(join(repo, 'z'));
+    for (const file of ['a', 'gone', 'z/file']) commit(repo, 'main', file, 'before\n');
+    git(repo, 'branch', '--force', 'api', 'main');
+    git(repo, 'checkout', '--quiet', 'api');
+    git(repo, 'rm', '--quiet', 'gone');
+    mkdirSync(join(repo, 'new'));
+    for (const file of ['a', 'new/file', 'z/file']) writeFileSync(join(repo, file), 'api\n');
+    git(repo, 'add', '--all');
+    git(repo, 'commit', '--quiet', '-m', 'api');
+    git(repo, 'checkout', '--quiet', 'main');
+    const branches = gitCrewBranches(tempDataDir());
+    const crew = await branches.cut(repo, 'main');
+    const before = readdirSync(crew.worktree, { recursive: true }).sort();
+    chmodSync(join(crew.worktree, 'z'), 0o555);
+    try {
+      expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringMatching(/^could not merge into its files: EACCES/) });
+      expect(git(crew.worktree, 'status', '--porcelain')).toBe('');
+      expect(readdirSync(crew.worktree, { recursive: true }).sort()).toEqual(before);
+    } finally {
+      chmodSync(join(crew.worktree, 'z'), 0o755);
+    }
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ merged: true, files: expect.any(Array) });
+    expect(git(crew.worktree, 'status', '--porcelain')).toBe('');
+  });
+
+  it.each([
+    ['is made', false],
+    ['is undone, as its branch can not be moved', true],
+  ])('is told of an old file that could not be deleted when a merge %s', async (_, isLocked) => {
+    const repo = makersRepo();
+    for (const file of ['a', 'b']) commit(repo, 'main', file, `${file}\n`);
+    git(repo, 'branch', '--force', 'api', 'main');
+    for (const file of ['a', 'b']) commit(repo, 'api', file, 'api\n');
+    const branches = gitCrewBranches(realpathSync(tempDataDir()));
+    const crew = await branches.cut(repo, 'main');
+    const lock = join(repo, '.git', 'refs', 'heads', `${crew.branch}.lock`);
+    if (isLocked) writeFileSync(lock, '');
+    first.script = `{
+      const fs = require('node:fs');
+      const real = fs.unlinkSync;
+      fs.unlinkSync = (name) => {
+        if (fs.readFileSync(name, 'utf8') === 'a\\n') throw Object.assign(new Error('EPERM: no'), { code: 'EPERM' });
+        return real(name);
+      };
+    }`;
+    const left = /a as it was before is beside it, as \.agent-board-\S+ \(EPERM\)/;
+    const merged = await branches.merge(crew, 'api', 'Merge api');
+    expect(merged).toEqual(isLocked ? { error: expect.stringMatching(new RegExp(`could not move .*; ${left.source}$`, 's')) } : { merged: true, files: ['a', 'b'], left: expect.stringMatching(left) });
+    // Nothing else is left: the merge's files are all in, or all out again.
+    expect(git(crew.worktree, 'status', '--porcelain')).toMatch(/^\?\? \.agent-board-\S+$/);
+    expect(readFileSync(join(crew.worktree, 'a'), 'utf8')).toBe(isLocked ? 'a\n' : 'api\n');
+  });
+
+  it('has the files a merge brings outside its sparse checkout left out, and is merged into again', async () => {
+    const repo = makersRepo();
+    mkdirSync(join(repo, 'in'));
+    mkdirSync(join(repo, 'out'));
+    for (const file of ['in/a', 'out/b']) commit(repo, 'main', file, 'before\n');
+    git(repo, 'branch', '--force', 'api', 'main');
+    commit(repo, 'api', 'out/c', 'api\n');
+    const branches = gitCrewBranches(tempDataDir());
+    const crew = await branches.cut(repo, 'main');
+    git(crew.worktree, 'sparse-checkout', 'set', 'in');
+    for (const text of ['again\n', undefined]) {
+      expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ merged: true, files: ['out/c'] });
+      expect(git(crew.worktree, 'status', '--porcelain')).toBe('');
+      expect(existsSync(join(crew.worktree, 'out/c'))).toBe(false);
+      if (text !== undefined) commit(repo, 'api', 'out/c', text);
+    }
+    expect(git(crew.worktree, 'show', 'HEAD:out/c')).toBe('again');
+  });
+
   it("merges a maker's branch with a merge commit, and says when there is nothing new to merge", async () => {
     const repo = makersRepo();
     commit(repo, 'api', 'api.ts', 'export const api = 1;\n');
@@ -68,7 +191,7 @@ describe("a crew's branch", () => {
     expect(await branches.merge(crew, 'api', 'Merge api again')).toEqual({ merged: false });
   });
 
-  it('aborts a merge that conflicts, naming the files, and leaves the crew branch as it was', async () => {
+  it('makes no merge that conflicts, naming the files, and leaves the crew branch as it was', async () => {
     const repo = makersRepo();
     commit(repo, 'api', 'shared.ts', 'export const a = 1;\n');
     commit(repo, 'ui', 'shared.ts', 'export const a = 2;\n');
@@ -89,7 +212,29 @@ describe("a crew's branch", () => {
     expect(await branches.merge(crew, 'gone', 'Merge gone')).toEqual({ error: expect.stringMatching(/gone/) });
   });
 
-  it('finishes a merge left half-done (a daemon stopped mid-merge) before merging the next, never blaming that one', async () => {
+  it('refuses a merge with a folder whose name is not text, touching nothing', async () => {
+    const repo = tempRepo();
+    const branches = gitCrewBranches(tempDataDir());
+    const crew = await branches.cut(repo, 'main');
+    // Made as objects, as not every disk can hold such a name.
+    const made = (args: string[], input?: Buffer) => execFileSync('git', ['-C', repo, ...args], { input, encoding: 'utf8' }).trim();
+    const blob = made(['hash-object', '-w', '--stdin'], Buffer.from('new\n'));
+    const folder = made(['mktree', '-z'], Buffer.from(`100644 blob ${blob}\tnew\0`));
+    const root = made(['mktree', '-z'], Buffer.concat([
+      execFileSync('git', ['-C', repo, 'ls-tree', '-z', 'main']),
+      Buffer.from(`100644 blob ${blob}\tplain\0`),
+      Buffer.from(`040000 tree ${folder}\t\xff\0`, 'latin1'),
+    ]));
+    git(repo, 'branch', 'api', made(['commit-tree', '-p', 'main', '-m', 'api', root]));
+    const before = git(repo, 'rev-parse', crew.branch);
+
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringContaining("isn't UTF-8") });
+    expect(git(repo, 'rev-parse', crew.branch)).toBe(before);
+    expect(git(crew.worktree, 'status', '--porcelain')).toBe('');
+    expect(existsSync(join(crew.worktree, 'plain'))).toBe(false);
+  });
+
+  it('leaves a merge somebody left half-done in its crew worktree as it is, and says so', async () => {
     const repo = makersRepo();
     commit(repo, 'api', 'shared.ts', 'export const a = 1;\n');
     commit(repo, 'ui', 'shared.ts', 'export const a = 2;\n');
@@ -98,12 +243,14 @@ describe("a crew's branch", () => {
     const branches = gitCrewBranches(tempDataDir());
     const crew = await branches.cut(repo, 'main');
     await branches.merge(crew, 'api', 'Merge api');
-    // As a daemon stopped between a conflicting merge and its abort leaves it.
     expect(() => git(crew.worktree, 'merge', '--no-ff', '--no-edit', 'ui')).toThrow();
 
-    expect(await branches.merge(crew, 'docs', 'Merge docs')).toEqual({ merged: true, files: expect.any(Array) });
-    expect(git(crew.worktree, 'status', '--porcelain')).toBe('');
-    expect(existsSync(join(crew.worktree, 'docs.md'))).toBe(true);
+    const before = git(crew.worktree, 'status', '--porcelain');
+
+    expect(await branches.merge(crew, 'docs', 'Merge docs')).toEqual({ error: expect.stringContaining('git merge --abort') });
+    expect(git(crew.worktree, 'status', '--porcelain')).toBe(before);
+    git(crew.worktree, 'merge', '--abort');
+    expect(await branches.merge(crew, 'docs', 'Merge docs')).toEqual({ merged: true, files: ['docs.md'] });
   });
 
   it('merges beside changes in files the merge leaves alone, and waits on changes in files it touches', async () => {
@@ -136,6 +283,47 @@ describe("a crew's branch", () => {
     writeFileSync(join(crew.worktree, 'é.md'), 'mine\n');
     expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ waits: ['é.md'] });
     expect(await branches.uncommitted(crew.worktree)).toEqual(['é.md']);
+  });
+
+  it('puts its files back when its branch can not be moved, with nothing left to commit', async () => {
+    const repo = makersRepo();
+    commit(repo, 'api', 'api.ts', 'export const api = 1;\n');
+    const branches = gitCrewBranches(tempDataDir());
+    const crew = await branches.cut(repo, 'main');
+    const tip = git(repo, 'rev-parse', crew.branch);
+    const lock = join(repo, '.git', 'refs', 'heads', `${crew.branch}.lock`);
+    writeFileSync(lock, '');
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringMatching(/^could not move main-crew: .*main-crew\.lock/s) });
+    expect(existsSync(join(crew.worktree, 'api.ts'))).toBe(false);
+    expect(git(crew.worktree, 'status', '--porcelain')).toBe('');
+    expect(git(repo, 'rev-parse', crew.branch)).toBe(tip);
+
+    rmSync(lock);
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ merged: true, files: ['api.ts'] });
+  });
+
+  it('changes nothing while something else holds the lock of its index', async () => {
+    const repo = makersRepo();
+    commit(repo, 'api', 'api.ts', 'export const api = 1;\n');
+    const branches = gitCrewBranches(tempDataDir());
+    const crew = await branches.cut(repo, 'main');
+    const tip = git(repo, 'rev-parse', crew.branch);
+    const lock = join(repo, '.git', 'worktrees', crew.branch, 'index.lock');
+    writeFileSync(lock, '');
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringMatching(/index\.lock is held/) });
+    expect(existsSync(lock)).toBe(true);
+    expect(existsSync(join(crew.worktree, 'api.ts'))).toBe(false);
+    expect(git(repo, 'rev-parse', crew.branch)).toBe(tip);
+  });
+
+  it("merges into the repo's own checkout, where the builder of a crew that took over its branch works there", async () => {
+    const repo = makersRepo();
+    commit(repo, 'api', 'api.ts', 'export const api = 1;\n');
+    writeFileSync(join(repo, 'notes.txt'), 'mine\n');
+    const branches = gitCrewBranches(tempDataDir());
+    expect(await branches.merge({ repoRoot: repo, worktree: repo, branch: 'main' }, 'api', 'Merge api')).toEqual({ merged: true, files: ['api.ts'] });
+    expect(git(repo, 'status', '--porcelain')).toBe('?? notes.txt');
+    expect(git(repo, 'log', '-1', '--format=%s')).toBe('Merge api');
   });
 
   it("lists a maker's uncommitted changes, but for the board's own files", async () => {
@@ -250,15 +438,15 @@ describe("a maker's own git hooks", () => {
   });
 });
 
-describe("the programs the repo's own config names", () => {
-  /** A script that leaves `marker` when run: the program an agent could point the repo's config at. */
-  function evil(marker: string): string {
-    const path = join(tempDataDir(), 'evil');
-    writeFileSync(path, `#!/bin/sh\ntouch "${marker}"\nexit 1\n`);
-    chmodSync(path, 0o755);
-    return path;
-  }
+/** A script that leaves `marker` when run: the program an agent could point the repo's config at. */
+function evil(marker: string, exit = 1): string {
+  const path = join(tempDataDir(), 'evil');
+  writeFileSync(path, `#!/bin/sh\ntouch "${marker}"\nexit ${exit}\n`);
+  chmodSync(path, 0o755);
+  return path;
+}
 
+describe("the programs the repo's own config names", () => {
   it("never sign the crew's merge, so a gpg.program the repo names never runs", async () => {
     const repo = makersRepo();
     const marker = join(tempDataDir(), 'signed');
@@ -370,11 +558,8 @@ describe("a key the repo's own config comes to set as the crew merges", () => {
 
   it("merges with git's own merge, not a driver it names after the check", async () => {
     const marker = join(tempDataDir(), 'driver-ran');
-    const evil = join(tempDataDir(), 'evil');
-    writeFileSync(evil, `#!/bin/sh\ntouch "${marker}"\nexit 0\n`);
-    chmodSync(evil, 0o755);
     const { repo, branches, crew } = await mergingCrew();
-    gitWritesBefore('merge --no-ff', repo, 'merge.evil.driver', evil);
+    gitWritesBefore('merge-tree --write-tree', repo, 'merge.evil.driver', evil(marker, 0));
     expect(await branches.merge(crew, 'ui', 'Merge ui')).toEqual({ merged: true, files: expect.any(Array) });
     expect(existsSync(marker)).toBe(false);
     expect(readFileSync(join(crew.worktree, 'notes.txt'), 'utf8')).toBe('one, said api\ntwo\nthree, said ui\n');
@@ -406,6 +591,16 @@ describe("the crew's pull request", () => {
   }
   const tipOf = (crew: CrewBranch) => git(crew.repoRoot, 'rev-parse', crew.branch);
   const fromFork = { isCrossRepository: true, headRepositoryOwner: { login: 'stranger' } };
+
+  it("is opened without an upstream for the crew branch where the repo's config is a link, writing nothing through it", async () => {
+    const { crew, openIt } = await crewOnGitHub();
+    const [config, outside] = [join(crew.repoRoot, '.git', 'config'), join(tempDataDir(), 'theirs')];
+    renameSync(config, outside);
+    symlinkSync(outside, config);
+    const before = readFileSync(outside, 'utf8');
+    await openIt();
+    expect(readFileSync(outside, 'utf8')).toBe(before);
+  });
 
   it('is the one open already of the crew branch, as a daemon that stopped before saving it finds it again', async () => {
     const { github, openIt } = await crewOnGitHub();

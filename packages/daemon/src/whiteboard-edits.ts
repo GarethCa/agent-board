@@ -37,7 +37,6 @@ export const conflict = (message: string) => new RpcMethodError(BOARD_ERROR.conf
 const USER_KEY = 'user';
 export const keyOf = (who: WhiteboardWho) => (who.kind === 'user' ? USER_KEY : `agent:${who.sessionId}`);
 export const same = (a: WhiteboardWho, b: WhiteboardWho) => keyOf(a) === keyOf(b);
-export const whoName = (who: WhiteboardWho) => (who.kind === 'user' ? 'the user' : who.name);
 /** An item's id as messages and the CLI say it. */
 export const shortId = (id: string) => id.slice(0, 8);
 

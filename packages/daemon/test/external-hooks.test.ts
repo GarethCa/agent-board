@@ -52,16 +52,9 @@ describe('installing the external hooks', () => {
     const path = settingsFile();
     installExternalHooks(path, 'claude', SHIM);
     const { hooks } = read(path);
+    // PostToolUseFailure is left out: only an agent needs it, so an install from before it was sent still reads as installed.
     expect(Object.keys(hooks!).sort()).toEqual(CLAUDE_HOOK_EVENTS.filter((event) => event !== 'PostToolUseFailure').sort());
     expect(hooks!.Stop).toEqual([{ hooks: [{ type: 'command', command: externalHookCommand(SHIM, 'claude'), timeout: 5 }] }]);
-    expect(externalHooksInstalled(path, 'claude', SHIM)).toBe(true);
-  });
-
-  it('leaves out PostToolUseFailure, which only an agent needs, so an install from before it was sent still reads as installed', () => {
-    const path = settingsFile();
-    installExternalHooks(path, 'claude', SHIM);
-    const { hooks } = read(path);
-    expect(hooks).not.toHaveProperty('PostToolUseFailure');
     expect(externalHooksInstalled(path, 'claude', SHIM)).toBe(true);
   });
 
@@ -166,6 +159,7 @@ describe('the hook file as the user keeps it', () => {
       installExternalHooks(path, 'claude', SHIM);
       uninstallExternalHooks(path, 'claude');
       expect(readFileSync(path, 'utf8')).toBe(text);
+      expect(externalHooksInstalled(path, 'claude', SHIM)).toBe(false);
     }
   });
 
@@ -179,14 +173,6 @@ describe('the hook file as the user keeps it', () => {
 });
 
 describe('uninstalling the external hooks', () => {
-  it("leaves the user's settings exactly as they were before installing", () => {
-    const path = settingsFile(USER_SETTINGS);
-    installExternalHooks(path, 'claude', SHIM);
-    uninstallExternalHooks(path, 'claude');
-    expect(read(path)).toEqual(USER_SETTINGS);
-    expect(externalHooksInstalled(path, 'claude', SHIM)).toBe(false);
-  });
-
   it('removes the hooks key it created, and hooks for an older shim', () => {
     const path = settingsFile({ model: 'opus' });
     installExternalHooks(path, 'claude', '/old/agent-board-hook');

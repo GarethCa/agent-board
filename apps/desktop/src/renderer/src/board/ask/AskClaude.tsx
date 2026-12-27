@@ -12,7 +12,7 @@ import { AgentSetupChips, type AgentSetup } from '../AgentSetup';
 import { CONNECTOR_EDGE_PREFIX, endOfNode, nodeIdOf } from '../connectors/endpoints';
 import { selectedNodes } from '../editing/selection';
 import { CanvasLayer } from '../items/CanvasLayer';
-import { boundsOnBoard, isItemNode, placeOnBoard } from '../items/items';
+import { boundsOnBoard, isItemNode, nodeSelector, placeOnBoard } from '../items/items';
 import { shapeData } from '../items/text-style';
 import { shapeWords } from '../items/shapes/sections';
 import { isSessionTile, isZone, repoName, type BoardNode } from '../tiles';
@@ -185,7 +185,7 @@ function AskClaudePopover({
     const before = getViewport();
     const { zoom, scale } = captureZoom(bounds, { width: pane.width - 2 * CAPTURE_MARGIN, height: pane.height - 2 * CAPTURE_MARGIN }, window.devicePixelRatio, store.getState().maxZoom);
     const shown = [
-      ...Object.values(asking.objects).map((end) => `.react-flow__node[data-id="${CSS.escape(nodeIdOf(end))}"]`),
+      ...Object.values(asking.objects).map((end) => nodeSelector(nodeIdOf(end))),
       ...asking.connectorIds.flatMap((id) => [`[data-testid="rf__edge-${CSS.escape(`${CONNECTOR_EDGE_PREFIX}${id}`)}"]`, `.connector-label[data-connector="${CSS.escape(id)}"]`]),
     ];
     const marked = [...document.querySelectorAll(shown.join(','))];

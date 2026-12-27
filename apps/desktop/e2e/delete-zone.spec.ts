@@ -17,7 +17,7 @@ test('âŒ« on a selected repo zone asks, leaves its tiles and the repo alone, and
     expect(before).toMatchObject({ kind: 'repo', repoRoot: repo });
     const zone = zoneNamed(page, before!.name);
     await zone.getByRole('button', { name: 'New shell in zone' }).click();
-    await page.getByRole('button', { name: 'Close session window' }).click();
+    await page.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     const shell = page.getByTestId('shell-tile');
     await expect(shell).toHaveCount(1);
     const placed = (await page.evaluate(() => window.agentBoard.shells.list()))[0]!;
@@ -83,7 +83,7 @@ test("the context menu's Delete is enabled on a selected zone, and the zone's â‹
   }
 });
 
-test('a managed clone offers an unticked box that deletes its folder too, and âŒ˜Z then brings the zone back as a group', async () => {
+test('a managed clone offers an unticked box that deletes its folder too, and âŒ˜Z then brings the zone back with no repo', async () => {
   const { dir, repo, env } = scratch('waiting');
   const reposDir = join(dir, 'repos');
   const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, repos: [{ nameWithOwner: 'acme/app', description: 'The app', cloneFrom: repo }] });
@@ -121,7 +121,7 @@ test('a managed clone offers an unticked box that deletes its folder too, and âŒ
     await page.keyboard.press('ControlOrMeta+Z');
     await expect(zoneNamed(page, before!.name)).toHaveCount(1);
     expect((await zones(page))[0]).toMatchObject({ id: before!.id, kind: 'unbound', repoRoot: null });
-    await expect(page.getByText('is back as a group')).toBeVisible();
+    await expect(page.getByText('is back with no repo')).toBeVisible();
   } finally {
     await app.close();
     github.dispose();
@@ -141,7 +141,7 @@ test('a zone selected with a note and a shell is one confirmation and one undo s
       () => window.agentBoard.items.create({ kind: 'sticky', zoneId: null, x: 900, y: 100, width: 160, height: 120, data: { text: 'note', color: '#fff3a3' } }),
     );
     await zoneNamed(page, made!.name).getByRole('button', { name: 'New shell in zone' }).click();
-    await page.getByRole('button', { name: 'Close session window' }).click();
+    await page.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(page.getByTestId('shell-tile')).toHaveCount(1);
     await expect(page.getByTestId('sticky')).toHaveCount(1);
 

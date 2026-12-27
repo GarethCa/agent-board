@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEv
 import { Check, ChevronLeft, ListTodo, MessageCircleQuestion, Send, SkipForward, SquareTerminal } from 'lucide-react';
 import { MAX_REPLY_LENGTH, MAX_STEP_ANSWER } from '@agent-board/daemon/protocol';
 import { Button, Kbd, type MenuEntry } from '../ui';
+import { sendWords } from './items/steps-view';
 import { MoreMenu } from './MoreMenu';
 import { answerText, chipWords, nextAfter, type QuickAskAnswer, type QuickAskData } from './quick-ask';
 
@@ -48,9 +49,6 @@ export function AskChip({ ask, open, ref, ...rest }: { ask: QuickAskData; open: 
     </button>
   );
 }
-
-/** What Send says: how many answers it sends. */
-const sendWords = (answers: number) => (answers === 0 ? 'Send' : answers === 1 ? 'Send 1 answer' : `Send ${answers} answers`);
 
 /** What the line under the answers says of Claude's dialog: it takes them all at once. */
 export const takesAllWords = (count: number) =>

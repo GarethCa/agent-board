@@ -6,6 +6,7 @@ import type { WhiteboardChanged, WhiteboardItem, WhiteboardItemFields, Whiteboar
 import type { WhiteboardsApi } from '../../../preload/api';
 import { ipcErrorMessage } from '../../../shared/errors';
 import { standIns, stillApart, stillShapes } from './mermaid-shapes';
+import { authorName, endsOf } from './sections';
 
 /** Something to tell the user: what came of a save or an undo that isn't what they drew. */
 export interface SheetNews {
@@ -73,17 +74,15 @@ interface UndoStep {
 }
 
 const USER: WhiteboardWho = { kind: 'user' };
-const nameOf = (who: WhiteboardWho | undefined): string => (who === undefined ? 'Someone else' : who.kind === 'user' ? 'You' : who.name);
+const nameOf = (who: WhiteboardWho | undefined): string => (who === undefined ? 'Someone else' : authorName(who));
 
 /** The ids an op is about: its item, and for a connector the two it joins. */
 const idsOf = (op: WhiteboardOp): string[] => {
   if (op.op === 'rename') return [];
-  const ends = op.op === 'remove' ? [] : [op.data?.from, op.data?.to].map((end) => (end as { id?: string } | undefined)?.id);
-  return [op.id, ...ends].filter((id) => id !== undefined);
+  return [op.id, ...(op.op === 'remove' ? [] : endsOf(op.data))].filter((id) => id !== undefined);
 };
 
-const joins = (item: WhiteboardItem, id: string): boolean =>
-  item.kind === 'connector' && [item.data.from, item.data.to].some((end) => (end as { id?: string } | undefined)?.id === id);
+const joins = (item: WhiteboardItem, id: string): boolean => item.kind === 'connector' && endsOf(item.data).includes(id);
 
 const PLACE = ['x', 'y', 'width', 'height', 'z', 'rotation', 'parent'] as const;
 /** The fields of its place an op gives. */

@@ -11,7 +11,6 @@ const device = (overrides: Partial<SimulatorDevice> = {}): SimulatorDevice => ({
   streamUrl: null,
   viewOnly: null,
   deviceHub: null,
-  bootedHere: false,
   ...overrides,
 });
 const installed = (...devices: SimulatorDevice[]): SimulatorsState => ({ xcode: 'installed', devices });

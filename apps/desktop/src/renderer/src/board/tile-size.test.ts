@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AGENT_TILE_SIZE } from '@agent-board/daemon/board-layout';
-import { clampTileSize, keepTileSizes, TILE_MAX_SIZE, TILE_MIN_SIZE, tileSizeOf, tileSizesFrom, withTileSize } from './tile-size';
+import { clampTileSize, keepPresent, TILE_MAX_SIZE, TILE_MIN_SIZE, tileSizeOf, tileSizesFrom, withTileSize } from './tile-size';
 
 describe('clampTileSize', () => {
   it('snaps to the step and stays between the least and most', () => {
@@ -30,8 +30,8 @@ describe('tile sizes', () => {
 
   it('keep only the tiles still on the board', () => {
     const sizes = withTileSize(withTileSize({}, 'agent:a', { width: 400, height: 304 }), 'agent:b', { width: 320, height: 200 });
-    expect(Object.keys(keepTileSizes(sizes, new Set(['agent:b'])))).toEqual(['agent:b']);
-    expect(keepTileSizes(sizes, new Set(['agent:a', 'agent:b']))).toBe(sizes);
+    expect(Object.keys(keepPresent(sizes, new Set(['agent:b'])))).toEqual(['agent:b']);
+    expect(keepPresent(sizes, new Set(['agent:a', 'agent:b']))).toBe(sizes);
   });
 
   it('are read from the view state, taking only well-formed ones', () => {

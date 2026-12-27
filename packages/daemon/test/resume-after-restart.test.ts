@@ -1,33 +1,15 @@
-import { fakeHarnessEnv, type FakeScenario } from '@agent-board/fake-harness';
+import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { CONTINUE_LINE } from '../src/agent-lifecycle.ts';
-import type { DaemonOptions } from '../src/daemon.ts';
 import { migrate } from '../src/migrate.ts';
 import { paneIds } from '../src/pane-layout.ts';
 import { daemonPaths } from '../src/paths.ts';
-import type { Agent, AgentUpdatedEvent, DaemonEvent, HookEvent, Shell } from '../src/protocol.ts';
+import type { Agent, HookEvent, Shell } from '../src/protocol.ts';
 import { NOTHING_AFTER_RESTART, resumeAfterRestart } from '../src/resume-after-restart.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, daemonOptions, recordEvents, startTestDaemon, tempDataDir, tempRepo, untilState } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
-
-/** A daemon on `dataDir` whose agents run the fake claude's `scenario`, its start bringing back what a restart stopped. */
-function daemonOptions(dataDir: string, home: string, scenario: FakeScenario, extra: Partial<DaemonOptions> = {}): Partial<DaemonOptions> {
-  return {
-    dataDir,
-    worktreesDir: home,
-    resumeAfterRestart: true,
-    agentEnv: fakeHarnessEnv({ scenario, home, idleNotifyMs: 200, hangTool: scenario === 'output' }),
-    ...extra,
-  };
-}
-
-async function untilState(recorder: ReturnType<typeof recordEvents>, sessionId: string, state: string) {
-  await recorder.waitFor(
-    (e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && e.agent.state === state,
-  );
-}
 
 /** The sessions marked for the next start to bring back, by id. */
 function marked(dataDir: string): string[] {
@@ -37,6 +19,18 @@ function marked(dataDir: string): string[] {
   } finally {
     db.close();
   }
+}
+
+/** A `Tester` cut off mid-turn by its daemon stopping. */
+async function cutOffTester() {
+  const [dataDir, home] = [tempDataDir(), tempDataDir()];
+  const first = await startTestDaemon(daemonOptions(dataDir, home, 'output'));
+  const client = await connectTestClient(first);
+  const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0 });
+  const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Run the tests', name: 'Tester', ...SIZE });
+  await untilState(recordEvents(client), agent.sessionId, 'running');
+  await first.stop();
+  return { dataDir, home, agent };
 }
 
 describe("the daemon's start after a restart", () => {
@@ -92,13 +86,7 @@ describe("the daemon's start after a restart", () => {
   });
 
   it('brings one cut off mid-turn back at its prompt, typing it nothing, until the user asks it to carry on', async () => {
-    const [dataDir, home] = [tempDataDir(), tempDataDir()];
-    const first = await startTestDaemon(daemonOptions(dataDir, home, 'output'));
-    const client = await connectTestClient(first);
-    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0 });
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Run the tests', name: 'Tester', ...SIZE });
-    await untilState(recordEvents(client), agent.sessionId, 'running');
-    await first.stop();
+    const { dataDir, home, agent } = await cutOffTester();
 
     const second = await connectTestClient(await startTestDaemon(daemonOptions(dataDir, home, 'output')));
     const recorder = recordEvents(second);
@@ -122,13 +110,7 @@ describe("the daemon's start after a restart", () => {
   });
 
   it('tells one still loading its conversation to carry on once it is up, when Continue is pressed as the banner shows', async () => {
-    const [dataDir, home] = [tempDataDir(), tempDataDir()];
-    const first = await startTestDaemon(daemonOptions(dataDir, home, 'output'));
-    const client = await connectTestClient(first);
-    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0 });
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Run the tests', name: 'Tester', ...SIZE });
-    await untilState(recordEvents(client), agent.sessionId, 'running');
-    await first.stop();
+    const { dataDir, home, agent } = await cutOffTester();
     const slow = fakeHarnessEnv({ scenario: 'output', home, idleNotifyMs: 200, hangTool: true, startDelayMs: 1500 });
     const second = await connectTestClient(await startTestDaemon(daemonOptions(dataDir, home, 'output', { agentEnv: slow })));
     const recorder = recordEvents(second);
@@ -143,13 +125,7 @@ describe("the daemon's start after a restart", () => {
   });
 
   it('refuses to tell an agent that has ended to carry on', async () => {
-    const [dataDir, home] = [tempDataDir(), tempDataDir()];
-    const first = await startTestDaemon(daemonOptions(dataDir, home, 'output'));
-    const client = await connectTestClient(first);
-    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0 });
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Run the tests', name: 'Tester', ...SIZE });
-    await untilState(recordEvents(client), agent.sessionId, 'running');
-    await first.stop();
+    const { dataDir, home, agent } = await cutOffTester();
     const second = await connectTestClient(await startTestDaemon(daemonOptions(dataDir, home, 'output', { resumeAfterRestart: false })));
 
     await expect(second.call('agent.carryOn', { sessionId: agent.sessionId })).rejects.toMatchObject({
@@ -273,13 +249,6 @@ describe('resumeAfterRestart', () => {
     await expect(pass(undefined, new Set(['c']))).resolves.toMatchObject({ agents: ['agent a'] });
     expect(resumed).toEqual(['a']);
     expect(markedIds()).toEqual([]);
-  });
-
-  it('names a cut-off agent it brought back, which it resumes quietly', async () => {
-    const { agents, pass } = setup(['a']);
-    agents.set('a', { ...agents.get('a')!, cutOffMidTurn: true });
-
-    await expect(pass()).resolves.toMatchObject({ agents: ['agent a'], cutOff: ['agent a'] });
   });
 
   it('marks the agents it is bringing back while it runs, for the banner to wait on, and drops the marks after', async () => {

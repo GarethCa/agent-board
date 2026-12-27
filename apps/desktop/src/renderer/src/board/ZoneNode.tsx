@@ -5,25 +5,17 @@ import { NodeResizeControl, ResizeControlVariant, type ControlPosition, type Nod
 import { Broom, ChevronDown, CircleDot, Ellipsis, GitBranch, Link2, ListPlus, Plus, X } from 'lucide-react';
 import { Chip, EditableName, Menu, useRenaming } from '../ui';
 import { folderLabel } from './folders';
-import { TAB_AT_REST, TAB_FOLD_ORDER, bindEntries, cleanUpHint, newAgentMenu, tidyBlocked, tidyMenu, zoneMenu, zoneTabEntries, zoneTabRows, type ZoneBindingActions, type ZoneTabChip } from './menu-model';
+import { TAB_AT_REST, TAB_FOLD_ORDER, TAB_ORDER, bindEntries, cleanUpHint, newAgentMenu, tidyBlocked, tidyMenu, zoneMenu, zoneTabEntries, zoneTabRows, type ZoneBindingActions, type ZoneTabChip } from './menu-model';
 import { zoneResizeMin } from './zone-resize-min';
 import { useSavedOnRelease } from './use-saved-on-release';
 import { tokenNumber } from '../theme';
 import { useZoneTabFold } from './zone-tab-fold';
-import { useSimplified } from '../design';
-import { FoldButton, FoldedZone } from './FoldedZone';
-import { ProjectWell } from './ProjectWell';
+import { FoldedZone } from './FoldedZone';
 import {
-  AddIssueContext,
-  BindZoneContext,
-  CancelCloneContext,
   DropTargetContext,
-  NewAgentContext,
-  NewShellContext,
   whyNoAgents,
   ZoneBindingContext,
   ZoneResizeContext,
-  ZoneTrackerContext,
 } from './zone-contexts';
 import type { ClusterView, ShelfView } from './shelves';
 import { ClustersView, ShelvesView } from './ShelvesView';
@@ -107,7 +99,7 @@ function themeFillOpacity(): number {
 }
 
 /**
- * The tab's Clean up button, and the ▾ beside it: a menu of Clean up now, the zone's spacing, and where the spacing for new zones
+ * The tab's Tidy button, and the ▾ beside it: a menu of Tidy this zone, its Tidy settings, and where the spacing for new zones
  * is set (named as it is now, read as the menu opens).
  */
 function TidyChips({ zone, binding, clusters }: { zone: Zone; binding: ZoneBindingActions; clusters: ClusterView | undefined }) {
@@ -118,21 +110,21 @@ function TidyChips({ zone, binding, clusters }: { zone: Zone; binding: ZoneBindi
   const blocked = tidyBlocked(zone);
   return (
     <span className="zone-tab-split">
-      <ClustersTidyChip zone={zone} view={clusters} className="zone-tab-control" />
+      <ClustersTidyChip zone={zone} view={clusters} />
       <Chip
         className="zone-tab-control nodrag"
         icon={<Broom />}
-        aria-label="Clean up zone"
+        aria-label="Tidy this zone"
         // Not `disabled`, which would hide the tooltip saying why.
         aria-disabled={blocked.disabled}
-        title={blocked.hint ?? `Clean up: ${cleanUpHint(zone).toLowerCase()}`}
+        title={blocked.hint ?? `Tidy this zone: ${cleanUpHint(zone).toLowerCase()}`}
         onClick={() => blocked.disabled === undefined && binding.tidy(zone)}
       />
       <Menu
         onOpenChange={readNewZones}
         entries={tidyMenu(zone, newZones, binding)}
       >
-        <Chip className="zone-tab-control nodrag" icon={<ChevronDown />} aria-label="Clean up and spacing" title="Clean up now, or pick this zone's spacing" />
+        <Chip className="zone-tab-control nodrag" icon={<ChevronDown />} aria-label="Tidy settings" title="Its layout, its spacing and where each kind goes" />
       </Menu>
     </span>
   );
@@ -182,8 +174,8 @@ const ZONE_RESIZE_CONTROLS: readonly { position: ControlPosition; variant: Resiz
   { position: 'bottom-right', variant: ResizeControlVariant.Handle, moves: {} },
 ];
 
-/** A zone under Classic: a tinted region with a labelled tab. */
-function ClassicZone({
+/** A zone that isn't folded, with its tab. */
+function OpenZone({
   data, data: { zone, shelves, clusters, lanesArea, stageBoard },
   selected,
   positionAbsoluteX,
@@ -194,13 +186,7 @@ function ClassicZone({
   const onResizeEnd = useSavedOnRelease(zone.id);
   const resize = useContext(ZoneResizeContext);
   const drawn = { width: width ?? 0, height: height ?? 0 };
-  const newAgent = useContext(NewAgentContext);
-  const newShell = useContext(NewShellContext);
-  const pickTracker = useContext(ZoneTrackerContext);
-  const bind = useContext(BindZoneContext);
   const binding = useContext(ZoneBindingContext);
-  const cancelClone = useContext(CancelCloneContext);
-  const addIssue = useContext(AddIssueContext);
   const dropTarget = useContext(DropTargetContext) === zone.id;
   const toBoard = useContext(MoveToBoardContext);
   const unbound = zone.repoRoot === null;
@@ -209,26 +195,26 @@ function ClassicZone({
   const noAgents = clone === null ? undefined : whyNoAgents(zone);
   const whyNoAgentsId = useId();
   const renaming = useRenaming(zone.name, (name) => binding.rename(zone, name));
-  const kind = clone !== null ? 'clone' : unbound ? 'group' : zone.kind;
+  const kind = clone !== null ? 'clone' : unbound ? 'zone' : zone.kind;
   const path =
     clone !== null
       ? `Cloning ${clone.repo} into ${clone.path}`
       : zone.repoRoot === null
       ? zone.userFolder
-        ? `A group in ${zone.groupFolder}, outside git: its agents share it`
-        : 'A group: bound to no repo'
+        ? `A zone in ${zone.groupFolder}, outside git: its agents share it`
+        : 'A zone with no repo'
       : zone.folder === ''
         ? zone.repoRoot
         : `${zone.repoRoot}/${zone.folder}`;
   const tracker = zone.tracker && { ...TRACKER_PROVIDERS[zone.tracker.provider], scope: zone.tracker.scope };
-  const tabEntries = zoneTabEntries(zone, noAgents, { newAgent, newShell, pickTracker, bind, cancelClone, addIssue, pickDefaultRepo: binding.pickDefaultRepo, tidy: binding.tidy });
-  // The chips on the tab now, in the order drawn: those it shows at rest, then its tools. A chip is drawn under the same
+  const tabEntries = zoneTabEntries(zone, noAgents, binding);
+  // The chips on the tab now, drawn in `TAB_ORDER`: those it shows at rest, then its tools. A chip is drawn under the same
   // rule `zoneTabEntries` gives it a row by: change one, change the other.
   const chips: TabChip[] = [
     {
       key: 'shell',
       chip: (
-        <Chip className="zone-tab-control nodrag" icon={<Plus />} aria-label="New shell in zone" onClick={() => newShell(zone)}>
+        <Chip className="zone-tab-control nodrag" icon={<Plus />} aria-label="New shell in zone" onClick={() => binding.newShell(zone)}>
           Shell
         </Chip>
       ),
@@ -257,7 +243,7 @@ function ClassicZone({
           {
             key: 'cancel-clone' as const,
             chip: (
-              <Chip className="zone-tab-control nodrag" icon={<X />} aria-label="Cancel clone" onClick={() => cancelClone(zone)}>
+              <Chip className="zone-tab-control nodrag" icon={<X />} aria-label="Cancel clone" onClick={() => binding.cancelClone(zone)}>
                 Cancel
               </Chip>
             ),
@@ -271,7 +257,7 @@ function ClassicZone({
           icon={<CircleDot />}
           aria-label="Zone tracker"
           title={tracker === null ? 'Pick where issues come from' : `Issues from ${tracker.name} ${tracker.scopeName} ${tracker.scope}`}
-          onClick={() => pickTracker(zone)}
+          onClick={() => binding.pickTracker(zone)}
         >
           {zone.tracker === null ? 'Issues' : zone.tracker.scope}
         </Chip>
@@ -288,7 +274,7 @@ function ClassicZone({
                 icon={<ListPlus />}
                 aria-label="Add issue"
                 title={`Pick an issue from ${zone.tracker.scope}`}
-                onClick={() => addIssue(zone)}
+                onClick={() => binding.addIssue(zone)}
               >
                 Issue
               </Chip>
@@ -300,7 +286,7 @@ function ClassicZone({
           {
             key: 'bind' as const,
             chip: (
-              <Menu entries={bindEntries(zone, { bind, pickTracker })}>
+              <Menu entries={bindEntries(zone, binding)}>
                 <Chip className="zone-tab-control nodrag" icon={<Link2 />} aria-label="Bind zone" title="Bind this zone to a repo, or to a new project">
                   Bind…
                 </Chip>
@@ -322,13 +308,13 @@ function ClassicZone({
               aria-disabled={noAgents !== undefined}
               aria-describedby={noAgents === undefined ? undefined : whyNoAgentsId}
               title={noAgents}
-              onClick={() => noAgents === undefined && newAgent(zone)}
+              onClick={() => noAgents === undefined && binding.newAgent(zone)}
             >
               Agent
             </Chip>
-            {/* A blank huddle first, then the library's prefabs: this zone draws again when the library changes. */}
-            <Menu entries={newAgentMenu(zone, noAgents, { ...binding, newAgent })}>
-              <Chip className="zone-tab-control nodrag" icon={<ChevronDown />} aria-label="Blank huddle or prefab" title="A blank huddle, or a crew from a prefab" />
+            {/* New agent first, then the Crew library's prefabs: this zone draws again when the library changes. */}
+            <Menu {...newAgentMenu(zone, noAgents, binding)}>
+              <Chip className="zone-tab-control nodrag" icon={<ChevronDown />} aria-label="More ways to start" title="A new agent, or a crew from the Crew library" />
             </Menu>
           </span>
           {noAgents !== undefined && (
@@ -344,20 +330,11 @@ function ClassicZone({
       key: 'tidy',
       chip: <TidyChips zone={zone} binding={binding} clusters={clusters} />,
     },
-    // The first to give way: ⋯ folds the zone too, so a narrow zone keeps its + agent.
-    ...(clone === null
-      ? [
-          {
-            key: 'fold' as const,
-            chip: <FoldButton className="zone-tab-control" noun="zone" onFold={() => binding.fold(zone)} />,
-          },
-        ]
-      : []),
   ];
   const foldable = TAB_FOLD_ORDER.filter((key) => chips.some((chip) => chip.key === key));
   const landings = useLandings(zone.id);
   const { stripRef, tabRef, folded } = useZoneTabFold(foldable, landings.length > 0);
-  const unfolded = chips.filter(({ key }) => !folded.has(key));
+  const unfolded = TAB_ORDER.flatMap((key) => chips.filter((chip) => chip.key === key && !folded.has(key)));
   const tools = unfolded.filter(({ key }) => !TAB_AT_REST.has(key));
   // Its New crew lists the library as it is now, and this zone is drawn only when something of its own changes.
   usePrefabs();
@@ -432,20 +409,23 @@ function ClassicZone({
             </span>
           )}
           {slots(unfolded.filter(({ key }) => TAB_AT_REST.has(key)))}
-          <Menu entries={menu} head={zone.name}>
-            <Chip
-              className="zone-tab-control nodrag"
-              icon={<Ellipsis />}
-              aria-label="Zone options"
-              title={
-                clone === null
-                  ? 'New shell, issues, clean up, spacing, rename, colour, default repo, unbind, trusting its folder, board MCP, orchestrating, gate command, role templates, move to board, delete'
-                  : 'New shell, issues, clean up'
-              }
-            />
-          </Menu>
-          {/* Last, and taking no room at rest, so nothing on the tab moves as they show (app.css). */}
-          {tools.length > 0 && <span className="zone-tab-tools">{slots(tools)}</span>}
+          {/* The tools and ⋯ after them take no room at rest, so nothing on the tab moves as they show (app.css). With every
+              tool folded, ⋯ is on the tab at rest: the same element, so an open menu stays open as they fold. */}
+          <span className={tools.length > 0 ? 'zone-tab-tools' : 'zone-tab-slot'}>
+            {slots(tools)}
+            <Menu key="options" entries={menu} head={zone.name}>
+              <Chip
+                className="zone-tab-control nodrag"
+                icon={<Ellipsis />}
+                aria-label="Zone options"
+                title={
+                  clone === null
+                    ? 'Tidy settings, new shell, crew or simulator, what it is linked to, its agents, fold, rename, colour, move to board, delete'
+                    : 'New shell, issues, tidy'
+                }
+              />
+            </Menu>
+          </span>
         </div>
         <ZoneFlowChip landings={landings} />
       </div>
@@ -453,13 +433,7 @@ function ClassicZone({
   );
 }
 
-/**
- * A zone, drawn as the design has it: under Classic a tinted region with a labelled tab, under the Simplified design a
- * project's neutral well (`ProjectWell`). Resizable from its edges once selected.
- */
+/** A zone: a tinted region with a labelled tab, resizable from its edges once selected. Folded, it is one chip. */
 export const ZoneNode = memo(function ZoneNode(props: NodeProps<ZoneNodeType>) {
-  const simplified = useSimplified();
-  // Folded, it is one chip in either design.
-  if (props.data.zone.folded) return <FoldedZone {...props} />;
-  return simplified ? <ProjectWell {...props} /> : <ClassicZone {...props} />;
+  return props.data.zone.folded ? <FoldedZone {...props} /> : <OpenZone {...props} />;
 });

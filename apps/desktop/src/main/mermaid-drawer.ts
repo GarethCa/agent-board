@@ -4,6 +4,7 @@
 import { createHash } from 'node:crypto';
 import { IMAGE_SCHEME } from '../shared/image-url';
 import { MAX_MERMAID_SOURCE, type MermaidDrawing, type MermaidLook } from '../shared/mermaid';
+import { checkedPicture } from './mermaid-picture';
 
 /** How long one drawing may take before its page is ended. */
 export const DRAW_MS = 5_000;
@@ -11,8 +12,7 @@ export const DRAW_MS = 5_000;
 export const IDLE_MS = 60_000;
 /** How long a source that ended its page twice isn't tried again. */
 const ENDED_MS = 5 * 60_000;
-/** The most of a picture, in characters and in pixels a side, and the most kept, in characters. */
-const MAX_SVG = 4_000_000;
+/** The most of a picture, in pixels a side, and the most kept, in characters. */
 const MAX_SIDE = 50_000;
 const MAX_KEPT = 32_000_000;
 const MAX_ERROR = 400;
@@ -54,8 +54,9 @@ function answerOf(answer: unknown): { svg: string; width: number; height: number
   const { svg, width, height, error, mistake } = answer as Record<string, unknown>;
   if (typeof error === 'string' && error.trim() !== '') return { error: error.length > MAX_ERROR ? `${error.slice(0, MAX_ERROR - 1)}…` : error, ...(mistake === true && { mistake }) };
   const isSide = (side: unknown): side is number => typeof side === 'number' && side > 0 && side <= MAX_SIDE;
-  if (typeof svg !== 'string' || !svg.startsWith('<svg') || svg.length > MAX_SVG || !isSide(width) || !isSide(height)) return undefined;
-  return { svg, width, height };
+  if (typeof svg !== 'string' || !isSide(width) || !isSide(height)) return undefined;
+  const checked = checkedPicture(svg);
+  return checked === undefined ? undefined : { svg: checked, width, height };
 }
 
 export function createMermaidDrawer({ openPage }: { openPage(): Promise<MermaidPage> }) {

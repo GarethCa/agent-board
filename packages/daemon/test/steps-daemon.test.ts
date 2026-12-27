@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
-import { runBoardCommand } from '../src/board-cli.ts';
 import { BOARD_ERROR, needsYouKind, needsYouNow, type Agent, type AgentUpdatedEvent, type BoardItem, type DaemonEvent, type Step, type StepsData } from '../src/protocol.ts';
 import { answerFrom } from '../src/steps-ops.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, TEST_CLI_LAUNCHER } from './helpers.ts';
+import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, TEST_CLI_LAUNCHER, runCli } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -389,22 +388,13 @@ describe('an ask put on the board', () => {
     await recorder.waitForText(agent.sessionId, 'The user updated an answer on your steps “Cache asks 3 questions”');
   });
 
-  it('gives the ask back to the agent’s tile once its card is taken off the board', async () => {
-    const daemon = await stepsDaemon();
-    const { client } = daemon;
-    const { agent, ask } = await asking(daemon, 'Which store? | Redis | SQLite ;; Anything else?');
-    const card = await client.call('ask.toCard', { sessionId: agent.sessionId, askId: ask.id });
-    await client.call('item.delete', { id: card.id });
-    expect((await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.ask).toMatchObject({ id: ask.id, card: null });
-    await client.call('ask.answer', { sessionId: agent.sessionId, askId: ask.id, answer: { option: 0 }, index: 0 });
-  });
-
   it('takes its card back when an undo puts it back on the board, so only the card answers it', async () => {
     const daemon = await stepsDaemon();
     const { client, recorder } = daemon;
     const { agent, ask } = await asking(daemon, 'Which store? | Redis | SQLite ;; Anything else?');
     const card = await client.call('ask.toCard', { sessionId: agent.sessionId, askId: ask.id });
     await client.call('item.delete', { id: card.id });
+    expect((await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.ask).toMatchObject({ id: ask.id, card: null });
     // An undo makes it again with its id and data.
     const { id, kind, zoneId, x, y, width, height, data } = card;
     await client.call('item.create', { id, kind, zoneId, x, y, width, height, data });
@@ -446,12 +436,7 @@ describe('an ask put on the board', () => {
 
 describe('agent-board steps', () => {
   /** Runs `agent-board steps <args>` with `env`: what it printed and its exit code. */
-  async function steps(env: NodeJS.ProcessEnv, ...args: string[]) {
-    let out = '';
-    let err = '';
-    const code = await runBoardCommand('steps', args, { out: (text) => (out += text), err: (text) => (err += text), env });
-    return { code, out, err };
-  }
+  const steps = (env: NodeJS.ProcessEnv, ...args: string[]) => runCli(['steps', ...args], env);
 
   it('puts up, lists, reads, ticks, adds to and closes a card as the agent', async () => {
     const { daemon, start, asAgent } = await stepsDaemon();

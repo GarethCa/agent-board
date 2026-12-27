@@ -1,11 +1,8 @@
 import { useEffect, useRef, useState, type CSSProperties, type MouseEvent as ReactMouseEvent, type PointerEvent as ReactPointerEvent, type RefObject } from 'react';
-import type { Agent, AgentState, NeedsYouShows } from '@agent-board/daemon/protocol';
-import { HUMAN_STATUS_LABELS, humanStatus } from '@agent-board/daemon/human-status';
-import { ChevronDown, ChevronLeft, ChevronRight } from 'lucide-react';
-import { keyText, pressed, type KeyId } from '../keys/registry';
-import { STATE_LABELS } from '../states';
-import { useNeedsYouShows } from '../needs-you-setting';
-import { Button, IconButton, Kbd, Menu, type MenuEntry } from '../ui';
+import { ArrowDownToLine, ChevronLeft, ChevronRight, Maximize2, Minimize2, Pin } from 'lucide-react';
+import { keptByDraft } from '../keys/escape-hatch';
+import { keyText, pressed, type KeyedId } from '../keys/registry';
+import { IconButton, Kbd, type MenuEntry } from '../ui';
 import { tokenNumber } from '../theme';
 import { usePopupFill } from '../board/popup-fill';
 import { stepsSections } from '../whiteboard/section-keys';
@@ -22,10 +19,8 @@ export interface WindowNav {
   /** The zone the sessions share, or undefined for the board's loose sessions. */
   zone?: { name: string; color: string };
   /** The sessions either side: their names, and an agent's state, for the buttons' previews. */
-  previous: { name: string; state?: AgentState };
-  next: { name: string; state?: AgentState };
-  /** Every session of the group, this one too, in board order, and how to show each in this window. */
-  members: readonly { id: string; name: string; agent?: Agent; onShow(): void }[];
+  previous: { name: string; state?: string };
+  next: { name: string; state?: string };
   /** Shows the previous (-1) or next (1) session in this window. */
   onStep(direction: -1 | 1): void;
 }
@@ -36,12 +31,21 @@ export interface BoardFrame {
   onChange(saved: SavedFrame): void;
 }
 
+/** What Minimise's row says under it, unless the Dock setting leaves the window out of the dock. */
+export const MINIMISE_TIP = 'To the dock; it keeps running';
+
+/** Minimise, in a session window's ⋯: an agent's and a shell's. */
+export const minimiseEntry = (onMinimise: () => void, tip: string): MenuEntry => ({ label: 'Minimise', icon: <ArrowDownToLine />, hint: tip, onSelect: onMinimise });
+
 /**
  * A pointer-down on the board outside the window minimises it, and carries on to do its normal job there. Not
  * outside: the window itself, the dock and its list of sessions, the onboarding "Back to setup" pill (that click closes the sign-in window and
  * needs the click to land), and anything portalled out of the board's DOM (menus, dialogs, popovers and toasts opened
- * from the window), which a click on is never inside the board. The listener is on the capture phase and never
- * stops the event, so the board still sees it. A drag that starts inside and ends outside has no pointer-down outside.
+ * from the window), which a click on is never inside the board. The listener is on the capture phase and lets the
+ * event go on, so the board still sees it. A drag that starts inside and ends outside has no pointer-down outside.
+ *
+ * With an unsaved draft in it, the window stays, as it does for Minimise, and the press does nothing else: on a tile or
+ * the empty board it would take the focus from the draft, or show another window in this one's place.
  */
 export function useMinimiseOnClickOutside(root: RefObject<HTMLElement | null>, onMinimise: (() => void) | undefined) {
   const latest = useRef(onMinimise);
@@ -55,8 +59,13 @@ export function useMinimiseOnClickOutside(root: RefObject<HTMLElement | null>, o
       if (element === null || !(target instanceof Node) || element.contains(target)) return;
       if (!element.offsetParent?.contains(target)) return;
       if (target instanceof Element && target.closest('.session-dock, .onboarding-away') !== null) return;
+      if (keptByDraft(element)) {
+        event.stopPropagation();
+        event.preventDefault();
+        return swallowPress(['mousedown', 'contextmenu', 'click', 'dblclick']);
+      }
       // A click on the board's own buttons (the zones, the toolbar) only minimises: the click that follows is dropped.
-      if (target instanceof Element && target.closest('.ui-island') !== null) swallowNextClick();
+      if (target instanceof Element && target.closest('.ui-island') !== null) swallowPress(['click']);
       latest.current?.();
     };
     document.addEventListener('pointerdown', onPointerDown, true);
@@ -65,12 +74,13 @@ export function useMinimiseOnClickOutside(root: RefObject<HTMLElement | null>, o
 }
 
 /**
- * Drops the click that ends this press, before it reaches what was pressed. It ends with that click, or just after the
- * press is let go or cancelled without one (a drag off the button), so a later keyboard click is never dropped.
+ * Drops the mouse events of this press named in `types`, before they reach what was pressed. It ends just after the
+ * press is let go or cancelled, with a click or without one (a drag off the button), so a later keyboard click is never
+ * dropped.
  */
-function swallowNextClick() {
+function swallowPress(types: readonly ('mousedown' | 'contextmenu' | 'click' | 'dblclick')[]) {
   const stop = () => {
-    document.removeEventListener('click', swallow, true);
+    for (const type of types) document.removeEventListener(type, swallow, true);
     document.removeEventListener('pointerdown', stop, true);
     document.removeEventListener('pointerup', end, true);
     document.removeEventListener('pointercancel', end, true);
@@ -78,16 +88,38 @@ function swallowNextClick() {
   const swallow = (event: MouseEvent) => {
     event.stopPropagation();
     event.preventDefault();
-    stop();
   };
   // The click follows the pointer-up in the same task: a timer runs after it.
   const end = () => setTimeout(stop);
-  document.addEventListener('click', swallow, true);
+  for (const type of types) document.addEventListener(type, swallow, true);
   // Added during this pointer-down, so it only hears the next one.
   document.addEventListener('pointerdown', stop, true);
   document.addEventListener('pointerup', end, true);
   document.addEventListener('pointercancel', end, true);
 }
+
+/** Pins a window to the dock, or unpins it. */
+export const PinButton = ({ pinned, onToggle }: { pinned: boolean; onToggle(): void }) => (
+  <IconButton
+    icon={<Pin />}
+    size="sm"
+    aria-pressed={pinned}
+    aria-label={pinned ? 'Unpin from the dock' : 'Pin to the dock'}
+    tooltip={pinned ? 'Pinned to the dock: minimised, it stays there' : 'Pin to the dock, to keep it there once minimised'}
+    onClick={onToggle}
+  />
+);
+
+/** Maximises a window on the board, or puts it back to its size. */
+export const MaximiseButton = ({ maximised, onToggle }: { maximised: boolean; onToggle(): void }) => (
+  <IconButton
+    icon={maximised ? <Minimize2 /> : <Maximize2 />}
+    size="sm"
+    onClick={onToggle}
+    aria-label={maximised ? 'Restore session window' : 'Maximise session window'}
+    tooltip={maximised ? 'Restore: back to the size it had' : 'Maximise: fill the board'}
+  />
+);
 
 /**
  * ‹ and › with ⌘[ and ⌘] (Ctrl+Shift+[ and ] off macOS, where Ctrl+[ is the terminal's Esc): each previews the
@@ -95,11 +127,11 @@ function swallowNextClick() {
  */
 export function NavButtons({ nav }: { nav: WindowNav }) {
   const { count, onStep } = nav;
-  const preview = (label: string, to: { name: string; state?: AgentState }, key: KeyId) => (
+  const preview = (label: string, to: { name: string; state?: string }, key: KeyedId) => (
     <span className="session-nav-preview">
       <span className="session-nav-preview-muted">{label}</span>
       {to.name}
-      {to.state !== undefined && <span className="session-nav-preview-muted">· {STATE_LABELS[to.state]}</span>}
+      {to.state !== undefined && <span className="session-nav-preview-muted">· {to.state}</span>}
       <Kbd>{keyText(key)}</Kbd>
     </span>
   );
@@ -128,9 +160,8 @@ export function NavButtons({ nav }: { nav: WindowNav }) {
 }
 
 /**
- * ⌘[ and ⌘] step through the group's sessions, before the board's own keys (they restack its selection), and wherever
- * the focus is, the terminal too. They are taken even for a session alone in its group: restacking the board's
- * selection behind this window would go unseen.
+ * ⌘[ and ⌘] step through the group's sessions, wherever the focus is, the terminal too. They are taken even for a
+ * session alone in its group, where they do nothing.
  */
 export function useNavKeys(nav: WindowNav | undefined) {
   // Read through a ref: `nav` is new each render, and the listener need only be added once.
@@ -280,54 +311,8 @@ export function useWindowFrame(root: RefObject<HTMLElement | null>, frame: Board
   };
 }
 
-
-/** The zone's agents and shells as menu rows, each with its status, to show one in this window. */
-const memberRows = (nav: WindowNav, sessionId: string, shows: NeedsYouShows): MenuEntry[] =>
-  nav.members.map((member) => ({
-    label: member.name,
-    detail: member.id === sessionId ? 'Here' : member.agent ? HUMAN_STATUS_LABELS[humanStatus(member.agent, shows).status] : 'Shell',
-    disabled: member.id === sessionId,
-    onSelect: member.onShow,
-  }));
-
-/** The steps through the zone as menu rows, with their keys. */
-const stepRows = (nav: WindowNav): MenuEntry[] => [
+/** What a window's ⋯ has for its zone, since a narrow header drops its own controls for it: Previous and Next, greyed while the zone has no other. */
+export const zoneMenuRows = (nav: WindowNav): MenuEntry[] => [
   { label: 'Previous', shortcut: keyText('window.previous'), disabled: nav.count < 2, onSelect: () => nav.onStep(-1) },
   { label: 'Next', shortcut: keyText('window.next'), disabled: nav.count < 2, onSelect: () => nav.onStep(1) },
 ];
-
-/**
- * What a window's ⋯ has for its zone, since a narrow header drops its own controls for it: Previous and Next, and under
- * the Simplified design, whose header has the zone's pop-up, the zone's list as a submenu. Greyed while the zone has no other.
- */
-export const zoneMenuRows = (nav: WindowNav, sessionId: string, simplified: boolean, shows: NeedsYouShows): MenuEntry[] => [
-  ...(simplified ? [{ label: nav.zone ? `Go to another in ${nav.zone.name}` : 'Go to another loose session', disabled: nav.count < 2, entries: memberRows(nav, sessionId, shows) }] : []),
-  ...stepRows(nav),
-];
-
-/** The zone as a pop-up: its agents and shells, each with its status, to show one here, and stepping through them. */
-export function ZonePopUp({ nav, sessionId }: { nav: WindowNav; sessionId: string }) {
-  const shows = useNeedsYouShows();
-  const group = nav.zone?.name ?? 'Loose';
-  const entries: MenuEntry[] = [
-    { heading: group },
-    ...memberRows(nav, sessionId, shows),
-    'separator',
-    ...stepRows(nav),
-  ];
-  return (
-    <Menu align="start" entries={entries}>
-      <Button variant="ghost" size="sm" className="session-window-zone" data-testid="session-window-zone" aria-label={`${group}: its agents`}>
-        <span
-          className="session-nav-dot"
-          data-loose={nav.zone === undefined || undefined}
-          // A zone's colour is its data, not a theme token.
-          style={nav.zone === undefined ? undefined : { background: nav.zone.color }}
-          aria-hidden
-        />
-        <span className="session-window-zone-name">{group}</span>
-        <ChevronDown aria-hidden />
-      </Button>
-    </Menu>
-  );
-}

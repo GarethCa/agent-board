@@ -184,12 +184,9 @@ describe('setting a width', () => {
 });
 
 describe('a chat drawn at its width', () => {
-  test("takes its look's width, and nothing on the rail", () => {
+  test("takes its look's width", () => {
     const kept = storedChatWidths({ column: { board: 600 } });
-    for (const place of WIDTH_PLACES) {
-      expect(drawnChatWidth('column', place, kept)).toBe(600);
-      expect(drawnChatWidth('column', place, kept, true)).toBeUndefined();
-    }
+    for (const place of WIDTH_PLACES) expect(drawnChatWidth('column', place, kept)).toBe(600);
   });
 
   // Every rule in the looks' sheet, as its selector and what it declares.

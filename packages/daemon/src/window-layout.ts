@@ -3,6 +3,7 @@
 // request or a web page.
 // Pure, with no Node imports, so the daemon (which keeps it) and the app (which draws and changes it) share it.
 import { isGitHubRepo, pullRequestKey, type PullRequestRef } from '@agent-board/tracker/pull-request-ref';
+import { MAX_NAME_LENGTH } from './protocol.ts';
 import { isWebTabUrl } from './web-url.ts';
 import { parseSplitTree, type PaneLayout, type SplitDirection, type SplitTree } from './pane-layout.ts';
 
@@ -16,7 +17,8 @@ export interface SessionTarget {
  * What a tab shows. `own` is the window's own session (an agent's, or a shell tile's own panes), `shell` one of its
  * shell tabs (a row of `shells` it owns), `session` another agent or shell tile, shown here and still its own, `pr`
  * a GitHub pull request (`repo` is its `owner/repo`), read from GitHub by the daemon, and `web` a web page, kept
- * by the URL it was last at (`isWebTabUrl`; empty for a new tab nothing has been typed in yet) and named by an `id` of its own, so it stays one tab as its page changes; a `private` one keeps nothing past its page (no shared session).
+ * by the URL it was last at (`isWebTabUrl`; empty for a new tab nothing has been typed in yet) and named by an `id` of its own, so it stays one tab as its page changes; a `private` one keeps nothing past its page (no shared session), and
+ * `name` is what the user called the tab, in place of its page's.
  * `gate` is an agent's merge gate: its latest run's steps and logs, named by the agent's session. `plan`
  * is an agent's plans: their versions, the one picked rendered, and the decision on the latest. `doc` is one of
  * an agent's hand-off docs, by its absolute `path`, read through that agent. `document` is a document an agent showed
@@ -28,7 +30,7 @@ export type Surface =
   | { kind: 'shell'; shellId: string }
   | { kind: 'session'; target: SessionTarget }
   | { kind: 'pr'; repo: string; number: number }
-  | { kind: 'web'; id: string; url: string; private?: true }
+  | { kind: 'web'; id: string; url: string; private?: true; name?: string }
   | { kind: 'gate'; sessionId: string }
   | { kind: 'plan'; sessionId: string }
   | { kind: 'doc'; sessionId: string; path: string }
@@ -70,15 +72,11 @@ export type ReviewPageSurface = Extract<Surface, { kind: 'review-page' }>;
 /** An Xcode simulator's surface. */
 export type SimulatorSurface = Extract<Surface, { kind: 'simulator' }>;
 
-/** A surface that moves between windows by itself (slice 4): a pull request, a web page, a gate, plans, a doc, a document, a to-do list, review rounds, a review page, a simulator or another session. */
-export type LooseSurface = Extract<Surface, { kind: 'pr' | 'web' | 'session' | 'gate' | 'plan' | 'doc' | 'document' | 'todo' | 'review' | 'review-page' | 'simulator' }>;
-
 /**
  * Whether the surface is only a place in a window, which moves between windows by itself and is all a tab window holds:
  * not a window's own session, nor a shell tab, which its owner holds.
  */
-export const isLooseSurface = (surface: Surface): surface is LooseSurface =>
-  surface.kind === 'pr' || surface.kind === 'web' || surface.kind === 'session' || surface.kind === 'gate' || surface.kind === 'plan' || surface.kind === 'doc' || surface.kind === 'document' || surface.kind === 'todo' || surface.kind === 'review' || surface.kind === 'review-page' || surface.kind === 'simulator';
+export const isLooseSurface = (surface: Surface): surface is Exclude<Surface, { kind: 'own' | 'shell' }> => surface.kind !== 'own' && surface.kind !== 'shell';
 
 /** The key of the window's own surface: an agent's session, or a shell tile's own panes. */
 export const OWN_SURFACE = 'own';
@@ -189,6 +187,24 @@ export function updateSurface(layout: WindowLayout, surface: Surface): WindowLay
   const was = holder?.tabs.find((tab) => surfaceKey(tab) === key);
   if (holder === undefined || JSON.stringify(was) === JSON.stringify(surface)) return layout;
   return mapPanes(layout, (pane) => (pane === holder ? { ...pane, tabs: pane.tabs.map((tab) => (surfaceKey(tab) === key ? surface : tab)) } : pane))!;
+}
+
+/** Changes a web tab's page, or the name the user gave it (a blank one takes it off), the other as it is now. */
+export function changeWebTab(layout: WindowLayout, id: string, change: { url: string } | { name: string }): WindowLayout {
+  const key = surfaceKey({ kind: 'web', id, url: '' });
+  const web = paneOfSurface(layout, key)?.tabs.find((tab): tab is WebSurface => tab.kind === 'web' && tab.id === id);
+  if (web === undefined) return layout;
+  if ('url' in change) return updateSurface(layout, { ...web, url: change.url });
+  const { name } = webTabName(change.name);
+  const unnamed = { ...web };
+  delete unnamed.name;
+  return updateSurface(layout, name === undefined ? unnamed : { ...unnamed, name });
+}
+
+/** The name a web tab is given, trimmed and cut to length: none for a blank one, or for anything but text. */
+function webTabName(name: unknown): { name?: string } {
+  const kept = typeof name === 'string' ? name.trim().slice(0, MAX_NAME_LENGTH).trim() : '';
+  return kept === '' ? {} : { name: kept };
 }
 
 /**
@@ -347,7 +363,7 @@ export function parseSurface(raw: unknown): Surface | undefined {
   if (fields.kind === 'web') {
     const { id, url } = fields;
     if (typeof id !== 'string' || id === '' || typeof url !== 'string' || (url !== '' && !isWebTabUrl(url))) return undefined;
-    return fields.private === true ? { kind: 'web', id, url, private: true } : { kind: 'web', id, url };
+    return { kind: 'web', id, url, ...(fields.private === true && { private: true as const }), ...webTabName(fields.name) };
   }
   if (fields.kind !== 'session' || typeof fields.target !== 'object' || fields.target === null) return undefined;
   const { kind, id } = fields.target as Record<string, unknown>;

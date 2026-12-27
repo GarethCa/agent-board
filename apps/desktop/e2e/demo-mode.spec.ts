@@ -1,20 +1,13 @@
-import { expect, type Page } from '@playwright/test';
+import { expect } from '@playwright/test';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { untilStill, viewTransform } from './board-helpers.ts';
+import { untilStill, viewport, viewTransform } from './board-helpers.ts';
 import { agents, launch, spawnAgent, tile, zones } from './agent-helpers.ts';
 import { addEmptyZone, browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 // Demo mode (AGENT_BOARD_DEMO=1, for recording a demo video): off unless asked for, and then the board hides its dev
 // chrome and gives a recording its camera and cursor through window.__demo.
-
-/** The board's viewport, as React Flow transforms it. */
-const viewport = (page: Page) =>
-  page.locator('.react-flow__viewport').evaluate((element) => {
-    const { a: zoom, e: x, f: y } = new DOMMatrix(getComputedStyle(element).transform);
-    return { x, y, zoom };
-  });
 
 test('is off by default: no demo hooks in the window or the main process, and the dev chrome shows', async () => {
   const dataDir = tempDataDir();

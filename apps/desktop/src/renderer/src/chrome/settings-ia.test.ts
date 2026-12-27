@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { SETTINGS_CONTROLS, SETTINGS_GROUPS, settingsPaneFrom, sectionOf } from './settings-ia';
+import { SETTINGS_CONTROLS, SETTINGS_GROUPS, settingsPaneFrom, settingsPaneText, sectionOf } from './settings-ia';
 
 describe('the Settings window’s groups', () => {
   it('are these, in order', () => {
@@ -7,7 +7,7 @@ describe('the Settings window’s groups', () => {
       'General',
       'Board',
       'Agents',
-      'Prefabs',
+      'Crew library',
       'Intake',
       'Alerts',
       'Usage',
@@ -40,6 +40,8 @@ describe('the Settings window’s groups', () => {
       'arrangeSpacing',
       // Added since: how zones in clusters draw them.
       'clusterLayout',
+      // Added since: the cards along the top of zones folded.
+      'foldRowCards',
       'dock',
       'agentNoteLook',
       // Added since: whether docs agents show are put on the board.
@@ -48,26 +50,25 @@ describe('the Settings window’s groups', () => {
       // Added since: whether simulators agents start are shown.
       'placeSimulatorTiles',
       'needsYouShows',
-      'osNotifications',
       'notifyInFront',
-      'alertBanners',
+      // Added since, in place of the OS notifications switch: where each event goes.
+      'tellMeWhen',
+      'quietHours',
       'mutedAgents',
+      // Added since: where notifications go, besides this Mac.
+      'channels',
       'chatStyle',
       'usageReading',
       'usageOnBoard',
       'extendedShortcuts',
       'cliInstall',
-      'simplifiedDesign',
       'daemonStatus',
       // Added since: the usage levels past which queues and flows start no new work.
       'usagePacing',
-      // Added since, under the Simplified design only.
-      'technicalDetails',
+      // Added since: the agents' characters, and whether they move.
       'characters',
       'characterMotion',
-      'opensOn',
-      'conversationAs',
-      // Added since, under Classic only: what an agent's tile shows at rest.
+      // Added since: what an agent's tile shows at rest.
       'tileShows',
       // Added since: whether terminals draw with the GPU.
       'gpuTerminals',
@@ -92,6 +93,8 @@ describe('the Settings window’s groups', () => {
       'agentsRest',
       // Added since: the model a new intake flow drafter runs on.
       'flowDrafter',
+      // Added since: the flow boards, each to open.
+      'flowBoards',
       // Added since: the kinds of stall flagged of an agent that seems stuck, and after how long.
       'stuckWatch',
       // Added since: whether a push after a review that asked for changes starts the next review round.
@@ -104,6 +107,8 @@ describe('the Settings window’s groups', () => {
       // Added since: whether merged agents' worktrees are removed, and the disk they all take.
       'cleanUpWorktrees',
       'worktreeUsage',
+      // Added since: how large every window is drawn.
+      'interfaceSize',
     ];
     const ids = SETTINGS_CONTROLS.map((control) => control.id);
     expect(new Set(ids).size).toBe(ids.length);
@@ -116,19 +121,16 @@ describe('the Settings window’s groups', () => {
     expect(home('otherTerminals')).toBe('accounts.terminals');
     expect(home('arrangeSpacing')).toBe('board.tidying');
     expect(home('chatStyle')).toBe('agents.chat');
-    expect(home('needsYouShows')).toBe('alerts.notifications');
+    expect(home('needsYouShows')).toBe('alerts.needsYou');
     expect(home('cliInstall')).toBe('advanced.cli');
     expect(home('keepWebLogins')).toBe('advanced.webTabs');
     expect(home('gpuTerminals')).toBe('advanced.terminals');
     expect(home('keepTerminals')).toBe('advanced.terminals');
     expect(home('daemonStatus')).toBe('advanced.service');
-    expect(home('simplifiedDesign')).toBe('general.design');
-    expect(home('technicalDetails')).toBe('general.design');
     expect(home('characters')).toBe('general.design');
     expect(home('characterMotion')).toBe('general.design');
     expect(home('todoLook')).toBe('general.design');
     expect(home('tileDesign')).toBe('general.design');
-    expect(home('conversationAs')).toBe('agents.chat');
     expect(home('tethers')).toBe('board.connections');
   });
 
@@ -144,6 +146,17 @@ describe('settingsPaneFrom', () => {
   it('reads a saved pane back, a group alone or a group and its section', () => {
     expect(settingsPaneFrom('usage')).toEqual({ group: 'usage' });
     expect(settingsPaneFrom('board.tidying')).toEqual({ group: 'board', section: 'tidying' });
+  });
+
+  it('reads the channel a pane was asked to open, and leaves it out as the pane is kept', () => {
+    const pane = settingsPaneFrom('alerts.channels.3f2a');
+    expect(pane).toEqual({ group: 'alerts', section: 'channels', item: '3f2a' });
+    expect(settingsPaneText(pane)).toBe('alerts.channels');
+    expect(settingsPaneFrom('alerts.nowhere.3f2a')).toEqual({ group: 'alerts' });
+  });
+
+  it('opens Alerts for its section that was split', () => {
+    expect(settingsPaneFrom('alerts.notifications')).toEqual({ group: 'alerts' });
   });
 
   it('falls back to General for anything it no longer knows', () => {

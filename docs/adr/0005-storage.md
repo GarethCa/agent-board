@@ -7,7 +7,7 @@ Board state (zones, tiles, sessions, edges, schedules, runs, tracker links) live
 
 ## Considered options
 
-- **`better-sqlite3`** — the original choice. Rejected: it is a native module, so it would have to be built for Electron's ABI for the daemon (which runs on Electron's Node, ADR-0001) and for Node's ABI for Vitest, from one `node_modules`. `node:sqlite` ships in both Node 24 and Electron 44's Node (24.21, SQLite 3.53), has the same synchronous API shape, and needs no build step. Trade-off: `node:sqlite` is still marked experimental (stability 1.1, release candidate) in Node 24, though it prints no warning there; revisit if its API shifts. This reverses an accepted decision inside a feature ticket, so it needs the maintainer's sign-off on the PR.
+- **`better-sqlite3`** — the original choice. Rejected: it is a native module, so it would have to be built for Electron's ABI for the daemon (which runs on Electron's Node, ADR-0001) and for Node's ABI for Vitest, from one `node_modules`. `node:sqlite` ships in both Node 24 and Electron 44's Node (24.21, SQLite 3.53), has the same synchronous API shape, and needs no build step. Trade-off: `node:sqlite` is still marked experimental (stability 1.1, release candidate) in Node 24, though it prints no warning there; revisit if its API shifts.
 
 ## Amendments
 
@@ -51,24 +51,17 @@ remove. The table has no foreign key to `board_items`: undoing an item's delete 
 finds its rows still there. The daemon sweeps rows whose item is gone as it starts. A change runs in one transaction, and
 then updates the card's count, so `item.updated` tells the app of every change.
 
-**Memories, removed**: a memory was a board item too (kind `memory`, its entries in `memory_entries` and who read
-them in `memory_reads`, its versions in `board_history`). Agents read the instructions and their own repo for what to
-keep, so the board no longer holds a store of its own. The database is backed up first, as before every migration, and
-the migrations before the one that removes them run. Then, at the schema memories were last written for, the daemon
-writes every memory's entries, its title and scope with each, to `removed-memories-<date>.md` in the app's data folder
-(never over a different file already there; if it can't write it, it doesn't start). Only then are the memory items,
-their connectors, their history rows and both tables dropped. The daemon says where the file is on the start that drops
-them: a to-do list of the user's own, with that one line, right of the main board. That notice is not kept anywhere to
-retry: if the daemon stops before making it, the file is still in the data folder, unannounced.
+**Memories, removed**: the board no longer holds agents' memories. Before their tables are dropped, the daemon writes
+every entry to `removed-memories-<date>.md` in the app's data folder, and doesn't start if it can't.
 
 A queue row's `kind` depends on who its queue is for. An agents' queue holds `task`, `request` and `prompt`, which an
 agent takes and finishes, and `info`, which it reads and never takes. The user's queue holds `review`, `questions`,
 `backlog` and `read`, all of which the user finishes. A row's `text` is its headline (the first line) and its body. A
 done row keeps its finisher's `result`. A row of the user's queue that they put off for later holds the time it comes
 back in `hidden_until`, which is no version in its history; a row of any queue marked Later holds the open-ended
-`9999-12-31T23:59:59.999Z` (`QUEUE_LATER`) there until moved up, and no take without a job, drain or hand-on starts it; and a skip only moves it, behind the next row not put off. Migration 0089 renamed the old kinds: a `job` became a `task` (or `backlog` on the user's
-queue), and a `note` became `info` (or `read`), in the rows and in their `board_history` values alike, so a restore
-puts back a kind the table takes. It isn't backward-safe, as an older daemon knows only `job` and `note`. A queue that
+`9999-12-31T23:59:59.999Z` (`QUEUE_LATER`) there until moved up, and no take without a job, drain or hand-on starts it; and a skip only moves it, behind the next row not put off. Migration 0089
+renamed the old kinds (`job` and `note`), in the rows and their `board_history` values alike, so a restore puts back a
+kind the table takes. A queue that
 changes its audience swaps its rows' kinds for the other's in the same update (`task` and `backlog`, `info` and `read`;
 `review` and `questions` become `request`, and `request` and `prompt` become `backlog`), so a thing to read on the
 user's queue never becomes work an agent takes, and info on an agents' queue becomes something the user can finish.
@@ -110,16 +103,15 @@ until every window, and main, has sent the saves it was waiting to make (`view:f
 window that doesn't answer within a second isn't waited for): a session window closed just before a quit stays closed.
 
 **Update**: a session window's terminal tabs are rows of the `shells` table with an owner (`owner_kind`,
-`owner_id`: for now an agent, by its session id), not a table of their own: a tab is a pane tree, as a shell tile is, so
+`owner_id`: an agent, by its session id, or a shell tile, by its own), not a table of their own: a tab is a pane tree, as a shell tile is, so
 splitting, resizing, resuming and naming panes stay one code path, and moving a tab between owners (or onto the board as
 a tile) later changes only those two columns. An owned row has no zone or place, so it is never a tile. The agent's own
 tab is such a row too, made when it is first split, its first pane the agent's own session, which no shell call ends.
-`isOwnTab` and `isOwnedBy` in the protocol say which is which. Slice 2 (migration `0036_shell_tile_tabs`) lets a shell
-tile own tabs too (`owner_kind` `'shell'`, `owner_id` the tile's id). The tile's own row stays its first tab, so no pane
-moved; its tabs start in its folder and its zone. Deleting the tile ends its tabs, and when its first tab loses its last
+`isOwnTab` and `isOwnedBy` in the protocol say which is which. A shell tile's own row stays its first tab;
+its other tabs start in its folder and its zone. Deleting the tile ends its tabs, and when its first tab loses its last
 pane the next tab's layout moves into the tile's row, so the tile keeps its place, name, folder and connectors. A pane
 in a tile's tab speaks for the tile on the board (`sessionCaller`), and one in an agent's tab for the agent.
-Slice 3 (migration `0037_shell_tab_order`) moves tabs: `shell.moveTab` rewrites a row's owner, or its zone and place,
+Moving a tab (`shell.moveTab`) rewrites a row's owner, or its zone and place,
 in one transaction and never touches its sessions, so the PTY, its scrollback and folder go with it, and `sessionCaller`,
 reading the owner as it is asked, has its panes speak for the new owner at once. A shell tile moving into tabs takes its
 own tabs with it, re-owned to the same owner, so a tab's owner is still always a tile or an agent. `tab_order` places a

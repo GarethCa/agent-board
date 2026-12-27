@@ -10,7 +10,7 @@ import { boardOfSubject, type BoardSubject } from './spotlight-results';
 import { useHuddleItems } from './huddle-items';
 
 import { useToast } from '../ui';
-import { boardPlace, boardToPickOn, expandedPlace, pendingPickStep, pickLanding, popUpPick, popUpPlace, SWITCH_WAIT_MS, tabHostOf, type BoardContext, type PendingPick } from './board-spotlight';
+import { boardPlace, boardToPickOn, expandedPlace, opensOnOtherBoard, pendingPickStep, pickLanding, popUpPick, popUpPlace, SWITCH_WAIT_MS, tabHostOf, takesWindowRow, type BoardContext, type PendingPick } from './board-spotlight';
 
 /** A pick on another board, done as picked once that board is shown. */
 interface Pending extends PendingPick {
@@ -26,8 +26,9 @@ const tileOf = (subject: BoardSubject): TileRef | undefined =>
   subject.kind === 'agent' ? { kind: 'agent', id: subject.agent.sessionId } : subject.kind === 'shell' ? { kind: 'shell', id: subject.shell.id } : undefined;
 
 /**
- * The board window's ⌘K switcher. On the board, or in an expanded tile with the focus, ↵ flies to the tile, pulses and
- * selects it, and ⌘↵ opens it (on the board ⇧↵ too); the expanded tile stays expanded. In the session window shown on
+ * The board window's ⌘K switcher. On the board, ↵ opens the session as a double-click on its tile does (⌘↵ too), and
+ * ⇧↵ flies to the tile, pulses and selects it, opening nothing. In an expanded tile with the focus, ↵ flies to the
+ * tile and ⌘↵ opens it; the expanded tile stays expanded. In the session window shown on
  * the board, ↵ switches it to the session, as ‹ › do; in the pop-up, the agent picked pops up in its place. A session
  * popped out into an OS window of its own comes forward there. A zone, or an item on a huddle's board, is brought into
  * view, out of the session window. A pull request or page opens as a tab of the session window or expanded tile, or
@@ -36,8 +37,8 @@ const tileOf = (subject: BoardSubject): TileRef | undefined =>
  * own row, so a pick off a session window never opens the agent's window; in a session window, a pick switches it.
  *
  * It finds every board's sessions, zones and items (`zones` is every board's), and the boards. A row of another board
- * switches to that board, and once it is shown, does there what ↵ does on the board: the view flies to the tile, zone
- * or item (⌘↵ opens the tile), whatever view ⌘K was pressed in. A Windows group row of another board's session
+ * switches to that board, and once it is shown, does there what the same keys do on the board: ↵ opens the session (⇧↵ too, from a session window),
+ * or flies to the zone or item, and from an expanded tile flies to the tile. A Windows group row of another board's session
  * switches nothing: its window comes back over the board shown, or forward in its OS window.
  */
 export function BoardSpotlight({
@@ -77,7 +78,7 @@ export function BoardSpotlight({
     const expanded = at?.closest<HTMLElement>('.expanded-tile');
     const nodeId = expanded?.closest('.react-flow__node')?.getAttribute('data-id');
     const id = expanded?.dataset.sessionId ?? expanded?.dataset.shellId;
-    // On the board, ⇧↵ has a session to open beside only with an agent selected, or for a reviewer or a pull request an agent opened.
+    // On the board, ⇧↵ has something to open a pull request or a page beside only with an agent selected, or for a pull request an agent opened.
     if (nodeId == null || id === undefined) return boardPlace(board.opensBeside);
     return expandedPlace(nodeId, id);
   };
@@ -89,12 +90,12 @@ export function BoardSpotlight({
   };
 
   const onPick = (context: BoardContext, subject: BoardSubject, open: boolean, windowedRow: boolean, beside: boolean): boolean => {
-    const { windowed } = pickLanding(clickOpens, context.kind, { agent: subject.kind === 'agent', windowedRow });
+    const { windowed } = pickLanding(clickOpens, context.kind, { agent: subject.kind === 'agent', windowedRow: takesWindowRow(context.kind, windowedRow, open) });
     const home = boardOfSubject(subject, { zones, board: shownBoard?.id, agents });
     const other = boards.find((each) => each.id === boardToPickOn(home, shownBoard?.id, boards, windowed));
     if (other !== undefined) {
       if (context.kind === 'popup') board.closePopUp();
-      setPending({ boardId: other.id, boardName: other.name, from: shownBoard?.id, until: Date.now() + SWITCH_WAIT_MS, subject, open, windowedRow, beside });
+      setPending({ boardId: other.id, boardName: other.name, from: shownBoard?.id, until: Date.now() + SWITCH_WAIT_MS, subject, open: opensOnOtherBoard(context.kind, open), windowedRow, beside });
       onOpenBoard(other);
       return true;
     }
@@ -129,7 +130,8 @@ export function BoardSpotlight({
     }
     const tile = tileOf(subject)!;
     // A row of the Windows group brings its window back, minimised or not, wherever ⌘K was pressed, and flies the board
-    // to its tile behind it. ⌘↵ asks for what ↵ does: the window is the open form already.
+    // to its tile behind it. ⌘↵ asks for what ↵ does: the window is the open form already. ⇧↵ on the board is not here
+    // (`takesWindowRow`): it shows the tile alone.
     if (windowed) {
       board.showTile(tile);
       sessionWindows.show(windowTargetOf(subject)!);

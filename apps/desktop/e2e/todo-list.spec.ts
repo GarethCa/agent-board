@@ -82,7 +82,7 @@ test("an agent's reminders make its to-do list, counted on the zone's tab, which
     await expect(badge(window)).toHaveCount(0);
     await tab.getByRole('checkbox', { name: 'Restart the app' }).click();
     await expect(badge(window)).toHaveText('1');
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
 
     // And adds one of their own, from the foot.

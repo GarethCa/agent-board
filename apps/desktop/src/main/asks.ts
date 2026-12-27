@@ -8,7 +8,7 @@ import { passthrough, passthroughVoid } from './passthrough';
  * user's click answers or decides, and nothing else does.
  */
 export function registerAskIpc(daemon: DaemonLink): void {
-  passthroughVoid(daemon, ASK_IPC.answer, 'ask.answer', (sessionId: string, askId: string, answer: AskAnswer, index?: number) => ({ sessionId, askId, answer, ...(index === undefined ? {} : { index }) }));
+  passthroughVoid(daemon, ASK_IPC.answer, 'ask.answer', (sessionId: string, askId: string, answer: AskAnswer, index?: number) => ({ sessionId, askId, answer, index }));
   passthroughVoid(daemon, ASK_IPC.sendAsk, 'ask.send', (sessionId: string, askId: string) => ({ sessionId, askId }));
   passthrough(daemon, ASK_IPC.askToCard, 'ask.toCard', (sessionId: string, askId: string) => ({ sessionId, askId }));
   passthrough(daemon, ASK_IPC.plans, 'plan.list', (sessionId: string) => ({ sessionId }));

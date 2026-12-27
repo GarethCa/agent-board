@@ -1,7 +1,5 @@
 import { describe, expect, it } from 'vitest';
 import type { Appearance, Mode } from '../../shared/appearance';
-import type { Design } from '../../shared/design';
-import { followDesign } from './design';
 import { followTheme } from './themes';
 
 /** A stand-in for `matchMedia('(prefers-color-scheme: dark)')` that the OS (or the Appearance setting) can flip. */
@@ -25,7 +23,7 @@ function scheme(dark: boolean) {
 
 const at = (mode: Mode, theme = 'agent-board'): Appearance => ({ mode, theme });
 
-/** A stand-in for a setting's preload API (Appearance, or the Simplified design), which main can change from any window. */
+/** A stand-in for a setting's preload API (Appearance), which main can change from any window. */
 function setting<Value>(initial: Value) {
   const listeners = new Set<(value: Value) => void>();
   return {
@@ -84,36 +82,15 @@ describe('followTheme', () => {
     expect(root.dataset).toMatchObject({ theme: 'dark', scheme: 'dark' });
   });
 
-  it('shows a theme pack by its id whatever the design, so the Simplified design draws it too', () => {
+  it('shows a theme pack by its id', () => {
     const os = scheme(false);
     const appearance = setting(at('system', 'catppuccin'));
-    const root = { dataset: { design: 'simplified' } as DOMStringMap };
+    const root = { dataset: {} as DOMStringMap };
     followTheme(root, os.query, appearance.source);
-    expect(root.dataset).toMatchObject({ theme: 'catppuccin-latte', scheme: 'light', design: 'simplified' });
+    expect(root.dataset).toMatchObject({ theme: 'catppuccin-latte', scheme: 'light' });
     os.flip(true);
     expect(root.dataset).toMatchObject({ theme: 'catppuccin-mocha', scheme: 'dark' });
     appearance.pick(at('system', 'nord'));
     expect(root.dataset).toMatchObject({ theme: 'nord', scheme: 'dark' });
-  });
-});
-
-describe('followDesign', () => {
-  it('marks the root under the Simplified design, and leaves no mark at all under Classic', () => {
-    const design = setting<Design>('classic');
-    const root = { dataset: {} as DOMStringMap };
-    const stop = followDesign(root, design.source);
-    expect(root.dataset).toEqual({});
-    design.pick('simplified');
-    expect(root.dataset).toEqual({ design: 'simplified' });
-    design.pick('classic');
-    expect(root.dataset).toEqual({});
-    stop();
-    expect(design.listening()).toBe(0);
-  });
-
-  it('opens in the design the window was opened in', () => {
-    const root = { dataset: {} as DOMStringMap };
-    followDesign(root, setting<Design>('simplified').source);
-    expect(root.dataset.design).toBe('simplified');
   });
 });

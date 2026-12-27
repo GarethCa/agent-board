@@ -1,17 +1,14 @@
 import { useState } from 'react';
 import { AGENT_FACES, AGENT_PROPS } from '@agent-board/daemon/character';
 import type { Harness } from '@agent-board/daemon/protocol';
-import { useSimplified } from '../design';
 import { HARNESSES } from '../harness';
-import { Captain, CAPTAIN_SIZES, Character } from './Character';
+import { Character } from './Character';
 import { CHARACTER_POSES, type CharacterPose } from './character-figures';
-import { MARK_CHARACTER_HEIGHT } from './StatusMark';
 import { TileCharacter } from './TileCharacter';
 import { CHARACTER_STYLE_LABELS, type DrawnStyle } from './characters';
 
 const GALLERY_HARNESSES: Harness[] = ['claude', 'codex'];
 
-const CAPTAIN_PLACES = Object.keys(CAPTAIN_SIZES) as (keyof typeof CAPTAIN_SIZES)[];
 
 const STYLES: DrawnStyle[] = ['bean', 'pebble', 'pixel'];
 
@@ -52,11 +49,9 @@ export function CharacterStylesGallery() {
 
 /**
  * Every face and prop an agent may give its pose, in every style and body: the faces on reading, the props on writing.
- * On the same page as the poses, as `#gallery-characters`, at the size the design draws an agent's character: Simplified's
- * status mark is smaller than Classic's tile.
+ * On the same page as the poses, as `#gallery-characters`, at the size a tile draws an agent's character.
  */
 export function CharacterLooksGallery() {
-  const height = useSimplified() ? MARK_CHARACTER_HEIGHT : 34;
   const looks = [...AGENT_FACES.map((face) => ({ name: face, pose: 'reading' as const, face })), ...AGENT_PROPS.map((prop) => ({ name: prop, pose: 'writing' as const, prop }))];
   return (
     <table className="character-gallery" data-testid="character-looks">
@@ -67,7 +62,7 @@ export function CharacterLooksGallery() {
             {STYLES.flatMap((style) =>
               GALLERY_HARNESSES.map((harness) => (
                 <td key={`${style}/${harness}`}>
-                  <Character harness={harness} {...look} style={style} height={height} />
+                  <Character harness={harness} {...look} style={style} height={34} />
                 </td>
               )),
             )}
@@ -99,11 +94,8 @@ export function CharacterChangeDemo() {
   );
 }
 
-/**
- * Every subagent's pose in every body, for checking how they look, and with `captain` (the Simplified design) the
- * Captain at each of its sizes. The app shows it at `#gallery`.
- */
-export function CharacterGallery({ captain = false }: { captain?: boolean }) {
+/** Every subagent's pose in every body, for checking how they look. The app shows it at `#gallery`. */
+export function CharacterGallery() {
   return (
     <table className="character-gallery" data-testid="character-gallery">
       <thead>
@@ -125,16 +117,6 @@ export function CharacterGallery({ captain = false }: { captain?: boolean }) {
             ))}
           </tr>
         ))}
-        {captain && (
-          <tr>
-            <th>captain</th>
-            <td colSpan={GALLERY_HARNESSES.length}>
-              {CAPTAIN_PLACES.map((place) => (
-                <Captain key={place} size={place} />
-              ))}
-            </td>
-          </tr>
-        )}
       </tbody>
     </table>
   );

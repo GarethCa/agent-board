@@ -1,7 +1,7 @@
-import { readFileSync, renameSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { ipcMain } from 'electron';
 import { sendToAllWindows } from './broadcast';
+import { readJsonFile, writeJsonFile } from './json-file';
 
 /** A setting main keeps in a file of its own: its value now, which a new window opens in. */
 export interface FileSetting<T> {
@@ -41,9 +41,7 @@ export function registerFileSetting<T>({ dataDir, name, channels, fallback, from
   const set = (picked: unknown) => {
     if (!is(picked)) throw new Error(`no such ${name}: ${JSON.stringify(picked)}`);
     // Saved first, whole or not at all: a pick that can't be kept changes nothing.
-    const staged = `${file}.${process.pid}.tmp`;
-    writeFileSync(staged, JSON.stringify({ [name]: picked }), { mode: 0o600 });
-    renameSync(staged, file);
+    writeJsonFile(file, { [name]: picked });
     value = picked;
     apply?.(value);
     sendToAllWindows(channels.changed, value);
@@ -70,10 +68,6 @@ export function registerFileSetting<T>({ dataDir, name, channels, fallback, from
 
 /** What was saved, or undefined if nothing (readable) was. */
 function load<T>(file: string, name: string, from: (saved: unknown) => T): T | undefined {
-  try {
-    const saved: unknown = JSON.parse(readFileSync(file, 'utf8'));
-    return typeof saved === 'object' && saved !== null && name in saved ? from((saved as Record<string, unknown>)[name]) : undefined;
-  } catch {
-    return undefined;
-  }
+  const saved = readJsonFile(file);
+  return typeof saved === 'object' && saved !== null && name in saved ? from((saved as Record<string, unknown>)[name]) : undefined;
 }

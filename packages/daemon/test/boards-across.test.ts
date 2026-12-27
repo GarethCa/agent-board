@@ -2,11 +2,10 @@
 // --board` starts an agent on another, `boards` lists them, and `identify` says which board the caller is on.
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
-import { runBoardCommand } from '../src/board-cli.ts';
 import { type Board as BoardTiles, BoardError, BoardRefs, readBoard, resolveBoard } from '../src/board-ops.ts';
 import { BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from '../src/board-env.ts';
 import type { Agent, AgentUpdatedEvent, BoardSummary, DaemonEvent } from '../src/protocol.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, TEST_CLI_LAUNCHER } from './helpers.ts';
+import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, TEST_CLI_LAUNCHER, runCli } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -43,18 +42,10 @@ async function twoBoards() {
   return { client, recorder, mine: mine!, work, web, ops, alpha, beta, env, refs };
 }
 
-/** Runs `agent-board <command> <args>` in this process with `env`, and what it printed. */
-async function run(env: NodeJS.ProcessEnv, command: string, ...args: string[]) {
-  let out = '';
-  let err = '';
-  const code = await runBoardCommand(command, args, { out: (text) => (out += text), err: (text) => (err += text), env });
-  return { code, out, err };
-}
-
 describe('agents across boards', () => {
   it('sends to an agent on another board by its ref', async () => {
     const { recorder, beta, env, refs } = await twoBoards();
-    const { code, err } = await run(env, 'send', refs.of('agent', beta.agent.sessionId), '--', 'Hello from the other board');
+    const { code, err } = await runCli(['send', refs.of('agent', beta.agent.sessionId), '--', 'Hello from the other board'], env);
     expect({ code, err }).toEqual({ code: 0, err: '' });
     await recorder.waitForMatch(beta.agent.sessionId, /Hello from the other board/);
   });
@@ -64,19 +55,19 @@ describe('agents across boards', () => {
     const alphaRef = refs.of('agent', alpha.agent.sessionId);
     const betaRef = refs.of('agent', beta.agent.sessionId);
 
-    const scoped = await run(env, 'agents');
+    const scoped = await runCli(['agents'], env);
     expect(scoped.out).toContain(alphaRef);
     expect(scoped.out).not.toContain(betaRef);
     expect(scoped.out.trimEnd().split('\n').at(-1)).toBe('1 more on other boards: use --all.');
 
-    const all = await run(env, 'agents', '--all');
+    const all = await runCli(['agents', '--all'], env);
     expect(all.out).toContain(`board My board  ${mine.id}  (yours)\n`);
     expect(all.out).toContain(`board Work  ${work.id}\n`);
     expect(all.out).toMatch(new RegExp(`board Work .*\\n {2}.*${betaRef}`));
     expect(all.out).toContain(alphaRef);
     expect(all.out).not.toContain('more on other boards');
 
-    const json = JSON.parse((await run(env, 'agents', '--all', '--json')).out) as { boards: { name: string; yours: boolean }[] };
+    const json = JSON.parse((await runCli(['agents', '--all', '--json'], env)).out) as { boards: { name: string; yours: boolean }[] };
     expect(json.boards.map(({ name, yours }) => [name, yours])).toEqual([
       ['My board', true],
       ['Work', false],
@@ -88,54 +79,54 @@ describe('agents across boards', () => {
     const alphaRef = refs.of('agent', alpha.agent.sessionId);
     const betaRef = refs.of('agent', beta.agent.sessionId);
 
-    const scoped = (await run(env, 'tree', '--zone', 'all')).out;
+    const scoped = (await runCli(['tree', '--zone', 'all'], env)).out;
     expect(scoped).toContain(alphaRef);
     expect(scoped).not.toContain(betaRef);
     expect(scoped).toMatch(/\d+ more on other boards: use --all\.\n$/);
 
-    const other = (await run(env, 'tree', '--zone', refs.of('zone', ops.id))).out;
+    const other = (await runCli(['tree', '--zone', refs.of('zone', ops.id)], env)).out;
     expect(other).toContain(betaRef);
     expect(other).not.toContain(alphaRef);
 
-    const all = (await run(env, 'tree', '--all')).out;
+    const all = (await runCli(['tree', '--all'], env)).out;
     expect(all).toContain(alphaRef);
     expect(all).toContain(betaRef);
-    expect((await run(env, 'tree', '--all', '--zone', refs.of('zone', ops.id))).code).not.toBe(0);
+    expect((await runCli(['tree', '--all', '--zone', refs.of('zone', ops.id)], env)).code).not.toBe(0);
   });
 
   it('says which board the caller is on', async () => {
     const { env, mine } = await twoBoards();
-    expect((await run(env, 'identify')).out).toContain(`board    My board  ${mine.id}\n`);
-    const json = JSON.parse((await run(env, 'identify', '--json')).out) as { you: { board: unknown } };
+    expect((await runCli(['identify'], env)).out).toContain(`board    My board  ${mine.id}\n`);
+    const json = JSON.parse((await runCli(['identify', '--json'], env)).out) as { you: { board: unknown } };
     expect(json.you.board).toEqual({ id: mine.id, name: 'My board' });
   });
 
   it('lists the boards with their agents, the caller’s marked', async () => {
     const { env, mine, work } = await twoBoards();
-    const { out } = await run(env, 'boards');
+    const { out } = await runCli(['boards'], env);
     expect(out.trimEnd().split('\n')).toEqual([`${mine.id}  My board  1 agent  (yours)`, `${work.id}  Work  1 agent`]);
   });
 
   it('starts an agent on another board by its name, in its only zone', async () => {
     const { client, env, ops, work } = await twoBoards();
-    const { code, out, err } = await run(env, 'new', '--board', 'work', '--name', 'gamma', '--', 'Write the handover');
+    const { code, out, err } = await runCli(['new', '--board', 'work', '--name', 'gamma', '--', 'Write the handover'], env);
     expect({ code, err }).toEqual({ code: 0, err: '' });
     expect(out).toContain('gamma');
     const gamma = (await client.call('agent.list')).find((agent) => agent.name === 'gamma')!;
     expect({ zoneId: gamma.zoneId, boardId: gamma.boardId }).toEqual({ zoneId: ops.id, boardId: work.id });
 
-    const missing = await run(env, 'new', '--board', 'Home', '--', 'Write the handover');
+    const missing = await runCli(['new', '--board', 'Home', '--', 'Write the handover'], env);
     expect(missing.code).not.toBe(0);
     expect(missing.err).toMatch(/no board is called "Home"/);
   });
 
   it('scopes `edge list` as `edges`, and every board with --all', async () => {
     const { env, mine, work } = await twoBoards();
-    expect((await run(env, 'edge', 'list')).out).toBe('No edges.\n');
-    const all = (await run(env, 'edge', 'list', '--all')).out;
+    expect((await runCli(['edge', 'list'], env)).out).toBe('No edges.\n');
+    const all = (await runCli(['edge', 'list', '--all'], env)).out;
     expect(all).toContain(`board My board  ${mine.id}  (yours)\n  No edges.\n`);
     expect(all).toContain(`board Work  ${work.id}\n  No edges.`);
-    expect((await run(env, 'edge', 'remove', 'edge:abcd', '--all')).err).toMatch(/--all is only for `edge list`/);
+    expect((await runCli(['edge', 'remove', 'edge:abcd', '--all'], env)).err).toMatch(/--all is only for `edge list`/);
   });
 
   it('scopes the MCP lists the same way, its hint naming `all: true`', async () => {

@@ -91,12 +91,7 @@ export const EXPANDED_DRAG_HANDLE = '.expanded-tile-head';
 export const isZone = (node: Node): node is ZoneNodeType => node.type === 'zone';
 
 /** A tile the board makes for an agent, shell or external session (not a benchmark's placeholder). */
-export const isSessionTile = (node: Node): node is TileNodeType =>
-  node.id.startsWith(AGENT_NODE_PREFIX) || node.id.startsWith(SHELL_NODE_PREFIX) || node.id.startsWith(EXTERNAL_NODE_PREFIX);
-
-/** Which kind of session a tile (`isSessionTile`) is for, by its node id. */
-const sessionTileKind = (node: Node): 'agent' | 'shell' | 'external' =>
-  node.id.startsWith(EXTERNAL_NODE_PREFIX) ? 'external' : node.id.startsWith(SHELL_NODE_PREFIX) ? 'shell' : 'agent';
+export const isSessionTile = (node: Node): node is TileNodeType => tileSubject(node.id) !== undefined;
 
 /** The tile of an agent being started, until it is an agent's. */
 export const isStartTile = (node: Node): node is TileNodeType => node.id.startsWith(START_NODE_PREFIX);
@@ -111,7 +106,7 @@ export function boardToArrange(nodes: readonly BoardNode[], pinned: ReadonlySet<
     zones: nodes.filter(isZone).map((node) => ({ id: node.id, ...layoutOf(node), folded: node.data.zone.folded })),
     tiles: nodes.filter(isSessionTile).map((node) => ({
       id: node.id,
-      kind: sessionTileKind(node),
+      kind: tileSubject(node.id)!.kind,
       zoneId: node.parentId ?? null,
       pinned: pinned.has(node.id),
       ...node.position,

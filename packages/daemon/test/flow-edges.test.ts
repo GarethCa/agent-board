@@ -19,7 +19,7 @@ import {
 } from '../src/protocol.ts';
 import { refOf } from '../src/crew-flags.ts';
 import { markSender } from '../src/sender-marker.ts';
-import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { commitFiles, connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
 
@@ -59,15 +59,6 @@ async function untilEdge(recorder: Recorder, id: string, match: (edge: FlowEdge)
 
 const isAgentUpdate = (event: DaemonEvent): event is AgentUpdatedEvent => event.type === 'agent.updated';
 
-/** Resolves with the agent once an update after the first `after` events matches. */
-async function untilAgent(recorder: Recorder, sessionId: string, match: (agent: Agent) => boolean, after = 0): Promise<Agent> {
-  const event = await recorder.waitFor(
-    (e): e is AgentUpdatedEvent =>
-      isAgentUpdate(e) && e.agent.sessionId === sessionId && match(e.agent) && recorder.events.indexOf(e) >= after,
-  );
-  return event.agent;
-}
-
 /** The states an agent went through, as clients heard them, without repeats, from the `after`th event on. */
 function statesOf(events: DaemonEvent[], sessionId: string, after = 0): AgentState[] {
   const states: AgentState[] = [];
@@ -85,7 +76,7 @@ async function twoAgents(client: DaemonClient, recorder: Recorder, repo = tempRe
   const a = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Write the code', name: 'Coder', ...SIZE });
   const b = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Review the code', name: 'Reviewer', ...SIZE });
   // Its idle prompt has come after its turn: it sits at its prompt.
-  for (const agent of [a, b]) await untilAgent(recorder, agent.sessionId, (seen) => seen.state === 'waiting');
+  for (const agent of [a, b]) await recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'waiting');
   return { zone, a, b };
 }
 
@@ -94,6 +85,17 @@ async function approveAll(client: DaemonClient, id: string): Promise<void> {
   for (const { command, fingerprint } of await client.call('flowEdge.commands', { id })) {
     await client.call('flowEdge.approve', { id, command, fingerprint });
   }
+}
+
+/** A daemon with an edge from A to B that its script gate holds: the file `ready` is not in A's worktree. */
+async function heldByScript() {
+  const { client, recorder } = await flowDaemon(tempDataDir(), 0, { flowRecheckMs: 100 });
+  const { zone, a, b } = await twoAgents(client, recorder);
+  const edge = await client.call('flowEdge.create', { from: a.sessionId, to: b.sessionId, conditions: [{ kind: 'script', command: 'test -f ready' }] });
+  await approveAll(client, edge.id);
+  await client.call('agent.answer', { sessionId: a.sessionId, text: 'Ship it' });
+  const held = await untilEdge(recorder, edge.id, (e) => e.held !== null);
+  return { client, recorder, zone, a, edge, held };
 }
 
 describe('flow edges over the socket', () => {
@@ -140,7 +142,7 @@ describe('flow edges over the socket', () => {
     const { client, recorder } = await flowDaemon();
     const { zone, a, b } = await twoAgents(client, recorder);
     const c = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Check the code', name: 'Checker', ...SIZE });
-    await untilAgent(recorder, c.sessionId, (seen) => seen.state === 'waiting');
+    await recorder.waitForAgent(c.sessionId, (seen) => seen.state === 'waiting');
     const refused = (params: Record<string, unknown>) =>
       expect(client.call('flowEdge.update', params as never)).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
     const edge = await client.call('flowEdge.create', { from: a.sessionId, to: b.sessionId, payload: 'handover', style: 'elbow' });
@@ -289,7 +291,7 @@ describe('delivering along flow edges', () => {
     await client.call('agent.answer', { sessionId: a.sessionId, text: 'Ship it' });
 
     // A's turn says "Done: Ship it.", which B gets as its next message.
-    const fed = await untilAgent(recorder, b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`, before);
+    const fed = await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`, before);
     expect(fed.lastMessage).toBe(`Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`);
     expect(statesOf(recorder.events, a.sessionId, before).slice(0, 4)).toEqual(['thinking', 'idle', 'handing-off', 'idle']);
     const delivered = await recorder.waitFor(
@@ -301,7 +303,6 @@ describe('delivering along flow edges', () => {
       .slice(before)
       .flatMap((e) => (e.type === 'flowEdge.updated' && e.edge.id === edge.id ? [e.edge.delivering] : []));
     expect(delivering).toEqual([true, false]);
-    expect(delivered.edge.delivering).toBe(false);
   });
 
   it('leaves a manual edge until it is sent, then sends the final message of the turn A last finished', async () => {
@@ -311,17 +312,17 @@ describe('delivering along flow edges', () => {
 
     const before = recorder.events.length;
     await client.call('agent.answer', { sessionId: a.sessionId, text: 'Ship it' });
-    await untilAgent(recorder, a.sessionId, (agent) => agent.lastMessage === 'Done: Ship it.', before);
+    await recorder.waitForAgent(a.sessionId, (agent) => agent.lastMessage === 'Done: Ship it.', before);
     expect(statesOf(recorder.events, a.sessionId, before)).not.toContain('handing-off');
     expect((await client.call('flowEdge.list'))[0]!.lastDelivery).toBeNull();
 
     // A sits waiting for you: sending from it doesn't take it out of the inbox, or tell you again that it waits.
-    await untilAgent(recorder, a.sessionId, (agent) => agent.state === 'waiting', before);
+    await recorder.waitForAgent(a.sessionId, (agent) => agent.state === 'waiting', before);
     const sending = recorder.events.length;
     const sent = await client.call('flowEdge.send', { id: edge.id });
 
     expect(sent.lastDelivery).toMatchObject({ delivered: true, reason: null });
-    await untilAgent(recorder, b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`, before);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`, before);
     expect(statesOf(recorder.events, a.sessionId, sending)).toEqual(['waiting']);
   });
 
@@ -330,13 +331,13 @@ describe('delivering along flow edges', () => {
     const { a, b } = await twoAgents(client, recorder);
     const asked = recorder.events.length;
     await client.call('agent.answer', { sessionId: b.sessionId, text: 'Shall I add tests too?' });
-    await untilAgent(recorder, b.sessionId, (agent) => agent.state === 'waiting' && agent.lastMessage === 'Done: Shall I add tests too?.', asked);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.state === 'waiting' && agent.lastMessage === 'Done: Shall I add tests too?.', asked);
     await client.call('flowEdge.create', { from: a.sessionId, to: b.sessionId });
 
     const before = recorder.events.length;
     await client.call('agent.answer', { sessionId: a.sessionId, text: 'Ship it' });
 
-    await untilAgent(recorder, b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`, before);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`, before);
   });
 
   it("refuses to send before A has finished a turn, and skips a B that's still working, saying why", async () => {
@@ -348,12 +349,12 @@ describe('delivering along flow edges', () => {
     const edge = await client.call('flowEdge.create', { from: a.sessionId, to: b.sessionId, trigger: 'manual' });
     await expect(client.call('flowEdge.send', { id: edge.id })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
 
-    await untilAgent(recorder, a.sessionId, (agent) => agent.state === 'waiting');
-    await untilAgent(recorder, b.sessionId, (agent) => agent.state === 'waiting');
+    await recorder.waitForAgent(a.sessionId, (agent) => agent.state === 'waiting');
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.state === 'waiting');
     // B is mid-turn on a message of its own.
     const answered = recorder.events.length;
     await client.call('agent.answer', { sessionId: b.sessionId, text: 'Look again' });
-    await untilAgent(recorder, b.sessionId, (agent) => agent.state === 'thinking', answered);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.state === 'thinking', answered);
     const sent = await client.call('flowEdge.send', { id: edge.id });
 
     expect(sent.lastDelivery).toEqual({ at: expect.any(String), delivered: false, reason: 'it was still working' });
@@ -372,7 +373,7 @@ describe('file payloads', () => {
     await client.call('agent.answer', { sessionId: a.sessionId, text: 'Write the plan' });
 
     const said = `Done: ${handedOff(a, 'Hand-off from Coder (its plan.md): # Plan 1. Add zoneId.')}.`;
-    await untilAgent(recorder, b.sessionId, (agent) => agent.lastMessage === said, before);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === said, before);
     const delivered = await untilEdge(recorder, edge.id, (e) => e.deliveries === 1);
     expect(delivered.history).toEqual([{ at: expect.any(String), kind: 'delivered', detail: 'plan.md (23 B)' }]);
   });
@@ -390,7 +391,7 @@ describe('file payloads', () => {
     writeFileSync(join(a.worktree, 'handoff.json'), '{ "verdict": "approve",\n  "findings": [] }');
     const sending = recorder.events.length;
     await client.call('flowEdge.send', { id: edge.id });
-    await untilAgent(recorder, b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its handoff.json): {"verdict":"approve","findings":[]}')}.`, sending);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its handoff.json): {"verdict":"approve","findings":[]}')}.`, sending);
 
     // An auto hand-off of a broken file goes nowhere, and its history says why.
     writeFileSync(join(a.worktree, 'handoff.json'), '{ verdict');
@@ -432,7 +433,7 @@ describe('conditions', () => {
         ],
       });
     checks('');
-    await untilAgent(recorder, a.sessionId, (agent) => agent.pullRequests[0]?.checks === 'pending');
+    await recorder.waitForAgent(a.sessionId, (agent) => agent.pullRequests[0]?.checks === 'pending');
     return { client, recorder, a, b, checks, withFork };
   }
 
@@ -454,7 +455,7 @@ describe('conditions', () => {
     await untilEdge(recorder, edge.id, (e) => e.held?.reason === 'PR #214 checks failing');
     checks('SUCCESS');
     const said = `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`;
-    await untilAgent(recorder, b.sessionId, (agent) => agent.lastMessage === said, before);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === said, before);
     const released = await untilEdge(recorder, edge.id, (e) => e.deliveries === 1);
     expect(released.held).toBeNull();
     expect(released.history.map((event) => [event.kind, event.detail])).toEqual([
@@ -468,7 +469,7 @@ describe('conditions', () => {
   it("judges A's own pull request, never a newer one from a stranger's fork with a branch of the same name", async () => {
     const { client, recorder, a, b, withFork } = await withPullRequest();
     withFork(undefined, 'SUCCESS');
-    await untilAgent(recorder, a.sessionId, (agent) => agent.pullRequests.length === 1 && agent.pullRequests[0]!.number === 300);
+    await recorder.waitForAgent(a.sessionId, (agent) => agent.pullRequests.length === 1 && agent.pullRequests[0]!.number === 300);
     const edge = await client.call('flowEdge.create', { from: a.sessionId, to: b.sessionId, conditions: [{ kind: 'pr-checks' }] });
 
     await client.call('agent.answer', { sessionId: a.sessionId, text: 'Ship it' });
@@ -492,20 +493,12 @@ describe('conditions', () => {
     const sent = await client.call('flowEdge.send', { id: edge.id });
 
     expect(sent).toMatchObject({ held: null, deliveries: 1, lastDelivery: { delivered: true } });
-    await untilAgent(recorder, b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`);
   });
 
   it("checks a held hand-off again by itself, releasing it once a custom script passes in A's worktree", async () => {
-    const { client, recorder } = await flowDaemon(tempDataDir(), 0, { flowRecheckMs: 100 });
-    const { a, b } = await twoAgents(client, recorder);
-    const edge = await client.call('flowEdge.create', {
-      from: a.sessionId,
-      to: b.sessionId,
-      conditions: [{ kind: 'script', command: 'test -f ready' }],
-    });
-    await approveAll(client, edge.id);
-    await client.call('agent.answer', { sessionId: a.sessionId, text: 'Ship it' });
-    expect((await untilEdge(recorder, edge.id, (e) => e.held !== null)).held?.reason).toBe('exited 1');
+    const { recorder, a, edge, held } = await heldByScript();
+    expect(held.held?.reason).toBe('exited 1');
 
     writeFileSync(join(a.worktree, 'ready'), '');
 
@@ -552,12 +545,7 @@ describe('conditions', () => {
 
 describe('pausing, manual edges and queueing', () => {
   it('drops a held hand-off when its edge is made manual: only Send delivers along a manual edge', async () => {
-    const { client, recorder } = await flowDaemon(tempDataDir(), 0, { flowRecheckMs: 100 });
-    const { a, b } = await twoAgents(client, recorder);
-    const edge = await client.call('flowEdge.create', { from: a.sessionId, to: b.sessionId, conditions: [{ kind: 'script', command: 'test -f ready' }] });
-    await approveAll(client, edge.id);
-    await client.call('agent.answer', { sessionId: a.sessionId, text: 'Ship it' });
-    await untilEdge(recorder, edge.id, (e) => e.held !== null);
+    const { client, a, edge } = await heldByScript();
 
     const manual = await client.call('flowEdge.update', { id: edge.id, trigger: 'manual' });
     writeFileSync(join(a.worktree, 'ready'), '');
@@ -572,7 +560,7 @@ describe('pausing, manual edges and queueing', () => {
     const { client, recorder } = await flowDaemon();
     const { zone, a, b } = await twoAgents(client, recorder);
     const c = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Check the code', name: 'Checker', ...SIZE });
-    await untilAgent(recorder, c.sessionId, (seen) => seen.state === 'waiting');
+    await recorder.waitForAgent(c.sessionId, (seen) => seen.state === 'waiting');
     const gate = { conditions: [{ kind: 'script' as const, command: 'test -f ready' }] };
     const edge = await client.call('flowEdge.create', { from: a.sessionId, to: b.sessionId, ...gate });
     const approvals = async (id: string) => (await client.call('flowEdge.commands', { id })).map((command) => command.approval);
@@ -594,7 +582,7 @@ describe('pausing, manual edges and queueing', () => {
     const { client, recorder } = await flowDaemon();
     const { zone, a, b } = await twoAgents(client, recorder);
     const c = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Check the code', name: 'Checker', ...SIZE });
-    await untilAgent(recorder, c.sessionId, (seen) => seen.state === 'waiting');
+    await recorder.waitForAgent(c.sessionId, (seen) => seen.state === 'waiting');
     const edge = await client.call('flowEdge.create', { from: a.sessionId, to: b.sessionId, conditions: [{ kind: 'script', command: 'test -f ready' }] });
     const [plan] = await client.call('flowEdge.commands', { id: edge.id });
     const { command, fingerprint } = plan!;
@@ -614,14 +602,9 @@ describe('pausing, manual edges and queueing', () => {
   });
 
   it('drops a held hand-off when its edge is moved onto another agent: it was meant for the one it left', async () => {
-    const { client, recorder } = await flowDaemon(tempDataDir(), 0, { flowRecheckMs: 100 });
-    const { zone, a, b } = await twoAgents(client, recorder);
+    const { client, recorder, zone, edge } = await heldByScript();
     const c = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Check the code', name: 'Checker', ...SIZE });
-    await untilAgent(recorder, c.sessionId, (seen) => seen.state === 'waiting');
-    const edge = await client.call('flowEdge.create', { from: a.sessionId, to: b.sessionId, conditions: [{ kind: 'script', command: 'test -f ready' }] });
-    await approveAll(client, edge.id);
-    await client.call('agent.answer', { sessionId: a.sessionId, text: 'Ship it' });
-    await untilEdge(recorder, edge.id, (e) => e.held !== null);
+    await recorder.waitForAgent(c.sessionId, (seen) => seen.state === 'waiting');
 
     const moved = await client.call('flowEdge.update', { id: edge.id, to: c.sessionId });
 
@@ -735,17 +718,17 @@ describe('pausing, manual edges and queueing', () => {
     const a = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Write the code', name: 'Coder', ...SIZE });
     const b = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Review the code', ...SIZE });
     const edge = await client.call('flowEdge.create', { from: a.sessionId, to: b.sessionId, trigger: 'manual', deliverAs: 'queue' });
-    await untilAgent(recorder, a.sessionId, (agent) => agent.state === 'waiting');
-    await untilAgent(recorder, b.sessionId, (agent) => agent.state === 'waiting');
+    await recorder.waitForAgent(a.sessionId, (agent) => agent.state === 'waiting');
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.state === 'waiting');
     const answered = recorder.events.length;
     await client.call('agent.answer', { sessionId: b.sessionId, text: 'Look again' });
-    await untilAgent(recorder, b.sessionId, (agent) => agent.state === 'thinking', answered);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.state === 'thinking', answered);
 
     const sent = await client.call('flowEdge.send', { id: edge.id });
 
     expect(sent.queued).toEqual({ since: expect.any(String), name: 'final message', copy: true });
     expect(sent.history[0]).toEqual({ at: expect.any(String), kind: 'queued', detail: 'it was still working' });
-    await untilAgent(recorder, b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): All tests pass.')}.`, answered);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): All tests pass.')}.`, answered);
     const delivered = await untilEdge(recorder, edge.id, (e) => e.deliveries === 1);
     expect(delivered.queued).toBeNull();
   }, 20_000);
@@ -765,9 +748,7 @@ describe('the gate green condition, in the daemon', () => {
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(readFileSync(runs, 'utf8')).toBe('run\n');
 
-    writeFileSync(join(a.worktree, 'green'), '');
-    git(a.worktree, 'add', 'green');
-    git(a.worktree, '-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '-qm', 'Fix');
+    commitFiles(a.worktree, { green: '' }, 'Fix');
 
     const released = await untilEdge(recorder, edge.id, (e) => e.deliveries === 1);
     expect(released.checks[0]).toMatchObject({ passed: true, detail: expect.stringMatching(/^green at /) });
@@ -862,12 +843,12 @@ describe('held payloads', () => {
 
   it('keeps a copy by default, and delivers the plan as it was when A handed off', async () => {
     const { client, recorder, a, b, edge, held } = await heldPlan();
-    expect(await client.call('settings.get')).toEqual({ heldPayloads: 'copy', claudePath: '', codexPath: '', compactWindow: 0, clickableLinks: true, agentsRest: true, clickableLinksFromEnvironment: null, needsYouShows: 'explicit', newAgentsOn: 'huddle', nextReviewRounds: true, notifications: true, notifyInFront: false, alertBanners: true, arrangeSpacing: 'roomy', clusterLayout: 'islands', keepWebLogins: true, placeDocTiles: false, placeSimulatorTiles: true, searchChats: true, cleanUpWorktrees: false, defaultEffort: null, roleEfforts: {}, boardToolsOnly: [], crewUsageHold: 90, flowDrafterModel: 'sonnet', usagePacing: { fiveHour: null, week: null, boards: {} }, stuckWatch: DEFAULT_STUCK_WATCH });
+    expect(await client.call('settings.get')).toEqual({ heldPayloads: 'copy', claudePath: '', codexPath: '', compactWindow: 0, foldRowCards: false, clickableLinks: true, agentsRest: true, clickableLinksFromEnvironment: null, needsYouShows: 'explicit', newAgentsOn: 'huddle', nextReviewRounds: true, notifications: true, notifyInFront: false, alertBanners: true, arrangeSpacing: 'roomy', clusterLayout: 'islands', keepWebLogins: true, placeDocTiles: false, placeSimulatorTiles: true, searchChats: true, cleanUpWorktrees: false, defaultEffort: null, roleEfforts: {}, boardToolsOnly: [], crewUsageHold: 90, flowDrafterModel: 'sonnet', usagePacing: { fiveHour: null, week: null, boards: {} }, stuckWatch: DEFAULT_STUCK_WATCH });
     expect(held.held).toMatchObject({ name: 'plan.md', copy: true });
     const before = recorder.events.length;
     writeFileSync(join(a.worktree, 'plan.md'), 'Second plan\n');
     writeFileSync(join(a.worktree, 'ready'), '');
-    await untilAgent(recorder, b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its plan.md): First plan')}.`, before);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its plan.md): First plan')}.`, before);
     expect((await untilEdge(recorder, edge.id, (e) => e.deliveries === 1)).held).toBeNull();
   });
 
@@ -877,7 +858,7 @@ describe('held payloads', () => {
     const before = recorder.events.length;
     writeFileSync(join(a.worktree, 'plan.md'), 'Second plan\n');
     writeFileSync(join(a.worktree, 'ready'), '');
-    await untilAgent(recorder, b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its plan.md): Second plan')}.`, before);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its plan.md): Second plan')}.`, before);
     await untilEdge(recorder, edge.id, (e) => e.deliveries === 1);
   });
 
@@ -914,14 +895,14 @@ describe('handing off to an ended agent', () => {
     const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0 });
     const a = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Write the code', name: 'Coder', ...SIZE });
     const b = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Review the code', name: 'Reviewer', ...SIZE });
-    await untilAgent(recorder, a.sessionId, (seen) => seen.state === 'waiting');
-    await untilAgent(recorder, b.sessionId, (seen) => seen.lastMessage !== null);
+    await recorder.waitForAgent(a.sessionId, (seen) => seen.state === 'waiting');
+    await recorder.waitForAgent(b.sessionId, (seen) => seen.lastMessage !== null);
     const thread = (await recorder.waitFor(
       (e): e is HookEvent => e.type === 'hook' && e.sessionId === b.sessionId && e.event === 'SessionStart',
     )).payload.session_id;
     await client.call('flowEdge.create', { from: a.sessionId, to: b.sessionId });
     await client.call('agent.stop', { sessionId: b.sessionId });
-    await untilAgent(recorder, b.sessionId, (agent) => agent.endedAt !== null);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.endedAt !== null);
     const before = recorder.events.length;
 
     await client.call('agent.answer', { sessionId: a.sessionId, text: 'Ship it' });

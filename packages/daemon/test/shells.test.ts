@@ -220,12 +220,6 @@ describe('shell tiles', () => {
     await expect(client.call('shell.create', { zoneId: null } as never)).rejects.toThrow(/position/);
   });
 
-  it('places a new shell in its zone where asked', async () => {
-    const { client, repoZone } = await setup();
-    const shell = await client.call('shell.create', { zoneId: repoZone.id, position: { x: 20, y: 44 } });
-    expect(shell.position).toMatchObject({ x: 20, y: 44 });
-  });
-
   it('moves a shell into a zone and out again, its panes running where they started', async () => {
     const homeDir = tempDataDir();
     const client = await connectTestClient(await startTestDaemon({ homeDir }));
@@ -250,6 +244,7 @@ describe('shell tiles', () => {
     const { client, repoZone } = await setup();
     const below = await client.call('shell.create', { zoneId: null, position: { x: 0, y: 0 } });
     const above = await client.call('shell.create', { zoneId: repoZone.id, position: { x: 20, y: 44 } });
+    expect(above.position).toMatchObject({ x: 20, y: 44 });
 
     const raised = await client.call('shell.move', { shellId: below.id, zoneId: null, x: 5, y: 5, toFront: true });
 

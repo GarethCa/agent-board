@@ -5,11 +5,10 @@ import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import type { Agent, Zone } from '@agent-board/daemon/protocol';
 import { createTempKeychain } from '@agent-board/tracker/testing';
 import { rmSync } from 'node:fs';
-import { withDaemon } from './board-helpers.ts';
-import { agents, checkoutChip, launch, pickInChip, stopAnimationEvents, sessionWindow, LINEAR_API_KEY, serveLinearFixtures, SHELL_ENV, tile, zoneNamed, zones } from './agent-helpers.ts';
+import { centreOf, drag, withDaemon } from './board-helpers.ts';
+import { agents, checkoutChip, launch, openSubmenu, pickInChip, stopAnimationEvents, sessionWindow, LINEAR_API_KEY, serveLinearFixtures, SHELL_ENV, tile, zoneNamed, zones } from './agent-helpers.ts';
 import { test, addEmptyZone, browseForZone, openAddZone, pickFolderNext, placeWithTool, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
-import { startMenuTrail } from './menu-trail.ts';
 
 /** The board as the daemon has stored it. */
 function stored(dataDir: string): Promise<{ zones: Zone[]; agents: Agent[] }> {
@@ -28,7 +27,7 @@ async function browseRepo(app: ElectronApplication, window: Page, repo: string):
 
 /** Drags the toolbar's `tool` button onto the board, letting go at `at` (relative to the board), as a hand would. */
 async function dragTool(window: Page, tool: 'New agent' | 'New shell', at: { x: number; y: number }): Promise<void> {
-  const button = (await window.getByRole('button', { name: tool, exact: true }).boundingBox())!;
+  const button = (await window.getByRole('toolbar', { name: 'Create' }).getByRole('button', { name: tool, exact: true }).boundingBox())!;
   const board = (await window.locator('.board').boundingBox())!;
   await window.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
   await window.mouse.down();
@@ -221,15 +220,12 @@ test('a group holds an agent dragged into it, and is bound to a repo and unbound
     await addEmptyZone(window, 'Onboarding');
     const group = zoneNamed(window, 'Onboarding');
     await expect(group).toHaveAttribute('data-kind', 'unbound');
-    await expect(group.getByTestId('zone-tab')).toContainText('group');
+    await expect(group.getByTestId('zone-tab')).toContainText('zone');
 
     // Dragged in, it sits in the group, still on its own repo.
     const from = (await tile(window).boundingBox())!;
     const to = (await group.boundingBox())!;
-    await window.mouse.move(from.x + from.width / 2, from.y + from.height / 2);
-    await window.mouse.down();
-    await window.mouse.move(to.x + to.width / 2, to.y + to.height / 2, { steps: 12 });
-    await window.mouse.up();
+    await drag(window, centreOf(from), centreOf(to));
     const groupId = (await stored(dataDir)).zones[0]!.id;
     await expect(tile(window)).toHaveAttribute('data-zone', groupId);
     expect((await stored(dataDir)).agents[0]).toMatchObject({ zoneId: groupId, repoRoot: repo });
@@ -242,6 +238,7 @@ test('a group holds an agent dragged into it, and is bound to a repo and unbound
 
     // And unbound again: a group once more, its agent where it was.
     await group.getByRole('button', { name: 'Zone options' }).click();
+    await openSubmenu(window, 'Linked to');
     await window.getByRole('menuitem', { name: /^Unbind/ }).click();
     await expect(group).toHaveAttribute('data-kind', 'unbound');
     const after = await stored(dataDir);
@@ -262,6 +259,7 @@ test('a group with a default repo prefills the New agent dialog with it, and tak
     await addEmptyZone(window, 'Onboarding');
     const group = zoneNamed(window, 'Onboarding');
     await group.getByRole('button', { name: 'Zone options' }).click();
+    await openSubmenu(window, 'Linked to');
     await window.getByRole('menuitem', { name: /^Set a default repo/ }).click();
     const dialog = window.getByRole('dialog', { name: 'Default repo' });
     await pickFolderNext(app, repo);
@@ -275,7 +273,7 @@ test('a group with a default repo prefills the New agent dialog with it, and tak
     const newAgent = window.getByRole('dialog', { name: 'New agent' });
     const repoField = newAgent.getByRole('button', { name: /^Repo:/ });
     await expect(repoField).toContainText('monorepo');
-    await expect(repoField).toContainText('group default');
+    await expect(repoField).toContainText('zone default');
     await newAgent.getByLabel('Task').fill('Prune old jobs');
     await newAgent.getByLabel('Name (optional)').fill('pruner');
     await newAgent.getByRole('button', { name: 'Start' }).click();
@@ -309,17 +307,11 @@ test('an orchestrator in a group with no repo starts in the group’s own folder
     await expect(checkoutChip(form)).toHaveCount(0);
 
     // A repo picked brings the checkout choices back; No repo takes them away again.
-    // A menu reopened quickly here once closed itself again, under load. If this step fails again, the trail has
-    // recorded the menus and focus to read.
-    const trail = await startMenuTrail(window);
     await browseRepo(app, window, repo);
     await expect(checkoutChip(form)).toHaveText('In the main checkout');
     await expect(form.getByTestId('checkout-no-repo')).toHaveCount(0);
-    await trail.around('No repo picked again', async () => {
-      await form.getByRole('button', { name: /^Repo:/ }).click();
-      // A shorter wait than the test's own: if the item never comes, the trail is written while the page is still open.
-      await window.getByRole('menuitem', { name: /^No repo\b/ }).filter({ hasText: 'outside git' }).click({ timeout: 15_000 });
-    });
+    await form.getByRole('button', { name: /^Repo:/ }).click();
+    await window.getByRole('menuitem', { name: /^No repo\b/ }).filter({ hasText: 'outside git' }).click();
     await expect(form.getByTestId('checkout-no-repo')).toBeVisible();
 
     await form.getByRole('button', { name: /^Start/ }).click();
@@ -436,7 +428,7 @@ test('the Shell tool puts a shell at home on the board; its folder chip follows 
 
     await window.keyboard.type(`cd ${repo}`);
     await window.keyboard.press('Enter');
-    await sessionWindow.getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow.getByRole('button', { name: 'Back to its tile' }).click();
     await expect(folder).toHaveText('monorepo', { timeout: 15_000 });
 
     // A new pane at home; the first stays in the repo.

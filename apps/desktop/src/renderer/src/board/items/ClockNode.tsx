@@ -1,11 +1,11 @@
 import { createContext, memo, useContext } from 'react';
 import { NodeToolbar, Position, type NodeProps } from '@xyflow/react';
 import { CLOCK_FOLDED_SIZE, CLOCK_SIZE, type ClockStatus } from '@agent-board/daemon/protocol';
-import { ChevronsLeftRight, ChevronsRightLeft, Pencil, Trash2 } from 'lucide-react';
-import { IconButton, Kbd } from '../../ui';
+import { ChevronsLeftRight, ChevronsRightLeft, Pencil } from 'lucide-react';
+import { IconButton } from '../../ui';
 import { useNow } from '../../inbox/use-now';
-import { keyText } from '../../keys/registry';
 import { clockCard, clockData } from '../clocks';
+import { DeleteButton } from './DeleteButton';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 
 /** What a clock needs from the board: each clock's status, the names of the agents on it, and its editor. */
@@ -85,18 +85,7 @@ export const ClockNode = memo(function ClockNode({ data, selected: picked, dragg
           tooltip={clock.folded ? 'Unfold clock' : 'Fold clock'}
           onClick={() => fold(!clock.folded)}
         />
-        <IconButton
-          icon={<Trash2 />}
-          size="sm"
-          aria-label="Delete clock"
-          tooltip={
-            <>
-              Delete clock
-              <Kbd>{keyText('edit.delete')}</Kbd>
-            </>
-          }
-          onClick={() => remove(item.id)}
-        />
+        <DeleteButton label="Delete clock" onClick={() => remove(item.id)} />
       </NodeToolbar>
       <Face at={next} small={clock.folded} />
       {clock.folded ? (

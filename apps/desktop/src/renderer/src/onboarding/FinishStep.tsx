@@ -97,7 +97,7 @@ function ZonePicture() {
           Repo…
         </span>
         <span className="pic-zone-row">Folder…</span>
-        <span className="pic-zone-row">Group…</span>
+        <span className="pic-zone-row">No repo</span>
       </span>
     </>
   );

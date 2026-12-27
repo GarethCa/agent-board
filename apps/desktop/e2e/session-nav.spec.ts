@@ -1,8 +1,7 @@
 import { expect, type Page } from '@playwright/test';
-import { launch, sessionWindow, setClickOpens, SHELL_ENV, tileAction, zones, windowKey } from './agent-helpers.ts';
+import { launch, sessionWindow, setClickOpens, SHELL_ENV, tileAction, zones, windowKey, clickPopOut } from './agent-helpers.ts';
 import { test, addEmptyZone, removeDataDir, tempDataDir } from './launch.ts';
 import { clickClosing } from './windows.ts';
-import { clickPopOut } from './agent-helpers';
 
 const shellTile = (page: Page, name: string) => page.getByTestId('shell-tile').filter({ hasText: name });
 const count = (page: Page) => sessionWindow(page).getByTestId('session-nav-count');
@@ -64,14 +63,14 @@ test('a click opens a tile’s session window, which steps through its zone’s 
     await expect(count(window)).toHaveText('4 of 4 ·Frontend');
     // Stepping swaps what the window shows: nothing went to the dock.
     await expect(window.getByTestId('session-dock')).toHaveCount(0);
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
 
     // A loose session steps through the board's other loose sessions.
     await shellTile(window, 'loose-two').dblclick();
     await expect(count(window)).toHaveText('2 of 2 ·Loose');
     await sessionWindow(window).getByRole('button', { name: 'Previous session' }).click();
     await expect(shownName(window)).toHaveText('loose-one');
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
 
     // A session popped out into its own window is stepped past, as this window can't show it.
     await shellTile(window, 'bravo').dblclick();
@@ -85,17 +84,17 @@ test('a click opens a tile’s session window, which steps through its zone’s 
     await expect(shownName(window)).toHaveText('alpha');
     await clickClosing(popped, popped.getByRole('button', { name: 'Back to board' }));
     await expect(shownName(window)).toHaveText('bravo');
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
 
     // With the setting changed, a click expands the tile in place, and its ⋯ menu opens the window once.
     await setClickOpens(window, 'Expand in place');
     await shellTile(window, 'alpha').dblclick();
     await expect(window.getByTestId('expanded-tile')).toBeVisible();
     await expect(sessionWindow(window)).toHaveCount(0);
-    await window.getByTestId('expanded-tile').getByRole('button', { name: 'Collapse', exact: true }).click();
+    await window.getByTestId('expanded-tile').getByRole('button', { name: 'Back to its tile' }).click();
     await tileAction(shellTile(window, 'bravo'), 'Open window');
     await expect(shownName(window)).toHaveText('bravo');
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
 
     // Back on the default, the ⋯ menu expands in place once instead.
     await setClickOpens(window, 'Session window');

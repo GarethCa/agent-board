@@ -52,15 +52,43 @@ function drawn() {
   );
 }
 
+/** The panel alone, without the island's own buttons after it. */
+function panel() {
+  const html = drawn();
+  return html.slice(html.indexOf('board-menu-panel'), html.indexOf('<button type="button" class="board-menu-logo-button"'));
+}
+
+const times = (text: string, part: string) => text.split(part).length - 1;
+
 describe('the board menu', () => {
   it('keeps its sections first, then Crew library and Settings… together as the last two rows', () => {
-    const html = drawn();
+    const html = panel();
     const order = ['>Boards<', '>Zones<', 'Agents and shells', '>Help<', 'Quick settings', 'Crew library', 'Settings…'].map((text) => html.indexOf(text));
     expect(order).not.toContain(-1);
     expect(order).toEqual([...order].sort((a, b) => a - b));
-    // One block holds both plain rows, so they share its inset and line up.
-    const last = html.slice(html.indexOf('board-menu-settings'));
-    expect(last).toContain('Crew library');
-    expect(last).toContain('Settings…');
+  });
+
+  it('has All boards once, in the Boards heading, with its key', () => {
+    const html = panel();
+    expect(times(html, 'All boards')).toBe(1);
+    const head = html.slice(html.indexOf('board-menu-boards-head'), html.indexOf('board-menu-list'));
+    expect(head).toContain('All boards');
+    expect(head).toContain('ui-kbd');
+  });
+
+  it('holds Crew library and Settings… outside the part that scrolls, as plain rows', () => {
+    const html = panel();
+    const [sections, foot] = [html.indexOf('<div class="board-menu-sections"'), html.indexOf('<div class="board-menu-foot"')];
+    expect(sections).toBeGreaterThan(-1);
+    expect(foot).toBeGreaterThan(sections);
+    // Every div opened from the scroller on is closed again before the foot, so the foot isn't inside it.
+    const scroller = html.slice(sections, foot);
+    expect(times(scroller, '<div')).toBe(times(scroller, '</div>'));
+    expect(scroller).not.toContain('Crew library');
+    expect(scroller).not.toContain('Settings…');
+    const rows = html.slice(foot);
+    expect(times(rows, '<button')).toBe(2);
+    expect(times(rows, 'class="ui-row"')).toBe(2);
+    expect(rows).not.toContain('ui-button');
   });
 });

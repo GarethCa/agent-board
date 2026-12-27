@@ -2,6 +2,7 @@
 // the board MCP alike.
 import { basename, extname } from 'node:path';
 import { DOCUMENT_EXTENSIONS, MAX_PLAN_TITLE_LENGTH, type PlanFormat } from './protocol.ts';
+import { oneLine } from './text-words.ts';
 
 /** The format of a file by its extension, or undefined for one that is neither Markdown nor HTML. */
 export function documentFormat(path: string): PlanFormat | undefined {
@@ -15,6 +16,6 @@ export function documentFormat(path: string): PlanFormat | undefined {
  */
 export function documentTitle(path: string, format: PlanFormat, text: string): string {
   const found = format === 'markdown' ? /^#{1,6}[ \t]+(.+?)[ \t#]*$/m.exec(text)?.[1] : /<title[^>]*>([^<]*)<\/title>/i.exec(text)?.[1];
-  const title = found?.replace(/\s+/g, ' ').trim();
-  return title === undefined || title === '' ? basename(path) : title.slice(0, MAX_PLAN_TITLE_LENGTH);
+  const title = oneLine(found ?? '');
+  return title === '' ? basename(path) : title.slice(0, MAX_PLAN_TITLE_LENGTH);
 }

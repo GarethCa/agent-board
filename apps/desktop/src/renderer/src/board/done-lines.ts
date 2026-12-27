@@ -1,4 +1,4 @@
-// What a Spine zone's Clean up leaves for the board to draw: the tiles and notes its Done line holds are hidden (the
+// What a Spine zone's tidy leaves for the board to draw: the tiles and notes its Done line holds are hidden (the
 // line's chips stand for them) while their ticket is finished, and an agent that finished in a ticket still going is
 // dimmed in its band.
 import { startedByHand, type Agent, type Zone } from '@agent-board/daemon/protocol';
@@ -67,8 +67,8 @@ export function withDoneLines(nodes: readonly BoardNode[]): BoardNode[] {
 }
 
 /**
- * Undoes the Clean up (or Move to Done) of the zone `zoneId`, as its toast's Undo does, only while it is still the step
- * ⌘Z would undo: false, undoing nothing, once another step came after it.
+ * Undoes the tidy (or Move to Done) of the zone `zoneId`, as its toast's Undo does, only while it is still the
+ * last step: false, undoing nothing, once another came after it. A deleted session's held Undo is left alone.
  */
-export const undoCleanUp = (history: Pick<BoardHistory, 'undo' | 'undoKeys'>, zoneId: string): boolean =>
-  history.undoKeys().has(historyKey.cleanUp(zoneId)) && history.undo();
+export const undoCleanUp = (history: Pick<BoardHistory, 'undoStep' | 'undoKeys'>, zoneId: string): boolean =>
+  history.undoKeys().has(historyKey.cleanUp(zoneId)) && history.undoStep();

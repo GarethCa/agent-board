@@ -1,5 +1,5 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
-import { rmSync, writeFileSync } from 'node:fs';
+import { rmSync } from 'node:fs';
 import { CAPTURE_MARGIN, type ZoneScreenshot } from '@agent-board/daemon/protocol';
 import { untilStill, withDaemon } from './board-helpers.ts';
 import { launch, sessionWindow, setClickOpens, spawnAgent, tile, zones } from './agent-helpers.ts';
@@ -93,18 +93,16 @@ test('takes a picture of a zone in a hidden window, its canvas alone with no ter
     await expect(sessionWindow(window).getByTestId('session-terminal')).toContainText('Which database should I use');
 
     // Expanded in place instead.
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await setClickOpens(window, 'Expand in place');
     await tile(window).first().dblclick();
     await expect(window.getByTestId('expanded-tile').getByTestId('session-terminal')).toContainText('Which database should I use');
     const expanded = await screenshot(app, dataDir, zone!.id, { expanded: true });
     expect(pngSize(expanded.png)).toEqual(size);
-    writeFileSync(test.info().outputPath('zone-board.png'), Buffer.from(expanded.png, 'base64'));
 
     const sketch: ZoneScreenshot = await withDaemon(dataDir, (client) => client.call('orchestrator.screenshot', { zoneId: zone!.id, style: 'lofi' }));
     expect(sketch).toMatchObject({ style: 'lofi', ...size });
     expect(pngSize(sketch.png)).toEqual(size);
-    writeFileSync(test.info().outputPath('zone-lofi.png'), Buffer.from(sketch.png, 'base64'));
     await expect.poll(() => app.windows().length).toBe(1);
   } finally {
     await app.close();

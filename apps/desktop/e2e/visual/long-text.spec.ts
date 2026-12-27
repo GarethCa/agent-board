@@ -18,7 +18,11 @@ test.use({ viewport: null });
  *   and a shape is a drawing its maker sizes: its text stops at its outline, and its editor shows it whole.
  * - In a panel, anything out of sight below: the panel's box is as tall as all it shows, so nothing in it may scroll up
  *   and down with more than it shows, the box included.
- * Text kept for screen readers is hidden on purpose.
+ * - What a tile says (its text, and the command it runs) drawn over its footer.
+ * - A tile's footer pushed down out of its place, into the space under it.
+ * - A tile that hides why it needs you (what it asks, its flag, its notice, a row with buttons), with no question's chip
+ *   to ask for it, or that cuts a button beside it.
+ * Text kept for screen readers is hidden on purpose, and so is a tile's plain status where not one line of it fits.
  */
 /** What scrolls sideways by design: a strip of the zones, as many as there are. What it cuts is a scroll away. */
 const SIDEWAYS = '.zone-jump-track';
@@ -37,11 +41,31 @@ function spills(window: Page) {
           }
         }
       }
+      const footer = box.querySelector('.hybrid-tile-footer')?.getBoundingClientRect();
+      for (const part of footer === undefined ? [] : box.querySelectorAll('.hybrid-tile-said-text > *')) {
+        const { height, bottom } = part.getBoundingClientRect();
+        if (height > 0 && getComputedStyle(part).visibility !== 'hidden' && bottom > footer!.top + 0.5) found.push(`${named(part)}: ${Math.round(bottom - footer!.top)}px over the footer`);
+      }
+      const tile = box.querySelector<HTMLElement>('.hybrid-tile-agent');
+      const foot = tile?.querySelector<HTMLElement>(':scope > .hybrid-tile-footer');
+      if (tile && foot) {
+        const past = foot.offsetTop + foot.offsetHeight - (tile.clientHeight - parseFloat(getComputedStyle(tile).paddingBottom));
+        if (past > 1) found.push(`${named(foot)}: pushed ${Math.round(past)}px down into the space under it`);
+      }
+      for (const reason of box.querySelectorAll('.hybrid-tile-body:not(.hybrid-tile-description, .hybrid-tile-now)')) {
+        if (getComputedStyle(reason).visibility === 'hidden' && box.querySelector('.quick-ask-row') === null) found.push(`${named(reason)}: hidden, though it is why the tile needs you`);
+      }
+      for (const button of box.querySelectorAll('.hybrid-tile-body button')) {
+        const [whole, row] = [button.getBoundingClientRect(), button.closest('.hybrid-tile-body')!.getBoundingClientRect()];
+        const cut = Math.max(row.top - whole.top, whole.bottom - row.bottom);
+        if (cut > 0.5) found.push(`${named(button)}: ${cut.toFixed(1)}px of the button cut`);
+      }
       for (const each of box.querySelectorAll('*')) {
         if (!(each instanceof HTMLElement) || each.closest('.subagent-perch, .visually-hidden')) continue;
         const rect = each.getBoundingClientRect();
         if (rect.width === 0 || rect.height === 0) continue;
         const style = getComputedStyle(each);
+        if (style.visibility === 'hidden') continue;
         if ((style.overflowX === 'auto' || style.overflowX === 'scroll') && each.scrollWidth > each.clientWidth + 1 && !each.matches(SIDEWAYS)) {
           const furthest = [...each.querySelectorAll('*')].reduce<Element | null>((most, one) => (most === null || one.getBoundingClientRect().right > most.getBoundingClientRect().right ? one : most), null);
           found.push(`${named(each)}: scrolls sideways${furthest === null ? '' : `, furthest ${named(furthest)}`}`);
@@ -109,14 +133,14 @@ function spills(window: Page) {
 }
 
 /**
- * The long-text galleries: board items; the panels (an agent's sidebar, the inbox, the Captain's panel, the zone bar); and
+ * The long-text galleries: board items; the panels (an agent's sidebar, the inbox, the Captain's For you list, the zone bar); and
  * menus, ⌘K's rows, dialogs and Settings' controls.
  * The panels gallery is too tall for one shot under the release's 1 MB file limit, so each of its panels is shot alone:
  * `panels` of them, numbered in the gallery's order.
  */
 const GALLERIES = [
   { hash: '#gallery-long-text', name: 'long-text-gallery', what: 'every board item', panels: 0 },
-  { hash: '#gallery-long-text-panels', name: 'long-text-panels', what: 'every panel', panels: 9 },
+  { hash: '#gallery-long-text-panels', name: 'long-text-panels', what: 'every panel', panels: 8 },
   { hash: '#gallery-long-text-menus', name: 'long-text-menus', what: 'every menu and dialog', panels: 0 },
 ] as const;
 
@@ -124,39 +148,126 @@ const GALLERIES = [
 const shotsOf = (name: string, panels: number, rest: string): string[] =>
   panels === 0 ? [`${name}${rest}`] : Array.from({ length: panels }, (_, at) => `${name}-${at + 1}${rest}`);
 
-// Very long text in every field: no text runs past its box, light and dark, under both designs.
+// Very long text in every field: no text runs past its box, light and dark.
 for (const { hash, name, what, panels } of GALLERIES) for (const { theme, suffix } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    const shots = shotsOf(name, panels, `${design === 'simplified' ? '-simplified' : ''}${suffix}`);
-    test(`long text keeps to its box on ${what}, ${design}, ${theme}`, async () => {
-      needsBaselines(...shots);
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, hash);
-      try {
-        const gallery = window.getByTestId('long-text-gallery');
-        await expect(gallery).toBeVisible();
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        expect.soft(await spills(window)).toEqual([]);
-        if (panels === 0) {
-          await expect.soft(gallery).toHaveScreenshot(`${shots[0]}.png`, SHOT);
-        } else {
-          const each = gallery.locator('.long-text-gallery-row > *');
-          await expect(each).toHaveCount(panels);
-          for (const [at, shot] of shots.entries()) await expect.soft(each.nth(at)).toHaveScreenshot(`${shot}.png`, SHOT);
-        }
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
+  const shots = shotsOf(name, panels, suffix);
+  test(`long text keeps to its box on ${what}, ${theme}`, async () => {
+    needsBaselines(...shots);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, hash);
+    try {
+      const gallery = window.getByTestId('long-text-gallery');
+      await expect(gallery).toBeVisible();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      expect.soft(await spills(window)).toEqual([]);
+      if (panels === 0) {
+        await expect.soft(gallery).toHaveScreenshot(`${shots[0]}.png`, SHOT);
+      } else {
+        const each = gallery.locator('.long-text-gallery-row > *');
+        await expect(each).toHaveCount(panels);
+        for (const [at, shot] of shots.entries()) await expect.soft(each.nth(at)).toHaveScreenshot(`${shot}.png`, SHOT);
       }
-    });
-  }
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
+
+test('a tile running a command or a workflow fits its lines once as it is resized or renamed, and ends the same way at the same size', async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launchGallery(dataDir, 'light', undefined, '#gallery-long-text');
+  try {
+    await expect(window.getByTestId('long-text-gallery')).toBeVisible();
+    await pinFonts(window);
+    await settle(window);
+    const { tiles, found } = await window.getByTestId('long-text-gallery').evaluate(async (gallery) => {
+      const frames = async (count: number) => {
+        for (let at = 0; at < count; at++) await new Promise(requestAnimationFrame);
+      };
+      const found: string[] = [];
+      const boxes = [...gallery.querySelectorAll<HTMLElement>('[data-testid="long-text-box"]')].filter((box) => box.querySelector('[data-testid="tile-command"]') !== null);
+      const resize = async (box: HTMLElement, at: number) => {
+        const tile = box.querySelector<HTMLElement>('.hybrid-tile-agent')!;
+        const name = box.querySelector('.hybrid-tile-name')!;
+        const written = name.textContent;
+        const looks = () => [...tile.querySelectorAll('.hybrid-tile-about, .hybrid-tile-name, .hybrid-tile-said-text > *, .hybrid-tile-footer')].map((part) => `${part.clientHeight}`).join(' ');
+        const seen = new Map<string, string>();
+        const step = async (what: string) => {
+          await frames(3);
+          // Settled: over the next frames nothing fits again.
+          let again = 0;
+          const fits = new MutationObserver((records) => (again += records.length));
+          fits.observe(tile, { subtree: true, attributes: true, attributeFilter: ['data-no-when', 'data-short-name', 'data-no-about', 'data-no-branch', 'data-no-command', 'data-none-fits', 'data-tight'] });
+          await frames(5);
+          fits.disconnect();
+          if (again > 0) found.push(`tile ${at}, ${what}: still fitting after it settled`);
+          const footer = box.querySelector('.hybrid-tile-footer')!.getBoundingClientRect();
+          for (const part of box.querySelectorAll('.quick-ask-row, [data-testid="tile-command"]')) {
+            const over = part.getBoundingClientRect().bottom - footer.top;
+            if (over > 0.5) found.push(`tile ${at}, ${what}: its ${part.className} is ${Math.round(over)}px over its footer`);
+          }
+          // Its footer keeps its place while the tile has anything left to give up.
+          const foot = box.querySelector<HTMLElement>('.hybrid-tile-footer')!;
+          const past = foot.offsetTop + foot.offsetHeight - (tile.clientHeight - parseFloat(getComputedStyle(tile).paddingBottom));
+          const allGiven = ['data-no-when', 'data-short-name', 'data-no-about', 'data-no-branch', 'data-no-command'].every((each) => tile.hasAttribute(each));
+          if (past > 1 && !allGiven) found.push(`tile ${at}, ${what}: its footer is pushed ${Math.round(past)}px down`);
+          const now = looks();
+          if (seen.has(what) && seen.get(what) !== now) found.push(`tile ${at}, ${what}: ${seen.get(what)} became ${now}`);
+          seen.set(what, now);
+        };
+        const heights = [120, 128, 136, 144, 160, 200];
+        for (const height of [...heights, ...heights.toReversed()]) {
+          box.style.height = `${height}px`;
+          await step(`${height}px tall`);
+        }
+        for (const text of ['Short', written, 'Short', written]) {
+          name.textContent = text;
+          await step(`named ${text === written ? 'in full' : text}`);
+        }
+        // Its command ends and another starts: the text takes the row's room, and gives it back.
+        const row = box.querySelector('[data-testid="tile-command"]')!;
+        const said = row.parentElement!;
+        for (const height of [136, 200]) {
+          box.style.height = `${height}px`;
+          await step(`${height}px tall`);
+          row.remove();
+          await step(`${height}px tall with no row`);
+          box.style.height = `${height + 40}px`;
+          await frames(3);
+          box.style.height = `${height}px`;
+          await step(`${height}px tall with no row`);
+          said.append(row);
+          await step(`${height}px tall`);
+        }
+        // Its branch's line goes and comes back, which changes no other part's size by itself.
+        const branch = tile.querySelector(':scope > .hybrid-tile-branch');
+        if (branch !== null) {
+          const after = branch.nextSibling;
+          box.style.height = '136px';
+          await step('136px tall');
+          branch.remove();
+          await step('136px tall with no branch');
+          tile.insertBefore(branch, after);
+          await step('136px tall');
+        }
+      };
+      await Promise.all(boxes.map(resize));
+      return { tiles: boxes.length, found };
+    });
+    expect(tiles).toBe(17);
+    expect(found).toEqual([]);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
 
 test('a ⌘K row keeps its mark, name, board, match count and pill on one line, and cuts a long board name before the name', async () => {
   const dataDir = tempDataDir();
-  const { app, window } = await launchGallery(dataDir, 'light', undefined, {}, '#gallery-long-text-menus');
+  const { app, window } = await launchGallery(dataDir, 'light', undefined, '#gallery-long-text-menus');
   try {
     const rows = window.getByTestId('spotlight-row');
     await expect(rows.filter({ has: window.getByTestId('spotlight-board-chip') })).toHaveCount(4);

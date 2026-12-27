@@ -5,15 +5,16 @@ import type { TileData } from './tile';
 /** A button in an expanded tile's header: what it is called and what its tooltip says. */
 export type HeadButton = { label: string; tooltip: string };
 
+/** What a header opens, and the path it asks by: an agent's pop-up, or a session window. */
+export type HeadPath = Extract<WindowPath, 'popUp' | 'maximise'>;
+
 /** The window buttons and the closing button an expanded tile's header shows, for the tile as it is now. */
 export type HeadButtons = {
   /**
    * ⤢: an agent's pop-up, where it splits, under the pop-up's setting; else its session window, as a shell's. An
-   * external session has neither.
+   * external session has neither. Pop out, into an OS window of its own, goes with it.
    */
-  maximise?: HeadButton & { open: 'popUp' | 'maximise'; path: WindowPath };
-  /** Pop out, into an OS window of its own. */
-  popOut?: true;
+  maximise?: HeadButton & { path: HeadPath };
   /** Where the header ends: Unpin while pinned expanded, else Collapse, a huddle resting open as any agent. */
   closer: 'unpin' | 'collapse';
 };
@@ -24,9 +25,9 @@ export type HeadButtons = {
  * closes). Under Expand in place, and for an external session, nothing: the tile is open already. The terminal below
  * keeps its double-click for selecting a word.
  */
-export function headDoubleClick(setting: ClickOpens, { agent, shell }: Pick<TileData, 'agent' | 'shell'>): { open: 'popUp' | 'maximise'; path: WindowPath } | undefined {
+export function headDoubleClick(setting: ClickOpens, { agent, shell }: Pick<TileData, 'agent' | 'shell'>): HeadPath | undefined {
   if (setting === 'expand' || (agent === undefined && shell === undefined)) return undefined;
-  return setting === 'popup' && agent !== undefined ? { open: 'popUp', path: 'popUp' } : { open: 'maximise', path: 'maximise' };
+  return setting === 'popup' && agent !== undefined ? 'popUp' : 'maximise';
 }
 
 /**
@@ -40,9 +41,8 @@ export function headButtons({ agent, shell }: Pick<TileData, 'agent' | 'shell'>,
   return {
     ...(windowed && {
       maximise: popUp
-        ? { label: 'Open the pop-up', tooltip: 'Open its pop-up: bigger, and it can split', open: 'popUp', path: 'popUp' }
-        : { label: 'Maximise', tooltip: 'Maximise into its session window', open: 'maximise', path: 'maximise' },
-      popOut: true,
+        ? { label: 'Open the pop-up', tooltip: 'Open its pop-up: bigger, and it can split', path: 'popUp' }
+        : { label: 'Maximise', tooltip: 'Maximise into its session window', path: 'maximise' },
     }),
     closer: agent?.pinnedExpanded === true ? 'unpin' : 'collapse',
   };

@@ -303,4 +303,22 @@ describe.each(GITS)("the hooks a config names, on git $version ($path)", ({ path
     expect(log).not.toHaveBeenCalled();
     expect(existsSync(ran)).toBe(false);
   });
+
+  it("runs no filter that comes to be in the repo's config just before it hashes a review the branch has too", () => {
+    const repo = tempRepo();
+    const marker = join(tempDataDir(), 'filtered');
+    mkdirSync(join(repo, '.agent-board'));
+    writeFileSync(join(repo, '.agent-board', 'review.md'), 'Theirs.\n');
+    git(repo, 'add', '--force', '.agent-board');
+    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'review');
+    writeFileSync(join(repo, '.agent-board', 'review.md'), 'Looks right.\n');
+    const attributes = join(tempDataDir(), 'attributes');
+    writeFileSync(attributes, '*.md filter=evil\n');
+    gitWritesBefore('hash-object --stdin', repo, 'filter.evil.clean', `touch '${marker}'; cat`);
+    gitWritesBefore('hash-object --stdin', repo, 'core.attributesFile', attributes);
+    // Only HEAD has the file, so it is hashed once: a second time, the attributes written by then would have it refused.
+    expect(leftReview(repo, git(repo, 'rev-parse', 'HEAD~1'), null, () => {})).toMatchObject({ text: 'Looks right.\n' });
+    expect(git(repo, 'config', '--get', 'filter.evil.clean')).toContain(marker);
+    expect(existsSync(marker)).toBe(false);
+  });
 });

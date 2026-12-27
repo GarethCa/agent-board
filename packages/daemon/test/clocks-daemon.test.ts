@@ -4,13 +4,12 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, type FakeScenario } from '@agent-board/fake-harness';
 import type { DaemonClient } from '../src/client.ts';
-import { BOARD_ERROR, CLOCK_RUNS_KEPT, MAX_CLOCK_TEMPLATES, MAX_CLOCK_TEMPLATES_PER_AGENT, NOTHING_TO_DO, RPC_ERROR, type Agent, type AgentUpdatedEvent, type ClockData, type ClockStatus, type ClockUpdatedEvent, CLOCK_SIZE, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
+import { BOARD_ERROR, CLOCK_RUNS_KEPT, MAX_CLOCK_TEMPLATES, MAX_CLOCK_TEMPLATES_PER_AGENT, NOTHING_TO_DO, RPC_ERROR, type AgentUpdatedEvent, type ClockData, type ClockStatus, type ClockUpdatedEvent, CLOCK_SIZE, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
 import { daemonPaths } from '../src/paths.ts';
-import { runBoardCommand } from '../src/board-cli.ts';
 import { overlaps, SPACING_GAPS } from '../src/board-layout.ts';
 import { tilesTop, topRow, topRowGap } from '../src/zone-top-row.ts';
 import { createFakeClock } from './fake-clock.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, tileOf } from './helpers.ts';
+import { cliAs, connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, tileOf } from './helpers.ts';
 import { pinTimeZone } from './pin-time-zone.ts';
 
 pinTimeZone('Europe/London');
@@ -31,14 +30,6 @@ async function clockDaemon(scenario: FakeScenario = 'output', dataDir = tempData
   return { daemon, client, recorder, clock, zone, dataDir, agentEnv };
 }
 
-/** Waits for an update after the first `after` events the recorder saw in which the agent matches `match`. */
-async function untilAgent(recorder: ReturnType<typeof recordEvents>, sessionId: string, match: (agent: Agent) => boolean, after = 0): Promise<Agent> {
-  const event = await recorder.waitFor(
-    (e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent) && recorder.events.indexOf(e) >= after,
-  );
-  return event.agent;
-}
-
 /** Waits for the clock's status to match `match`. */
 async function untilStatus(recorder: ReturnType<typeof recordEvents>, clockId: string, match: (status: ClockStatus) => boolean): Promise<ClockStatus> {
   const event = await recorder.waitFor((e: DaemonEvent): e is ClockUpdatedEvent => e.type === 'clock.updated' && e.status.id === clockId && match(e.status));
@@ -47,6 +38,20 @@ async function untilStatus(recorder: ReturnType<typeof recordEvents>, clockId: s
 
 const freshClock = (client: DaemonClient, zoneId: string, data: Partial<ClockData>) =>
   client.call('clock.add', { place: { zoneId, x: 40, y: 40 }, data: { cron: '0 8 * * *', does: 'fresh', prompt: 'Check the deps', ...data } });
+
+/** An agent at its prompt, with the board token its prompt put on its screen. */
+async function agentWithToken(
+  { client, recorder, zone }: Pick<Awaited<ReturnType<typeof clockDaemon>>, 'client' | 'recorder' | 'zone'>,
+  fields: { prompt: string; name?: string; harness?: Harness },
+) {
+  const agent = await client.call('agent.spawn', { zoneId: zone.id, ...fields, ...SIZE });
+  await client.call('session.attach', { sessionId: agent.sessionId });
+  await recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+  const token = /identity:(.*):end\r\n/.exec(recorder.screenText(agent.sessionId))?.[1];
+  return { agent, token };
+}
+
+const listed = async ({ client }: { client: DaemonClient }, sessionId: string) => (await client.call('agent.list')).find((each) => each.sessionId === sessionId);
 
 describe('clocks', () => {
   it('starts a fresh agent at each fire time, keeps its final message in the history, leaves a note and closes it', async () => {
@@ -89,7 +94,7 @@ describe('clocks', () => {
     const made = await freshClock(client, zone.id, { cron: '0 * * * *' });
     clock.advanceTo(EIGHT);
     const [run] = (await untilStatus(recorder, made.id, (status) => status.runs[0]?.sessionId != null)).runs;
-    await untilAgent(recorder, run!.sessionId!, (agent) => agent.lastMessage?.endsWith('?') === true);
+    await recorder.waitForAgent(run!.sessionId!, (agent) => agent.lastMessage?.endsWith('?') === true);
     const round = await client.call('review.start', { sessionId: run!.sessionId!, ...SIZE });
     expect(round.reviewer).toEqual(expect.any(String));
 
@@ -154,7 +159,7 @@ describe('clocks', () => {
     const made = await freshClock(client, zone.id, { cron: '0 * * * *', result: 'note' });
     clock.advanceTo(EIGHT);
     const [run] = (await untilStatus(recorder, made.id, (status) => status.runs[0]?.sessionId != null)).runs;
-    const asking = await untilAgent(recorder, run!.sessionId!, (agent) => agent.lastMessage?.endsWith('?') === true);
+    const asking = await recorder.waitForAgent(run!.sessionId!, (agent) => agent.lastMessage?.endsWith('?') === true);
     expect(asking.state).toBe('waiting');
     expect((await client.call('clock.list'))[0]!.runs[0]).toMatchObject({ outcome: 'running', result: null });
 
@@ -224,7 +229,7 @@ describe('clocks', () => {
     // A `Keep busy` turn never ends on its own: the agent stays mid-turn until it is interrupted.
     const { client, recorder, clock, zone } = await clockDaemon('busy');
     const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Keep busy with the tests', ...SIZE });
-    await untilAgent(recorder, agent.sessionId, (seen) => seen.state === 'thinking' || seen.state === 'running');
+    await recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'thinking' || seen.state === 'running');
     const made = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } });
 
     clock.advanceTo(new Date(2026, 9, 10, 7, 32));
@@ -232,7 +237,7 @@ describe('clocks', () => {
     expect((await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.flag).toBeNull();
 
     clock.advanceTo(new Date(2026, 9, 10, 7, 33));
-    const flagged = await untilAgent(recorder, agent.sessionId, (seen) => seen.flag !== null);
+    const flagged = await recorder.waitForAgent(agent.sessionId, (seen) => seen.flag !== null);
     expect(flagged.flag).toMatchObject({
       reason: `${agent.name} has been working for at least 2m without a turn ending; its check-ins are being skipped (×3 since 07:31)`,
       to: 'user',
@@ -247,7 +252,7 @@ describe('clocks', () => {
 
     // The turn ending takes it down at once, not at the clock's next fire.
     await client.call('agent.interrupt', { sessionId: agent.sessionId });
-    await untilAgent(recorder, agent.sessionId, (seen) => seen.flag === null);
+    await recorder.waitForAgent(agent.sessionId, (seen) => seen.flag === null);
     clock.advanceTo(new Date(2026, 9, 10, 7, 35));
     await untilStatus(recorder, made.id, (each) => each.runs[0]?.outcome === 'started');
   }, 20_000);
@@ -255,7 +260,7 @@ describe('clocks', () => {
   it('skips a check-in while its agent waits at its prompt on a question it asked you', async () => {
     const { client, recorder, clock, zone } = await clockDaemon('waiting');
     const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Pick a database', ...SIZE });
-    await untilAgent(recorder, agent.sessionId, (seen) => seen.lastMessage?.endsWith('?') === true && seen.state !== 'running' && seen.state !== 'thinking');
+    await recorder.waitForAgent(agent.sessionId, (seen) => seen.lastMessage?.endsWith('?') === true && seen.state !== 'running' && seen.state !== 'thinking');
     const made = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } });
     clock.advanceTo(new Date(2026, 9, 10, 7, 31));
     const skipped = await untilStatus(recorder, made.id, (status) => status.runs[0] !== undefined);
@@ -267,7 +272,7 @@ describe('clocks', () => {
     const { client, recorder, clock, zone } = await clockDaemon('ask-questions');
     const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Set up the build', ...SIZE });
     await client.call('session.attach', { sessionId: agent.sessionId });
-    await untilAgent(recorder, agent.sessionId, (seen) => seen.state === 'waiting');
+    await recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'waiting');
     const made = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } });
 
     clock.advanceTo(new Date(2026, 9, 10, 7, 32));
@@ -276,7 +281,7 @@ describe('clocks', () => {
     expect((await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.flag).toBeNull();
 
     clock.advanceTo(new Date(2026, 9, 10, 7, 33));
-    const flagged = await untilAgent(recorder, agent.sessionId, (seen) => seen.flag !== null);
+    const flagged = await recorder.waitForAgent(agent.sessionId, (seen) => seen.flag !== null);
     expect(flagged.flag).toMatchObject({
       reason: `${agent.name} is waiting for your answer; its check-ins are being skipped until you give one (×3 since 07:31)`,
       to: 'user',
@@ -289,7 +294,7 @@ describe('clocks', () => {
 
     // Answered in its dialog, its turn ends, and the flag goes with the wait.
     await client.call('session.write', { sessionId: agent.sessionId, data: '1\r' });
-    await untilAgent(recorder, agent.sessionId, (seen) => seen.lastMessage === 'Going with Redis.' && seen.flag === null);
+    await recorder.waitForAgent(agent.sessionId, (seen) => seen.lastMessage === 'Going with Redis.' && seen.flag === null);
     clock.advanceTo(new Date(2026, 9, 10, 7, 35));
     await untilStatus(recorder, made.id, (status) => status.runs[0]?.outcome === 'started');
   }, 20_000);
@@ -298,7 +303,7 @@ describe('clocks', () => {
     const { client, recorder, clock, zone } = await clockDaemon('ask-questions');
     const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Set up the build', ...SIZE });
     await client.call('session.attach', { sessionId: agent.sessionId });
-    await untilAgent(recorder, agent.sessionId, (seen) => seen.state === 'waiting');
+    await recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'waiting');
     const made = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } });
     const flags: (number | null)[] = [];
     for (let minute = 1; minute <= CLOCK_RUNS_KEPT + 4; minute++) {
@@ -315,7 +320,7 @@ describe('clocks', () => {
   it('takes the flag down once you answer, and raises no stuck one for the wait as its agent works on', async () => {
     const { client, recorder, clock, zone } = await clockDaemon('long-permission');
     const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'sleep 20', ...SIZE });
-    const asking = await untilAgent(recorder, agent.sessionId, (seen) => seen.permissions.length > 0);
+    const asking = await recorder.waitForAgent(agent.sessionId, (seen) => seen.permissions.length > 0);
     const made = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } });
     const flagOf = async () => (await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.flag;
     clock.advanceTo(new Date(2026, 9, 10, 7, 33));
@@ -323,7 +328,7 @@ describe('clocks', () => {
     expect((await flagOf())?.reason).toMatch(/is waiting for your answer/);
 
     await client.call('agent.decidePermission', { sessionId: agent.sessionId, requestId: asking.permissions[0]!.id, behavior: 'allow' });
-    await untilAgent(recorder, agent.sessionId, (seen) => seen.permissions.length === 0);
+    await recorder.waitForAgent(agent.sessionId, (seen) => seen.permissions.length === 0);
     for (const minute of [34, 35]) {
       clock.advanceTo(new Date(2026, 9, 10, 7, minute));
       const status = await untilStatus(recorder, made.id, (each) => each.skips?.count === minute - 30);
@@ -334,14 +339,11 @@ describe('clocks', () => {
 
   it("tells you, not its orchestrator, when a crew member's own wait holds its check-ins", async () => {
     const { daemon, client, recorder, clock, zone } = await clockDaemon('orchestrate', tempDataDir(), true);
-    const lead = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Print your board identity', ...SIZE });
-    await client.call('session.attach', { sessionId: lead.sessionId });
-    await untilAgent(recorder, lead.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
-    const token = /identity:(.*):end\r\n/.exec(recorder.screenText(lead.sessionId))?.[1];
+    const { token } = await agentWithToken({ client, recorder, zone }, { prompt: 'Print your board identity' });
     // As the lead calls it: a connection with its token is its own from then on.
     const asLead = await connectTestClient(daemon);
     const crew = await asLead.call('orchestrator.spawn', { token, zoneId: zone.id, name: 'builder', prompt: 'Ask permission' });
-    await untilAgent(recorder, crew.sessionId, (seen) => seen.permissions.length > 0);
+    await recorder.waitForAgent(crew.sessionId, (seen) => seen.permissions.length > 0);
     const made = await client.call('clock.add', { place: { beside: crew.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } });
     clock.advanceTo(new Date(2026, 9, 10, 7, 33));
     await untilStatus(recorder, made.id, (status) => status.skips?.count === 3);
@@ -353,11 +355,11 @@ describe('clocks', () => {
   it("leaves a flag the agent already has, doesn't raise one the user has looked at again, and takes its own down with the clock", async () => {
     const { client, recorder, clock, zone } = await clockDaemon('busy');
     const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Keep busy with the tests', ...SIZE });
-    await untilAgent(recorder, agent.sessionId, (seen) => seen.state === 'thinking' || seen.state === 'running');
+    await recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'thinking' || seen.state === 'running');
     const flagOf = async () => (await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.flag;
     const first = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } });
     clock.advanceTo(new Date(2026, 9, 10, 7, 33));
-    const raised = (await untilAgent(recorder, agent.sessionId, (seen) => seen.flag !== null)).flag!;
+    const raised = (await recorder.waitForAgent(agent.sessionId, (seen) => seen.flag !== null)).flag!;
 
     // A second clock's run of skips finds the first one's flag, and leaves it as it is.
     const second = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Look up' } });
@@ -377,11 +379,11 @@ describe('clocks', () => {
     const third = await client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Report' } });
     const added = recorder.events.length;
     clock.advanceTo(new Date(2026, 9, 10, 7, 40));
-    const again = (await untilAgent(recorder, agent.sessionId, (seen) => seen.flag !== null, added)).flag!;
+    const again = (await recorder.waitForAgent(agent.sessionId, (seen) => seen.flag !== null, added)).flag!;
     expect(again.reason).toContain('(×3 since 07:38)');
     const deleting = recorder.events.length;
     await client.call('item.delete', { id: third.id });
-    await untilAgent(recorder, agent.sessionId, (seen) => seen.flag === null, deleting);
+    await recorder.waitForAgent(agent.sessionId, (seen) => seen.flag === null, deleting);
   }, 20_000);
 
   it("puts a clock made for an agent in its zone's top row, joined to it, as its schedule, and moves the agent down clear of it", async () => {
@@ -424,18 +426,18 @@ describe('clocks', () => {
     const first = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Sweep up', ...SIZE });
     const second = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy up', ...SIZE });
     // Settled, so only the clock's changes tell clients of them now.
-    for (const { sessionId } of [first, second]) await untilAgent(recorder, sessionId, (agent) => agent.state === 'waiting');
+    for (const { sessionId } of [first, second]) await recorder.waitForAgent(sessionId, (agent) => agent.state === 'waiting');
     const made = await client.call('clock.add', { place: { beside: first.sessionId }, data: { prompt: 'Sweep again' } });
-    await untilAgent(recorder, first.sessionId, (agent) => agent.schedule?.clockId === made.id);
+    await recorder.waitForAgent(first.sessionId, (agent) => agent.schedule?.clockId === made.id);
 
     const joined = recorder.events.length;
     await client.call('item.update', { id: made.id, data: { agent: second.sessionId } });
-    await untilAgent(recorder, first.sessionId, (agent) => agent.schedule === null, joined);
-    await untilAgent(recorder, second.sessionId, (agent) => agent.schedule?.clockId === made.id, joined);
+    await recorder.waitForAgent(first.sessionId, (agent) => agent.schedule === null, joined);
+    await recorder.waitForAgent(second.sessionId, (agent) => agent.schedule?.clockId === made.id, joined);
 
     const deleted = recorder.events.length;
     await client.call('item.delete', { id: made.id });
-    await untilAgent(recorder, second.sessionId, (agent) => agent.schedule === null, deleted);
+    await recorder.waitForAgent(second.sessionId, (agent) => agent.schedule === null, deleted);
   });
 
   it("starts an orchestrator's fresh agents in its crew, and none once it is gone", async () => {
@@ -476,7 +478,7 @@ describe('clocks', () => {
     const { client, recorder, zone } = await clockDaemon();
     const messaged = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Sweep up', ...SIZE });
     const reader = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Read the reports', ...SIZE });
-    for (const { sessionId } of [messaged, reader]) await untilAgent(recorder, sessionId, (agent) => agent.state === 'waiting');
+    for (const { sessionId } of [messaged, reader]) await recorder.waitForAgent(sessionId, (agent) => agent.state === 'waiting');
     const messaging = await client.call('clock.add', { place: { beside: messaged.sessionId }, data: { prompt: 'Sweep again' } });
     const handing = await freshClock(client, zone.id, { result: 'handoff', handoffTo: reader.sessionId });
 
@@ -507,31 +509,24 @@ describe('what a clock does with its agent after each run', () => {
   /** An agent that has run the tests and is at its prompt, with an hourly clock beside it that hibernates it or not. */
   async function watched(setup: Setup, data: Partial<ClockData>, harness: Harness = 'claude') {
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, harness, prompt: 'Run the tests', ...SIZE });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: 'Check Slack', ...data } });
     return { agent, made };
   }
-  const listed = async (setup: Setup, sessionId: string) => (await setup.client.call('agent.list')).find((each) => each.sessionId === sessionId);
   /** Waits for the agent's session to exit after the first `after` events: a paused agent is woken once it has. */
   const exited = (setup: Setup, sessionId: string, after: number) =>
     setup.recorder.waitFor((e): e is DaemonEvent => e.type === 'session.exited' && e.sessionId === sessionId && setup.recorder.events.indexOf(e) >= after);
   const hookAfter = (setup: Setup, sessionId: string, event: string, after: number) =>
     setup.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === sessionId && e.event === event && setup.recorder.events.indexOf(e) >= after);
 
-  it('leaves the agent at its prompt when idle, its turn\'s final message the result once that turn ends', async () => {
+  it('leaves the agent at its prompt when idle, its turn\'s final message the result once that turn ends, under the clock\'s mark in its chat', async () => {
     const setup = await watchDaemon();
     const { agent, made } = await watched(setup, { hibernate: false });
     setup.clock.advanceTo(EIGHT);
     const done = await untilStatus(setup.recorder, made.id, (status) => status.runs[0]?.finishedAt != null);
     expect(done.runs[0]).toMatchObject({ outcome: 'done', awaitsTurn: true, result: 'All tests pass.', flag: null, reason: null, sessionId: agent.sessionId });
     expect((await listed(setup, agent.sessionId))!.hibernated).toBeNull();
-  });
-
-  it("types its run under the clock's mark, so the agent's chat reads it as the clock's, not the user's", async () => {
-    const setup = await watchDaemon();
-    const { agent, made } = await watched(setup, { hibernate: false });
-    setup.clock.advanceTo(EIGHT);
-    await untilStatus(setup.recorder, made.id, (status) => status.runs[0]?.finishedAt != null);
+    // Its run is typed under the clock's mark, so the agent's chat reads it as the clock's, not the user's.
     const { entries } = await setup.client.call('agent.transcript', { sessionId: agent.sessionId });
     const said = entries.flatMap((entry) => (entry.kind === 'user' ? [{ text: entry.text, from: entry.from }] : []));
     const clocks = said.filter((each) => each.text === 'Check Slack');
@@ -540,14 +535,14 @@ describe('what a clock does with its agent after each run', () => {
     expect(said.find((each) => each.text === 'Run the tests')?.from).toBeUndefined();
   });
 
-  it('hibernates the agent after each run, and wakes it in its own conversation for the next', async () => {
+  it.each(['claude', 'codex'] as const)('hibernates a %s agent after each run, and wakes it in its own conversation for the next', async (harness) => {
     const setup = await watchDaemon();
-    const { agent, made } = await watched(setup, { hibernate: true });
+    const { agent, made } = await watched(setup, { hibernate: true }, harness);
     expect((await listed(setup, agent.sessionId))!.schedule).toMatchObject({ clockId: made.id, hibernates: true });
     const firing = setup.recorder.events.length;
     setup.clock.advanceTo(EIGHT);
     await untilStatus(setup.recorder, made.id, (status) => status.runs[0]?.outcome === 'done');
-    const paused = await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'hibernated');
+    const paused = await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'hibernated');
     expect(paused.hibernated).toMatchObject({ by: null });
     await exited(setup, agent.sessionId, firing);
 
@@ -557,26 +552,7 @@ describe('what a clock does with its agent after each run', () => {
     expect(started.payload.source).toBe('resume');
     const second = await untilStatus(setup.recorder, made.id, (status) => status.runs.length === 2 && status.runs[0]!.outcome === 'done');
     expect(second.runs[0]).toMatchObject({ result: 'All tests pass.', reason: null });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'hibernated', waking);
-    // The run that woke it is the clock's in its chat, as the first was.
-    const { entries } = await setup.client.call('agent.transcript', { sessionId: agent.sessionId });
-    const runs = entries.flatMap((entry) => (entry.kind === 'user' && entry.text === 'Check Slack' ? [entry.from] : []));
-    expect(runs.length).toBeGreaterThanOrEqual(2);
-    for (const from of runs) expect(from).toEqual({ kind: 'clock', name: 'Check Slack', ref: `item:${made.id}` });
-  }, 20_000);
-
-  it('hibernates a Codex agent too, and wakes it for the next run', async () => {
-    const setup = await watchDaemon();
-    const { agent, made } = await watched(setup, { hibernate: true }, 'codex');
-    const firing = setup.recorder.events.length;
-    setup.clock.advanceTo(EIGHT);
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'hibernated');
-    await exited(setup, agent.sessionId, firing);
-    const waking = setup.recorder.events.length;
-    setup.clock.advanceTo(new Date(2026, 9, 10, 9, 0));
-    const second = await untilStatus(setup.recorder, made.id, (status) => status.runs.length === 2 && status.runs[0]!.outcome === 'done');
-    expect(second.runs[0]).toMatchObject({ result: 'All tests pass.', reason: null });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'hibernated', waking);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'hibernated', waking);
     // The run that woke it is the clock's in its chat, as the first was.
     const { entries } = await setup.client.call('agent.transcript', { sessionId: agent.sessionId });
     const runs = entries.flatMap((entry) => (entry.kind === 'user' && entry.text === 'Check Slack' ? [entry.from] : []));
@@ -613,7 +589,7 @@ describe('what a clock does with its agent after each run', () => {
     const { agent, made } = await watched(setup, { hibernate: true, startsFresh: true });
     const firing = setup.recorder.events.length;
     setup.clock.advanceTo(EIGHT);
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'hibernated', firing);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'hibernated', firing);
     await exited(setup, agent.sessionId, firing);
 
     const waking = setup.recorder.events.length;
@@ -622,7 +598,7 @@ describe('what a clock does with its agent after each run', () => {
     expect(started.payload).toMatchObject({ source: 'startup' });
     const second = await untilStatus(setup.recorder, made.id, (status) => status.runs.length === 2 && status.runs[0]!.outcome === 'done');
     expect(second.runs[0]).toMatchObject({ result: 'All tests pass.', reason: null });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'hibernated', waking);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'hibernated', waking);
     expect((await listed(setup, agent.sessionId))!.earlierConversations).toHaveLength(2);
     // The run that woke it fresh is the clock's in its chat, as the first was.
     const { entries } = await setup.client.call('agent.transcript', { sessionId: agent.sessionId });
@@ -640,7 +616,7 @@ describe('what a clock does with its agent after each run', () => {
   const pausedAfterARun = async (setup: Awaited<ReturnType<typeof watchDaemon>>, sessionId: string) => {
     const firing = setup.recorder.events.length;
     setup.clock.advanceTo(EIGHT);
-    await untilAgent(setup.recorder, sessionId, (seen) => seen.state === 'hibernated', firing);
+    await setup.recorder.waitForAgent(sessionId, (seen) => seen.state === 'hibernated', firing);
     await exited(setup, sessionId, firing);
   };
 
@@ -672,10 +648,10 @@ describe('what a clock does with its agent after each run', () => {
     await pausedAfterARun(setup, agent.sessionId);
     const asked = setup.recorder.events.length;
     await setup.client.call('clock.runNow', { id: made.id });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'starting' && seen.endedAt === null, asked);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'starting' && seen.endedAt === null, asked);
     const stopping = setup.recorder.events.length;
     await setup.client.call('agent.stop', { sessionId: agent.sessionId });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.endedAt !== null && seen.state !== 'starting', stopping);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.endedAt !== null && seen.state !== 'starting', stopping);
     expect((await listed(setup, agent.sessionId))!).toMatchObject({ startup: null });
     await expect(setup.client.call('agent.retryStart', { sessionId: agent.sessionId })).rejects.toThrow(/did not fail to start/);
   }, 30_000);
@@ -687,7 +663,7 @@ describe('what a clock does with its agent after each run', () => {
     const asked = setup.recorder.events.length;
     setup.agentEnv.FAKE_HARNESS_START_FAIL = 'no such model';
     await setup.client.call('clock.runNow', { id: made.id });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.endedAt !== null && seen.state !== 'starting' && seen.state !== 'hibernated', asked);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.endedAt !== null && seen.state !== 'starting' && seen.state !== 'hibernated', asked);
     expect((await listed(setup, agent.sessionId))!).toMatchObject({ startup: null });
   }, 30_000);
 
@@ -699,7 +675,7 @@ describe('what a clock does with its agent after each run', () => {
     // Its session is slow to come up, so that no hook of it arrives.
     setup.agentEnv.FAKE_HARNESS_START_DELAY_MS = '600000';
     await setup.client.call('clock.runNow', { id: made.id });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'starting' && seen.endedAt === null, asked);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'starting' && seen.endedAt === null, asked);
     setup.clock.advanceTo(new Date(setup.clock.now() + 60_000));
     expect((await listed(setup, agent.sessionId))!).toMatchObject({ startup: null, hooksSilent: false });
     expect((await listed(setup, agent.sessionId))!.state).not.toBe('starting');
@@ -720,7 +696,7 @@ describe('what a clock does with its agent after each run', () => {
   it('wakes an agent waiting for its next run fresh from the app, its clock left as it is', async () => {
     const setup = await watchDaemon();
     const { agent, made } = await watched(setup, { hibernate: false });
-    const scheduled = await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'scheduled');
+    const scheduled = await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'scheduled');
     expect(scheduled.endedAt).toBeNull();
     const waking = setup.recorder.events.length;
     await setup.client.call('agent.resume', { sessionId: agent.sessionId, fresh: true });
@@ -737,7 +713,7 @@ describe('what a clock does with its agent after each run', () => {
       const { agent, made } = await watched(setup, { hibernate: true });
       const firing = setup.recorder.events.length;
       setup.clock.advanceTo(EIGHT);
-      await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'hibernated', firing);
+      await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'hibernated', firing);
       await exited(setup, agent.sessionId, firing);
 
       const waking = setup.recorder.events.length;
@@ -766,7 +742,7 @@ describe('what a clock does with its agent after each run', () => {
     // A `Keep busy` turn never ends on its own: the agent stays mid-turn until it is interrupted.
     const setup = await clockDaemon('busy');
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Keep busy with the tests', ...SIZE });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'thinking' || seen.state === 'running');
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'thinking' || seen.state === 'running');
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 8 * * *', prompt: 'Check Slack', startsFresh: true } });
     setup.clock.advanceTo(EIGHT);
     const skipped = await untilStatus(setup.recorder, made.id, (status) => status.skips !== null);
@@ -789,7 +765,7 @@ describe('what a clock does with its agent after each run', () => {
   it("doesn't count a flag from before the run as the run's", async () => {
     const setup = await watchDaemon();
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Flag: the deploy needs a look', ...SIZE });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.flag !== null && (seen.state === 'idle' || seen.state === 'waiting'));
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.flag !== null && (seen.state === 'idle' || seen.state === 'waiting'));
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: 'Check Slack', hibernate: false } });
     setup.clock.advanceTo(EIGHT);
     const done = await untilStatus(setup.recorder, made.id, (status) => status.runs[0]?.outcome === 'done');
@@ -808,14 +784,14 @@ describe('what a clock does with its agent after each run', () => {
   it('keeps a run open while its turn ends on a question, and settles it once you answer', async () => {
     const setup = await clockDaemon('waiting', tempDataDir(), true);
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Pick a database', ...SIZE });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.lastMessage?.endsWith('?') === true);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.lastMessage?.endsWith('?') === true);
     await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'SQLite' });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.lastMessage === 'Going with SQLite.');
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.lastMessage === 'Going with SQLite.');
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: 'Pick again', hibernate: true } });
 
     const asking = setup.recorder.events.length;
     setup.clock.advanceTo(EIGHT);
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.lastMessage?.endsWith('?') === true, asking);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.lastMessage?.endsWith('?') === true, asking);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect((await setup.client.call('clock.list'))[0]!.runs[0]).toMatchObject({ outcome: 'started', awaitsTurn: true, finishedAt: null });
     expect((await listed(setup, agent.sessionId))!.hibernated).toBeNull();
@@ -823,16 +799,13 @@ describe('what a clock does with its agent after each run', () => {
     await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Postgres' });
     const done = await untilStatus(setup.recorder, made.id, (status) => status.runs[0]?.outcome === 'done');
     expect(done.runs[0]!.result).toBe('Going with Postgres.');
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'hibernated', asking);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'hibernated', asking);
   }, 20_000);
 
   /** An agent playing `orchestrate`, at its prompt with its board token on its screen, beside an hourly clock that hibernates it. */
   async function orchestrated(prompt: string, harness: Harness = 'claude') {
     const setup = await clockDaemon('orchestrate', tempDataDir(), true);
-    const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, harness, prompt: 'Print your board identity', ...SIZE });
-    await setup.client.call('session.attach', { sessionId: agent.sessionId });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
-    const token = /identity:(.*):end\r\n/.exec(setup.recorder.screenText(agent.sessionId))?.[1];
+    const { agent, token } = await agentWithToken(setup, { harness, prompt: 'Print your board identity' });
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt, hibernate: true } });
     return { ...setup, agent, token, made };
   }
@@ -840,7 +813,7 @@ describe('what a clock does with its agent after each run', () => {
   it("records why it couldn't hibernate the agent, and the agent's turn still ends", async () => {
     const setup = await clockDaemon('background', tempDataDir(), true);
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'true', ...SIZE });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.lastMessage === 'The command finished.' && (seen.state === 'idle' || seen.state === 'waiting'));
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.lastMessage === 'The command finished.' && (seen.state === 'idle' || seen.state === 'waiting'));
     // A command it leaves running in the background, which a pause would end: two commands, so its shell stays to be
     // seen in the process table, as a pause reads it first.
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: 'sleep 20; true', hibernate: true } });
@@ -865,7 +838,7 @@ describe('what a clock does with its agent after each run', () => {
   it("counts a flag raised mid-run as the run's though a later fire skips, and leaves the agent up", async () => {
     const setup = await orchestrated('Work slowly');
     setup.clock.advanceTo(EIGHT);
-    await untilAgent(setup.recorder, setup.agent.sessionId, (seen) => seen.state === 'thinking' || seen.state === 'running');
+    await setup.recorder.waitForAgent(setup.agent.sessionId, (seen) => seen.state === 'thinking' || seen.state === 'running');
     await setup.client.call('board.needsYou', { token: setup.token!, reason: 'the release needs your sign-off' });
     // A fire while its turn goes on skips, and is no run of its own.
     setup.clock.advanceTo(new Date(2026, 9, 10, 9, 0));
@@ -879,9 +852,9 @@ describe('what a clock does with its agent after each run', () => {
     const setup = await orchestrated('Check in');
     const old = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'old', ...SIZE });
     await setup.client.call('agent.stop', { sessionId: old.sessionId });
-    await untilAgent(setup.recorder, old.sessionId, (seen) => seen.endedAt !== null);
+    await setup.recorder.waitForAgent(old.sessionId, (seen) => seen.endedAt !== null);
     void setup.client.call('orchestrator.askRemove', { token: setup.token!, sessionIds: [old.sessionId] }).catch(() => undefined);
-    const asking = await untilAgent(setup.recorder, setup.agent.sessionId, (seen) => seen.removeAsk !== null);
+    const asking = await setup.recorder.waitForAgent(setup.agent.sessionId, (seen) => seen.removeAsk !== null);
     // The board shows it waiting for you, on its ask: it asks nothing of its own.
     expect(asking.state).toBe('waiting');
 
@@ -919,19 +892,9 @@ describe('an agent changing its own clock', () => {
 
   const clockSet = (args: Record<string, unknown>) => `Clock: ${JSON.stringify(args)}`;
   const dataOf = async (setup: Setup, id: string) => (await setup.client.call('item.list')).find((item) => item.id === id)!.data as unknown as ClockData;
-  const listed = async (setup: Setup, sessionId: string) => (await setup.client.call('agent.list')).find((each) => each.sessionId === sessionId);
-  /** An agent at its prompt, its board token read from its screen. */
-  async function agentAt(setup: Setup, prompt: string) {
-    const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt, ...SIZE });
-    await setup.client.call('session.attach', { sessionId: agent.sessionId });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
-    const token = /identity:(.*):end\r\n/.exec(setup.recorder.screenText(agent.sessionId))?.[1];
-    return { agent, token };
-  }
-
   it("sets its clock's mode from its run, marked as its doing, until the user sets the mode again", async () => {
     const setup = await watchDaemon();
-    const { agent } = await agentAt(setup, 'Run the tests');
+    const { agent } = await agentWithToken(setup, { prompt: 'Run the tests' });
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', hibernate: true, prompt: clockSet({ after: 'idle', why: 'Nothing to watch until Monday' }) } });
     setup.clock.advanceTo(EIGHT);
     const done = await untilStatus(setup.recorder, made.id, (status) => status.runs[0]?.outcome === 'done');
@@ -952,7 +915,7 @@ describe('an agent changing its own clock', () => {
 
   it('turns its clock off, saying why, until the user turns it on again', async () => {
     const setup = await watchDaemon();
-    const { agent } = await agentAt(setup, 'Run the tests');
+    const { agent } = await agentWithToken(setup, { prompt: 'Run the tests' });
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: clockSet({ stop: true, why: 'Every PR is merged' }) } });
     setup.clock.advanceTo(EIGHT);
     const done = await untilStatus(setup.recorder, made.id, (status) => status.runs[0]?.outcome === 'done' && status.nextRunAt === null);
@@ -965,7 +928,7 @@ describe('an agent changing its own clock', () => {
 
   it('turns its clock off until a day, which puts one to-do on its list that day, and never turns the clock on', async () => {
     const setup = await watchDaemon();
-    const { agent } = await agentAt(setup, 'Run the tests');
+    const { agent } = await agentWithToken(setup, { prompt: 'Run the tests' });
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: clockSet({ stop: true, until: '2026-10-12', why: 'Away for the weekend' }) } });
     setup.clock.advanceTo(EIGHT);
     const done = await untilStatus(setup.recorder, made.id, (status) => status.runs[0]?.outcome === 'done' && status.nextRunAt === null);
@@ -994,7 +957,7 @@ describe('an agent changing its own clock', () => {
   it('refuses a day to stay off until that is not after today, or comes without stop', async () => {
     const setup = await watchDaemon();
     // `Clock:` puts its board token on its screen; it has no clock to stop yet.
-    const { agent, token } = await agentAt(setup, clockSet({ stop: true, why: 'Nothing yet' }));
+    const { agent, token } = await agentWithToken(setup, { prompt: clockSet({ stop: true, why: 'Nothing yet' }) });
     await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: 'Check the PRs' } });
     const agentClient = await connectTestClient(setup.daemon);
     await expect(agentClient.call('clock.self', { token, stop: true, until: '2026-10-10', why: 'Today' })).rejects.toMatchObject({ message: 'until must be after today, 2026-10-10' });
@@ -1004,7 +967,7 @@ describe('an agent changing its own clock', () => {
 
   it("adds a clock of its own, and is refused another agent's clock and a clock it doesn't have", async () => {
     const setup = await watchDaemon();
-    const { agent, token } = await agentAt(setup, clockSet({ stop: true, why: 'No reason' }));
+    const { agent, token } = await agentWithToken(setup, { prompt: clockSet({ stop: true, why: 'No reason' }) });
     expect((await listed(setup, agent.sessionId))!.lastMessage).toContain('you have no clock: add one with `clock_add` (`agent-board schedule add --self`)');
     const other = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'Watcher', prompt: 'Run the tests', ...SIZE });
     const theirs = await setup.client.call('clock.add', { place: { beside: other.sessionId }, data: { cron: '0 * * * *', prompt: 'Check Slack' } });
@@ -1028,7 +991,7 @@ describe('an agent changing its own clock', () => {
 
   it("closes an agent that set its clock to close during the run as the run ends, and the next run starts a fresh one", async () => {
     const setup = await watchDaemon();
-    const { agent } = await agentAt(setup, 'Run the tests');
+    const { agent } = await agentWithToken(setup, { prompt: 'Run the tests' });
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: clockSet({ after: 'close', why: 'Start clean each hour' }) } });
     setup.clock.advanceTo(EIGHT);
     const done = await untilStatus(setup.recorder, made.id, (status) => status.runs[0]?.outcome === 'done');
@@ -1042,7 +1005,7 @@ describe('an agent changing its own clock', () => {
   it("starts the user's fresh agents from a clock it added for itself and set to close, once it is closed", async () => {
     const setup = await watchDaemon();
     // Refused, having no clock yet: the prompt that puts its token on its screen.
-    const { agent, token } = await agentAt(setup, clockSet({ stop: true, why: 'No reason' }));
+    const { agent, token } = await agentWithToken(setup, { prompt: clockSet({ stop: true, why: 'No reason' }) });
     const agentClient = await connectTestClient(setup.daemon);
     const mine = await agentClient.call('clock.addSelf', { token, cron: '0 * * * *', prompt: clockSet({ after: 'close', why: 'Start clean each hour' }) });
     setup.clock.advanceTo(EIGHT);
@@ -1058,7 +1021,7 @@ describe('an agent changing its own clock', () => {
 
   it("keeps an agent that set its clock to close during the run, when the clock keeps each run's agent", async () => {
     const setup = await watchDaemon();
-    const { agent } = await agentAt(setup, 'Run the tests');
+    const { agent } = await agentWithToken(setup, { prompt: 'Run the tests' });
     const keep = { harness: 'claude', model: null, role: null, closeWhenDone: false } as const;
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', fresh: keep, prompt: clockSet({ after: 'close', why: 'Start clean each hour' }) } });
     setup.clock.advanceTo(EIGHT);
@@ -1079,21 +1042,15 @@ describe('an agent changing its own clock', () => {
     const sessionId = done.runs[0]!.sessionId!;
     expect(done.runs[0]).toMatchObject({ result: 'Your clock now hibernates you after each run. Its next run is at 2026-10-11 08:00.', reason: null });
     expect(await dataOf(setup, made.id)).toMatchObject({ does: 'message', hibernate: true, agent: sessionId });
-    await untilAgent(setup.recorder, sessionId, (seen) => seen.state === 'hibernated');
+    await setup.recorder.waitForAgent(sessionId, (seen) => seen.state === 'hibernated');
     expect((await listed(setup, sessionId))!.schedule).toMatchObject({ clockId: made.id, hibernates: true });
   }, 20_000);
 
   it('adds, sets and stops its own clock from the command line', async () => {
     const setup = await watchDaemon();
     // Refused, having no clock yet: the prompt that puts its token on its screen.
-    const { agent, token } = await agentAt(setup, clockSet({ stop: true, why: 'No reason' }));
-    const env = { AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token };
-    const schedule = async (...args: string[]) => {
-      let out = '';
-      let err = '';
-      const code = await runBoardCommand('schedule', args, { out: (text) => (out += text), err: (text) => (err += text), env });
-      return { code, out, err };
-    };
+    const { agent, token } = await agentWithToken(setup, { prompt: clockSet({ stop: true, why: 'No reason' }) });
+    const schedule = (...args: string[]) => cliAs(setup.daemon, token!, 'schedule', ...args);
     const added = await schedule('add', '0 9 * * 1-5', '--self', '--after', 'hibernate', '--', 'Check the PRs');
     expect(added).toMatchObject({ code: 0, out: expect.stringMatching(/^Added item:\S+ {2}Weekdays 09:00 \(0 9 \* \* 1-5\) {2}messages agent:\S+ .+, hibernating it after each run/) });
     expect(await schedule('set', '--after', 'idle', '--why', 'Nothing to watch until Monday')).toMatchObject({ code: 0, out: expect.stringContaining('Your clock now leaves you idle after each run.') });
@@ -1105,14 +1062,8 @@ describe('an agent changing its own clock', () => {
 
   it('chooses how each run wakes it from the command line: carrying on or in a new conversation', async () => {
     const setup = await watchDaemon();
-    const { agent, token } = await agentAt(setup, clockSet({ stop: true, why: 'No reason' }));
-    const env = { AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token };
-    const schedule = async (...args: string[]) => {
-      let out = '';
-      let err = '';
-      const code = await runBoardCommand('schedule', args, { out: (text) => (out += text), err: (text) => (err += text), env });
-      return { code, out, err };
-    };
+    const { agent, token } = await agentWithToken(setup, { prompt: clockSet({ stop: true, why: 'No reason' }) });
+    const schedule = (...args: string[]) => cliAs(setup.daemon, token!, 'schedule', ...args);
     expect(await schedule('add', '0 9 * * 1-5', '--self', '--conversation', 'anew', '--', 'Check the PRs')).toMatchObject({ code: 2, err: expect.stringContaining('--conversation must be carry-on or fresh') });
     const added = await schedule('add', '0 9 * * 1-5', '--self', '--conversation', 'fresh', '--', 'Check the PRs');
     expect(added).toMatchObject({ code: 0, out: expect.stringMatching(/messages agent:\S+ .+ in a new conversation/) });
@@ -1161,14 +1112,14 @@ describe('a clock that starts its own agent', () => {
     expect(done.runs[0]).toMatchObject({ result: 'All tests pass.', reason: null });
     const data = (await setup.client.call('item.list')).find((item) => item.id === made.id)!.data;
     expect(data).toMatchObject({ agent: sessionId, startsAgent: false, does: 'message' });
-    await untilAgent(setup.recorder, sessionId, (seen) => seen.state === 'hibernated');
+    await setup.recorder.waitForAgent(sessionId, (seen) => seen.state === 'hibernated');
     await setup.recorder.waitFor((e): e is DaemonEvent => e.type === 'session.exited' && e.sessionId === sessionId);
 
     const waking = setup.recorder.events.length;
     setup.clock.advanceTo(new Date(2026, 9, 10, 9, 0));
     const second = await untilStatus(setup.recorder, made.id, (status) => status.runs.length === 2 && status.runs[0]!.outcome === 'done');
     expect(second.runs[0]!.sessionId).toBe(sessionId);
-    await untilAgent(setup.recorder, sessionId, (seen) => seen.state === 'hibernated', waking);
+    await setup.recorder.waitForAgent(sessionId, (seen) => seen.state === 'hibernated', waking);
   }, 20_000);
 
   /** A clock in the zone that starts its own agent with `prompt`, and the agent its first run started, joined. */
@@ -1211,11 +1162,8 @@ describe('a clock that starts its own agent', () => {
 describe('clock templates', () => {
   async function agentAt(setup: Awaited<ReturnType<typeof clockDaemon>>, name: string) {
     // `Clock:` puts its board token on its screen; it has no clock to set yet.
-    const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name, prompt: 'Clock: {"after":"idle","why":"Nothing yet"}', ...SIZE });
-    await setup.client.call('session.attach', { sessionId: agent.sessionId });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
-    const token = /identity:(.*):end\r\n/.exec(setup.recorder.screenText(agent.sessionId))?.[1];
-    return { agent, token, client: await connectTestClient(setup.daemon) };
+    const at = await agentWithToken(setup, { name, prompt: 'Clock: {"after":"idle","why":"Nothing yet"}' });
+    return { ...at, client: await connectTestClient(setup.daemon) };
   }
 
   it('saves a template from its data or a clock, lists it by name, replaces it by name whatever its case and removes it, telling clients', async () => {
@@ -1303,13 +1251,7 @@ describe('clock templates', () => {
   it('saves a template and starts a clock of its own from it, from the command line', async () => {
     const setup = await clockDaemon('ask-plan', tempDataDir(), true);
     const watcher = await agentAt(setup, 'Watcher');
-    const env = { AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: watcher.token! };
-    const schedule = async (...args: string[]) => {
-      let out = '';
-      let err = '';
-      const code = await runBoardCommand('schedule', args, { out: (text) => (out += text), err: (text) => (err += text), env });
-      return { code, out, err };
-    };
+    const schedule = (...args: string[]) => cliAs(setup.daemon, watcher.token!, 'schedule', ...args);
     expect(await schedule('template', 'save', 'PR watch', '0 9 * * 1-5', '--after', 'hibernate', '--', 'Check the PRs')).toMatchObject({
       code: 0,
       out: expect.stringContaining('"PR watch"  Weekdays 09:00 (0 9 * * 1-5)  hibernates its agent after each run  saved by Watcher'),
@@ -1366,7 +1308,7 @@ describe('a clock with an only-if script', () => {
     const setup = await watchDaemon();
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Run the tests', ...SIZE });
     await setup.client.call('session.attach', { sessionId: agent.sessionId });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: 'Review the open PRs' } });
     writeFileSync(join(agent.cwd, 'check.sh'), 'exit 1\n');
     const set = await setup.client.call('clock.setOnlyIf', { id: made.id, command: 'sh check.sh' });
@@ -1403,10 +1345,7 @@ describe('a clock with an only-if script', () => {
 
   it('skips once its agent moves the clock to another folder, by making it start fresh agents', async () => {
     const setup = await watchDaemon();
-    const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Clock: {"after":"idle","why":"Nothing yet"}', ...SIZE });
-    await setup.client.call('session.attach', { sessionId: agent.sessionId });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
-    const token = /identity:(.*):end\r\n/.exec(setup.recorder.screenText(agent.sessionId))?.[1];
+    const { agent, token } = await agentWithToken(setup, { prompt: 'Clock: {"after":"idle","why":"Nothing yet"}' });
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: 'Review the open PRs' } });
     writeFileSync(join(agent.cwd, 'check.sh'), 'echo "PR 12 waits for review"\n');
     // The same script in the zone's folder, so only the folder differs.
@@ -1438,10 +1377,7 @@ describe('a clock with an only-if script', () => {
 
   it('is set by the user alone: refused from an agent, in a clock it adds, and as data that is not a set script', async () => {
     const setup = await watchDaemon();
-    const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Clock: {"after":"idle","why":"Nothing yet"}', ...SIZE });
-    await setup.client.call('session.attach', { sessionId: agent.sessionId });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
-    const token = /identity:(.*):end\r\n/.exec(setup.recorder.screenText(agent.sessionId))?.[1];
+    const { agent, token } = await agentWithToken(setup, { prompt: 'Clock: {"after":"idle","why":"Nothing yet"}' });
     const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: 'Check' } });
 
     const agentClient = await connectTestClient(setup.daemon);

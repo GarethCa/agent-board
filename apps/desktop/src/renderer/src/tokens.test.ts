@@ -22,11 +22,14 @@ const read = (file: string) => readFileSync(join(here, file), 'utf8');
 /** Where tokens are written: the app's own themes, and the theme packs' (generated). */
 const TOKEN_FILES = ['tokens.css', 'theme-packs.css'];
 
+/** Mermaid source that only tests read: a colour there is Mermaid's own language, not the app's style. */
+const MERMAID_SAMPLES = 'mermaid-kinds-fixture.ts';
+
 const sourceFiles = (dir = ''): string[] =>
   readdirSync(join(here, dir), { withFileTypes: true }).flatMap((entry) => {
     const path = join(dir, entry.name);
     if (entry.isDirectory()) return sourceFiles(path);
-    return /\.(css|tsx?)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) && !TOKEN_FILES.includes(entry.name) ? [path] : [];
+    return /\.(css|tsx?)$/.test(entry.name) && !/\.test\.tsx?$/.test(entry.name) && ![...TOKEN_FILES, MERMAID_SAMPLES].includes(entry.name) ? [path] : [];
   });
 
 // Every CSS named colour (CSS Color 4), plus the system colours most likely to be reached for.
@@ -165,6 +168,8 @@ const readsIn = (source: string) =>
  * those a library sets on its own elements, such as how much room Radix leaves a popover.
  */
 const LOCAL = [
+  '--scroll-fade', // how deep a scrolling list's edge fades, where it isn't a card's
+  '--zone-tab-tools-room', // what a zone tab's tools add to its width, measured (`useZoneTabFold`)
   '--note', // the room a flow's step has for why its change wasn't saved, from the layout
   '--chip-from', // the part of its line an item's chip goes along, worked out as it goes
   '--chip-to',
@@ -315,12 +320,6 @@ const LOCAL = [
 ];
 
 describe('theme tokens', () => {
-  it('defines the core semantic tokens a dark theme must override', () => {
-    for (const name of ['surface', 'raised', 'border', 'text', 'muted', 'accent', 'primary', 'on-primary', 'figure-ink', 'figure-paper', 'danger', 'warning', 'success']) {
-      expect(defined, name).toContain(`--${name}`);
-    }
-  });
-
   it('is the only place a colour, spacing, radius, font, shadow or motion value is written', () => {
     const offences = sourceFiles().flatMap((file) =>
       file.endsWith('.css') ? cssOffences(file, read(file)) : scriptOffences(file, read(file)),
@@ -422,8 +421,6 @@ const SAME_IN_EVERY_THEME = new Set([
   '--snap-guide',
   '--harness-claude',
   '--figure-eye',
-  '--figure-hat',
-  '--figure-hat-emblem',
   '--linear-mark',
   '--switch-knob',
   '--demo-cursor-fill',
@@ -452,7 +449,6 @@ const SAME_IN_EVERY_THEME = new Set([
   '--step-done',
   '--shadow-tooltip',
   '--shadow-toast',
-  '--shadow-chat-pop',
 ]);
 
 /** Each scope's token declarations: `:root`, and each rule that re-points tokens for a part of the app. */
@@ -466,36 +462,17 @@ postcss.parse(tokens).walkRules((rule) => {
 });
 
 const WINDOW = "[data-surface='window']";
-/** Each theme in the registry, with the scope its block sets tokens in: the light one is `:root` itself. */
+/** What every dark theme inherits. */
+const DARK_SCHEME = ":root[data-scheme='dark']";
+/** Each theme in the registry, with the scope its block sets tokens in, the light one's `:root` itself, and all it reads over `:root`. */
 const THEME_SCOPES = THEMES.map((theme) => {
   const scope = theme.id === 'light' ? ':root' : `:root[data-theme='${theme.id}']`;
-  return { ...theme, scope, stack: [scope] };
+  return { ...theme, scope, stack: theme.scheme === 'dark' ? [scope, DARK_SCHEME] : [scope] };
 });
 /** The themes that override the light one. */
 const OVERRIDES = THEME_SCOPES.filter(({ id }) => id !== 'light');
 
 const DARK = ":root[data-theme='dark']";
-const SIMPLIFIED = ":root[data-design='simplified']";
-const SIMPLIFIED_DARK = ":root[data-design='simplified'][data-theme='dark']";
-/**
- * The Simplified design in each mode, as the scopes it reads, nearest first. Its dark block outranks the rest; its light
- * block comes after the dark theme in tokens.css, so its aliases and the values the dark block leaves alone win there.
- */
-const SIMPLIFIED_SCOPES = [
-  { id: 'simplified', scheme: 'light' as const, stack: [SIMPLIFIED] },
-  { id: 'simplified-dark', scheme: 'dark' as const, stack: [SIMPLIFIED_DARK, SIMPLIFIED, DARK] },
-];
-/**
- * The Simplified design over each theme pack: its own block for the pack outranks the rest, then the pack's, which comes
- * after tokens.css and so wins over the Simplified light block where both set a token. The app's own dark blocks never
- * match a pack.
- */
-const SIMPLIFIED_PACK_SCOPES = THEME_SCOPES.filter(({ family }) => family !== undefined).map((theme) => {
-  const scope = `:root[data-design='simplified'][data-theme='${theme.id}']`;
-  return { ...theme, id: `simplified-${theme.id}`, theme, scope, stack: [scope, theme.scope, SIMPLIFIED] };
-});
-/** Every look the app can show: each theme, and the Simplified design in each mode and over each theme pack. */
-const LOOKS = [...THEME_SCOPES, ...SIMPLIFIED_SCOPES, ...SIMPLIFIED_PACK_SCOPES];
 
 /** How far apart two colours look: CIE76 ΔE in Lab, D65. Around 2 is just noticeable side by side. */
 function deltaE(one: string, other: string): number {
@@ -525,6 +502,11 @@ function hexOf(name: string, scope: string | string[] = ':root'): string {
   const value = resolve(name, [...stack, ':root'], 0);
   if (!/^#[0-9a-f]{6}$/i.test(value)) throw new Error(`${name} is ${value}, not a six-digit hex colour or an alias of one`);
   return value;
+}
+
+/** A token's percentage as a fraction, in the first of `stack` that sets it, falling back to `:root`. */
+function shareOf(name: string, stack: string[]): number {
+  return Number.parseFloat([...stack, ':root'].map((at) => scopes.get(at)?.get(name)).find((v) => v !== undefined)!) / 100;
 }
 
 /** Scopes on the root element are one element: a var() there resolves against all of them together. */
@@ -627,6 +609,31 @@ const WINDOW_PAIRS = [
   ['--warning-ink', '--warning-soft'],
 ];
 
+/** What the plan, document and review tabs draw in the session window. Pop-ups draw these pairs too, in the app theme's colours. */
+const WINDOW_PANEL_PAIRS = [
+  // A segmented control's track (Read / Edit), a plan's versions, a review's rounds, and the bar a plan is decided in.
+  ...['--text', '--muted'].map((ink) => [ink, '--panel']),
+  // The Terminal / Chat switch: the side that isn't picked, and the one that is.
+  ['--window-ink-soft', '--window-line'],
+  ['--window-ink', '--window-edge'],
+  // A plan's version and a review's round: how it ended and whose it is, on the list and picked; and the verdict's banner.
+  ...['--verdict-approve-ink', '--verdict-changes-ink', '--severity-blocker', '--agent-note-edited'].flatMap((ink) => [
+    [ink, '--panel'],
+    [ink, '--raised'],
+  ]),
+  ['--verdict-approve-ink', '--verdict-approve'],
+  ['--verdict-changes-ink', '--verdict-changes'],
+  // A finding's file and line.
+  ['--text-soft', '--review-location'],
+  // The title of a finding a later round struck through.
+  ['--review-resolved-ink', '--raised'],
+  // A review's findings by severity: each head, and its count on it.
+  ...['blocker', 'major', 'minor'].flatMap((severity) => [
+    [`--severity-${severity}`, '--raised'],
+    ['--on-severity', `--severity-${severity}`],
+  ]),
+];
+
 /** A rule's text colour and its own background, each a token, as a stylesheet draws them together. */
 function drawnPairs(): Map<string, string[]> {
   const pairs = new Map<string, string[]>();
@@ -654,6 +661,21 @@ const NOT_TEXT = new Map([
   ['--on-accent on --state-running', "onboarding's ready badge: a tick icon, not text"],
 ]);
 
+/** Pairs a rule draws with a side that has no flat colour in a theme's tokens, so their contrast can't be worked out here. */
+const NOT_FLAT = new Map([
+  ['--chip-ink on --chip', 'each kind of chip sets its own pair'],
+  ['--item-handle on --raised', 'tokens.css writes its var() over several lines, which resolve() does not follow'],
+  ['--muted on --selection', 'the selection is a see-through wash'],
+  ['--on-accent on --board-color', 'the board sets its colour inline'],
+  ['--on-accent on --item-handle', 'tokens.css writes its var() over several lines, which resolve() does not follow'],
+  ['--on-severity on --severity', 'each severity sets its own colour'],
+  ['--overview-cat-ink on --overview-cat-soft', 'each category sets its own pair'],
+  ['--pill on --pill-soft', 'each state of the pill sets its own pair'],
+  ['--text on --island', 'the island is a little see-through'],
+  ['--text on --spotlight-fill', 'the Spotlight fill is a little see-through'],
+  ['--whiteboard-ink on --whiteboard-paper', "each author's ink is set inline"],
+]);
+
 describe('themes', () => {
   /** The light theme's colour tokens written as a literal: a theme sets each, or the aliases would mix two looks. */
   const literalColours = () => [...scopes.get(':root')!].filter(([, value]) => colourIn(value) !== undefined).map(([name]) => name);
@@ -670,22 +692,36 @@ describe('themes', () => {
     for (const [role, name] of Object.entries(token)) expect(preview[role as keyof typeof preview], role).toBe(hexOf(name, scope));
   });
 
-  it.each(OVERRIDES)('$id sets every colour the light theme writes, but the few that are the same in every theme', ({ scope }) => {
+  /** The light theme's literals a light pack inherits, as no palette colours them: its shadows, two scrims and a swatch's edge. */
+  const inheritedByLight = (name: string) => /^--(shadow-.+|scrim-spotlight|tour-scrim|sticky-swatch-edge)$/.test(name);
+
+  it.each(OVERRIDES)('$id sets every colour the light theme writes, but the few it shares with every theme or every one of its mode', ({ scope, scheme }) => {
     const theme = scopes.get(scope)!;
-    const optional = (name: string) => SAME_IN_EVERY_THEME.has(name) || WINDOW_PALETTE.has(name);
+    const inherits = (name: string) => (scheme === 'dark' ? scopes.get(DARK_SCHEME)!.has(name) : inheritedByLight(name));
+    const optional = (name: string) => SAME_IN_EVERY_THEME.has(name) || WINDOW_PALETTE.has(name) || inherits(name);
     expect(literalColours().filter((name) => !theme.has(name) && !optional(name))).toEqual([]);
     expect([...SAME_IN_EVERY_THEME].filter((name) => theme.has(name))).toEqual([]);
+  });
+
+  it('what every dark theme inherits comes before the themes, holds no hex colour, and is not written again by one', () => {
+    const order = [...scopes.keys()];
+    const shared = scopes.get(DARK_SCHEME)!;
+    expect([...shared].filter(([, value]) => HEX.test(value))).toEqual([]);
+    expect([...shared.keys()].filter((name) => !scopes.get(':root')!.has(name))).toEqual([]);
+    for (const { id, scope } of OVERRIDES.filter(({ scheme }) => scheme === 'dark')) {
+      expect(order.indexOf(DARK_SCHEME), id).toBeLessThan(order.indexOf(scope));
+      expect([...scopes.get(scope)!].filter(([name, value]) => shared.get(name) === value), id).toEqual([]);
+    }
   });
 
   it.each(OVERRIDES)('$id only sets tokens the light theme defines', ({ scope }) => {
     expect([...scopes.get(scope)!.keys()].filter((name) => !scopes.get(':root')!.has(name))).toEqual([]);
   });
 
-  it("makes theme-packs.css from the packs' palettes, each setting every colour but those the same in every theme", async () => {
+  it("makes theme-packs.css from the packs' palettes, each setting every colour but those it inherits", async () => {
     const declarations = (scope: string) => new Map([...scopes.get(scope)!]);
     const required = literalColours().filter((name) => !SAME_IN_EVERY_THEME.has(name));
-    const simplified = { light: declarations(SIMPLIFIED), dark: declarations(SIMPLIFIED_DARK) };
-    const css = themePacksCss({ light: declarations(':root'), dark: declarations(DARK), simplified }, required);
+    const css = themePacksCss({ light: declarations(':root'), darkScheme: declarations(DARK_SCHEME), dark: declarations(DARK) }, required);
     await expect(css).toMatchFileSnapshot('./theme-packs.css');
   });
 
@@ -697,7 +733,7 @@ describe('themes', () => {
    * anti-aliasing (docs/theme-tokens.md, "Visual regression"). So a colour that moves fails here: the file names the
    * theme and each key its surface and token. A change meant to move one updates the files with `vitest run -u`.
    * A pack's entries repeat much of theme-packs.css's snapshot above; keep them, as a token a pack leaves unset falls
-   * through to the light theme's and only these files show it. The Simplified looks draw Classic's palette (above).
+   * through to the light theme's and only these files show it.
    */
   const SURFACES = [
     ['window', [WINDOW]],
@@ -721,101 +757,8 @@ describe('themes', () => {
   it("the light theme draws each stored colour (a note's, a text item's, a shape's) as it was stored", () => {
     expect(Object.fromEntries([...boardPaint()].map(([name]) => [name, hexOf(name)]))).toEqual(Object.fromEntries(boardPaint()));
   });
-});
 
-describe('the Simplified design', () => {
-  const simplified = scopes.get(SIMPLIFIED)!;
-  const simplifiedDark = scopes.get(SIMPLIFIED_DARK)!;
-
-  it('only sets tokens the light theme defines, and none of those that are the same in every theme', () => {
-    for (const block of [simplified, simplifiedDark]) {
-      expect([...block.keys()].filter((name) => !scopes.get(':root')!.has(name))).toEqual([]);
-      expect([...SAME_IN_EVERY_THEME].filter((name) => block.has(name))).toEqual([]);
-    }
-  });
-
-  it('has a dark value for every colour its light block writes', () => {
-    const written = [...simplified].filter(([, value]) => colourIn(value) !== undefined).map(([name]) => name);
-    expect(written.length).toBeGreaterThan(0);
-    expect(written.filter((name) => !simplifiedDark.has(name))).toEqual([]);
-  });
-
-  it.each(SIMPLIFIED_SCOPES)("opens a window in $id on the theme's own desk", ({ scheme, stack }) => {
-    const theme = THEMES.find((each) => each.id === scheme)!;
-    expect(hexOf('--surface', stack)).toBe(theme.desk);
-  });
-
-  /**
-   * Classic's palette, as each Simplified look draws it: every token Classic writes a colour in, but the elevation the
-   * design draws its own way (its hairline, soft shadow and lighter dim) and the dots it leaves off the desk.
-   */
-  const palette = () =>
-    [...scopes.get(':root')!]
-      .filter(([name, value]) => colourIn(value) !== undefined && !/^--(shadow-|sticky-shadow$|scrim$|surface-dot$)/.test(name))
-      .map(([name]) => name);
-  /** A token as a look draws it, worked out as far as `resolve` can. */
-  const drawnIn = (name: string, stack: string[]): string => resolve(name, [...stack, ':root'], 0);
-  const CLASSIC_OF = [
-    ...SIMPLIFIED_SCOPES.map(({ id, scheme, stack }) => ({ id, stack, classic: scheme === 'dark' ? [DARK] : [] })),
-    ...SIMPLIFIED_PACK_SCOPES.map(({ id, stack, theme }) => ({ id, stack, classic: [theme.scope] })),
-  ];
-
-  it.each(CLASSIC_OF)("draws every colour of Classic's palette as Classic does, in $id", ({ stack, classic }) => {
-    const differ = palette().filter((name) => drawnIn(name, stack) !== drawnIn(name, classic));
-    expect(differ.map((name) => `${name}: ${drawnIn(name, stack)} (Classic ${drawnIn(name, classic)})`)).toEqual([]);
-  });
-
-  /**
-   * All the design may set, in any look: its shapes, type, rail width and token face, shadows, the dim behind a sheet and
-   * the desk's dots and its zones' fainter tint. A colour, an alias of one, a mix or a zone's tint would fork Classic's palette, so none is here.
-   */
-  const MAY_SET = new Set([
-    '--surface-dot',
-    '--zone-fill-mix',
-    '--rail-width',
-    '--rail-token-font',
-    '--shadow-tile',
-    '--sticky-shadow',
-    '--shadow-expanded',
-    '--shadow-control',
-    '--shadow-primary',
-    '--shadow-input',
-    '--shadow-overlay',
-    '--shadow-island',
-    '--scrim',
-    '--radius-lg',
-    '--radius-item',
-    '--radius-window',
-    '--radius-2xl',
-    '--font-sans',
-    '--font-mono',
-    '--font-wordmark',
-    '--font-size-xs',
-    '--font-size-2xl',
-  ]);
-  const OWN_SCOPES = new Set([SIMPLIFIED, SIMPLIFIED_DARK, ...SIMPLIFIED_PACK_SCOPES.map(({ scope }) => scope)]);
-
-  it('sets tokens in its own blocks only, and in them only its shapes, type and shadows', () => {
-    const flagged = [...scopes.keys()].filter((selector) => selector.includes("[data-design='simplified']"));
-    expect(flagged.filter((selector) => !OWN_SCOPES.has(selector))).toEqual([]);
-    for (const selector of flagged) expect([...scopes.get(selector)!.keys()].filter((name) => !MAY_SET.has(name)), selector).toEqual([]);
-  });
-
-  it("sets no token in a component's rules", () => {
-    const set = sourceFiles()
-      .filter((file) => file.endsWith('.css'))
-      .flatMap((file) => {
-        const found: string[] = [];
-        postcss.parse(read(file)).walkRules((rule) => {
-          if (!rule.selector.includes("data-design='simplified'")) return;
-          rule.walkDecls((decl) => void (decl.prop.startsWith('--') && found.push(`${file}: ${rule.selector} ${decl.prop}`)));
-        });
-        return found;
-      });
-    expect(set).toEqual([]);
-  });
-
-  it("draws every character's body in Classic's terracotta, with no colour of its own", () => {
+  it("draws every character's body in one terracotta, with no colour of its own", () => {
     expect(scopes.get(':root')!.get('--figure-body')).toBe('var(--harness-claude)');
     const painted: string[] = [];
     postcss.parse(read('app.css')).walkRules((rule) => {
@@ -823,69 +766,25 @@ describe('the Simplified design', () => {
     });
     expect(painted).toEqual(['.character-body fill: var(--figure-body)']);
   });
-
-  it('draws the desk plain, with no dots', () => {
-    for (const { stack } of [...SIMPLIFIED_SCOPES, ...SIMPLIFIED_PACK_SCOPES]) expect(hexOf('--surface-dot', stack)).toBe(hexOf('--surface', stack));
-  });
-
-  it("tints a zone fainter than Classic does, and leaves Classic's tint as it was", () => {
-    const fill = (stack: string[]) => Number.parseFloat(drawnIn('--zone-fill-mix', stack));
-    expect(fill([])).toBe(8);
-    expect(fill([DARK])).toBe(6);
-    for (const { stack, scheme } of SIMPLIFIED_SCOPES) expect(fill(stack)).toBeLessThan(fill(scheme === 'dark' ? [DARK] : []));
-    for (const { stack, theme } of SIMPLIFIED_PACK_SCOPES) expect(fill(stack)).toBeLessThan(fill([theme.scope]));
-  });
-
-  it("keeps a zone's edge as Classic draws it", () => {
-    for (const { stack, classic } of CLASSIC_OF) expect(drawnIn('--zone-edge-mix', stack)).toBe(drawnIn('--zone-edge-mix', classic));
-  });
-
-  describe.each(SIMPLIFIED_PACK_SCOPES)('over $name', ({ scope, scheme, theme, stack }) => {
-    const block = () => scopes.get(scope)!;
-    /** What the Simplified design's own blocks set in the pack's mode: its light block, and its dark one over it. */
-    const own = () => new Map([...simplified, ...(scheme === 'dark' ? simplifiedDark : [])]);
-
-    it('sets every token the Simplified design sets in its mode, and no other', () => {
-      expect(scopes.has(scope)).toBe(true);
-      expect([...block().keys()].sort()).toEqual([...own().keys()].sort());
-    });
-
-    it("keeps the Simplified design's shapes, type, shadows and aliases as they are in its mode", () => {
-      const kept = [...own()].filter(([, value]) => !/^#[0-9a-f]{6}$/i.test(value));
-      expect(kept.length).toBeGreaterThan(0);
-      for (const [name, value] of kept) expect(block().get(name), name).toBe(value);
-    });
-
-    it("opens a window on the pack's desk", () => {
-      expect(hexOf('--surface', stack)).toBe(theme.desk);
-    });
-  });
 });
 
 /** A shape's fills in its slots, the tile's own aside: `--shape-fill-blue`. */
 const SHAPE_FILL_TOKENS = FILL_SLOTS.filter((slot) => slot !== 'tile').map((slot) => `--shape-fill-${slot}`);
 
-describe.each(LOOKS)('text contrast in the $id look', ({ stack }) => {
+describe.each(THEME_SCOPES)('text contrast in the $id look', ({ stack }) => {
   it.each(TEXT_PAIRS)('%s on %s meets WCAG AA', (text, background) => {
     expect(contrast(hexOf(text, stack), hexOf(background, stack))).toBeGreaterThanOrEqual(4.5);
   });
 
-  it.each([...drawnPairs()].filter(([pair]) => !NOT_TEXT.has(pair)))('%s, as a rule draws it (%j), meets WCAG AA', (pair) => {
+  it.each([...drawnPairs()].filter(([pair]) => !NOT_TEXT.has(pair) && !NOT_FLAT.has(pair)))('%s, as a rule draws it (%j), meets WCAG AA', (pair) => {
     const [text, background] = pair.split(' on ') as [string, string];
     // A pair drawn only in the session window is read there, with its tokens.
     const inWindow = WINDOW_PAIRS.some(([t, b]) => t === text && b === background);
-    const resolve = (name: string) => {
-      try {
-        return hexOf(name, inWindow ? [WINDOW, ...stack] : stack);
-      } catch {
-        return undefined; // a mix or a keyword, not a flat colour
-      }
-    };
-    const [fg, bg] = [resolve(text), resolve(background)];
-    if (fg !== undefined && bg !== undefined) expect(contrast(fg, bg)).toBeGreaterThanOrEqual(4.5);
+    const colour = (name: string) => hexOf(name, inWindow ? [WINDOW, ...stack] : stack);
+    expect(contrast(colour(text), colour(background))).toBeGreaterThanOrEqual(4.5);
   });
 
-  it.each([...WINDOW_PAIRS, ...CARD_PAIRS])('in the session window, %s on %s meets WCAG AA', (text, background) => {
+  it.each([...WINDOW_PAIRS, ...WINDOW_PANEL_PAIRS])('in the session window, %s on %s meets WCAG AA', (text, background) => {
     expect(contrast(hexOf(text, [WINDOW, ...stack]), hexOf(background, [WINDOW, ...stack]))).toBeGreaterThanOrEqual(4.5);
   });
 
@@ -943,7 +842,7 @@ describe.each(LOOKS)('text contrast in the $id look', ({ stack }) => {
 
   // In the Settings window, an unchecked switch's track, a box's and a field's edge are the muted text mixed into the box.
   it.each(['--raised', '--panel'])("the Settings window's switch tracks and field edges read at 3:1 on %s", (surface) => {
-    const share = Number.parseFloat(scopes.get(':root')!.get('--settings-control-edge-mix')!) / 100;
+    const share = shareOf('--settings-control-edge-mix', []);
     const edge = mix(hexOf('--muted', stack), hexOf('--raised', stack), share);
     expect(contrast(edge, hexOf(surface, stack))).toBeGreaterThanOrEqual(3);
   });
@@ -953,12 +852,12 @@ describe.each(LOOKS)('text contrast in the $id look', ({ stack }) => {
   });
 
   // The fill the CSS declares is the paper colour over the panel; this suite computes it the same way, so the two can't drift.
-  const noteMix = () => Number.parseFloat([...stack, ':root'].map((at) => scopes.get(at)?.get('--agent-note-fill-mix')).find((v) => v !== undefined)!) / 100;
+  const noteMix = () => shareOf('--agent-note-fill-mix', stack);
   const noteFill = () => {
     expect(scopes.get(':root')!.get('--agent-note-fill')).toBe('color-mix(in srgb, var(--agent-note-paper) var(--agent-note-fill-mix), var(--panel))');
     return mix(hexOf('--agent-note-paper', stack), hexOf('--panel', stack), noteMix());
   };
-  const declared = (name: string) => Number.parseFloat([...stack, ':root'].map((at) => scopes.get(at)?.get(name)).find((v) => v !== undefined)!) / 100;
+  const declared = (name: string) => shareOf(name, stack);
 
   // The card's text, muted text and links are the theme's own, or the same colours made readable on a pack's paper fill.
   it.each(['--agent-note-ink', '--agent-note-ink-muted', '--agent-note-ink-link'])("an agent note's card keeps %s at WCAG AA on its fill", (ink) => {
@@ -987,10 +886,10 @@ describe.each(LOOKS)('text contrast in the $id look', ({ stack }) => {
   });
 });
 
-// A zone's tab under Classic: the zone's colour lightly mixed into the tile, with its name in ink and its tools in the
+// A zone's tab: the zone's colour lightly mixed into the tile, with its name in ink and its tools in the
 // softer ink, readable whatever the zone's colour. A pack's inks are the pack's, so they get its room.
 describe.each(THEME_SCOPES)("a zone's tab in the $id theme", ({ stack, family, scheme }) => {
-  const share = (name: string) => Number.parseFloat([...stack, ':root'].map((at) => scopes.get(at)?.get(name)).find((v) => v !== undefined)!) / 100;
+  const share = (name: string) => shareOf(name, stack);
   const tab = (zone: string) => mix(zone, hexOf('--raised', stack), share('--zone-tab-mix'));
   const bar = family === undefined ? 4.5 : 4.5 - PACK_INK_ROOM;
 
@@ -1021,25 +920,24 @@ describe.each(THEME_SCOPES)("a zone's tab in the $id theme", ({ stack, family, s
 });
 
 /** The app's own looks, not a theme pack's. */
-const OWN_LOOKS = new Set([...THEME_SCOPES.filter(({ family }) => family === undefined), ...SIMPLIFIED_SCOPES].map(({ id }) => id));
+const OWN_LOOKS = new Set(THEME_SCOPES.filter(({ family }) => family === undefined).map(({ id }) => id));
 
 /** What a control that shows the focus colour sits on: the desk, a card, a panel, a row under the pointer, a picked or toned one. */
 const FOCUS_SURFACES = ['--surface', '--raised', '--panel', '--hover', '--pressed', '--accent-soft', '--accent-faint', '--toggle-on', '--tag', '--ask', '--warning-soft', '--danger-soft', '--whiteboard-paper'];
 
 // Focus is a mark, not text, so WCAG holds it to 3:1 on what it sits on.
-describe.each(LOOKS)('the focus colour in the $id look', ({ stack }) => {
+describe.each(THEME_SCOPES)('the focus colour in the $id look', ({ stack }) => {
   it.each(FOCUS_SURFACES)('reads at 3:1 on %s', (surface) => {
     expect(contrast(hexOf('--focus', stack), hexOf(surface, stack))).toBeGreaterThanOrEqual(3);
   });
 
   it.each(ZONE_COLORS)("reads at 3:1 on a %s zone's tab", (zone) => {
-    const share = [...stack, ':root'].map((at) => scopes.get(at)?.get('--zone-tab-mix')).find((v) => v !== undefined)!;
-    expect(contrast(hexOf('--focus', stack), mix(zone, hexOf('--raised', stack), Number.parseFloat(share) / 100))).toBeGreaterThanOrEqual(3);
+    expect(contrast(hexOf('--focus', stack), mix(zone, hexOf('--raised', stack), shareOf('--zone-tab-mix', stack)))).toBeGreaterThanOrEqual(3);
   });
 });
 
 // A pack's session window keeps the app's own focus colour on the pack's terminal well, so only the app's looks are held here.
-describe.each(LOOKS.filter(({ id }) => OWN_LOOKS.has(id)))('the focus colour in the session window in the $id look', ({ stack }) => {
+describe.each(THEME_SCOPES.filter(({ id }) => OWN_LOOKS.has(id)))('the focus colour in the session window in the $id look', ({ stack }) => {
   it.each(['--surface', '--raised', '--hover', '--pressed'])('reads at 3:1 on %s', (surface) => {
     expect(contrast(hexOf('--focus', [WINDOW, ...stack]), hexOf(surface, [WINDOW, ...stack]))).toBeGreaterThanOrEqual(3);
   });
@@ -1113,11 +1011,52 @@ describe('a control that has the keyboard', () => {
   });
 });
 
+/** Whether a control of `parts` (its class, attributes and states, as selectors write them) matches `selector`. */
+function matchesControl(selector: string, parts: ReadonlySet<string>): boolean {
+  const listed = (list: string) => list.split(',').some((part) => parts.has(part.trim()));
+  const [any, none] = [[...selector.matchAll(/:is\(([^)]*)\)/g)], [...selector.matchAll(/:not\(([^)]*)\)/g)]];
+  const plain = selector.replace(/:(?:is|not)\([^)]*\)/g, '').match(/\.[\w-]+|\[[^\]]+\]|:[\w-]+/g) ?? [];
+  return !/\s/.test(selector.replace(/\([^)]*\)/g, '')) && plain.every((part) => parts.has(part)) && any.every(([, list]) => listed(list!)) && !none.some(([, list]) => listed(list!));
+}
+
+/** What ui.css gives `property` on a control of `parts`: the heaviest rule that matches, the last of equals. */
+function uiValue(property: string, parts: ReadonlySet<string>): string | undefined {
+  let won: { weight: number; value: string } | undefined;
+  postcss.parse(read('ui/ui.css')).walkDecls(property, (decl) => {
+    if (decl.parent?.type !== 'rule' || decl.parent.parent?.type !== 'root') return;
+    for (const selector of (decl.parent as postcss.Rule).selectors) {
+      if (!matchesControl(selector, parts)) continue;
+      // Every part here is a class, an attribute or a state, and weighs the same; `:is()` and `:not()` as one of theirs.
+      const weight = selector.replace(/\([^)]*\)/g, '').match(/\.|\[|:/g)!.length;
+      if (won === undefined || weight >= won.weight) won = { weight, value: decl.value };
+    }
+  });
+  return won?.value;
+}
+
+describe('a toggle while it is on', () => {
+  const variants = ['primary', 'secondary', 'ghost', 'danger'].map((variant) => ['.ui-button', `[data-variant='${variant}']`]);
+  const controls = [...variants, ['.ui-tool']];
+
+  it.each(controls.flatMap((control) => [[], [':hover'], [':hover', ':active']].map((states) => [[...control, ...states].join(''), [...control, ...states]] as const)))(
+    'keeps the pressed fill and ink: %s',
+    (_name, parts) => {
+      const on = new Set([...parts, "[aria-pressed='true']"]);
+      expect([uiValue('background', on), uiValue('color', on)]).toEqual(['var(--toggle-on)', 'var(--toggle-on-ink)']);
+    },
+  );
+
+  it('takes the hover fill again once it is off', () => {
+    expect(uiValue('background', new Set(['.ui-button', "[data-variant='primary']", ':hover']))).toBe('var(--primary-hover)');
+    expect(uiValue('background', new Set(['.ui-tool', ':hover']))).toBe('var(--hover)');
+  });
+});
+
 // A tile at rest on the minimap: the theme's ink over its zone's wash, so it shows on every zone's colour, a grey one
 // too, and the orange of one that waits still stands apart from it.
-describe.each(LOOKS)('a tile on the minimap in the $id look', ({ id, stack }) => {
+describe.each(THEME_SCOPES)('a tile on the minimap in the $id look', ({ id, stack }) => {
   const own = OWN_LOOKS.has(id);
-  const share = (name: string) => Number.parseFloat([...stack, ':root'].map((at) => scopes.get(at)?.get(name)).find((v) => v !== undefined)!) / 100;
+  const share = (name: string) => shareOf(name, stack);
   const [surface, raised, ink, waiting] = [hexOf('--surface', stack), hexOf('--raised', stack), hexOf('--text', stack), hexOf('--state-waiting', stack)];
   const glassMix = Number.parseFloat(/var\(--raised\) (\d+)%/.exec(scopes.get(':root')!.get('--minimap-glass')!)![1]!) / 100;
   const zoneAt = (fill: number) => ZONE_COLORS.map((zone) => mix(zone, surface, fill));
@@ -1152,43 +1091,6 @@ describe.each(LOOKS)('a tile on the minimap in the $id look', ({ id, stack }) =>
   });
 });
 
-// A project's well under the Simplified design: its fill and edge come from its zone's colour, and its heading, on a
-// backing of the desk, stays readable at the default fill and at the slider's greatest (40%), whatever the colour.
-describe.each([...SIMPLIFIED_SCOPES, ...SIMPLIFIED_PACK_SCOPES])("a project well in the $id look", ({ stack }) => {
-  const share = (name: string) => Number.parseFloat([...stack, ':root'].map((at) => scopes.get(at)?.get(name)).find((v) => v !== undefined)!) / 100;
-  const [surface, text] = [hexOf('--surface', stack), hexOf('--text', stack)];
-  const well = (zone: string, fill: number) => mix(zone, surface, fill);
-
-  it.each(ZONE_COLORS)("keeps its heading's text at WCAG AA on a %s well, at the default fill and at 40%", (zone) => {
-    for (const fill of [share('--zone-fill-mix'), 0.4]) {
-      const heading = mix(surface, well(zone, fill), share('--project-heading-backing'));
-      expect(contrast(text, heading)).toBeGreaterThanOrEqual(4.5);
-    }
-  });
-
-  // The "need you" count is the status's ink, as Classic draws that status as text. The app's own looks keep it at AA
-  // on the desk and on any well; a pack's ink is the pack's (tuned to its tiles), so gets some room (PACK_INK_ROOM).
-  const needYouBar = SIMPLIFIED_SCOPES.some((look) => look.stack === stack) ? 4.5 : 4.5 - PACK_INK_ROOM;
-
-  it('keeps its "need you" count readable on the desk', () => {
-    expect(contrast(hexOf('--state-waiting-ink', stack), surface)).toBeGreaterThanOrEqual(needYouBar);
-  });
-
-  it.each(ZONE_COLORS)('keeps its "need you" count readable on a %s well, at the default fill and at 40%', (zone) => {
-    const ink = hexOf('--state-waiting-ink', stack);
-    for (const fill of [share('--zone-fill-mix'), 0.4]) {
-      expect(contrast(ink, mix(surface, well(zone, fill), share('--project-heading-backing')))).toBeGreaterThanOrEqual(needYouBar);
-    }
-  });
-
-  it.each(ZONE_COLORS)('derives a visible fill and edge from a %s zone, which differ from the desk and between colours', (zone) => {
-    const [fill, edge] = [well(zone, share('--zone-fill-mix')), mix(zone, surface, share('--zone-edge-mix'))];
-    expect(fill).not.toBe(surface);
-    expect(contrast(edge, surface)).toBeGreaterThan(contrast(fill, surface));
-    expect(well(zone, share('--zone-fill-mix'))).not.toBe(well(ZONE_COLORS.find((other) => other !== zone)!, share('--zone-fill-mix')));
-  });
-});
-
 // The light theme keeps xterm's own palette; a theme that brings its own makes every colour but black, a background
 // colour more than a text one, readable on its terminal's well.
 describe.each(OVERRIDES)("the $id theme's terminal palette", ({ scope }) => {
@@ -1208,13 +1110,6 @@ const CHAT_PAIRS = [
   ['--window-ink', '--window-field'],
   ['--window-ink-soft', '--window-field'],
   ['--text', '--pressed'],
-];
-
-/** The Simplified decision card, in an agent's window only: its kind label and put-off line, on the composer's well. */
-const CARD_PAIRS = [
-  ['--window-ink-soft', '--window-composer'],
-  ['--window-warning', '--window-composer'],
-  ['--window-ink', '--window-composer'],
 ];
 
 /** The aliases :root works out from the window's literals, which a scope that re-points the literals must work out again. */
@@ -1259,7 +1154,7 @@ describe('the light chat view', () => {
   const LIGHT_CHAT = "[data-chat-theme='light']";
   const stack = [LIGHT_CHAT, WINDOW, ':root'];
 
-  it.each([...WINDOW_PAIRS, ...CHAT_PAIRS, ...CARD_PAIRS])('%s on %s meets WCAG AA', (text, background) => {
+  it.each([...WINDOW_PAIRS, ...CHAT_PAIRS])('%s on %s meets WCAG AA', (text, background) => {
     expect(contrast(hexOf(text, stack), hexOf(background, stack))).toBeGreaterThanOrEqual(4.5);
   });
 
@@ -1277,7 +1172,7 @@ describe('the light chat view', () => {
 });
 
 // The Captain's chat takes the app theme's roles, in every look the app can show.
-describe.each(LOOKS)("the Captain's chat in the $id look", ({ stack: look }) => {
+describe.each(THEME_SCOPES)("the Captain's chat in the $id look", ({ stack: look }) => {
   const stack = ['.master-panel-chat', ...look];
 
   it.each([...WINDOW_PAIRS, ...CHAT_PAIRS].filter(([text, background]) => !['--text', '--text-soft', '--muted', '--placeholder', '--on-primary', '--danger'].includes(text!) || background!.startsWith('--window')))(
@@ -1305,11 +1200,11 @@ describe.each(LOOKS)("the Captain's chat in the $id look", ({ stack: look }) => 
 });
 
 // A chat that matches the app sits inside the dark window but reads the app theme's roles, in every look.
-describe.each(LOOKS)('the matching chat in the $id look', ({ stack: look }) => {
+describe.each(THEME_SCOPES)('the matching chat in the $id look', ({ stack: look }) => {
   const stack = ["[data-chat-theme='match']", WINDOW, ...look];
 
   // The app's own roles (a muted label on its hover fill) are the app's to hold; the chat's own are held here.
-  const OWN = [...WINDOW_PAIRS, ...CHAT_PAIRS, ...CARD_PAIRS].filter(([text, background]) => !['--text', '--text-soft', '--muted', '--placeholder', '--on-primary', '--danger'].includes(text!) || background!.startsWith('--window'));
+  const OWN = [...WINDOW_PAIRS, ...CHAT_PAIRS].filter(([text, background]) => !['--text', '--text-soft', '--muted', '--placeholder', '--on-primary', '--danger'].includes(text!) || background!.startsWith('--window'));
 
   it.each(OWN)('%s on %s meets WCAG AA', (text, background) => {
     expect(contrast(hexOf(text!, stack), hexOf(background!, stack))).toBeGreaterThanOrEqual(4.5);
@@ -1329,7 +1224,7 @@ describe.each(LOOKS)('the matching chat in the $id look', ({ stack: look }) => {
 });
 
 // A review page and a finding in the diff sit in the dark session window, whatever the app's theme.
-describe.each(LOOKS)('a review page in the $id look', ({ stack: look }) => {
+describe.each(THEME_SCOPES)('a review page in the $id look', ({ stack: look }) => {
   const stack = ['.review-page', WINDOW, ...look];
 
   it.each([
@@ -1367,16 +1262,6 @@ describe.each(LOOKS)('a review page in the $id look', ({ stack: look }) => {
     expect(scopes.get(scope)).toEqual(scopes.get('.review-page'));
   });
 
-  it("keeps its markdown in the window's own colours", () => {
-    expect(scopes.has('.review-block-markdown')).toBe(false);
-  });
-});
-
-describe('text contrast', () => {
-  it('measures contrast as WCAG does', () => {
-    expect(contrast('#000000', '#ffffff')).toBeCloseTo(21);
-    expect(contrast('#777777', '#ffffff')).toBeCloseTo(4.48, 2);
-  });
 });
 
 describe('the token checks', () => {

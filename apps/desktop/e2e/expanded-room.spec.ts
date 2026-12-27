@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
 import { AGENT_TILE_SIZE } from '@agent-board/daemon/board-layout';
-import { agents, launch, listFinishedTurns, sessionWindow, setClickOpens, tile, tileAction, untilStarted, windowKey, zoneNamed, zones } from './agent-helpers.ts';
+import { agents, expandedTile, launch, listFinishedTurns, minimiseWindow, sessionWindow, setClickOpens, tile, tileAction, untilStarted, windowKey, zoneNamed, zones } from './agent-helpers.ts';
 import { untilStill } from './board-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
@@ -9,7 +9,6 @@ import { scratch } from './scratch.ts';
 type Rect = { x: number; y: number; width: number; height: number };
 
 const named = (page: Page, name: string) => tile(page).filter({ has: page.getByText(name, { exact: true }) });
-const expandedTile = (page: Page) => page.getByTestId('expanded-tile');
 const spotlight = (page: Page) => page.getByRole('dialog', { name: 'Jump to a session, zone or setting' });
 /** Every agent's saved place, by name. */
 const places = async (page: Page) => Object.fromEntries((await agents(page)).map((agent) => [agent.name, agent.position]));
@@ -62,18 +61,19 @@ const settled = async (page: Page) => {
   await untilStill(async () => JSON.stringify([await places(page), await drawnTiles(page)]));
 };
 
+/** Shows a tile on the board with ⌘K, ⇧↵, opening nothing. */
 async function jumpTo(page: Page, text: string): Promise<void> {
   await page.keyboard.press(windowKey('k'));
   await expect(spotlight(page)).toBeVisible();
   await page.keyboard.type(text);
-  await page.keyboard.press('Enter');
+  await page.keyboard.press('Shift+Enter');
   await expect(spotlight(page)).toHaveCount(0);
 }
 
-// A zone's Clean up keeps room for every expanded tile at its expanded size, pinned or not, and for one its session window has
+// Tidying a zone keeps room for every expanded tile at its expanded size, pinned or not, and for one its session window has
 // taken: nothing overlaps once it opens again, and nothing moves as a tile is collapsed and opened again, as ⌘K flies away and
-// back, or across a restart and a Clean up after it.
-test('Clean up lays a zone out clear of a pinned tile and of one its session window has, at their sizes; collapse and expand, ⌘K away and back, and a restart move nothing', async () => {
+// back, or across a restart and a tidy after it.
+test('Tidying lays a zone out clear of a pinned tile and of one its session window has, at their sizes; collapse and expand, ⌘K away and back, and a restart move nothing', async () => {
   test.setTimeout(150_000);
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
@@ -102,7 +102,7 @@ test('Clean up lays a zone out clear of a pinned tile and of one its session win
     await expect.poll(async () => (await agents(page)).length, { timeout: 30_000 }).toBe(4);
 
     // One pinned expanded, one expanded in place and not pinned, two compact.
-    await tileAction(named(page, 'Pin the plan'), 'Keep open', 'Arrange');
+    await tileAction(named(page, 'Pin the plan'), 'Keep open', 'Board');
     await expect(expandedTile(page).and(page.locator('[data-pinned="true"]'))).toHaveCount(1);
     await settled(page);
     await named(page, 'Open the docs').dblclick();
@@ -114,17 +114,17 @@ test('Clean up lays a zone out clear of a pinned tile and of one its session win
     await settled(page);
     await open.getByRole('button', { name: 'Maximise' }).click();
     await expect(sessionWindow(page)).toHaveAttribute('data-state', 'attached');
-    await page.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(page);
     await expect(page.getByTestId('dock-item')).toHaveAttribute('data-placement', 'docked');
     await expect(expandedTile(page)).toHaveCount(1);
     await expect.poll(() => hiddenTiles(page)).toEqual([`agent:${docs}`]);
 
-    // The zone's Clean up arranges what is in it, the room of the tile its window has kept.
+    // Tidying the zone arranges what is in it, the room of the tile its window has kept.
     const cleanUp = async () => {
       await settled(page);
-      // Its header can sit past the window's edge once the view is fitted round an expanded tile: its Clean up button is
+      // Its header can sit past the window's edge once the view is fitted round an expanded tile: its Tidy button is
       // pressed from the keyboard, which needs it on screen no more than the keyboard does.
-      const button = zoneNamed(page, 'monorepo').getByRole('button', { name: 'Clean up zone' });
+      const button = zoneNamed(page, 'monorepo').getByRole('button', { name: 'Tidy this zone' });
       await button.focus();
       await page.keyboard.press('Enter');
       await settled(page);
@@ -142,7 +142,7 @@ test('Clean up lays a zone out clear of a pinned tile and of one its session win
     expectNoOverlap(await drawnTiles(page));
 
     // Collapsed and expanded again, the unpinned tile comes back to the same room, and nothing moves.
-    await open.getByRole('button', { name: 'Collapse', exact: true }).click();
+    await open.getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile(page)).toHaveCount(1);
     await settled(page);
     await named(page, 'Open the docs').dblclick();
@@ -171,7 +171,7 @@ test('Clean up lays a zone out clear of a pinned tile and of one its session win
     await settled(page);
     expect(await places(page)).toEqual(arranged);
     expectNoOverlap(await savedRects(page));
-    // Cleaned up again, the zone is laid out as it was.
+    // Tidied again, the zone is laid out as it was.
     await cleanUp();
     expect(await places(page)).toEqual(arranged);
   } finally {

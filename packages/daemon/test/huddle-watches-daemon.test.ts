@@ -5,11 +5,10 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { createFakeGitHub, FAKE_GITHUB_STATE, type FakeGitHubPullRequest } from '@agent-board/tracker/testing';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { BOARD_SOCKET_ENV } from '../src/board-env.ts';
-import { runBoardCommand } from '../src/board-cli.ts';
 import { daemonPaths } from '../src/paths.ts';
-import type { Agent, AgentUpdatedEvent, DaemonEvent, HookEvent } from '../src/protocol.ts';
+import type { Agent, DaemonEvent, HookEvent } from '../src/protocol.ts';
 import { hashToken } from '../src/tokens.ts';
-import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo, oneStream, runCli } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -32,14 +31,8 @@ async function setUp() {
   const chat = await client.call('agent.spawn', { zoneId: zone.id, name: 'chat', huddleChat: true, ...SIZE });
   const helper = await client.call('agent.spawn', { zoneId: zone.id, name: 'builder', huddle: chat.sessionId, ...SIZE });
   const loose = await client.call('agent.spawn', { zoneId: zone.id, name: 'loose', ...SIZE });
-  const until = async (match: (agent: Agent) => boolean) =>
-    (await recorder.waitFor((e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === chat.sessionId && match(e.agent))).agent;
-  const cli = async (...args: string[]) => {
-    let out = '';
-    const io = { out: (text: string) => (out += text), err: (text: string) => (out += text), env: { [BOARD_SOCKET_ENV]: daemon.socketPath } };
-    const code = await runBoardCommand(args[0]!, args.slice(1), io);
-    return { code, out };
-  };
+  const until = (match: (agent: Agent) => boolean) => recorder.waitForAgent(chat.sessionId, match);
+  const cli = async (...args: string[]) => oneStream(await runCli(args, { [BOARD_SOCKET_ENV]: daemon.socketPath }));
   /**
    * Posts `payload` to the daemon's hook ingress as agent `sessionId`'s harness would, under a token set for it here
    * for this one post: the harness's own token is put back after, so its own hooks still land.

@@ -121,7 +121,7 @@ export function foldAlike<S extends string>(slots: readonly S[], look: (slot: S)
 export const covers = (group: FoldedSlot<string>, slot: string | null): boolean => slot !== null && (group.slot === slot || group.also.includes(slot));
 
 /** Reads a theme token's resolved value (`--paint-blue`), for the theme being shown. */
-export type ReadToken = (token: string) => string;
+type ReadToken = (token: string) => string;
 
 const lookOfSlot = (slot: ColorSlot, read: ReadToken): string => read(PAINT_TOKENS[slot]);
 

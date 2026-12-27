@@ -120,7 +120,7 @@ export function connectorRepointer(
   broadcast: (event: DaemonEvent) => void,
 ): (from: Omit<ConnectorEnd, 'side'>, to: Omit<ConnectorEnd, 'side'>) => void {
   const selectOn = db.prepare('SELECT id FROM connectors WHERE (from_type = ?1 AND from_id = ?2) OR (to_type = ?1 AND to_id = ?2)');
-  const selectOne = db.prepare('SELECT * FROM connectors WHERE id = ?');
+  const read = connectorReader(db);
   const moveEnds = (['from', 'to'] as const).map((end) =>
     db.prepare(
       `UPDATE connectors SET ${end}_type = ?, ${end}_id = ?, updated_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')
@@ -130,7 +130,7 @@ export function connectorRepointer(
   return (from, to) => {
     const ids = selectOn.all(from.type, from.id) as { id: string }[];
     for (const moveEnd of moveEnds) moveEnd.run(to.type, to.id, from.type, from.id);
-    for (const { id } of ids) broadcast({ type: 'connector.updated', connector: toConnector(selectOne.get(id) as unknown as ConnectorRow) });
+    for (const { id } of ids) broadcast({ type: 'connector.updated', connector: read(id)! });
   };
 }
 
@@ -158,7 +158,7 @@ export function connectorHandlers<Context>(
   broadcast: (event: DaemonEvent) => void,
 ): RpcHandlers<ConnectorMethods, Context> {
   const selectAll = db.prepare('SELECT * FROM connectors ORDER BY created_at, rowid');
-  const selectOne = db.prepare('SELECT * FROM connectors WHERE id = ?');
+  const read = connectorReader(db);
   const insert = db.prepare(
     `INSERT INTO connectors (id, from_type, from_id, from_side, to_type, to_id, to_side,
      style, start_end, end_end, dashed, color, label, start_label, end_label, points)
@@ -175,9 +175,13 @@ export function connectorHandlers<Context>(
   );
 
   const get = (id: string): Connector => {
-    const row = selectOne.get(id) as ConnectorRow | undefined;
-    if (row === undefined) throw noConnector(id);
-    return toConnector(row);
+    const connector = read(id);
+    if (connector === undefined) throw noConnector(id);
+    return connector;
+  };
+
+  const checkNotItself = (from: ConnectorEnd, to: ConnectorEnd) => {
+    if (from.type === to.type && from.id === to.id) throw invalidParams('a connector can not join an object to itself');
   };
 
   const checkEndExists = ({ type, id }: ConnectorEnd) => {
@@ -203,13 +207,13 @@ export function connectorHandlers<Context>(
       const fields = paramsObject(params);
       const from = endParam(fields, 'from');
       const to = endParam(fields, 'to');
-      if (from.type === to.type && from.id === to.id) throw invalidParams('a connector can not join an object to itself');
+      checkNotItself(from, to);
       checkEndExists(from);
       checkEndExists(to);
       checkSameBoard(from, to);
       const id = fields.id === undefined ? randomUUID() : stringParam(fields, 'id');
       if (!CLIENT_ID.test(id)) throw invalidParams('a connector id is letters, digits and -, at most 64');
-      if (selectOne.get(id) !== undefined) throw invalidParams(`connector ${id} already exists`);
+      if (read(id) !== undefined) throw invalidParams(`connector ${id} already exists`);
       const given = (name: string) => fields[name] !== undefined;
       insert.run(
         id,
@@ -233,7 +237,7 @@ export function connectorHandlers<Context>(
         const end = given(name) ? endParam(fields, name) : connector[name];
         return given(`${name}Side`) ? { ...end, side: oneOf(fields, `${name}Side`, CONNECTOR_SIDES) } : end;
       }) as [ConnectorEnd, ConnectorEnd];
-      if (from.type === to.type && from.id === to.id) throw invalidParams('a connector can not join an object to itself');
+      checkNotItself(from, to);
       if (given('from')) checkEndExists(from);
       if (given('to')) checkEndExists(to);
       if (given('from') || given('to')) checkSameBoard(from, to);

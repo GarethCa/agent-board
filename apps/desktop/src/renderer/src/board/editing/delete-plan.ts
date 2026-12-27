@@ -1,4 +1,14 @@
-import type { Agent, ExternalSession, Whiteboard } from '@agent-board/daemon/protocol';
+import { helpersOf } from '@agent-board/daemon/huddles';
+import type { Agent, ExternalSession, Shell, Whiteboard } from '@agent-board/daemon/protocol';
+import { plural } from '@agent-board/daemon/text-words';
+import { liveShellCount } from '../../session/tabs';
+
+/** An agent that goes with one that is deleted, with something of its own still running. */
+export interface EndingToo {
+  agent: Agent;
+  /** How many shells still run in its tabs. */
+  liveShells: number;
+}
 
 /** What a delete of the selection would take: board items and connectors, the session tiles, and the crews whose cards go. */
 export interface DeleteTargets {
@@ -13,6 +23,8 @@ export interface DeleteTargets {
   crews?: string[];
   /** How many shells still run in each agent's tabs, by session id: ended with it. */
   agentShells?: ReadonlyMap<string, number>;
+  /** Who else would end: `endingWith` of `agents`. */
+  endingToo?: readonly EndingToo[];
 }
 
 /**
@@ -60,7 +72,46 @@ export const CREW_STOP_LINE = 'No more reviewers start, and no reviews go back. 
 /** What happens to a running crew whose card is deleted with other things: it is stopped first, and only then its card goes. */
 const crewLine = (asked: string) => `The crew asked “${asked}” is stopped, and its card taken off the board. It can’t be started again.`;
 
-const plural = (count: number, one: string, many: string) => `${count} ${count === 1 ? one : many}`;
+/**
+ * Who else a delete of `sessionIds` would end, as the daemon's close takes them: their helpers, and the reviewers of each,
+ * that still run or have a shell that does. None of `sessionIds` themselves, and each once.
+ */
+export function endingWith(agents: readonly Agent[], sessionIds: readonly string[], shells: readonly Shell[]): EndingToo[] {
+  const owners = new Set([...sessionIds, ...sessionIds.flatMap((id) => helpersOf(agents, id).map((helper) => helper.sessionId))]);
+  return agents
+    .filter((agent) => !sessionIds.includes(agent.sessionId) && (owners.has(agent.sessionId) || (agent.reviewOf !== null && owners.has(agent.reviewOf))))
+    .map((agent) => ({ agent, liveShells: liveShellCount({ kind: 'agent', agent }, shells) }))
+    .filter(({ agent, liveShells }) => agent.endedAt === null || liveShells > 0);
+}
+
+/**
+ * What deleting `agent` from its tile asks, or undefined to delete it at once, with Undo: it is asked about while it runs,
+ * owns a worktree or has a shell running, and while anyone that goes with it still has something running.
+ */
+export function agentDeleteAsk(agent: Agent, agents: readonly Agent[], shells: readonly Shell[]): Pick<PendingDelete, 'lines' | 'confirm'> | undefined {
+  const liveShells = liveShellCount({ kind: 'agent', agent }, shells);
+  const endingToo = endingWith(agents, [agent.sessionId], shells);
+  if (agent.endedAt !== null && !agent.ownsWorktree && liveShells === 0 && endingToo.length === 0) return undefined;
+  const running = [agent, ...endingToo.map((each) => each.agent)].some((each) => each.endedAt === null);
+  return { lines: [agentLine(agent, liveShells), ...endingToo.map(endingLine)], confirm: running ? 'Delete anyway' : 'Delete agent' };
+}
+
+/**
+ * What a delete asked for with an Undo asks once the daemon answers that a terminal is running a command, which would end
+ * with it: `message` says whose and what. The one question then has all that `agentDeleteAsk` would say.
+ */
+export function busyDeleteAsk(message: string, agent: Agent | undefined, agents: readonly Agent[], shells: readonly Shell[]): Pick<PendingDelete, 'lines' | 'confirm'> {
+  const rest = agent === undefined ? [] : (agentDeleteAsk(agent, agents, shells)?.lines ?? [agentLine(agent)]);
+  return { lines: [`${message}. Deleting the agent stops that.`, ...rest], confirm: 'Delete anyway' };
+}
+
+const shellsEnd = (count: number) => (count === 0 ? '' : ` Its ${count === 1 ? 'shell ends' : `${count} shells end`} with it.`);
+
+/** What happens to an agent that goes with a deleted one. */
+function endingLine({ agent, liveShells }: EndingToo): string {
+  const worktree = agent.ownsWorktree ? ', and its worktree and branch are removed' : '';
+  return `${agent.name}${agent.endedAt === null ? ' is still running. It is ended too' : ' goes too'}${worktree}.${shellsEnd(liveShells)}`;
+}
 
 /**
  * What happens to an agent: its session ended if live, its worktree and branch removed if it owns them, and the
@@ -68,7 +119,7 @@ const plural = (count: number, one: string, many: string) => `${count} ${count =
  */
 export function agentLine(agent: Agent, liveShells = 0): string {
   const live = agent.endedAt === null;
-  const shells = liveShells === 0 ? '' : ` Its ${liveShells === 1 ? 'shell ends' : `${liveShells} shells end`} with it.`;
+  const shells = shellsEnd(liveShells);
   if (agent.ownsWorktree) return `${agent.name}${live ? ' is still running. It is ended, and its' : ': its'} worktree and branch are removed.${shells}`;
   return `${agent.name}${live ? ' is still running. It is ended, and' : ':'} taken off the board; ${agent.cwd} is left as it is.${shells}`;
 }
@@ -86,6 +137,7 @@ export function deleteLines(targets: DeleteTargets): string[] {
   if (targets.items > 0) lines.push(`${plural(targets.items, 'board item', 'board items')} deleted (undo brings them back).`);
   if (targets.connectors > 0) lines.push(`${plural(targets.connectors, 'connector', 'connectors')} deleted.`);
   for (const agent of targets.agents) lines.push(agentLine(agent, targets.agentShells?.get(agent.sessionId)));
+  lines.push(...(targets.endingToo ?? []).map(endingLine));
   for (const shell of targets.shells) lines.push(shell.live ? `${shell.name} still has running shells. They are ended.` : `${shell.name}: removed.`);
   for (const session of targets.externals) lines.push(externalLine(session));
   for (const asked of targets.crews ?? []) lines.push(crewLine(asked));

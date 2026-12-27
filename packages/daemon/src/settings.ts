@@ -31,6 +31,7 @@ import {
   type UsagePacingSettings,
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
+import { isObject } from './json.ts';
 
 type SettingsMethods = Pick<DaemonMethods, Extract<keyof DaemonMethods, `settings.${string}`>>;
 
@@ -46,6 +47,7 @@ const DEFAULT_SETTINGS: DaemonSettings = {
   agentsRest: true,
   arrangeSpacing: DEFAULT_ARRANGE_SPACING,
   clusterLayout: 'islands',
+  foldRowCards: false,
   keepWebLogins: true,
   placeDocTiles: false,
   placeSimulatorTiles: true,
@@ -63,7 +65,17 @@ const DEFAULT_SETTINGS: DaemonSettings = {
 };
 
 /** The settings that are switches. */
-const SWITCHES = ['clickableLinks', 'agentsRest', 'notifications', 'notifyInFront', 'alertBanners', 'keepWebLogins', 'placeDocTiles', 'placeSimulatorTiles', 'searchChats', 'cleanUpWorktrees', 'nextReviewRounds'] as const;
+const SWITCHES = ['foldRowCards', 'clickableLinks', 'agentsRest', 'notifications', 'notifyInFront', 'alertBanners', 'keepWebLogins', 'placeDocTiles', 'placeSimulatorTiles', 'searchChats', 'cleanUpWorktrees', 'nextReviewRounds'] as const;
+
+/** The settings picked from a list, and what each may be. */
+const CHOICES = {
+  needsYouShows: NEEDS_YOU_SHOWS,
+  arrangeSpacing: ARRANGE_SPACINGS,
+  clusterLayout: CLUSTER_STYLES,
+  flowDrafterModel: FLOW_DRAFTER_MODELS,
+  newAgentsOn: NEW_AGENTS_ON,
+} as const;
+const CHOICE_NAMES = Object.keys(CHOICES) as (keyof typeof CHOICES)[];
 
 export interface SettingsHost {
   get(): DaemonSettings;
@@ -82,21 +94,18 @@ export function createSettings(db: DatabaseSync, changed: (now: DaemonSettings, 
   const get = (): DaemonSettings => {
     const settings = { ...DEFAULT_SETTINGS, clickableLinksFromEnvironment: userForcedHyperlink(env) };
     for (const { key, value } of select.all() as { key: string; value: string }[]) {
-      if (key === 'heldPayloads' && HELD_PAYLOAD_STORAGE.includes(JSON.parse(value))) settings.heldPayloads = JSON.parse(value);
-      if (key === 'compactWindow' && isCompactWindow(JSON.parse(value))) settings.compactWindow = JSON.parse(value);
-      if (key === 'crewUsageHold' && isCrewUsageHold(JSON.parse(value))) settings.crewUsageHold = JSON.parse(value);
-      if ((key === 'claudePath' || key === 'codexPath') && typeof JSON.parse(value) === 'string') settings[key] = JSON.parse(value);
-      if (key === 'needsYouShows' && NEEDS_YOU_SHOWS.includes(JSON.parse(value))) settings.needsYouShows = JSON.parse(value);
-      if (key === 'arrangeSpacing' && ARRANGE_SPACINGS.includes(JSON.parse(value))) settings.arrangeSpacing = JSON.parse(value);
-      if (key === 'clusterLayout' && CLUSTER_STYLES.includes(JSON.parse(value))) settings.clusterLayout = JSON.parse(value);
-      if (key === 'flowDrafterModel' && FLOW_DRAFTER_MODELS.includes(JSON.parse(value))) settings.flowDrafterModel = JSON.parse(value);
-      if (key === 'newAgentsOn' && NEW_AGENTS_ON.includes(JSON.parse(value))) settings.newAgentsOn = JSON.parse(value);
-      for (const name of SWITCHES) if (key === name && typeof JSON.parse(value) === 'boolean') settings[name] = JSON.parse(value);
-      if (key === 'defaultEffort' && EFFORTS.includes(JSON.parse(value))) settings.defaultEffort = JSON.parse(value);
-      if (key === 'roleEfforts') settings.roleEfforts = savedRoleEfforts(JSON.parse(value));
-      if (key === 'boardToolsOnly') settings.boardToolsOnly = savedRoles(JSON.parse(value));
-      if (key === 'stuckWatch') settings.stuckWatch = savedStuckWatch(JSON.parse(value));
-      if (key === 'usagePacing') settings.usagePacing = savedUsagePacing(JSON.parse(value));
+      const saved = JSON.parse(value);
+      if (key === 'heldPayloads' && HELD_PAYLOAD_STORAGE.includes(saved)) settings.heldPayloads = saved;
+      if (key === 'compactWindow' && isCompactWindow(saved)) settings.compactWindow = saved;
+      if (key === 'crewUsageHold' && isCrewUsageHold(saved)) settings.crewUsageHold = saved;
+      if ((key === 'claudePath' || key === 'codexPath') && typeof saved === 'string') settings[key] = saved;
+      for (const name of CHOICE_NAMES) if (key === name && (CHOICES[name] as readonly unknown[]).includes(saved)) Object.assign(settings, { [name]: saved });
+      for (const name of SWITCHES) if (key === name && typeof saved === 'boolean') settings[name] = saved;
+      if (key === 'defaultEffort' && EFFORTS.includes(saved)) settings.defaultEffort = saved;
+      if (key === 'roleEfforts') settings.roleEfforts = savedRoleEfforts(saved);
+      if (key === 'boardToolsOnly') settings.boardToolsOnly = savedRoles(saved);
+      if (key === 'stuckWatch') settings.stuckWatch = savedStuckWatch(saved);
+      if (key === 'usagePacing') settings.usagePacing = savedUsagePacing(saved);
     }
     return settings;
   };
@@ -119,11 +128,7 @@ export function createSettings(db: DatabaseSync, changed: (now: DaemonSettings, 
         }
         if (fields.compactWindow !== undefined) upsert.run('compactWindow', JSON.stringify(compactWindowParam(fields)));
         if (fields.crewUsageHold !== undefined) upsert.run('crewUsageHold', JSON.stringify(crewUsageHoldParam(fields)));
-        if (fields.needsYouShows !== undefined) upsert.run('needsYouShows', JSON.stringify(oneOf(fields, 'needsYouShows', NEEDS_YOU_SHOWS)));
-        if (fields.arrangeSpacing !== undefined) upsert.run('arrangeSpacing', JSON.stringify(oneOf(fields, 'arrangeSpacing', ARRANGE_SPACINGS)));
-        if (fields.clusterLayout !== undefined) upsert.run('clusterLayout', JSON.stringify(oneOf(fields, 'clusterLayout', CLUSTER_STYLES)));
-        if (fields.flowDrafterModel !== undefined) upsert.run('flowDrafterModel', JSON.stringify(oneOf(fields, 'flowDrafterModel', FLOW_DRAFTER_MODELS)));
-        if (fields.newAgentsOn !== undefined) upsert.run('newAgentsOn', JSON.stringify(oneOf(fields, 'newAgentsOn', NEW_AGENTS_ON)));
+        for (const name of CHOICE_NAMES) if (fields[name] !== undefined) upsert.run(name, JSON.stringify(oneOf(fields, name, CHOICES[name])));
         if (fields.stuckWatch !== undefined) upsert.run('stuckWatch', JSON.stringify(stuckWatchParam(fields.stuckWatch, was.stuckWatch)));
         if (fields.usagePacing !== undefined) upsert.run('usagePacing', JSON.stringify(usagePacingParam(fields.usagePacing, was.usagePacing)));
         for (const name of SWITCHES) {
@@ -138,6 +143,9 @@ export function createSettings(db: DatabaseSync, changed: (now: DaemonSettings, 
   };
 }
 
+/** Whether it is a whole number in the range, its ends included. */
+const wholeWithin = (value: unknown, range: { min: number; max: number }): boolean => Number.isInteger(value) && (value as number) >= range.min && (value as number) <= range.max;
+
 /** A harness path from Settings: absolute, or empty to look for the harness instead. */
 function harnessPathParam(fields: Record<string, unknown>, name: string): string {
   const path = stringParam(fields, name).trim();
@@ -146,7 +154,7 @@ function harnessPathParam(fields: Record<string, unknown>, name: string): string
 }
 
 function isCompactWindow(value: unknown): value is number {
-  return value === 0 || (Number.isInteger(value) && (value as number) >= COMPACT_WINDOW_RANGE.min && (value as number) <= COMPACT_WINDOW_RANGE.max);
+  return value === 0 || wholeWithin(value, COMPACT_WINDOW_RANGE);
 }
 
 /** A compact window from Settings: 0 for off, or a whole number of tokens within `COMPACT_WINDOW_RANGE`. */
@@ -159,7 +167,7 @@ function compactWindowParam(fields: Record<string, unknown>): number {
 }
 
 function isCrewUsageHold(value: unknown): value is number {
-  return Number.isInteger(value) && (value as number) >= CREW_USAGE_HOLD_RANGE.min && (value as number) <= CREW_USAGE_HOLD_RANGE.max;
+  return wholeWithin(value, CREW_USAGE_HOLD_RANGE);
 }
 
 /** The weekly usage a crew holds at, from Settings: a whole percent within `CREW_USAGE_HOLD_RANGE`. */
@@ -251,7 +259,7 @@ function savedRoles(value: unknown): string[] {
 const STUCK_KINDS = Object.keys(DEFAULT_STUCK_WATCH) as StuckKind[];
 
 const isStuckMinutes = (value: unknown): value is number =>
-  Number.isInteger(value) && (value as number) >= STUCK_MINUTES_RANGE.min && (value as number) <= STUCK_MINUTES_RANGE.max;
+  wholeWithin(value, STUCK_MINUTES_RANGE);
 
 /** The stuck watch from Settings: only the kinds given change, and of each only the fields given. */
 function stuckWatchParam(value: unknown, was: StuckWatchSettings): StuckWatchSettings {
@@ -286,10 +294,8 @@ function savedStuckWatch(value: unknown): StuckWatchSettings {
   return watch;
 }
 
-const isPlainObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-
 const isUsageLevel = (value: unknown): value is number | null =>
-  value === null || (Number.isInteger(value) && (value as number) >= USAGE_LEVEL_RANGE.min && (value as number) <= USAGE_LEVEL_RANGE.max);
+  value === null || wholeWithin(value, USAGE_LEVEL_RANGE);
 
 /** `was` with the levels `change` gives; `at` names it in a refusal. */
 function usageLevelsParam(change: Record<string, unknown>, was: UsageLevels, at: string): UsageLevels {
@@ -304,14 +310,14 @@ function usageLevelsParam(change: Record<string, unknown>, was: UsageLevels, at:
 
 /** Usage pacing from Settings: only the fields given change. A board's first levels start from everyone's; null takes them away. */
 function usagePacingParam(value: unknown, was: UsagePacingSettings): UsagePacingSettings {
-  if (!isPlainObject(value)) throw invalidParams('usagePacing must be an object of levels');
+  if (!isObject(value)) throw invalidParams('usagePacing must be an object of levels');
   const { boards: changes = {}, ...levels } = value;
-  if (!isPlainObject(changes)) throw invalidParams('usagePacing.boards must be an object of levels by board id');
+  if (!isObject(changes)) throw invalidParams('usagePacing.boards must be an object of levels by board id');
   const all = usageLevelsParam(levels, was, 'usagePacing');
   const boards = new Map(Object.entries(was.boards));
   for (const [id, change] of Object.entries(changes)) {
     if (change === null) boards.delete(id);
-    else if (isPlainObject(change)) boards.set(id, usageLevelsParam(change, boards.get(id) ?? all, `usagePacing.boards.${id}`));
+    else if (isObject(change)) boards.set(id, usageLevelsParam(change, boards.get(id) ?? all, `usagePacing.boards.${id}`));
     else throw invalidParams(`usagePacing.boards.${id} must be an object of levels, or null`);
   }
   return { ...all, boards: Object.fromEntries(boards) };
@@ -320,9 +326,9 @@ function usagePacingParam(value: unknown, was: UsagePacingSettings): UsagePacing
 /** The usage pacing saved, each level that is not right off. */
 function savedUsagePacing(value: unknown): UsagePacingSettings {
   const levels = (saved: unknown): UsageLevels => {
-    const from = isPlainObject(saved) ? saved : {};
+    const from = isObject(saved) ? saved : {};
     return { fiveHour: isUsageLevel(from.fiveHour) ? from.fiveHour : null, week: isUsageLevel(from.week) ? from.week : null };
   };
-  const boards = isPlainObject(value) && isPlainObject(value.boards) ? value.boards : {};
+  const boards = isObject(value) && isObject(value.boards) ? value.boards : {};
   return { ...levels(value), boards: Object.fromEntries(Object.entries(boards).map(([id, saved]) => [id, levels(saved)])) };
 }

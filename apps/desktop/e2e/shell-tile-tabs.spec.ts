@@ -1,11 +1,10 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { launch, sessionWindow, SHELL_ENV, windowKey } from './agent-helpers.ts';
+import { launch, liveSessions, sessionWindow, SHELL_ENV, tabNamed, windowKey } from './agent-helpers.ts';
 import { browseForZone, connectedDaemonPid, launchApp, pickFolderNext, removeDataDir, tempDataDir, test, newShellInZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 const tabs = (page: Page) => sessionWindow(page).getByTestId('session-tab');
-const tabNamed = (page: Page, name: string) => tabs(page).filter({ has: page.getByRole('tab', { name, exact: true }) });
 /** The tab the focused pane shows: its panes, and the terminal of its focused one. */
 const shown = (page: Page) => sessionWindow(page).locator('[data-testid="session-tab-view"][data-focused]');
 /** The window's panes, each with a strip of its own once there are several. */
@@ -15,8 +14,6 @@ const focusedStrip = (page: Page) => sessionWindow(page).locator('[data-testid="
 const paneLeft = `${process.platform === 'darwin' ? 'Meta+Alt' : 'Control+Shift+Alt'}+ArrowLeft`;
 const shownScreen = (page: Page) => shown(page).locator('.shell-pane[data-focused="true"] .xterm-rows');
 
-/** The sessions the daemon runs now. */
-const liveSessions = (page: Page) => page.evaluate(() => window.agentBoard.sessions.list());
 
 /** Types a command into the focused pane of the tab showing. */
 async function run(page: Page, command: string): Promise<void> {
@@ -70,7 +67,7 @@ test("a shell tile's window has tabs and panes as an agent's does (⌘T, + menu,
 
     // The + menu opens one in the tile's folder too; × closes it, once asked as its shell still runs, ending its shell, and shows the tab before it.
     await focusedStrip(window).getByRole('button', { name: 'New tab' }).click();
-    await window.getByRole('menuitem', { name: 'New shell in this folder' }).click();
+    await window.getByRole('menuitem', { name: /^New shell\s*this folder/ }).click();
     await expect(tabNamed(window, 'sh 3')).toHaveAttribute('data-active', 'true');
     const closedPane = await shown(window).getByTestId('shell-pane').getAttribute('data-session-id');
     await tabNamed(window, 'sh 3').getByRole('button', { name: 'Close sh 3' }).click();

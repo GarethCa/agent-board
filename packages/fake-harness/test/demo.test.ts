@@ -94,6 +94,17 @@ describe('demo scenarios on the fake claude', () => {
 
   const settings = () => JSON.stringify(claudeHookSettings(recorder.url));
   const names = () => recorder.events.map((event) => event.hook_event_name);
+  /** Sends a second prompt once the first turn ends, and closes its stdin after it. */
+  const finish = async ({ child, done }: ReturnType<typeof startFake>, prompt: string) => {
+    await untilEvents(recorder, 'Stop', 1);
+    child.stdin.end(`${prompt}\n`);
+    const result = await done;
+    expect(result.code).toBe(0);
+    return result;
+  };
+  /** An agent-board MCP server from the fixtures, as `--mcp-config` takes it. */
+  const mcpConfig = (server: string, env?: Record<string, string>) =>
+    JSON.stringify({ mcpServers: { 'agent-board': { type: 'stdio', command: process.execPath, args: [join(import.meta.dirname, 'fixtures', 'mcp', server)], env } } });
   const finals = () => recorder.events.filter((event) => event.hook_event_name === 'Stop').map((event) => event.last_assistant_message as string);
 
   it('demo-plan: looks like Claude Code, writes plan.md for real and records its text plain', async () => {
@@ -135,14 +146,11 @@ describe('demo scenarios on the fake claude', () => {
     expect(finals()[0]).toBe('Opened #12: discount codes come off the total before tax, and all 12 tests pass.');
   });
 
-  it('demo-review: round 1 asks for changes and round 2 approves, as review docs the board reads', async () => {
-    const { child, done } = startFake('claude', { scenario: 'demo-review', args: ['--settings', settings(), 'You are the reviewer for round 1 of ACME-12'] });
+  it('demo-review: round 1 asks for changes and round 2 approves, as review docs the board reads, and tells the board what it reviews each round', async () => {
+    const started = startFake('claude', { scenario: 'demo-review', args: ['--settings', settings(), '--mcp-config', mcpConfig('echo-server.mjs'), 'You are the reviewer for round 1 of ACME-12'] });
 
-    await untilEvents(recorder, 'Stop', 1);
-    child.stdin.end('Look again\n');
-    const result = await done;
+    const result = await finish(started, 'Look again');
 
-    expect(result.code).toBe(0);
     const [first, second] = finals();
     expect(first).toMatch(/^# .+\n\nVerdict: Changes requested\n/);
     expect(first).toContain('## Blocker\n- **An expired code still applies** `src/cart/discount.ts:8`');
@@ -153,18 +161,6 @@ describe('demo scenarios on the fake claude', () => {
     expect(screen).toContain('  • An expired code still applies src/cart/discount.ts:8\n');
     expect(screen).not.toMatch(/~~|\*\*|## /);
     expect(result.stdout).toContain('\x1b[9m\x1b[1mAn expired code still applies\x1b[22m\x1b[29m');
-  });
-
-  it('demo-review: tells the board what it reviews each round', async () => {
-    const server = join(import.meta.dirname, 'fixtures', 'mcp', 'echo-server.mjs');
-    const config = { mcpServers: { 'agent-board': { type: 'stdio', command: process.execPath, args: [server] } } };
-    const { child, done } = startFake('claude', { scenario: 'demo-review', args: ['--settings', settings(), '--mcp-config', JSON.stringify(config), 'You are the reviewer for round 1 of ACME-12'] });
-
-    await untilEvents(recorder, 'Stop', 1);
-    child.stdin.end('Look again\n');
-    const result = await done;
-
-    expect(result.code).toBe(0);
     expect(result.stdout).toContain('set_status {"summary":"Reading the diff","description":"Reviews #12: discount codes"}');
     expect(result.stdout).toContain('set_status {"summary":"Checking the fixes on #12","description":"Reviews #12: discount codes"}');
   });
@@ -176,13 +172,10 @@ describe('demo scenarios on the fake claude', () => {
   });
 
   it('demo-work: works each prompt through with an edit and the tests, and says it is done', async () => {
-    const { child, done } = startFake('claude', { scenario: 'demo-work', args: ['--settings', settings(), 'Fix the checkout'] });
+    const started = startFake('claude', { scenario: 'demo-work', args: ['--settings', settings(), 'Fix the checkout'] });
 
-    await untilEvents(recorder, 'Stop', 1);
-    child.stdin.end('Now open the pull request\n');
-    const result = await done;
+    const result = await finish(started, 'Now open the pull request');
 
-    expect(result.code).toBe(0);
     const screen = plain(result.stdout);
     for (const part of ['⏺ Read(src/cart/total.ts)', '⏺ Update(src/cart/total.ts)', '⏺ Bash(npm test)', '⎿  12 passed', '☒ Run the tests']) expect(screen).toContain(part);
     expect(finals()).toEqual(['Fix the checkout', 'Now open the pull request'].map((text) => `Done: ${text}. All 12 tests pass.`));
@@ -198,9 +191,7 @@ describe('demo scenarios on the fake claude', () => {
   });
 
   it('demo-migration: writes its migration plan and leaves it on the board as a plan card', async () => {
-    const server = join(import.meta.dirname, 'fixtures', 'mcp', 'echo-server.mjs');
-    const config = { mcpServers: { 'agent-board': { type: 'stdio', command: process.execPath, args: [server] } } };
-    const result = await runFake('claude', { scenario: 'demo-migration', args: ['-p', '--settings', settings(), '--mcp-config', JSON.stringify(config), 'Plan the payouts migration'] });
+    const result = await runFake('claude', { scenario: 'demo-migration', args: ['-p', '--settings', settings(), '--mcp-config', mcpConfig('echo-server.mjs'), 'Plan the payouts migration'] });
 
     expect(result.stderr).toBe('');
     expect(result.code).toBe(0);
@@ -237,15 +228,10 @@ describe('demo scenarios on the fake claude', () => {
   });
 
   it('demo-ask: adds the MCP server and git worktrees to the accepted layout with the board tools when asked', async () => {
-    const server = join(import.meta.dirname, 'fixtures', 'mcp', 'shapes-server.mjs');
-    const config = { mcpServers: { 'agent-board': { type: 'stdio', command: process.execPath, args: [server] } } };
-    const { child, done } = startFake('claude', { scenario: 'demo-ask', args: ['--settings', settings(), '--mcp-config', JSON.stringify(config), 'Review this architecture'] });
+    const started = startFake('claude', { scenario: 'demo-ask', args: ['--settings', settings(), '--mcp-config', mcpConfig('shapes-server.mjs'), 'Review this architecture'] });
 
-    await untilEvents(recorder, 'Stop', 1);
-    child.stdin.end('Looks good, but add the MCP server and git worktrees\n');
-    const result = await done;
+    const result = await finish(started, 'Looks good, but add the MCP server and git worktrees');
 
-    expect(result.code).toBe(0);
     expect(finals()[1]).toBe('Added both: the **MCP server** agents work the board through, and the **git worktrees** each one works in.');
     expect(result.stdout).toContain('add_shape {"shape":"component","text":"MCP server","near":"item:a1","side":"left"}');
     expect(result.stdout).toContain('add_shape {"shape":"multi-document","text":"Git worktrees","near":"item:a2","side":"below"}');
@@ -255,26 +241,18 @@ describe('demo scenarios on the fake claude', () => {
   });
 
   it('demo-ask: says it cannot reach the board when asked to add to it without the board tools', async () => {
-    const { child, done } = startFake('claude', { scenario: 'demo-ask', args: ['--settings', settings(), 'Review this architecture'] });
+    const started = startFake('claude', { scenario: 'demo-ask', args: ['--settings', settings(), 'Review this architecture'] });
 
-    await untilEvents(recorder, 'Stop', 1);
-    child.stdin.end('Looks good, but add the MCP server and git worktrees\n');
-    const result = await done;
+    await finish(started, 'Looks good, but add the MCP server and git worktrees');
 
-    expect(result.code).toBe(0);
     expect(finals()[1]).toBe("I can't reach the board to add to it.");
   });
 
   it('demo-ask: asks for the cleaner layout first when the board has none to add to', async () => {
-    const server = join(import.meta.dirname, 'fixtures', 'mcp', 'shapes-server.mjs');
-    const config = { mcpServers: { 'agent-board': { type: 'stdio', command: process.execPath, args: [server], env: { SHAPES_EMPTY_BOARD: '1' } } } };
-    const { child, done } = startFake('claude', { scenario: 'demo-ask', args: ['--settings', settings(), '--mcp-config', JSON.stringify(config), 'Review this architecture'] });
+    const started = startFake('claude', { scenario: 'demo-ask', args: ['--settings', settings(), '--mcp-config', mcpConfig('shapes-server.mjs', { SHAPES_EMPTY_BOARD: '1' }), 'Review this architecture'] });
 
-    await untilEvents(recorder, 'Stop', 1);
-    child.stdin.end('Looks good, but add the MCP server and git worktrees\n');
-    const result = await done;
+    const result = await finish(started, 'Looks good, but add the MCP server and git worktrees');
 
-    expect(result.code).toBe(0);
     expect(finals()[1]).toBe('Accept the cleaner layout first, then I can add to it.');
     expect(result.stdout).not.toContain('add_shape');
   });

@@ -2,7 +2,8 @@ import { useContext, useEffect, useRef, useState, type MouseEvent } from 'react'
 import { Plus } from 'lucide-react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { Chip, Popover } from '../ui';
-import { shellsChipLabel, type WindowShell } from '../session/tabs';
+import { plural } from '@agent-board/daemon/text-words';
+import type { WindowShell } from '../session/tabs';
 import { TileActionsContext } from './tile';
 
 /** The most dots the chip draws; more are counted as "+N" after them (the footer's +N rule). */
@@ -57,12 +58,12 @@ export function ShellsChip({ agent, shells }: { agent: Agent; shells: readonly W
       <Chip
         className="hybrid-tile-shells nodrag"
         data-testid="tile-shells"
-        aria-label={`${shellsChipLabel(shells.length)}: ${shells.map((shell) => `${shell.label}, ${stateText(shell)}`).join('; ')}`}
+        aria-label={`${plural(shells.length, 'shell')}: ${shells.map((shell) => `${shell.label}, ${stateText(shell)}`).join('; ')}`}
         onMouseEnter={stay}
         onMouseLeave={leave}
         onDoubleClick={stopPropagation}
       >
-        {shellsChipLabel(shells.length)}
+        {plural(shells.length, 'shell')}
         <span className="tile-shells-dots" aria-hidden>
           {shells.slice(0, MAX_DOTS).map((shell) => (
             <span key={shell.sessionId} className="tile-shells-dot" data-state={shell.state} />

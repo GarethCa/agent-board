@@ -18,19 +18,12 @@
 // the crew member was only quiet and works again, or the crew member has a new lead, subscribed too, which is given it
 // instead.
 import { systemClock, type Clock } from './clock.ts';
-import { oneLine } from './terminal-input.ts';
+import { promptLine } from './terminal-input.ts';
 import { agentRefOf, restsFinished, type Agent, type AgentState } from './protocol.ts';
 import { markerOfMessage } from './turn-status.ts';
 import type { RunStart } from './schedules.ts';
 import { flagLeadOf } from './huddles.ts';
-import type { EventSubscriptions } from './event-subscriptions.ts';
-
-/**
- * States of a live agent at its prompt: only these are worth asking the deliveries about. `scheduled` is an agent with
- * check-ins at its prompt between them; `on-command` one at its prompt with a command left running; `failed` one whose
- * last turn failed, left at its prompt (`whyNotReady` takes it unless a permission prompt is up).
- */
-const AT_PROMPT: ReadonlySet<AgentState> = new Set<AgentState>(['idle', 'waiting', 'scheduled', 'on-command', 'failed']);
+import { AT_PROMPT, type EventSubscriptions } from './event-subscriptions.ts';
 
 /** How long a crew member's new flag waits for others before it is told: a burst of them is one message. */
 export const CREW_FLAG_GATHER_MS = 1000;
@@ -130,7 +123,7 @@ interface CaughtNews {
 const eventOf = (news: CaughtNews) => (news.kind === 'finished' ? 'crew-done' : 'crew-stuck');
 
 const flagLine = (agent: Agent) => `${agent.name} (${refOf(agent)}) needs you: ${agent.flag!.reason}`;
-const finishLine = (agent: Agent) => `${agent.name} (${refOf(agent)}) finished${agent.status === null ? '.' : `: ${oneLine(agent.status.summary)}`}`;
+const finishLine = (agent: Agent) => `${agent.name} (${refOf(agent)}) finished${agent.status === null ? '.' : `: ${promptLine(agent.status.summary)}`}`;
 const caughtLine = (agent: Agent, news: CaughtNews) =>
   `${agent.name} (${refOf(agent)}) ${news.kind === 'finished' ? 'finished: ' : news.kind === 'needs' ? 'needs you: ' : ''}${news.line}`;
 
@@ -155,7 +148,7 @@ function crewFlagMessage(flagged: readonly Agent[], finished: readonly Agent[], 
 
 /** What a quiet crew member last said, for its line: its STATUS marker's summary, else its message's start. */
 function lastSaid(agent: Pick<Agent, 'lastMessage'>): string {
-  const said = markerOfMessage(agent.lastMessage)?.summary ?? oneLine(agent.lastMessage ?? '');
+  const said = markerOfMessage(agent.lastMessage)?.summary ?? promptLine(agent.lastMessage ?? '');
   if (said === '') return 'nothing';
   return said.length > QUIET_QUOTE_LENGTH ? `${said.slice(0, QUIET_QUOTE_LENGTH - 1)}…` : said;
 }
@@ -374,7 +367,7 @@ export function createCrewFlags(options: CrewFlagOptions): CrewFlags {
         const waiting = [...pending].filter(([, to]) => to === leadId).map(([sessionId]) => options.agent(sessionId)?.name ?? refOf({ sessionId }));
         if (now === undefined || now.endedAt !== null || !AT_PROMPT.has(now.state) || (waiting.length === 0 && events?.crewNewsWaits(leadId) !== true)) return;
         raised.add(leadId);
-        options.raise?.(leadId, oneLine(`Its crew's news has waited ${Math.round(LEAD_UNTOLD_MS / 60_000)} min untyped at its prompt${waiting.length === 0 ? '' : `: ${waiting.join(', ')}`}`).slice(0, 300));
+        options.raise?.(leadId, promptLine(`Its crew's news has waited ${Math.round(LEAD_UNTOLD_MS / 60_000)} min untyped at its prompt${waiting.length === 0 ? '' : `: ${waiting.join(', ')}`}`).slice(0, 300));
       }, LEAD_UNTOLD_MS),
     );
   };

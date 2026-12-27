@@ -7,7 +7,7 @@ import { effortOn, isMidTurn, MAX_FLAG_LENGTH, NEW_AGENTS_ON, type Agent, type D
 import type { RunStart } from './schedules.ts';
 import type { RpcHandlers } from './rpc.ts';
 import { BOARD_LEAD } from './sender-marker.ts';
-import { oneLine } from './terminal-input.ts';
+import { promptLine } from './terminal-input.ts';
 import { cutText } from './text-words.ts';
 import { builderOf } from './huddles.ts';
 
@@ -159,7 +159,7 @@ export function createHuddleChatHost({ db, agents, harnessModels, log }: HuddleC
   const notLead = (chat: Agent) => (error: unknown) => {
     fail(`make ${chat.name} its huddle's lead`)(error);
     const [head, tail] = ["Couldn't become its huddle's lead: ", '. It tries again at its next hand-off.'];
-    const why = cutText(oneLine((error as Error).message).replace(/\.$/, ''), MAX_FLAG_LENGTH - head.length - tail.length);
+    const why = cutText(promptLine((error as Error).message).replace(/\.$/, ''), MAX_FLAG_LENGTH - head.length - tail.length);
     try {
       const raised = agents.flag(chat.sessionId, `${head}${why}${tail}`, null, { forUser: true }).flag;
       if (raised !== null) notLeadFlags.set(chat.sessionId, raised.id);

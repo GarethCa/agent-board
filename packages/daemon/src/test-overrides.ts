@@ -19,6 +19,8 @@ interface TestOverrides {
   keychain?: string;
   /** `$AGENT_BOARD_LINK_FETCH_HTML`: the HTML file every link card's page is read from. */
   linkFetchHtml?: string;
+  /** `$AGENT_BOARD_NOTICES_TO_THIS_MAC=1`: notification channels may send to a server on this machine, as a test's fake one is. */
+  noticesToThisMac?: boolean;
   /** `$AGENT_BOARD_HARNESS_DIRS`: the folders `claude` and `codex` are looked for in first. */
   harnessDirs?: string[];
   /** `$AGENT_BOARD_HOOK_SHIM`: where the launcher agents' hooks run is written. */
@@ -68,6 +70,7 @@ export function readTestOverrides(honour: boolean, env: NodeJS.ProcessEnv = proc
     gh: value('AGENT_BOARD_GH'),
     keychain: value('AGENT_BOARD_KEYCHAIN'),
     linkFetchHtml: value('AGENT_BOARD_LINK_FETCH_HTML'),
+    noticesToThisMac: env.AGENT_BOARD_NOTICES_TO_THIS_MAC === '1' || undefined,
     harnessDirs: env.AGENT_BOARD_HARNESS_DIRS?.split(delimiter).filter(Boolean),
     hookShim: value('AGENT_BOARD_HOOK_SHIM'),
     externalHookFile: value('AGENT_BOARD_EXTERNAL_HOOK_FILE'),

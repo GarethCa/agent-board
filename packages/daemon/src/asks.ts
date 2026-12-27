@@ -2,11 +2,12 @@
 // `board.presentPlan` hold the agent's call open until the user answers in the needs-you inbox or the Plan tab, the wait
 // times out, or the agent stops waiting. Nothing here answers for the user: a timeout tells the agent there was no answer.
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, writeFileSync, type Stats } from 'node:fs';
 import { dirname, isAbsolute, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { boardCaller, isOwnLiveSession, type BoardCallerSources, type BoardConnection } from './board.ts';
 import { systemClock, type Clock } from './clock.ts';
+import { transaction } from './db-transaction.ts';
 import { finiteNumberParam, invalidParams, oneOf, optionalBooleanParam, optionalCountParam, optionalStringParam, paramsObject, stringParam } from './params.ts';
 import {
   DEFAULT_ASK_WAIT_MS,
@@ -45,11 +46,11 @@ import {
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
 import { planDecisionText } from './plan-told.ts';
-import { oneLine } from './terminal-input.ts';
+import { promptLine } from './terminal-input.ts';
 import { cutText } from './text-words.ts';
 import { lineDiff } from './text-diff.ts';
 import { flagLeadOf } from './huddles.ts';
-import { isInside, realPath, whyNotWritable, withPlainFile, writeWhole } from './user-files.ts';
+import { isInside, realPath, rewriteWhole, whyNotWritable } from './user-files.ts';
 import type { AgentHost } from './agent-types.ts';
 
 type AskMethods = Pick<DaemonMethods, 'board.ask' | 'board.presentPlan' | 'ask.answer' | 'ask.send' | 'ask.toCard' | 'plan.list' | 'plan.decide' | 'plan.edit'>;
@@ -244,16 +245,12 @@ function planBody(body: string): string {
 }
 
 /**
- * Why the plan's file can't take the user's version: it no longer holds `body`, the agent's version they edited, as
- * something wrote it while the plan waited. Undefined while it holds it: writing over it then loses nothing.
+ * Throws unless the plan's open `file` still holds `body`, the agent's version the user edited: something wrote it while
+ * the plan waited, and writing over it would lose that.
  */
-function whyChanged(path: string, body: string): string | undefined {
-  try {
-    if (withPlainFile(path, (file) => readFileSync(file, 'utf8')) === body) return undefined;
-  } catch (error) {
-    return `can't read the file: ${(error as Error).message}`;
-  }
-  return 'the file changed since you showed it, so it is not written';
+function checkUnchanged(file: number, { size }: Stats, body: string): void {
+  // A file too big to hold any plan isn't read.
+  if (size > MAX_PLAN_LENGTH * 4 || readFileSync(file, 'utf8') !== body) throw new Error('it changed since you showed it');
 }
 
 /** How long a wait lasts: as asked, else `fallback`, never longer than `MAX_ASK_WAIT_MS`. */
@@ -403,10 +400,13 @@ export function createAskHost(options: AskHostOptions): AskHost {
     const problem =
       worktree === undefined || !isInside(realPath(worktree), decided.path)
         ? 'the file is outside your worktree, so it is not written there'
-        : (whyNotWritable(decided.path) ?? whyChanged(decided.path, agents.body));
+        : whyNotWritable(decided.path);
     if (problem !== undefined) return { ...edits, problem };
     try {
-      writeWhole(decided.path, decided.body, statSync(decided.path).mode);
+      rewriteWhole(decided.path, (file, stat) => {
+        checkUnchanged(file, stat, agents.body);
+        return decided.body;
+      });
       options.wrote?.(sessionId, decided.path);
       return { ...edits, written: true };
     } catch (error) {
@@ -680,15 +680,10 @@ export function createAskHost(options: AskHostOptions): AskHost {
       if (planBody(body) === plan.body) throw invalidParams(`nothing changed: it is v${plan.version} as it was`);
       const id = randomUUID();
       // Together, so a crash between them never leaves two versions undecided.
-      db.exec('BEGIN IMMEDIATE');
-      try {
+      transaction(db, () => {
         insertPlan.run(id, sessionId, plan.version + 1, plan.title, plan.format, body, now(), plan.expires_at, 'user', plan.path);
         decidePlan.run('edited', '', now(), planId);
-        db.exec('COMMIT');
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
+      });
       entry.planId = id;
       latest.delete(sessionId);
       touched(sessionId);
@@ -785,14 +780,14 @@ export function createAskHost(options: AskHostOptions): AskHost {
           if (lead === undefined) return host.ask(sessionId, spec, closed(connection));
           const questions = askedQuestions(spec);
           const asked = (question: AskQuestion) => `${question.question}${question.options.length === 0 ? '' : ` (${question.options.join(' · ')})`}`;
-          const line = oneLine(`asks: ${questions.map(asked).join(' / ')}`);
+          const line = promptLine(`asks: ${questions.map(asked).join(' / ')}`);
           if (line.length <= MAX_FLAG_LENGTH) return sendToLead(sessionId, lead, line);
           // Too long for a flag: every question and option goes in full to a file, which the flag points to.
           if (!sources.agents.get(sessionId)!.ownsWorktree) return host.ask(sessionId, spec, closed(connection));
           writeForLead(sessionId, CREW_QUESTION_PATH, questions.map((question) => crewQuestionText(question.question, question.options)).join('\n'));
           const what = questions.length === 1 ? (questions[0]!.options.length === 0 ? 'no options' : `its ${questions[0]!.options.length} options`) : `${questions.length} questions`;
           const head = `asks (in full, with ${what}, in ${CREW_QUESTION_PATH}): `;
-          return sendToLead(sessionId, lead, `${head}${cutText(oneLine(questions[0]!.question), MAX_FLAG_LENGTH - head.length)}`);
+          return sendToLead(sessionId, lead, `${head}${cutText(promptLine(questions[0]!.question), MAX_FLAG_LENGTH - head.length)}`);
         },
         'board.presentPlan': (params, connection) => {
           const p = paramsObject(params);

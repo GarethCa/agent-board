@@ -4,24 +4,24 @@
 // one is told, so an agent that wants to know reads its list (`board.readTodos`). Every change to a list goes through
 // one queue, so a line an agent adds while the user ticks another is never lost.
 import { randomUUID } from 'node:crypto';
-import { boardCaller, connectionAgent, isOwnLiveSession, type BoardCallerSources, type BoardConnection } from './board.ts';
+import { zoneCorner } from './board-layout.ts';
+import { type BoardCallerSources, type BoardConnection, agentCaller, visibleOfKind } from './board.ts';
+import { checkCardSizes } from './card-fold.ts';
 import { readsItem } from './item-scope.ts';
 import { isObject } from './json.ts';
 import { keyedQueue } from './keyed-queue.ts';
-import { invalidParams, paramsObject, stringParam } from './params.ts';
+import { invalidParams, optionalBooleanParam, paramsObject, stringParam } from './params.ts';
 import {
   BOARD_ERROR,
-  isCardSize,
   MAX_TODO_LANE_ID,
   MAX_TODO_LINES,
   MAX_TODO_TEXT,
-  TODO_CARD_SIZE,
   type AgentTodoChange,
   type Agent,
   type BoardItem,
   type BoardPlace,
   type DaemonMethods,
-  type StepsWho,
+  type Who,
   type TodoChange,
   type TodoData,
   type TodoLine,
@@ -30,6 +30,8 @@ import {
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import type { AgentHost } from './agents.ts';
 import type { PlacementTurn } from './orchestrator-layout.ts';
+import type { RowCards } from './row-cards.ts';
+import { USER, agentWho, isWho } from './who.ts';
 
 type TodoMethods = Pick<DaemonMethods, 'board.remind' | 'board.readTodos' | 'board.changeTodo' | 'todo.change'>;
 
@@ -39,16 +41,14 @@ export interface TodoHostOptions extends BoardCallerSources {
   call: DaemonCall;
   /** Where an agent's new list goes: in its zone's top row; under its tile when it is loose. */
   place(sessionId: string, size: { width: number; height: number }): Promise<BoardPlace | undefined>;
+  /** Whether a new list starts folded, and at what size (`RowCards.starting`). */
+  starting: RowCards['starting'];
   /** Runs a new list's place and make in its zone's turn, shared with clocks, queues and new agents. */
   placementTurn: PlacementTurn;
   now?: () => Date;
 }
 
-const USER: StepsWho = { kind: 'user' };
-const agentWho = (agent: Pick<Agent, 'sessionId' | 'name'>): StepsWho => ({ kind: 'agent', sessionId: agent.sessionId, name: agent.name });
-const isAgentWho = (who: StepsWho, sessionId: string) => who.kind === 'agent' && who.sessionId === sessionId;
-const isWho = (who: unknown): who is StepsWho =>
-  isObject(who) && (who.kind === 'user' || (who.kind === 'agent' && typeof who.sessionId === 'string' && typeof who.name === 'string'));
+const isAgentWho = (who: Who, sessionId: string) => who.kind === 'agent' && who.sessionId === sessionId;
 const isLaneId = (lane: unknown): lane is string => typeof lane === 'string' && lane !== '' && lane.length <= MAX_TODO_LANE_ID;
 const isLine = (line: unknown): line is TodoLine =>
   isObject(line) &&
@@ -73,8 +73,7 @@ export function checkTodoData(data: Record<string, unknown>): void {
   }
   if (new Set(lines.map((line) => (line as TodoLine).id)).size !== lines.length) throw fail('lines must each have an id of their own');
   if (data.folded !== undefined && typeof data.folded !== 'boolean') throw fail('folded must be true or false');
-  if (data.openSize !== undefined && !isCardSize(data.openSize)) throw fail('openSize must be { width, height }');
-  if (data.foldedSize !== undefined && !isCardSize(data.foldedSize)) throw fail('foldedSize must be { width, height }');
+  checkCardSizes(data, fail);
   if (data.fullView !== undefined && data.fullView !== 'list' && data.fullView !== 'board') throw fail("fullView must be 'list' or 'board'");
 }
 
@@ -96,7 +95,7 @@ function inLane(line: TodoLine, lane: string | null): TodoLine {
 }
 
 /** The lines after `change`, made by `by` at `at`: a pure function of the list, so the app's undo and the daemon agree. */
-export function changeTodoLines(lines: readonly TodoLine[], change: TodoChange, by: StepsWho, at: string, newId: () => string = randomUUID): TodoLine[] {
+export function changeTodoLines(lines: readonly TodoLine[], change: TodoChange, by: Who, at: string, newId: () => string = randomUUID): TodoLine[] {
   const placeOf = (id: unknown) => {
     const place = lines.findIndex((line) => line.id === id);
     if (place === -1) throw invalidParams(`the list has no line ${String(id)}`);
@@ -136,9 +135,9 @@ export function changeTodoLines(lines: readonly TodoLine[], change: TodoChange, 
     }
     case 'place': {
       const place = placeOf(change.line);
-      if (change.done !== undefined && typeof change.done !== 'boolean') throw invalidParams('done must be true or false');
+      const done = optionalBooleanParam(change, 'done');
       if (change.lane !== undefined && change.lane !== null && !isLaneId(change.lane)) throw invalidParams(`lane must be null or an id of 1 to ${MAX_TODO_LANE_ID} characters`);
-      let next = change.done === undefined ? [...lines] : changeTodoLines(lines, { action: 'tick', line: change.line, done: change.done }, by, at, newId);
+      let next = done === undefined ? [...lines] : changeTodoLines(lines, { action: 'tick', line: change.line, done }, by, at, newId);
       if (change.lane !== undefined) next = next.map((line, at_) => (at_ === place ? inLane(line, change.lane ?? null) : line));
       return change.to === undefined ? next : changeTodoLines(next, { action: 'move', line: change.line, to: change.to }, by, at, newId);
     }
@@ -194,13 +193,8 @@ export function createTodoHost(options: TodoHostOptions): TodoHost {
   const reads = (agent: Agent, item: BoardItem) => readsItem(agent, item, isAgentWho(dataOf(item).owner, agent.sessionId));
 
   /** The agent whose board token the call holds; with `live`, only its own live session. */
-  const caller = (p: Record<string, unknown>, connection: BoardConnection, live: boolean): Agent => {
-    const who = boardCaller(options, stringParam(p, 'token'), connection);
-    const me = who.kind === 'agent' ? options.agents.get(who.tileId) : undefined;
-    if (me === undefined) throw invalidParams('only an agent keeps a to-do list for the user: not a shell');
-    if (live && !isOwnLiveSession(me, who.sessionId)) throw invalidParams("only a live agent adds to its to-do list, from its own session: not an ended agent's");
-    return me;
-  };
+  const caller = (p: Record<string, unknown>, connection: BoardConnection, live: boolean): Agent =>
+    agentCaller(options, p, connection, 'only an agent keeps a to-do list for the user: not a shell', live ? "only a live agent adds to its to-do list, from its own session: not an ended agent's" : undefined);
 
   const remind = async (me: Agent, texts: unknown) => {
     if (!Array.isArray(texts) || texts.length === 0) throw invalidParams('text must be a list of one or more to-dos');
@@ -213,8 +207,12 @@ export function createTodoHost(options: TodoHostOptions): TodoHost {
         const data: TodoData = { owner: by, lines: [] };
         // Read and made in the zone's turn: two made there together never take the same spot.
         item = await options.placementTurn(me.zoneId, async () => {
-          const spot = (await options.place(me.sessionId, TODO_CARD_SIZE)) ?? { zoneId: me.zoneId, x: 0, y: 0, boardId: me.boardId };
-          return options.call('item.create', { kind: 'todo', ...spot, ...TODO_CARD_SIZE, data: { ...data } });
+          const { place, size, fold } = await options.starting(
+            'todo',
+            me.zoneId,
+            async (of) => (await options.place(me.sessionId, of)) ?? zoneCorner(me),
+          );
+          return options.call('item.create', { kind: 'todo', ...place, ...size, data: { ...data, ...fold } });
         });
       }
       let lines = dataOf(item).lines;
@@ -237,12 +235,7 @@ export function createTodoHost(options: TodoHostOptions): TodoHost {
       await remind(me, texts);
     },
 
-    visible(items, connection) {
-      const me = connectionAgent(options, connection);
-      if (me === undefined) return items;
-      if (me === null) return items.filter((item) => item.kind !== 'todo');
-      return items.filter((item) => item.kind !== 'todo' || reads(me, item));
-    },
+    visible: (items, connection) => visibleOfKind(options, connection, items, 'todo', reads),
 
     handlers<Context extends BoardConnection>(): RpcHandlers<TodoMethods, Context> {
       return {
@@ -253,8 +246,8 @@ export function createTodoHost(options: TodoHostOptions): TodoHost {
         'board.readTodos': async (params, connection) => {
           const p = paramsObject(params);
           const me = caller(p, connection, false);
-          if (p.mine !== undefined && typeof p.mine !== 'boolean') throw invalidParams('mine must be true or false');
-          return (await lists()).filter((item) => (p.mine === true ? isAgentWho(dataOf(item).owner, me.sessionId) : reads(me, item)));
+          const mine = optionalBooleanParam(p, 'mine') === true;
+          return (await lists()).filter((item) => (mine ? isAgentWho(dataOf(item).owner, me.sessionId) : reads(me, item)));
         },
         'board.changeTodo': async (params, connection) => {
           const p = paramsObject(params);

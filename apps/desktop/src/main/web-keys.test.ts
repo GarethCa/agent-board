@@ -20,6 +20,7 @@ describe("a key pressed in a web tab's page", () => {
     const ids = { KeyW: 'window.closeTab', KeyT: 'window.newTab', KeyD: 'window.splitBeside', KeyK: 'move.spotlight', KeyF: 'window.find', Digit1: 'window.tab', Digit9: 'window.tab', BracketLeft: 'window.previous', BracketRight: 'window.next', KeyI: 'window.details' };
     for (const [code, id] of Object.entries(ids)) expect(handed(webKey(press(code, { meta: true }), true)), code).toBe(id);
     expect(webKey(press('KeyD', { meta: true, shift: true }), true)).toEqual({ window: 'window.splitBelow' });
+    expect(webKey(press('KeyT', { meta: true, shift: true }), true)).toEqual({ window: 'window.reopenTab' });
     expect(webKey(press('ArrowLeft', { meta: true, alt: true }), true)).toEqual({ window: 'window.paneFocus' });
   });
 
@@ -30,9 +31,9 @@ describe("a key pressed in a web tab's page", () => {
   });
 
   it('keeps ⌘J for the page with the extended keys off, as before there was a way out, and the rest as ever', () => {
-    expect(webKey(press('KeyJ', { meta: true }), true, false, false)).toBeUndefined();
-    expect(webKey(press('KeyJ', { control: true, shift: true }), false, false, false)).toBeUndefined();
-    expect(webKey(press('KeyK', { meta: true }), true, false, false)).toEqual({ window: 'move.spotlight' });
+    expect(webKey(press('KeyJ', { meta: true }), true, false)).toBeUndefined();
+    expect(webKey(press('KeyJ', { control: true, shift: true }), false, false)).toBeUndefined();
+    expect(webKey(press('KeyK', { meta: true }), true, false)).toEqual({ window: 'move.spotlight' });
   });
 
   it('hands ⌘⇧P, park a thought, to the window on macOS and Ctrl+Shift+P elsewhere; plain ⌘P and Ctrl+P stay the page’s', () => {
@@ -40,23 +41,13 @@ describe("a key pressed in a web tab's page", () => {
     expect(webKey(press('KeyP', { control: true, shift: true }), false)).toEqual({ window: 'move.parkThought' });
     expect(webKey(press('KeyP', { meta: true }), true)).toBeUndefined();
     expect(webKey(press('KeyP', { control: true }), false)).toBeUndefined();
-    expect(webKey(press('KeyP', { meta: true, shift: true }), true, false, false)).toBeUndefined();
+    expect(webKey(press('KeyP', { meta: true, shift: true }), true, false)).toBeUndefined();
   });
 
   it('hands ⌘I to the window on macOS and Ctrl+Shift+I elsewhere, never plain Ctrl+I or ⇧⌘I', () => {
     expect(webKey(press('KeyI', { control: true, shift: true }), false)).toEqual({ window: 'window.details' });
     expect(webKey(press('KeyI', { control: true }), false)).toBeUndefined();
     expect(webKey(press('KeyI', { meta: true, shift: true }), true)).toBeUndefined();
-  });
-
-  it("hands the Simplified design's ⌘⌥T and ⌘. to the window, and under Classic keeps them for the page", () => {
-    expect(webKey(press('KeyT', { meta: true, alt: true }), true, true)).toEqual({ window: 'window.terminalView' });
-    expect(webKey(press('KeyT', { control: true, shift: true, alt: true }), false, true)).toEqual({ window: 'window.terminalView' });
-    expect(webKey(press('Period', { meta: true }), true, true)).toEqual({ window: 'window.stopStep' });
-    expect(webKey(press('Period', { control: true, shift: true }), false, true)).toEqual({ window: 'window.stopStep' });
-    expect(webKey(press('KeyT', { meta: true, alt: true }), true, false)).toBeUndefined();
-    expect(webKey(press('Period', { meta: true }), true, false)).toBeUndefined();
-    expect(webKey(press('Period', { control: true }), false, true)).toBeUndefined();
   });
 
   it('keeps editing keys, and plain typing, for the page', () => {
@@ -110,10 +101,10 @@ describe("the window's keys from the key list", () => {
 
   it("keeps a key that is off for the page: the extended keys' with the setting off", () => {
     for (const [code, key] of [['Escape', 'Escape'], ['F6', 'F6'], ['Tab', 'Tab']] as const) {
-      expect(webKey(press(code, { meta: code === 'Escape', control: code === 'Tab', key }), true, false, false)).toBeUndefined();
+      expect(webKey(press(code, { meta: code === 'Escape', control: code === 'Tab', key }), true, false)).toBeUndefined();
     }
-    expect(webKey(press('KeyF', { meta: true }), true, false, false)).toBeUndefined();
-    expect(handed(webKey(press('KeyG', { meta: true, shift: true }), true, false, false))).toBe('window.runGate');
+    expect(webKey(press('KeyF', { meta: true }), true, false)).toBeUndefined();
+    expect(handed(webKey(press('KeyG', { meta: true, shift: true }), true, false))).toBe('window.runGate');
   });
 
   it("keeps bare keys, the terminal's text size, the Overview and a document's keys for the page", () => {
@@ -131,7 +122,7 @@ describe("the window's keys from the key list", () => {
 
 describe("a web tab in a session window of its own", () => {
   it("keeps the keys that window has no handler for, the Captain's, for the page; the switcher, the cheat sheet and Park a thought go to it", () => {
-    const popOut = (code: string, held: Parameters<typeof press>[1]) => handed(webKey(press(code, held), true, false, true, WINDOW_KEYS.popOut));
+    const popOut = (code: string, held: Parameters<typeof press>[1]) => handed(webKey(press(code, held), true, true, WINDOW_KEYS.popOut));
     expect(popOut('KeyM', { meta: true, shift: true })).toBeUndefined();
     expect(popOut('KeyK', { meta: true })).toBe('move.spotlight');
     expect(popOut('Slash', { meta: true })).toBe('move.cheatSheetAnywhere');
@@ -143,6 +134,6 @@ describe("a web tab in a session window of its own", () => {
 describe('the keys that take the keyboard from the page', () => {
   it('are those whose field over the window is typed in next, or that move the keyboard in it; the rest leave it with the page', () => {
     for (const id of ['move.spotlight', 'window.jumpOut', 'move.parkThought', 'move.master', 'move.cheatSheetAnywhere', 'window.regions'] as const) expect(takesKeyboard(id)).toBe(true);
-    for (const id of ['window.newTab', 'window.closeTab', 'window.splitBeside', 'window.find', 'window.tab', 'window.previous', 'window.details', 'window.runGate'] as const) expect(takesKeyboard(id)).toBe(false);
+    for (const id of ['window.newTab', 'window.reopenTab', 'window.closeTab', 'window.splitBeside', 'window.find', 'window.tab', 'window.previous', 'window.details', 'window.runGate'] as const) expect(takesKeyboard(id)).toBe(false);
   });
 });

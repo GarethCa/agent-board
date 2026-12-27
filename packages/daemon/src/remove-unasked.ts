@@ -3,7 +3,7 @@
  * is finished (this module), and its worktree and branch hold nothing unsaved (`unsavedWork`, which the daemon checks
  * itself, never on the remover's word). Anything else asks the user, with the reason.
  */
-import { runsCommand, waitsOnUser, type Agent } from './protocol.ts';
+import { backgroundRefusal, waitsOnUser, type Agent } from './protocol.ts';
 
 /** The live states an agent may rest in at its prompt with its turn over; `waiting` only as `prompt.waitsAtPrompt` says. */
 const AT_REST = new Set<Agent['state']>(['idle', 'waiting', 'done']);
@@ -33,7 +33,7 @@ export interface PromptNow {
  * restart), one a restart cut off mid-turn, one with a schedule to run again, and the Captain.
  */
 export function unfinishedWhy(
-  agent: Pick<Agent, 'state' | 'endedAt' | 'permissions' | 'ask' | 'removeAsk' | 'plan' | 'master' | 'cutOffMidTurn' | 'schedule' | 'commands'>,
+  agent: Pick<Agent, 'state' | 'endedAt' | 'permissions' | 'ask' | 'removeAsk' | 'plan' | 'master' | 'cutOffMidTurn' | 'schedule' | 'commands' | 'workflows'>,
   prompt: PromptNow,
 ): string | undefined {
   // The user's one Captain, there to be asked for work between turns: never finished.
@@ -46,7 +46,8 @@ export function unfinishedWhy(
   if (agent.cutOffMidTurn === true) return 'a restart cut off its turn, which waits for the user to carry on';
   if (agent.state === 'needs-permission' || agent.permissions.length > 0 || waitsOnUser(agent)) return 'it is waiting on the user';
   if (agent.state === 'waiting' && !prompt.waitsAtPrompt) return 'it is waiting on the user';
-  if (runsCommand(agent)) return 'a command it left running still runs';
+  const background = backgroundRefusal(agent);
+  if (background !== undefined) return background;
   if (agent.state === 'rate-limited') return 'it is waiting out its usage limit';
   if (agent.state === 'failed') return 'it stopped on a problem';
   if (agent.state === 'scheduled') return 'it has a schedule to run again';

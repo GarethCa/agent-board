@@ -11,9 +11,10 @@ import {
   utimesSync,
   writeFileSync,
 } from 'node:fs';
-import { isAbsolute, join, relative, resolve } from 'node:path';
+import { join, resolve } from 'node:path';
 import { invalidParams } from './params.ts';
 import { IMAGE_EXTENSIONS, MAX_IMAGE_BYTES, PASTED_IMAGES_DIR, type ImageExtension, type ImageRef } from './protocol.ts';
+import { isInside } from './user-files.ts';
 
 /** The image format of `bytes` by its magic number, or undefined if it isn't one the board takes. */
 export function sniffImage(bytes: Uint8Array): ImageExtension | undefined {
@@ -100,8 +101,7 @@ export function createImageStore(dataDir: string, options: { graceMs?: number } 
   };
 
   const importFile = (path: string): ImageRef => {
-    const inside = relative(incoming, resolve(path));
-    if (inside === '' || inside.startsWith('..') || isAbsolute(inside)) {
+    if (!isInside(incoming, resolve(path))) {
       throw invalidParams('an image to import must be in images/incoming');
     }
     try {

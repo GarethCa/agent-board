@@ -4,6 +4,7 @@ import { galleryAgent } from './TileGallery';
 import type { BoardNode } from './tiles';
 import type { ModelEntry } from './menu-model';
 import { moveConfirmation, movedMessage, moveRequestOf, moveToBoardRow, undoToast } from './move-to-board';
+import { boardFixture } from '../../../shared/board-fixture';
 
 /** The submenu a row opens, or a failure if it opens none. */
 function submenu(entry: ModelEntry) {
@@ -11,21 +12,7 @@ function submenu(entry: ModelEntry) {
   return entry;
 }
 
-const board = (id: string, name: string, paused = false): Board => ({
-  kind: 'board',
-  id,
-  name,
-  icon: null,
-  color: '#3b82f6',
-  defaultRepo: null,
-  defaultFolder: null,
-  position: 0,
-  pausedAt: paused ? '2026-12-01T00:00:00Z' : null,
-  createdAt: '2026-12-01T00:00:00Z',
-  lastOpenedAt: null,
-  owner: 'me',
-  muted: false,
-});
+const board = (id: string, name: string, paused = false): Board => boardFixture(id, 0, { name, pausedAt: paused ? '2026-12-01T00:00:00.000Z' : null });
 
 const dry = (over: Partial<MoveToBoardResult> = {}): MoveToBoardResult => ({ to: board('side', 'Side'), moved: 1, crew: [], pruned: { connectors: [], edges: [] }, undo: null, ...over });
 

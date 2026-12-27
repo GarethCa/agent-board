@@ -40,6 +40,20 @@ it('gives the picture of a source, and serves it by the address it gave', async 
   expect(drawer.picture('agent-board-image://mermaid-nothing.svg')).toBeUndefined();
 });
 
+it('gives no picture for a drawing with more in it than a picture may have', async () => {
+  const warned = vi.spyOn(console, 'warn').mockImplementation(() => {});
+  const { drawer } = drawerWith(async () => svg('<script>alert(1)</script>'));
+  expect(await drawer.draw('graph TD', 'light')).toEqual({ error: "This couldn't be drawn." });
+  expect(warned.mock.calls).toEqual([['agent-board: refused a drawn Mermaid picture: an element']]);
+  warned.mockRestore();
+});
+
+it('keeps the picture as main wrote it again, and not as the page gave it', async () => {
+  const { drawer } = drawerWith(async () => svg("<g class = 'a>b' />"));
+  const drawing = await drawer.draw('graph TD', 'light');
+  expect(drawer.picture((drawing as { url: string }).url)).toBe(svg('<g class="a&gt;b"/>').svg);
+});
+
 it('draws a source once for each look', async () => {
   const { drawer, pages } = drawerWith(async (source) => svg(source));
   const [one, same] = await Promise.all([drawer.draw('graph TD', 'light'), drawer.draw('graph TD', 'light')]);

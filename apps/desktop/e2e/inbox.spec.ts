@@ -1,8 +1,11 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { rmSync } from 'node:fs';
-import { launch, listFinishedTurns, screen, sessionWindow, setClickOpens, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
-import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone, runDesign } from './launch.ts';
+import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testing';
+import { execFileSync } from 'node:child_process';
+import { writeFileSync } from 'node:fs';
+import { join } from 'node:path';
+import { latestAgent, listFinishedTurns, screen, sessionWindow, setClickOpens, spawnNew, tile, TURN_MS, withApp } from './agent-helpers.ts';
+import { test } from './launch.ts';
 import { scratch, type Scratch } from './scratch.ts';
 
 const item = (window: Page, sessionId: string) => window.locator(`[data-testid="inbox-item"][data-session-id="${sessionId}"]`);
@@ -22,46 +25,21 @@ async function openInbox(window: Page): Promise<void> {
 const openFromTile = (window: Page, agent: Agent) =>
   tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`)).dispatchEvent('dblclick');
 
-/** Starts an agent in the repo's zone and returns it. */
-async function spawn(page: Page, prompt: string, name?: string): Promise<Agent> {
-  const before = await page.evaluate(() => window.agentBoard.agents.list());
-  await spawnAgent(page, 'monorepo', prompt, name === undefined ? {} : { name });
-  const after = await page.evaluate(() => window.agentBoard.agents.list());
-  return after.find((agent) => !before.some((known) => known.sessionId === agent.sessionId))!;
-}
-
 /**
  * Runs `body` with the app open on a fresh repo zone, its agents running the fake claude with `scratch`'s scenario, and
  * Needs you listing every finished turn, as most of these tests are of an agent waiting at its prompt; with
  * `explicitOnly`, as by default.
  */
-async function withApp(
-  setup: Scratch,
-  body: (window: Page, app: ElectronApplication) => Promise<void>,
-  env: Record<string, string> = {},
-  explicitOnly = false,
-): Promise<void> {
-  const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, { ...setup.env, ...env });
-  try {
-    if (!explicitOnly) await listFinishedTurns(window);
-    await pickFolderNext(app, setup.repo);
-    await browseForZone(window);
-    await body(window, app);
-  } finally {
-    await app.close();
-    await removeDataDir(dataDir);
-    rmSync(setup.dir, { recursive: true, force: true });
-  }
-}
+const withInbox = (setup: Scratch, body: (window: Page, app: ElectronApplication) => Promise<void>, env: Record<string, string> = {}, explicitOnly = false) =>
+  withApp(body, { setup, env, ...(explicitOnly ? {} : { before: listFinishedTurns }) });
 
 test('by default, an agent whose turn ended stays out of Needs you, and one that flags is listed with its reason until it is opened', async () => {
-  await withApp(
+  await withInbox(
     scratch('orchestrate'),
     async (window) => {
-      const done = await spawn(window, 'Write the handover');
+      const done = await spawnNew(window, 'Write the handover');
       await expect(tile(window).and(window.locator(`[data-session-id="${done.sessionId}"]`))).toHaveAttribute('data-state', /idle|waiting/);
-      const flagged = await spawn(window, 'Flag: PR #12 is ready for review.');
+      const flagged = await spawnNew(window, 'Flag: PR #12 is ready for review.');
       const flaggedTile = tile(window).and(window.locator(`[data-session-id="${flagged.sessionId}"]`));
       await expect(flaggedTile.getByTestId('tile-flag')).toHaveText('⚑ PR #12 is ready for review.');
       await expect(flaggedTile).toHaveAttribute('data-needs-you', 'true');
@@ -85,16 +63,16 @@ test('by default, an agent whose turn ended stays out of Needs you, and one that
 });
 
 test("an orchestrator's ask to remove tiles it didn't start is one prompt: the running tile stays unless ticked, and Allow removes the rest and tells it", async () => {
-  await withApp(
+  await withInbox(
     scratch('orchestrate'),
     async (window) => {
       const tileOf = (agent: Agent) => tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`));
       const agentNow = (agent: Agent) => window.evaluate(async (id) => (await self.agentBoard.agents.list()).find((each) => each.sessionId === id), agent.sessionId);
-      const finished = await spawn(window, 'Finish: The docs are updated', 'docs worker');
+      const finished = await spawnNew(window, 'Finish: The docs are updated', { name: 'docs worker' });
       await expect.poll(async () => (await agentNow(finished))?.workFinishedAt ?? null).not.toBeNull();
-      const busy = await spawn(window, 'Work until interrupted', 'busy worker');
+      const busy = await spawnNew(window, 'Work until interrupted', { name: 'busy worker' });
       await expect(tileOf(busy)).toHaveAttribute('data-state', /running|thinking/);
-      const lead = await spawn(window, 'Ask to remove: docs worker, busy worker', 'tidy lead');
+      const lead = await spawnNew(window, 'Ask to remove: docs worker, busy worker', { name: 'tidy lead' });
       await expect.poll(async () => (await agentNow(lead))?.removeAsk?.tiles.length ?? 0).toBe(2);
 
       await openInbox(window);
@@ -124,9 +102,9 @@ test("an orchestrator's ask to remove tiles it didn't start is one prompt: the r
 });
 
 test('answering a waiting agent from the inbox delivers the text and it resumes; answered in its terminal instead, it leaves the inbox too', async () => {
-  await withApp(scratch('waiting'), async (window) => {
+  await withInbox(scratch('waiting'), async (window) => {
     await expect(count(window)).toHaveAttribute('data-count', '0');
-    const agent = await spawn(window, 'Pick a database');
+    const agent = await spawnNew(window, 'Pick a database');
 
     const waiting = item(window, agent.sessionId);
     await expect(count(window)).toHaveAttribute('data-count', '1');
@@ -157,8 +135,8 @@ test('answering a waiting agent from the inbox delivers the text and it resumes;
 });
 
 test('opening a waiting agent marks it seen: it stops needing you until it asks again', async () => {
-  await withApp(scratch('waiting'), async (window) => {
-    const agent = await spawn(window, 'Pick a database');
+  await withInbox(scratch('waiting'), async (window) => {
+    const agent = await spawnNew(window, 'Pick a database');
     const agentTile = tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`));
     await expect(count(window)).toHaveAttribute('data-count', '1');
     await expect(agentTile).not.toHaveAttribute('data-seen', /.*/);
@@ -188,10 +166,10 @@ test('opening a waiting agent marks it seen: it stops needing you until it asks 
 });
 
 test('every way into a waiting agent marks it seen: ‹ › in the session window', async () => {
-  await withApp(scratch('waiting'), async (window) => {
-    const first = await spawn(window, 'Pick a database');
-    const second = await spawn(window, 'Pick a cache');
-    const third = await spawn(window, 'Pick a queue');
+  await withInbox(scratch('waiting'), async (window) => {
+    const first = await spawnNew(window, 'Pick a database');
+    const second = await spawnNew(window, 'Pick a cache');
+    const third = await spawnNew(window, 'Pick a queue');
     const tileOf = (agent: Agent) => tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`));
     await expect(count(window)).toHaveAttribute('data-count', '3');
 
@@ -205,14 +183,14 @@ test('every way into a waiting agent marks it seen: ‹ › in the session windo
     await shown.getByRole('button', { name: 'Previous session' }).click();
     await expect(count(window)).toHaveAttribute('data-count', '0');
     for (const agent of [first, second, third]) await expect(tileOf(agent)).toHaveAttribute('data-seen', 'true');
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
   });
 });
 
 test('the inbox’s Open shows a waiting agent as seen', async () => {
-  await withApp(scratch('waiting'), async (window) => {
-    const first = await spawn(window, 'Pick a database');
-    await spawn(window, 'Pick a cache');
+  await withInbox(scratch('waiting'), async (window) => {
+    const first = await spawnNew(window, 'Pick a database');
+    await spawnNew(window, 'Pick a cache');
     await expect(count(window)).toHaveAttribute('data-count', '2');
 
     await openInbox(window);
@@ -223,9 +201,9 @@ test('the inbox’s Open shows a waiting agent as seen', async () => {
 });
 
 test('an expanded tile marks its agent seen when it opens and each time it is brought to the front', async () => {
-  await withApp(scratch('waiting'), async (window) => {
+  await withInbox(scratch('waiting'), async (window) => {
     await setClickOpens(window, 'Expand in place');
-    const agent = await spawn(window, 'Pick a database');
+    const agent = await spawnNew(window, 'Pick a database');
     await expect(count(window)).toHaveAttribute('data-count', '1');
 
     await tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`)).dblclick();
@@ -244,8 +222,8 @@ test('an expanded tile marks its agent seen when it opens and each time it is br
 });
 
 test("approving and denying a permission from the inbox answer the agent's PermissionRequest", async () => {
-  await withApp(scratch('permission'), async (window) => {
-    const allowed = await spawn(window, 'Clean up');
+  await withInbox(scratch('permission'), async (window) => {
+    const allowed = await spawnNew(window, 'Clean up');
     const asking = item(window, allowed.sessionId);
     await openInbox(window);
     await expect(asking).toContainText('Wants to use Bash');
@@ -263,9 +241,9 @@ test("approving and denying a permission from the inbox answer the agent's Permi
     await expect(asking).not.toContainText('Wants to use Bash');
     await openFromTile(window, allowed);
     await expect(screen(window)).toContainText('Removed dist.');
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
 
-    const denied = await spawn(window, 'Clean up again');
+    const denied = await spawnNew(window, 'Clean up again');
     const second = item(window, denied.sessionId);
     await openInbox(window);
     await expect(second).toContainText('Wants to use Bash');
@@ -277,7 +255,7 @@ test("approving and denying a permission from the inbox answer the agent's Permi
 });
 
 test('a permission asked by the Captain, loose on the board in no zone, reaches the inbox and can be answered there', async () => {
-  await withApp(scratch('permission'), async (window) => {
+  await withInbox(scratch('permission'), async (window) => {
     const captain = await window.evaluate(() => self.agentBoard.agents.startMaster({ harness: 'claude', cols: 120, rows: 32 }));
     expect(captain).toMatchObject({ master: true, zoneId: null });
     const asking = item(window, captain.sessionId);
@@ -290,7 +268,7 @@ test('a permission asked by the Captain, loose on the board in no zone, reaches 
 });
 
 test("a permission asked by the Captain can be answered from the Captain's panel too", async () => {
-  await withApp(scratch('permission'), async (window) => {
+  await withInbox(scratch('permission'), async (window) => {
     const captain = await window.evaluate(() => self.agentBoard.agents.startMaster({ harness: 'claude', cols: 120, rows: 32 }));
     await window.getByTestId('master-button').click();
     const row = window.getByTestId('master-for-you-item').filter({ hasText: captain.name });
@@ -302,7 +280,7 @@ test("a permission asked by the Captain can be answered from the Captain's panel
 
 test('a permission asked by a plain agent loose on the board, in no zone, reaches the inbox and can be answered there', async () => {
   const setup = scratch('permission');
-  await withApp(setup, async (window) => {
+  await withInbox(setup, async (window) => {
     const sessionId = await window.evaluate(
       (path) => self.agentBoard.agents.start({ zoneId: null, harness: 'claude', repo: { path }, prompt: 'Clean up', position: { x: 2400, y: 1600 }, cols: 120, rows: 32 }),
       setup.repo,
@@ -316,7 +294,7 @@ test('a permission asked by a plain agent loose on the board, in no zone, reache
 });
 
 test("a long tool input is clamped in the Captain's panel, so Allow and Deny stay in view until it is shown whole", async () => {
-  await withApp(scratch('long-permission'), async (window) => {
+  await withInbox(scratch('long-permission'), async (window) => {
     const captain = await window.evaluate(() => self.agentBoard.agents.startMaster({ harness: 'claude', cols: 120, rows: 32 }));
     await window.getByTestId('master-button').click();
     const panel = window.getByTestId('master-panel');
@@ -348,7 +326,7 @@ test("a long tool input is clamped in the Captain's panel, so Allow and Deny sta
 });
 
 test("an edit in the Captain's panel is its path and how many lines change, and opens to its last line with Allow and Deny in view", async () => {
-  await withApp(scratch('edit-permission'), async (window) => {
+  await withInbox(scratch('edit-permission'), async (window) => {
     const captain = await window.evaluate(() => self.agentBoard.agents.startMaster({ harness: 'claude', cols: 120, rows: 32 }));
     await window.getByTestId('master-button').click();
     const row = window.getByTestId('master-panel').getByTestId('master-for-you-item').filter({ hasText: captain.name });
@@ -369,10 +347,10 @@ test("an edit in the Captain's panel is its path and how many lines change, and 
 });
 
 test("a Claude agent's permission prompt stays answerable in the inbox long after the short hold, with its window never opened", async () => {
-  await withApp(
+  await withInbox(
     scratch('permission'),
     async (window) => {
-      const agent = await spawn(window, 'Clean up');
+      const agent = await spawnNew(window, 'Clean up');
       const asking = item(window, agent.sessionId);
       await openInbox(window);
       await expect(asking).toContainText('Wants to use Bash');
@@ -394,10 +372,10 @@ test("a Claude agent's permission prompt stays answerable in the inbox long afte
 });
 
 test("a Claude agent's permission prompt answered in its terminal instead leaves the inbox", async () => {
-  await withApp(
+  await withInbox(
     scratch('permission'),
     async (window) => {
-      const agent = await spawn(window, 'Clean up');
+      const agent = await spawnNew(window, 'Clean up');
       const asking = item(window, agent.sessionId);
       await openInbox(window);
       await expect(asking.getByRole('button', { name: 'Allow' })).toBeVisible();
@@ -421,10 +399,10 @@ test("a Claude agent's permission prompt answered in its terminal instead leaves
 });
 
 test("Claude's question dialog shows in Needs you as the quick ask with no Allow, and picking an option there answers Claude's own dialog", async () => {
-  await withApp(
+  await withInbox(
     scratch('ask-questions'),
     async (window) => {
-      const agent = await spawn(window, 'Set up the build');
+      const agent = await spawnNew(window, 'Set up the build');
       const asking = item(window, agent.sessionId);
       await expect(count(window)).toHaveAttribute('data-count', '1');
       const onTile = tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`));
@@ -442,8 +420,7 @@ test("Claude's question dialog shows in Needs you as the quick ask with no Allow
       await expect(count(window)).toHaveAttribute('data-count', '0');
       await openFromTile(window, agent);
       await expect(sessionWindow(window)).toBeVisible();
-      // Its window opens on the chat under the Simplified design, on its terminal under the Classic.
-      await expect(runDesign() === 'simplified' ? sessionWindow(window) : screen(window)).toContainText('Going with Redis.');
+      await expect(screen(window)).toContainText('Going with Redis.');
     },
     {},
     true,
@@ -451,8 +428,8 @@ test("Claude's question dialog shows in Needs you as the quick ask with no Allow
 });
 
 test("two subagents asking at once each get a row in the inbox, answered on their own, and the agent's terminal says why it waits", async () => {
-  await withApp(scratch('subagent-permission'), async (window) => {
-    const agent = await spawn(window, 'Clean up');
+  await withInbox(scratch('subagent-permission'), async (window) => {
+    const agent = await spawnNew(window, 'Clean up');
     const asking = item(window, agent.sessionId);
     const prompts = asking.getByTestId('inbox-prompt');
     await openInbox(window);
@@ -462,7 +439,7 @@ test("two subagents asking at once each get a row in the inbox, answered on thei
     // Its terminal shows no prompt while the inbox holds them, and says so.
     await asking.getByRole('button', { name: 'Open' }).click();
     await expect(window.getByTestId('held-prompts-notice')).toContainText('held for an answer in the Needs you inbox');
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
 
     await openInbox(window);
     await prompts.filter({ hasText: 'rm -rf build' }).getByRole('button', { name: 'Deny' }).click();
@@ -479,4 +456,119 @@ test("two subagents asking at once each get a row in the inbox, answered on thei
     await expect(screen(window)).not.toContainText('(y/n)');
     await expect(window.getByTestId('held-prompts-notice')).toHaveCount(0);
   });
+});
+
+const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
+
+/** The moment Undo has, shortened from 10 s for these tests. */
+const ACCEPT_MS = 1_500;
+
+/**
+ * Starts an agent, commits a change in its worktree, opens its pull request #35, green, on the fake GitHub, and runs
+ * `body` with Needs you open on its row. `merges` gives each `gh pr merge` run so far.
+ */
+async function withChanges(body: (window: Page, agent: Agent, head: string, merges: () => string[]) => Promise<void>): Promise<void> {
+  const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [] });
+  const setup = scratch('waiting');
+  git(setup.repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
+  try {
+    await withInbox(
+      setup,
+      async (window) => {
+        const agent = await spawnNew(window, 'Tidy the docs');
+        await expect.poll(async () => (await latestAgent(window, agent)).state, { timeout: TURN_MS }).toBe('waiting');
+        writeFileSync(join(agent.worktree, 'docs.md'), '# Docs\n');
+        git(agent.worktree, 'add', '.');
+        git(agent.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'Tidy the docs');
+        const head = git(agent.worktree, 'rev-parse', 'HEAD');
+        github.setState({
+          ...FAKE_GITHUB_STATE,
+          pullRequests: [
+            {
+              repo: 'acme/app',
+              number: 35,
+              title: 'Tidy the docs',
+              headRefName: agent.branch,
+              headRefOid: head,
+              state: 'OPEN',
+              isDraft: false,
+              statusCheckRollup: [{ __typename: 'CheckRun', name: 'build', status: 'COMPLETED', conclusion: 'SUCCESS' }],
+              author: 'octocat',
+            },
+          ],
+        });
+        await openInbox(window);
+        await expect(item(window, agent.sessionId)).toHaveAttribute('data-kind', 'accept', { timeout: TURN_MS });
+        await body(window, agent, head, () => github.calls().map((call) => call.args.join(' ')).filter((call) => call.startsWith('pr merge')));
+      },
+      { AGENT_BOARD_GH: github.gh, AGENT_BOARD_PULL_REQUEST_POLL_MS: '200', AGENT_BOARD_ACCEPT_AFTER_MS: String(ACCEPT_MS) },
+      true,
+    );
+  } finally {
+    github.dispose();
+  }
+}
+
+test('changes ready to accept: Accept changes waits a moment, Undo then merges nothing, and left alone it merges at the commit shown', async () => {
+  await withChanges(async (window, agent, head, merges) => {
+    const ready = item(window, agent.sessionId);
+    // Its title is its name here, so the line doesn't say it twice.
+    await expect(ready.getByTestId('inbox-accept-line')).toHaveText('Pull request #35 is ready to merge.');
+    const accept = ready.getByRole('button', { name: `Accept ${agent.name}'s changes` });
+    await expect(accept).toBeEnabled({ timeout: TURN_MS });
+    await expect(ready.getByTestId('inbox-accept-why')).toHaveText(`Squash-merges it, then closes ${agent.name}, removes its worktree and deletes ${agent.branch}.`);
+
+    // Undo inside the moment: nothing is merged, and Accept is back.
+    await accept.click();
+    await expect(ready.getByTestId('inbox-accept-wait')).toContainText('Merging in');
+    await ready.getByRole('button', { name: `Undo accepting ${agent.name}'s changes` }).click();
+    await expect(accept).toBeEnabled();
+    await window.waitForTimeout(ACCEPT_MS + 1_000);
+    expect(merges()).toEqual([]);
+
+    // Left alone, it merges at the commit shown, with the clean-up last used here (all of it, the first time).
+    await accept.click();
+    await expect.poll(merges, { timeout: TURN_MS }).toEqual([`pr merge 35 --repo acme/app --squash --match-head-commit ${head}`]);
+    await expect(ready).toHaveCount(0, { timeout: TURN_MS });
+  });
+});
+
+test('an accept is dropped, merging nothing, when the agent is sent more work before its moment comes', async () => {
+  await withChanges(async (window, agent, _head, merges) => {
+    const accept = item(window, agent.sessionId).getByRole('button', { name: `Accept ${agent.name}'s changes` });
+    await expect(accept).toBeEnabled({ timeout: TURN_MS });
+    const finished = (await latestAgent(window, agent)).finishedAt;
+    await accept.click();
+    // The user replies instead: the agent takes another turn, and its row (with Undo) may leave the list meanwhile.
+    await window.evaluate(({ sessionId }) => self.agentBoard.agents.answer(sessionId, 'Also bump the version'), { sessionId: agent.sessionId });
+    await expect.poll(async () => (await latestAgent(window, agent)).finishedAt, { timeout: TURN_MS }).not.toBe(finished);
+    await window.waitForTimeout(ACCEPT_MS + 1_000);
+    expect(merges()).toEqual([]);
+    await expect(window.getByText(`Didn't merge #35: ${agent.name} has moved on since you accepted it.`)).toBeVisible();
+  });
+});
+
+test('an agent that crashed is listed as a problem, saying so, until it is dismissed', async () => {
+  await withInbox(
+    scratch('crash'),
+    async (window) => {
+      const agent = await spawnNew(window, 'Do the work');
+      await expect.poll(async () => (await latestAgent(window, agent)).state, { timeout: TURN_MS }).toBe('failed');
+      await openInbox(window);
+      const problem = item(window, agent.sessionId);
+      await expect(problem).toHaveAttribute('data-kind', 'problem');
+      await expect(problem.getByTestId('inbox-problem-line')).toHaveText(/^It stopped with an error/);
+      // Opening it doesn't get it going again, so it stays listed until it is dismissed.
+      await problem.getByRole('button', { name: `Open ${agent.name}` }).click();
+      await expect(sessionWindow(window)).toBeVisible();
+      await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
+      await openInbox(window);
+      // A row's Dismiss shows only while the row is hovered or focused.
+      await problem.hover();
+      await problem.getByRole('button', { name: `Dismiss ${agent.name}'s request` }).click();
+      await expect(problem).toHaveCount(0);
+    },
+    {},
+    true,
+  );
 });

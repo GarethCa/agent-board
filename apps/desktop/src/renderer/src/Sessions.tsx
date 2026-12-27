@@ -6,11 +6,11 @@ import { useBoardCommands } from './board/commands';
 import { HarnessMark } from './board/HarnessMark';
 import { errorMessage } from '../../shared/errors';
 import { HARNESSES } from './harness';
-import { agentPill, STATE_LABELS, TILE_STATE_LABELS } from './states';
+import { agentPill, stateLabel, TILE_STATE_LABELS } from './states';
 import { useNeedsYouShows } from './needs-you-setting';
 import { Button, EmptyState, PanelRow, Section, StatusPill, Tag, Tooltip, useToast } from './ui';
 import { useSessionWindows } from './windows/SessionWindows';
-import { panesLabel } from './session/panes';
+import { plural } from '@agent-board/daemon/text-words';
 import { liveShellCount } from './session/tabs';
 
 interface SessionsProps {
@@ -55,7 +55,7 @@ export function Sessions({ agents, shells = [], filter = '', open, onOpenChange,
   const count = agents.length + liveShells.length + others.length;
 
   return (
-    <Section label={`Agents and shells (${count})`} meta={count === 0 ? undefined : `${agents.length} agents · ${liveShells.length + others.length} shells`} open={open} onOpenChange={onOpenChange}>
+    <Section label="Agents and shells" meta={count === 0 ? 'None' : `${agents.length} agents · ${liveShells.length + others.length} shells`} open={open} onOpenChange={onOpenChange}>
       {shownAgents.length + shownShells.length + shownOthers.length === 0 ? (
         <EmptyState framed={false} title={count === 0 ? 'Nothing running' : 'Nothing matches'}>
           {count === 0 ? 'Agents and shells you start show here.' : undefined}
@@ -69,7 +69,7 @@ export function Sessions({ agents, shells = [], filter = '', open, onOpenChange,
               id={agent.sessionId}
               mark={<HarnessMark harness={agent.harness} />}
               name={agent.name}
-              end={<StatusPill {...agentPill(agent, shows, TILE_STATE_LABELS)} title={STATE_LABELS[agent.state]} />}
+              end={<StatusPill {...agentPill(agent, shows, TILE_STATE_LABELS)} title={stateLabel(agent)} />}
               onShow={picked(() => board.focusSession(agent.sessionId))}
               onOpen={picked(() => onOpenAgent(agent))}
             />
@@ -81,7 +81,7 @@ export function Sessions({ agents, shells = [], filter = '', open, onOpenChange,
               id={shell.id}
               mark={<HarnessMark harness="shell" />}
               name={shell.name}
-              end={<Tag>{panesLabel(paneIds(shell.layout).length)}</Tag>}
+              end={<Tag>{plural(paneIds(shell.layout).length, 'pane')}</Tag>}
               onShow={picked(() => board.focusSession(paneIds(shell.layout)[0]!))}
               onOpen={picked(() => onOpenShell(shell))}
             />

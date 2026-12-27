@@ -1,4 +1,4 @@
-import { GhError, runGh, type GhOptions } from './gh.ts';
+import { GhError, NOT_FOUND, runGh, type GhOptions } from './gh.ts';
 import { pullRequestOfUrl, type PullRequestRef } from './pull-request-ref.ts';
 
 /** A pull request's state, as a tile shows it. */
@@ -60,14 +60,24 @@ function toPullRequest(pr: GhPullRequest): PullRequest {
 /** At most this many pull requests per `gh pr list`. */
 const MAX_PULL_REQUESTS = 20;
 
-/** What gh says when there is no such repo or pull request; not a network failure's "could not resolve host". */
-const NO_SUCH_PULL_REQUEST = /GraphQL: Could not resolve to (a Repository|a PullRequest|an issue or pull request)/;
-
 /** What gh says in a repo none of whose remotes is on GitHub. */
 const NOT_ON_GITHUB = /no git remotes found|none of the git remotes configured/i;
 
 /** Where gh is asked about pull requests: in `repo` (`owner/repo`), or else the GitHub repo of the git repo at `cwd`. */
 type PullRequestOptions = GhOptions & { cwd: string; repo?: string };
+
+/** The `--repo` flag for `repo`; without one, gh infers the repo itself. */
+const repoArgs = ({ repo }: { repo?: string }): string[] => (repo === undefined ? [] : ['--repo', repo]);
+
+/** `gh pr list` narrowed by `args`, newest first, each with `fields`; none in a repo with no GitHub remote. */
+async function prList<T>(args: string[], fields: string, options: PullRequestOptions): Promise<T[]> {
+  try {
+    return JSON.parse(await runGh(['pr', 'list', ...args, '--json', fields], options)) as T[];
+  } catch (error) {
+    if (error instanceof GhError && NOT_ON_GITHUB.test(error.stderr)) return [];
+    throw error;
+  }
+}
 
 /**
  * The pull requests, open or not, whose head is `branch`, newest first, through the user's own `gh` login: in `repo`
@@ -90,7 +100,7 @@ const MAX_SAME_NAME = 100;
 export async function findOwnOpenPullRequest(head: string, headCommit: string, options: PullRequestOptions): Promise<{ url: string; atCommit: boolean } | undefined> {
   const out = await runGh(
     [
-      ...['pr', 'list', ...(options.repo === undefined ? [] : ['--repo', options.repo]), '--head', head],
+      ...['pr', 'list', ...repoArgs(options), '--head', head],
       ...['--state', 'open', '--limit', String(MAX_SAME_NAME), '--json', 'url,isCrossRepository,headRefOid'],
     ],
     options,
@@ -112,7 +122,7 @@ export async function viewPullRequest(ref: PullRequestRef, options: GhOptions & 
       await runGh(['pr', 'view', String(ref.number), '--repo', ref.repo, '--json', PULL_REQUEST_FIELDS], options),
     ) as GhPullRequest;
   } catch (error) {
-    if (error instanceof GhError && NO_SUCH_PULL_REQUEST.test(error.stderr)) return undefined;
+    if (error instanceof GhError && NOT_FOUND.test(error.stderr)) return undefined;
     throw error;
   }
   return toPullRequest(found);
@@ -176,14 +186,8 @@ interface GhOpenPullRequest {
  * GitHub remote. Failures are `TrackerError`s.
  */
 export async function listOpenPullRequests(options: PullRequestOptions, viewer: string): Promise<OpenPullRequest[]> {
-  let found: GhOpenPullRequest[];
-  try {
-    const args = ['pr', 'list', '--state', 'open', ...(options.repo === undefined ? [] : ['--repo', options.repo]), '--limit', String(MAX_OPEN_PULL_REQUESTS)];
-    found = JSON.parse(await runGh([...args, '--json', 'number,title,url,isDraft,headRefName,author,reviewRequests'], options)) as GhOpenPullRequest[];
-  } catch (error) {
-    if (error instanceof GhError && NOT_ON_GITHUB.test(error.stderr)) return [];
-    throw error;
-  }
+  const args = ['--state', 'open', ...repoArgs(options), '--limit', String(MAX_OPEN_PULL_REQUESTS)];
+  const found = await prList<GhOpenPullRequest>(args, 'number,title,url,isDraft,headRefName,author,reviewRequests', options);
   return found.flatMap((pr) => {
     const ref = pullRequestOfUrl(pr.url);
     if (ref === undefined) return [];
@@ -201,20 +205,8 @@ export async function listOpenPullRequests(options: PullRequestOptions, viewer: 
 
 /** `gh pr list` of every state, narrowed by `filter`, newest first. */
 async function pullRequestList(filter: string[], options: PullRequestOptions): Promise<PullRequest[]> {
-  let found: GhPullRequest[];
-  try {
-    const args = [
-      ...['pr', 'list', ...(options.repo === undefined ? [] : ['--repo', options.repo]), ...filter],
-      ...['--state', 'all', '--limit', String(MAX_PULL_REQUESTS)],
-    ];
-    found = JSON.parse(
-      await runGh([...args, '--json', PULL_REQUEST_FIELDS], options),
-    ) as GhPullRequest[];
-  } catch (error) {
-    if (error instanceof GhError && NOT_ON_GITHUB.test(error.stderr)) return [];
-    throw error;
-  }
-  return found.map(toPullRequest);
+  const args = [...repoArgs(options), ...filter, '--state', 'all', '--limit', String(MAX_PULL_REQUESTS)];
+  return (await prList<GhPullRequest>(args, PULL_REQUEST_FIELDS, options)).map(toPullRequest);
 }
 
 /** A pull request's state as gh gives it, with a draft told apart. */
@@ -234,7 +226,7 @@ export async function mergePullRequest(number: number, options: GhOptions & { cw
       'pr',
       'merge',
       String(number),
-      ...(options.repo === undefined ? [] : ['--repo', options.repo]),
+      ...repoArgs(options),
       '--squash',
       ...(options.headCommit === undefined ? [] : ['--match-head-commit', options.headCommit]),
     ],
@@ -255,7 +247,7 @@ export async function createPullRequest(
     [
       'pr',
       'create',
-      ...(options.repo === undefined ? [] : ['--repo', options.repo]),
+      ...repoArgs(options),
       '--head',
       options.head,
       '--title',

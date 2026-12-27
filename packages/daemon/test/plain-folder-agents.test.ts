@@ -5,10 +5,9 @@ import { join, relative } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import * as gitModule from '../src/git.ts';
-import { BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from '../src/board-env.ts';
-import { newAgent, openBoardSession } from '../src/board-ops.ts';
+import { newAgent } from '../src/board-ops.ts';
 import { RPC_ERROR, type HookEvent } from '../src/protocol.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, boardSession } from './helpers.ts';
 
 vi.mock('../src/git.ts', async (importOriginal) => {
   const original = await importOriginal<typeof gitModule>();
@@ -166,37 +165,20 @@ describe('an orchestrator in a group with no repo', () => {
   /** A crew member the lead starts in `repo`, then a reviewer it starts from that member's branch, as `agent-board new` does. */
   async function reviewOfCrew(ctx: Awaited<ReturnType<typeof lead>>, repo: string) {
     const crew = await ctx.connection.call('orchestrator.spawn', { token: ctx.token, name: 'ledger', repo, prompt: 'Fix it' });
-    const session = await openBoardSession({ [BOARD_SOCKET_ENV]: ctx.daemon.socketPath, [BOARD_TOKEN_ENV]: ctx.token });
-    try {
-      const started = await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: 'agent:ledger' });
-      return { crew, reviewer: started.json as { repoRoot: string; reviews: { branch: string } | null } };
-    } finally {
-      session.close();
-    }
+    const session = await boardSession(ctx.daemon, ctx.token);
+    const started = await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: 'agent:ledger' });
+    return { crew, reviewer: started.json as { repoRoot: string; reviews: { branch: string } | null } };
   }
-
-  it('starts a reviewer of a crew member in that member’s repo', async () => {
-    const ctx = await lead();
-    const repo = tempRepo('bank');
-
-    const { crew, reviewer } = await reviewOfCrew(ctx, repo);
-
-    expect(reviewer).toMatchObject({ repoRoot: repo, reviews: { branch: crew.branch } });
-  });
 
   it('starts a reviewer of a crew member in that member’s repo, in a zone bound to another', async () => {
     const ctx = await lead();
     const bound = await ctx.client.call('zone.add', { path: tempRepo('bound'), name: 'bound', ...at });
     // A plain tile, so its reviewer is a huddle of its own in the zone asked rather than a helper beside it.
     const crew = await ctx.connection.call('orchestrator.spawn', { token: ctx.token, name: 'ledger', repo: tempRepo('bank'), prompt: 'Fix it', solo: true });
-    const session = await openBoardSession({ [BOARD_SOCKET_ENV]: ctx.daemon.socketPath, [BOARD_TOKEN_ENV]: ctx.token });
-    try {
-      const started = await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: 'agent:ledger', zone: 'zone:bound' });
-      expect(started.json).toMatchObject({ repoRoot: crew.repoRoot, reviews: { branch: crew.branch } });
-      expect((await ctx.client.call('agent.list')).find((each) => each.name === 'review')).toMatchObject({ zoneId: bound.id });
-    } finally {
-      session.close();
-    }
+    const session = await boardSession(ctx.daemon, ctx.token);
+    const started = await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: 'agent:ledger', zone: 'zone:bound' });
+    expect(started.json).toMatchObject({ repoRoot: crew.repoRoot, reviews: { branch: crew.branch } });
+    expect((await ctx.client.call('agent.list')).find((each) => each.name === 'review')).toMatchObject({ zoneId: bound.id });
   });
 
   it('starts a reviewer of a crew member in that member’s repo, not the group’s default', async () => {

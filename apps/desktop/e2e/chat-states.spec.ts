@@ -1,6 +1,6 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { CHAT_LOOKS, closeChatView, launch, openChatView, sessionWindow, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
+import { CHAT_LOOKS, closeChatView, launch, openChat, openChatView, sessionWindow, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
 import { openSettings, settingsSection } from './settings-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
@@ -9,15 +9,11 @@ import { scratch } from './scratch.ts';
 // where it shows. The fake claude's `orchestrate` scenario plays each state by its prompt; nothing here answers for the
 // user but the clicks.
 
-/** Opens the agent named `name`'s session window on its chat, and returns the chat's frame. */
-async function openChat(window: Page, name: string): Promise<Locator> {
-  await tile(window).filter({ hasText: name }).dblclick();
-  await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
-  return sessionWindow(window).getByTestId('chat-frame');
-}
+/** The tile of the agent named `name`. */
+const tileNamed = (window: Page, name: string) => tile(window).filter({ hasText: name });
 
 async function closeChat(window: Page): Promise<void> {
-  await window.getByRole('button', { name: 'Close session window' }).click();
+  await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
   await expect(sessionWindow(window)).toBeHidden();
 }
 
@@ -47,7 +43,7 @@ for (const look of ['Column', 'Hover'] as const) {
       // A permission prompt, allowed from the chat: the turn goes on and ends, done.
       await spawnAgent(window, 'monorepo', 'Ask permission', { name: 'asker' });
       if (look === 'Hover') await pickHoverInSettings(window);
-      let chat = await openChat(window, 'asker');
+      let chat = await openChat(window, tileNamed(window, 'asker'));
       await expect(chat).toHaveAttribute('data-style', look.toLowerCase());
       // View over the chat has the same choice, and every chat follows it.
       const menu = await openChatView(sessionWindow(window));
@@ -63,7 +59,7 @@ for (const look of ['Column', 'Hover'] as const) {
 
       // A plan: Open plan shows it in the window's Plan tab, and Approve answers it in place.
       await spawnAgent(window, 'monorepo', 'Plan: Cache the product pages', { name: 'planner' });
-      chat = await openChat(window, 'planner');
+      chat = await openChat(window, tileNamed(window, 'planner'));
       await expect(chat.getByTestId('chat-live')).toHaveAttribute('data-live', 'plan', { timeout: TURN_MS });
       await expect(chat.getByTestId('chat-live')).toContainText('Cache the product pages');
       if (look === 'Column') {
@@ -78,7 +74,7 @@ for (const look of ['Column', 'Hover'] as const) {
 
       // A question: answered with one of its options, or in the user's own words.
       await spawnAgent(window, 'monorepo', 'Ask: Which cache should the product pages use? | Redis | In-memory LRU', { name: 'questioner' });
-      chat = await openChat(window, 'questioner');
+      chat = await openChat(window, tileNamed(window, 'questioner'));
       const asking = chat.getByTestId('chat-live');
       await expect(asking).toHaveAttribute('data-live', 'ask', { timeout: TURN_MS });
       await expect(asking).toContainText('Which cache should the product pages use?');
@@ -94,7 +90,7 @@ for (const look of ['Column', 'Hover'] as const) {
 
       // A usage limit, moved on from the chat with Continue on credits.
       await spawnAgent(window, 'monorepo', 'Hit the rate limit', { name: 'limited' });
-      chat = await openChat(window, 'limited');
+      chat = await openChat(window, tileNamed(window, 'limited'));
       await expect(chat.getByTestId('chat-live')).toHaveAttribute('data-live', 'rate-limited', { timeout: TURN_MS });
       await expect(chat.getByTestId('chat-live')).toContainText('Usage limit');
       await chat.getByTestId('chat-live').getByRole('button', { name: 'Continue on credits' }).click();
@@ -103,7 +99,7 @@ for (const look of ['Column', 'Hover'] as const) {
 
       // Thinking, then a subagent: the call opens to the subagent's own conversation.
       await spawnAgent(window, 'monorepo', 'Think, then send a subagent', { name: 'explorer' });
-      chat = await openChat(window, 'explorer');
+      chat = await openChat(window, tileNamed(window, 'explorer'));
       await expect(chat.getByTestId('chat-assistant').last()).toHaveText('The explorer found where sessions are created.', { timeout: TURN_MS });
       await expect(chat.getByTestId('chat-thinking')).toHaveCount(1);
       await expect(chat.getByTestId('chat-live')).toHaveAttribute('data-live', 'done');

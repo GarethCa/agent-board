@@ -4,13 +4,14 @@
 // wait`) is told once someone else ticks it, or the card closes. Nothing else is typed: naming an agent on a step sends
 // it nothing. What a change tells is typed only once the change is saved.
 import { createHash, randomUUID } from 'node:crypto';
-import { boardCaller, connectionAgent, isOwnLiveSession, type BoardCallerSources, type BoardConnection } from './board.ts';
+import { zoneCorner } from './board-layout.ts';
+import { boardCaller, type BoardCallerSources, type BoardConnection, agentCaller, visibleOfKind } from './board.ts';
+import { checkCardSizes } from './card-fold.ts';
 import { notReadBecause, readsItem } from './item-scope.ts';
 import { isObject } from './json.ts';
 import { keyedQueue } from './keyed-queue.ts';
-import { invalidParams, optionalBooleanParam, optionalStringParam, paramsObject, stringParam } from './params.ts';
+import { invalidParams, optionalBooleanParam, optionalStringParam, outOfScope, paramsObject, stringParam } from './params.ts';
 import {
-  BOARD_ERROR,
   MAX_FLAG_LENGTH,
   MAX_ITEM_DATA_BYTES,
   MAX_PLAN_TITLE_LENGTH,
@@ -19,7 +20,6 @@ import {
   STEP_KINDS,
   STEPS_ASK_ENDS,
   STEPS_CARD_SIZE,
-  isCardSize,
   type Agent,
   type AgentAsk,
   type AgentStepsWait,
@@ -33,14 +33,15 @@ import {
   type StepsAskEnd,
   type StepsChange,
   type StepsData,
-  type StepsWho,
+  type Who,
   type DaemonCall,
 } from './protocol.ts';
-import { RpcMethodError, type RpcHandlers } from './rpc.ts';
+import type { RpcHandlers } from './rpc.ts';
 import { answerWords, stepsProblem } from './steps-format.ts';
-import { oneLine } from './terminal-input.ts';
+import { promptLine } from './terminal-input.ts';
 import { cutText } from './text-words.ts';
 import type { AgentHost } from './agents.ts';
+import { USER, agentWho, sameWho, whoName, isWho } from './who.ts';
 
 type StepsMethods = Pick<DaemonMethods, 'board.newSteps' | 'board.readSteps' | 'board.updateSteps' | 'steps.answer' | 'steps.tick' | 'steps.send'>;
 
@@ -79,17 +80,8 @@ interface Changed {
   answersAsk?: { sessionId: string; askId: string; answers: (AskAnswer | null)[] };
 }
 
-const outOfScope = (message: string) => new RpcMethodError(BOARD_ERROR.outOfScope, message);
-
-const USER: StepsWho = { kind: 'user' };
-
-const sameWho = (a: StepsWho | null, b: StepsWho) => a !== null && a.kind === b.kind && (a.kind === 'user' || (b.kind === 'agent' && a.sessionId === b.sessionId));
-
-const agentWho = (agent: Pick<Agent, 'sessionId' | 'name'>): StepsWho => ({ kind: 'agent', sessionId: agent.sessionId, name: agent.name });
-
-/** Who in words, for a message: "the user", or the agent's name; `Whoname` to start a sentence with. */
-const whoName = (who: StepsWho) => (who.kind === 'user' ? 'the user' : who.name);
-const whoToStart = (who: StepsWho) => (who.kind === 'user' ? 'The user' : who.name);
+/** Who in words, to start a sentence with. */
+const whoToStart = (who: Who) => (who.kind === 'user' ? 'The user' : who.name);
 
 /** Throws `invalidParams` if `data` is past an item's size cap: `what` is the change that took it there. */
 function checkSize(data: StepsData, what: string): void {
@@ -139,9 +131,6 @@ function checkedAnswer(step: Pick<Step, 'kind' | 'choices'>, value: unknown): St
   }
 }
 
-/** Whether `who` is a `StepsWho` (with its name, when `named`), or null where `nullable`. */
-const isWho = (who: unknown, named: boolean) => isObject(who) && (who.kind === 'user' || (who.kind === 'agent' && typeof who.sessionId === 'string' && (!named || typeof who.name === 'string')));
-
 /** Whether `step` has the fields a draft and a stored step share, of their types. */
 const isStepShape = (step: unknown): step is Record<string, unknown> =>
   isObject(step) &&
@@ -154,7 +143,7 @@ const isStepShape = (step: unknown): step is Record<string, unknown> =>
   (step.link === null || typeof step.link === 'string');
 
 /** Whether `value` is a tick or an answer's stamp: who and when. */
-const isStamp = (value: unknown): value is Record<string, unknown> => isObject(value) && isWho(value.by, true) && typeof value.at === 'string';
+const isStamp = (value: unknown): value is Record<string, unknown> => isObject(value) && isWho(value.by) && typeof value.at === 'string';
 
 /** The step drafts `value` holds, checked as a set after `before`; throws `invalidParams` saying what is wrong. */
 function checkedDrafts(value: unknown, before: readonly Step[] = []): StepDraft[] {
@@ -176,14 +165,14 @@ function checkedDrafts(value: unknown, before: readonly Step[] = []): StepDraft[
 export function checkStepsData(data: Record<string, unknown>): void {
   const fail = (what: string) => invalidParams(`a steps card's ${what}`);
   if (typeof data.title !== 'string' || data.title.trim() === '' || data.title.length > MAX_PLAN_TITLE_LENGTH) throw fail(`title must be 1 to ${MAX_PLAN_TITLE_LENGTH} characters`);
-  if (!isWho(data.madeBy, true) || !isWho(data.answeredBy, true)) throw fail("madeBy and answeredBy must be { kind: 'user' } or { kind: 'agent', sessionId, name }");
+  if (!isWho(data.madeBy) || !isWho(data.answeredBy)) throw fail("madeBy and answeredBy must be { kind: 'user' } or { kind: 'agent', sessionId, name }");
   const steps = data.steps;
   if (!Array.isArray(steps)) throw fail('steps must be a list');
   for (const [at, step] of steps.entries()) {
     const ok =
       isStepShape(step) &&
       typeof step.id === 'string' &&
-      (step.who === null || isWho(step.who, true)) &&
+      (step.who === null || isWho(step.who)) &&
       (step.done === null || isStamp(step.done)) &&
       (step.answer === null || isStamp(step.answer));
     if (!ok) throw fail(`step ${at + 1} must be { id, kind, text, section, required, choices, who, link, done, answer }`);
@@ -207,8 +196,7 @@ export function checkStepsData(data: Record<string, unknown>): void {
   if (!sentOk) throw fail('sent must be null or { at, answers }');
   if (!(data.closedAt === null || typeof data.closedAt === 'string')) throw fail('closedAt must be null or a time');
   if (data.collapsed !== undefined && typeof data.collapsed !== 'boolean') throw fail('collapsed must be true or false');
-  if (data.openSize !== undefined && !isCardSize(data.openSize)) throw fail('openSize must be { width, height }');
-  if (data.foldedSize !== undefined && !isCardSize(data.foldedSize)) throw fail('foldedSize must be { width, height }');
+  checkCardSizes(data, fail);
   const fromAsk = data.fromAsk;
   const endedOk = (ended: unknown) => ended === null || (isObject(ended) && typeof ended.at === 'string' && (STEPS_ASK_ENDS as readonly unknown[]).includes(ended.how));
   if (fromAsk !== undefined && !(isObject(fromAsk) && typeof fromAsk.askId === 'string' && endedOk(fromAsk.ended))) {
@@ -218,7 +206,7 @@ export function checkStepsData(data: Record<string, unknown>): void {
 
 /** `text` on one line and at most `max` characters, cut with an ellipsis. */
 const fitted = (text: string, max: number) => {
-  const line = oneLine(text);
+  const line = promptLine(text);
   return line.length > max ? `${line.slice(0, max - 1)}…` : line;
 };
 
@@ -272,7 +260,7 @@ const askAnswers = (data: StepsData): (AskAnswer | null)[] =>
 const stepsOf = (item: BoardItem) => item.data as unknown as StepsData;
 
 /** Whether `me` made the set, answers it, or is named on one of its steps. */
-const involved = (me: StepsWho, data: StepsData) => sameWho(data.madeBy, me) || sameWho(data.answeredBy, me) || data.steps.some((step) => sameWho(step.who, me));
+const involved = (me: Who, data: StepsData) => sameWho(data.madeBy, me) || sameWho(data.answeredBy, me) || data.steps.some((step) => sameWho(step.who, me));
 
 export interface StepsHost {
   /** `items` as the connection may see them: a board-token agent sees only the steps cards it reads (`readsItem`). */
@@ -376,18 +364,16 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
   };
 
   /** Whether the agent is live: an agent that ended, or went, answers nothing. */
-  const live = (who: StepsWho) => who.kind === 'agent' && options.agents.get(who.sessionId)?.endedAt === null;
+  const live = (who: Who) => who.kind === 'agent' && options.agents.get(who.sessionId)?.endedAt === null;
   /** Who answers the set now: its orchestrator while it is live, else the user. */
-  const answerer = (data: StepsData): StepsWho => (data.answeredBy.kind === 'agent' && !live(data.answeredBy) ? USER : data.answeredBy);
+  const answerer = (data: StepsData): Who => (data.answeredBy.kind === 'agent' && !live(data.answeredBy) ? USER : data.answeredBy);
 
   const reads = (agent: Agent, item: BoardItem) => readsItem(agent, item, involved(agentWho(agent), stepsOf(item)));
 
   /** The live agent whose own session holds the call's board token: never a shell's, nor an ended agent's. */
   const caller = (p: Record<string, unknown>, connection: BoardConnection): Agent => {
-    const who = boardCaller(options, stringParam(p, 'token'), connection);
-    const me = who.kind === 'agent' ? options.agents.get(who.tileId) : undefined;
-    if (me === undefined || !isOwnLiveSession(me, who.sessionId)) throw invalidParams("only a live agent uses steps cards, from its own session: not a shell, nor an ended agent's");
-    return me;
+    const refusal = "only a live agent uses steps cards, from its own session: not a shell, nor an ended agent's";
+    return agentCaller(options, p, connection, refusal, refusal);
   };
 
   /** The live orchestrator that started the agent, which answers its questions instead of the user; never the Captain. */
@@ -414,9 +400,9 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
   };
 
   /** Steps from drafts, `maker` doing those it doesn't name anyone for. */
-  const fromDrafts = (drafts: StepDraft[], maker: StepsWho): Step[] =>
+  const fromDrafts = (drafts: StepDraft[], maker: Who): Step[] =>
     drafts.map((draft) => {
-      let who: StepsWho | null = null;
+      let who: Who | null = null;
       if (draft.kind === 'todo') {
         if (draft.who === null) who = maker;
         else if (draft.who.kind === 'user') who = USER;
@@ -430,7 +416,7 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
     });
 
   /** `step` ticked (or unticked) by `by`; a tick tells the agents waiting on it, but `by` itself. */
-  const ticked = (item: BoardItem, data: StepsData, step: Step, by: StepsWho, done: boolean): Changed => {
+  const ticked = (item: BoardItem, data: StepsData, step: Step, by: Who, done: boolean): Changed => {
     const steps = data.steps.map((each) => (each === step ? { ...each, done: done ? { by, at: now() } : null } : each));
     if (!done) return { data: { ...data, steps } };
     const told = data.waits
@@ -440,7 +426,7 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
   };
 
   /** The set's answers sent to its maker by `by`: every one the first time, then those new or changed. */
-  const sent = (item: BoardItem, data: StepsData, by: StepsWho): Changed => {
+  const sent = (item: BoardItem, data: StepsData, by: Who): Changed => {
     if (data.madeBy.kind !== 'agent') throw invalidParams('the user made this list: there is no one to send it to');
     const questions = data.steps.filter((step) => step.kind !== 'todo');
     if (questions.length === 0) throw invalidParams(`“${data.title}” asks nothing: there are no answers to send`);
@@ -452,7 +438,7 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
     // After a Send, a question added since is told once it is answered; one changed since, either way.
     const telling = before === undefined ? questions : questions.filter((step) => (before[step.id] === undefined ? step.answer !== null : before[step.id] !== answers[step.id]));
     if (telling.length === 0) throw invalidParams('nothing changed since the answers were sent');
-    const lines = telling.map((step) => `${placeOf(data, step)}. ${oneLine(step.text)}\n   ${words.get(step.id)!.replace(/\n/g, '\n   ')}`);
+    const lines = telling.map((step) => `${placeOf(data, step)}. ${promptLine(step.text)}\n   ${words.get(step.id)!.replace(/\n/g, '\n   ')}`);
     const what = before === undefined ? 'answered' : `updated ${telling.length === 1 ? 'an answer' : `${telling.length} answers`} on`;
     const text = `[agent-board] ${whoToStart(by)} ${what} your steps “${data.title}” (item:${item.id}):\n\n${lines.join('\n')}`;
     const told = [{ sessionId: data.madeBy.sessionId, text }];
@@ -472,14 +458,14 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
   };
 
   /** `step` answered `answer` by `by`, or its answer taken back with null. */
-  const answered = (data: StepsData, step: Step, answer: unknown, by: StepsWho): Changed => {
+  const answered = (data: StepsData, step: Step, answer: unknown, by: Who): Changed => {
     if (step.kind === 'todo') throw invalidParams(`step ${placeOf(data, step)} is a to-do: tick it instead`);
     const value = answer === null ? null : checkedAnswer(step, answer);
     return { data: { ...data, steps: data.steps.map((each) => (each === step ? { ...each, answer: value === null ? null : { value, by, at: now() } } : each)) } };
   };
 
   /** The card closed by `by`: those waiting on a to-do are told it won't be ticked. */
-  const closed = (item: BoardItem, data: StepsData, by: StepsWho): Changed => {
+  const closed = (item: BoardItem, data: StepsData, by: Who): Changed => {
     const told = data.waits
       .filter((wait) => !(by.kind === 'agent' && wait.sessionId === by.sessionId))
       .map((wait) => {
@@ -554,12 +540,7 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
   };
 
   const host: StepsHost = {
-    visible(items, connection) {
-      const me = connectionAgent(options, connection);
-      if (me === undefined) return items;
-      if (me === null) return items.filter((item) => item.kind !== 'steps');
-      return items.filter((item) => item.kind !== 'steps' || reads(me, item));
-    },
+    visible: (items, connection) => visibleOfKind(options, connection, items, 'steps', reads),
 
     async fromAsk(sessionId, ask, ended) {
       const agent = options.agents.get(sessionId);
@@ -567,7 +548,7 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
       const title = ask.questions.length === 1 ? fitted(ask.question, MAX_PLAN_TITLE_LENGTH) : `${agent.name} asks ${ask.questions.length} questions`;
       const data: StepsData = { title, madeBy: agentWho(agent), answeredBy: USER, steps: askSteps(ask), sent: null, waits: [], closedAt: null, fromAsk: { askId: ask.id, ended } };
       checkSize(data, 'that ask');
-      const spot = (await options.place(sessionId, STEPS_CARD_SIZE)) ?? { zoneId: agent.zoneId, x: 0, y: 0, boardId: agent.boardId };
+      const spot = (await options.place(sessionId, STEPS_CARD_SIZE)) ?? zoneCorner(agent);
       return options.call('item.create', { kind: 'steps', ...spot, ...STEPS_CARD_SIZE, data: { ...data } });
     },
 
@@ -625,13 +606,13 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
           const lead = leadOf(me);
           const data: StepsData = { title, madeBy: self, answeredBy: lead === undefined ? USER : agentWho(lead), steps, sent: null, waits: [], closedAt: null };
           checkSize(data, 'those steps');
-          const spot = (await options.place(me.sessionId, STEPS_CARD_SIZE)) ?? { zoneId: me.zoneId, x: 0, y: 0, boardId: me.boardId };
+          const spot = (await options.place(me.sessionId, STEPS_CARD_SIZE)) ?? zoneCorner(me);
           const item = await options.call('item.create', { kind: 'steps', ...spot, ...STEPS_CARD_SIZE, data: { ...data } });
           // A crew member's questions are its orchestrator's to answer: its flag goes there, as its `ask` would.
           const asks = steps.filter((step) => step.kind !== 'todo').length;
           if (lead !== undefined && asks > 0) {
             const head = `${asks === 1 ? 'a question' : `${asks} questions`} to answer (agent-board steps read item:${item.id}): `;
-            options.agents.flag(me.sessionId, `${head}${cutText(oneLine(title), MAX_FLAG_LENGTH - head.length)}`, null);
+            options.agents.flag(me.sessionId, `${head}${cutText(promptLine(title), MAX_FLAG_LENGTH - head.length)}`, null);
           }
           return item;
         },

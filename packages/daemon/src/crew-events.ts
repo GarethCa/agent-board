@@ -2,13 +2,13 @@
 // orchestrator hears its crew through `orchestrator.wait` instead of polling states and collapsing their flips itself.
 import { randomBytes } from 'node:crypto';
 import { CREW_CURSOR as CURSOR, MAX_CREW_EVENTS, planPending, waitsOnUser, type Agent, type AgentState, type CrewEvent, type CrewEventKind, type PullRequest } from './protocol.ts';
-import { oneLine } from './terminal-input.ts';
+import { promptLine } from './terminal-input.ts';
 
 /** States a turn is under way in: a turn ends when an agent goes from one of these to its prompt. */
 export const TURN_STATES: ReadonlySet<AgentState> = new Set<AgentState>(['running', 'thinking', 'needs-permission', 'handing-off']);
 
-/** States of an agent at its prompt, between turns. */
-const AT_PROMPT: ReadonlySet<AgentState> = new Set<AgentState>(['idle', 'waiting', 'scheduled', 'on-command']);
+/** States a turn has ended in, at its prompt. Not `failed`: a failed turn is an event of its own. */
+const TURN_ENDED_STATES: ReadonlySet<AgentState> = new Set<AgentState>(['idle', 'waiting', 'scheduled', 'on-command']);
 
 /** Longest detail an event keeps: one line of what it asks, cut short. */
 const MAX_DETAIL_LENGTH = 200;
@@ -117,7 +117,7 @@ export function createCrewEventLog(options: CrewEventLogOptions): CrewEventLog {
     if (asking) found.push({ kind: 'needs-you', detail: askedFor(after) });
     if (after.endedAt === null && before.unsent === null && after.unsent !== null) found.push({ kind: 'not-sent', detail: after.unsent });
     // A turn that ends finished, or on asking the user, says so instead.
-    if (!asking && after.workFinishedAt === null && TURN_STATES.has(before.state) && AT_PROMPT.has(after.state)) {
+    if (!asking && after.workFinishedAt === null && TURN_STATES.has(before.state) && TURN_ENDED_STATES.has(after.state)) {
       found.push({ kind: 'turn-ended', detail: null });
     }
     for (const kind of ['failed', 'rate-limited'] as const) {
@@ -134,7 +134,7 @@ export function createCrewEventLog(options: CrewEventLogOptions): CrewEventLog {
   const log = (agent: Pick<Agent, 'sessionId' | 'name'>, leads: readonly string[], kind: CrewEventKind, detail: string | null, gate?: string) => {
     seq += 1;
     // One line each, as `watch` prints them: a question or a final message may run to many.
-    const line = detail === null ? null : oneLine(detail);
+    const line = detail === null ? null : promptLine(detail);
     const shown = line === null || line.length <= MAX_DETAIL_LENGTH ? line : `${line.slice(0, MAX_DETAIL_LENGTH - 1).trimEnd()}…`;
     events.push({ cursor: `${run}.${seq}`, at: now().toISOString(), sessionId: agent.sessionId, name: agent.name, kind, detail: shown, leads, ...(gate === undefined ? {} : { gate }) });
     if (events.length > MAX_CREW_EVENTS) events.splice(0, events.length - MAX_CREW_EVENTS);

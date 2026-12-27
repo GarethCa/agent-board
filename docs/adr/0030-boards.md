@@ -103,6 +103,36 @@ machine.
   it is. The hidden boards are held only in the daemon's memory, so a daemon that crashes in those ten seconds, rather
   than stopping, comes back with the board still there: nothing is lost, and the user deletes it again. Hiding leaves
   the board's row as it is, so a paused board put back is still paused.
+- **So can an ended session the app deletes without asking.** `agent.delete` and `shell.delete` take `undoable: true`
+  too, and answer with an `undo` for `tile.undoDelete`. The daemon holds the tile the same ten seconds: it is gone
+  from every list and, to clients, removed, while its rows, transcript, lines and tabs stay as they are until the
+  time is up or the daemon stops. A crash leaves it whole and back on the board. It holds only what has nothing
+  running and, for an agent, owns no worktree; anything else goes at once, as before, with a null result, but for an
+  ended agent whose terminal dropped to a shell that is running a command. That delete is refused as busy, naming the
+  command, with nothing changed, and goes at once when asked for again without `undoable`. Whatever
+  would refuse the delete (unsaved work) refuses it before the tile is hidden, and one started again while held is
+  back on the board. A delete refused only when its time is up brings the tile back, and `tile.deleteRefused` tells the
+  app why, so it can say so. Every window, device and agent sees a held tile as gone, a search of conversations too,
+  and nothing the board sends wakes a held agent: its clock's run is skipped, and a hand-off or message is refused, as
+  if it had been deleted. Only the user starting it again does. Agents and the CLI never ask for an Undo, so their
+  deletes go at once, and a held tile is an unknown ref to them, on no map of theirs and in no move or arrange. In the
+  app, ⌘Z presses that Undo while it is offered and nothing on the board was edited since. The app does ask before it
+  deletes an ended agent whose helper or reviewer is still running, or has a shell in a tab that is, and names who would
+  end. It asks too when the daemon answers busy, and names the command a terminal is running, the agent's own or that of
+  one going with it. An ended agent the app asks about anyway (it owns a worktree, has whiteboards or a running helper, or
+  is deleted with other things), or whose delete was refused for unsaved work, is deleted without `undoable`, so that
+  question does not name such a command.
+- **A held session belongs to the first delete that took it.** A huddle's chat takes its helpers with it, so a helper
+  deleted first and its chat soon after are two deletes that could both take the helper. The later one leaves it out, at
+  its own time-up too. So each Undo brings back exactly what its own delete took off the board, and each delete ends in
+  its own time. A helper put back alone stays once its chat has gone, in no huddle.
+- **A held tile's place stays empty.** An agent's moves, notes, new zones and arranges keep clear of it, on the main
+  board and on a huddle's own, so Undo puts it back where it was with nothing under it. An agent that asks for that
+  very place is refused and told to try again in a few seconds; the tile itself isn't named. The user may still drag
+  something there. Only a zone made too small for it moves it, as it moves any tile its edge cuts through.
+- **A held session doesn't keep its board or its clone from being deleted.** Everything that could refuse that delete
+  is checked first, without counting the held ones; they are removed for good only once it is sure to go ahead. So a
+  board delete that is refused, or undone, leaves their Undo as it was.
 - **Every zone, agent, shell and item event says its board** (`boardId`), removals included, so a client can keep only
   the board it shows without asking which board a row was on.
 - **A new agent with no zone and no repo named starts in its board's default repo** (and folder), when the board has

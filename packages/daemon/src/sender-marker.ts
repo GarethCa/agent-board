@@ -137,9 +137,9 @@ export function readSender(text: string): { text: string; from?: MessageSender; 
 }
 
 /**
- * The closing line a send ends with, so the receiver knows who it is from: with how to answer when it may
- * (`answerable`), else only who. Matches `SEND_TRAILER`, which the chat reads it back with.
+ * The closing line a send ends with, so the receiver knows who it is from. Matches `SEND_TRAILER`, which the chat
+ * reads it back with.
  */
-export function sendTrailer(name: string, ref: string, answerable: boolean): string {
-  return `\n\n[agent-board] From ${name} (${ref})${answerable ? `, who you may answer with \`agent-board send ${ref} -- '…'\`` : ''}.`;
+export function sendTrailer(name: string, ref: string): string {
+  return `\n\n[agent-board] From ${name} (${ref}).`;
 }

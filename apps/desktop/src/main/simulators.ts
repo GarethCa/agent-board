@@ -1,8 +1,9 @@
-import { ipcMain, type WebContents } from 'electron';
+import { ipcMain } from 'electron';
 import type { DaemonLink } from '@agent-board/daemon/client';
 import type { SimulatorInput } from '@agent-board/daemon/protocol';
 import { SIMULATOR_IPC } from '../preload/api';
 import { forwardEvents } from './broadcast';
+import { pageGoneWatch } from './page-gone';
 import { passthrough } from './passthrough';
 import { SimulatorHolds } from './simulator-holds';
 
@@ -24,20 +25,10 @@ export function registerSimulatorIpc(daemon: DaemonLink): void {
   passthrough(daemon, SIMULATOR_IPC.bringBack, 'simulators.bringBack', (udid: string, sessionId: string) => ({ udid, sessionId }));
 
   const holds = new SimulatorHolds();
-  const watched = new WeakSet<WebContents>();
-  const letGo = (window: number) => {
+  // A reload drops the page's tiles without their letting go.
+  const watch = pageGoneWatch((window) => {
     for (const held of holds.closed(window)) void daemon.call('simulators.release', held).catch(() => undefined);
-  };
-  const watch = (sender: WebContents) => {
-    if (watched.has(sender)) return;
-    watched.add(sender);
-    const window = sender.id;
-    sender.once('destroyed', () => letGo(window));
-    // A reload drops the page's tiles without their letting go.
-    sender.on('did-start-navigation', (details) => {
-      if (details.isMainFrame && !details.isSameDocument) letGo(window);
-    });
-  };
+  });
   ipcMain.handle(SIMULATOR_IPC.stream, (event, udid: unknown, holder: unknown) => {
     if (typeof udid !== 'string' || typeof holder !== 'string') throw new Error('a stream wants a udid and a holder');
     watch(event.sender);

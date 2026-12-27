@@ -1,10 +1,9 @@
 import { expect } from '@playwright/test';
-import type { Page } from '@playwright/test';
 import { agents, launch, sessionWindow, spawnAgent, tile, tileAction, TURN_MS, windowKey, zoneNamed } from './agent-helpers.ts';
 import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
-import { openSettings } from './settings-helpers.ts';
 import { nodeRect, settledBox } from './board-helpers.ts';
+import { addRepoZone, huddlesOpenAs, startAgent } from './huddle-helpers.ts';
 
 test("a double-click opens the agent's pop-up over the dimmed board; Esc, – and a click on the board each go back to its tile; pinned expanded, it comes back pinned", async () => {
   const { repo, env } = scratch('waiting');
@@ -63,7 +62,7 @@ test("a double-click opens the agent's pop-up over the dimmed board; Esc, – an
     // Pinned expanded, a double-click on its header opens the pop-up too: the tile hands its session over, so it is
     // drawn once, and Esc gives the tile back, still pinned, where it was and at its size.
     const expanded = window.getByTestId('expanded-tile');
-    await tileAction(agentTile, 'Keep open', 'Arrange');
+    await tileAction(agentTile, 'Keep open', 'Board');
     await expect(expanded).toHaveAttribute('data-pinned', 'true');
     await expect.poll(async () => (await agents(window))[0]!.pinnedExpanded).toBe(true);
     const expandedNode = window.locator('.react-flow__node').filter({ has: expanded });
@@ -84,33 +83,20 @@ test("a double-click opens the agent's pop-up over the dimmed board; Esc, – an
   }
 });
 
-/** Starts an agent in `zoneId` through the daemon: a huddle's chat, or one of its helpers. */
-const start = (window: Page, params: { zoneId: string; prompt: string; huddleChat?: boolean; huddle?: string; role?: string }) =>
-  window.evaluate(async (asked) => {
-    const result = await globalThis.window.agentBoard.agents.spawn({ ...asked, cols: 100, rows: 30 });
-    if (result.status !== 'started') throw new Error(result.message);
-    return result.agent;
-  }, params);
-
 test("split, the header's Expand all opens the calls of the chat on the side last used, and leaves the other's", async () => {
   const { repo, env } = scratch('markdown');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: '' });
   try {
     await window.emulateMedia({ reducedMotion: 'reduce' });
-    const zone = await window.evaluate(async (path) => {
-      const result = await globalThis.window.agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
-      if (result.status !== 'added') throw new Error(result.message);
-      return result.zone;
-    }, repo);
-    const settings = await openSettings(window, 'board.tiles');
-    await settings.getByRole('group', { name: 'Huddles open as' }).getByRole('button', { name: 'Card' }).click();
-    await settings.close();
-    const chat = await start(window, { zoneId: zone.id, prompt: 'Find the TODOs', huddleChat: true });
-    const helper = await start(window, { zoneId: zone.id, prompt: 'Find the TODOs', huddle: chat.sessionId, role: 'implementer' });
+    const zone = await addRepoZone(window, repo);
+    await huddlesOpenAs(window, 'Card');
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Find the TODOs', huddleChat: true });
+    const helper = await startAgent(window, { zoneId: zone.id, prompt: 'Find the TODOs', huddle: chat.sessionId, role: 'implementer' });
     await window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`).dblclick({ timeout: 30_000 });
     const popup = window.getByTestId('agent-popup');
     await popup.getByTestId('agent-popup-split').click();
+    await window.getByRole('menuitem', { name: 'Another session beside' }).click();
     await window.getByRole('menu').last().getByRole('menuitem').first().click();
     const [left, right] = [popup.getByTestId('agent-popup-pane-left'), popup.getByTestId('agent-popup-pane-right')];
     await expect(right).toBeVisible();
@@ -147,17 +133,11 @@ test("a huddle's pop-up has one row of tabs, its Board, its chat and a tab for i
   const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: '' });
   try {
     await window.emulateMedia({ reducedMotion: 'reduce' });
-    const zone = await window.evaluate(async (path) => {
-      const result = await globalThis.window.agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
-      if (result.status !== 'added') throw new Error(result.message);
-      return result.zone;
-    }, repo);
+    const zone = await addRepoZone(window, repo);
     // Its tile at rest as a card, so a double-click pops it up rather than finding it opened in place.
-    const settings = await openSettings(window, 'board.tiles');
-    await settings.getByRole('group', { name: 'Huddles open as' }).getByRole('button', { name: 'Card' }).click();
-    await settings.close();
-    const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
-    const helper = await start(window, { zoneId: zone.id, prompt: 'Build the watch settings', huddle: chat.sessionId, role: 'implementer' });
+    await huddlesOpenAs(window, 'Card');
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+    const helper = await startAgent(window, { zoneId: zone.id, prompt: 'Build the watch settings', huddle: chat.sessionId, role: 'implementer' });
     const card = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
     await expect(card).toBeVisible({ timeout: 30_000 });
 
@@ -186,22 +166,39 @@ test("a huddle's pop-up has one row of tabs, its Board, its chat and a tab for i
     await expect(tab(helper.sessionId).getByTestId('agent-popup-tab-more')).toHaveCount(0);
     await expect(popup.locator('.session-tabs-list')).toHaveCount(1);
     await expect(popup.getByRole('button', { name: 'New tab' })).toHaveCount(1);
-    await expect(popup.getByRole('button', { name: 'Split pane' })).toHaveCount(0);
+    await expect(popup.locator('.session-tab-split')).toHaveCount(0);
     // The + opens what the strip's + did (shells, a page), the views, or one beside.
     await popup.getByTestId('agent-popup-plus').click();
-    for (const name of [/^New shell in this worktree/, /^New shell at a folder…/, /^Web…/, /^Open beside…/]) await expect(window.getByRole('menuitem', { name })).toBeVisible();
+    for (const name of [/^New shell/, /^Run a script/, /^Web page…/, /^Open a view/, /^Open beside/, /^More/]) await expect(window.getByRole('menuitem', { name })).toBeVisible();
     await window.keyboard.press('Escape');
     await expect(window.getByRole('menuitem', { name: /New shell/ })).toHaveCount(0);
     await expect(popup).toBeVisible();
+    // ⇧↵ opens the row picked, New shell, in a pane beside the chat with a strip of its own; closing its tab there leaves the chat alone again.
+    const panesInPopup = (count: number) => popup.locator(`[data-testid="window-panes"][data-panes="${count}"]`);
+    await popup.getByTestId('agent-popup-plus').click();
+    await window.keyboard.press('Shift+Enter');
+    await expect(panesInPopup(2)).toHaveCount(1);
+    await popup.getByTestId('window-pane').last().getByRole('button', { name: /^Close / }).click();
+    await window.getByRole('alertdialog', { name: 'Close tab?' }).getByRole('button', { name: 'Close tab' }).click();
+    await expect(panesInPopup(2)).toHaveCount(0);
+    await expect(tabs).toHaveCount(3);
+    // The header's split icon opens one there too, as New shell beside.
+    await popup.getByTestId('agent-popup-split').click();
+    await window.getByRole('menuitem', { name: /^New shell beside/ }).click();
+    await expect(panesInPopup(2)).toHaveCount(1);
+    await popup.getByTestId('window-pane').last().getByRole('button', { name: /^Close / }).click();
+    await window.getByRole('alertdialog', { name: 'Close tab?' }).getByRole('button', { name: 'Close tab' }).click();
+    await expect(panesInPopup(2)).toHaveCount(0);
+    await expect(tabs).toHaveCount(3);
 
-    // Open beside… splits it: the helper on the right, the chat staying left; the window grows to its margin in from the
+    // Open beside splits it: the helper on the right, the chat staying left; the window grows to its margin in from the
     // board's edges (16px, the top one on macOS clear of the traffic lights), both tabs on with their sides' pills, one
     // row, and the header's split button pressed.
     const popupBoard = (await window.locator('.board').boundingBox())!;
     const padTop = await window.getByTestId('agent-popup-scrim').evaluate((el) => parseFloat(getComputedStyle(el).paddingTop));
     const before = (await popup.boundingBox())!;
     await popup.getByTestId('agent-popup-plus').click();
-    await window.getByRole('menuitem', { name: /^Open beside…/ }).click();
+    await window.getByRole('menuitem', { name: /^Open beside/ }).click();
     await window.getByRole('menu').last().getByRole('menuitem').first().click();
     await expect(popup.getByTestId('agent-popup-pane-right')).toBeVisible();
     await expect(popup).toHaveAttribute('data-split', 'true');
@@ -253,8 +250,9 @@ test("a huddle's pop-up has one row of tabs, its Board, its chat and a tab for i
     // The pressed button ends it.
     await splitButton.click();
     await expect(popup.getByTestId('agent-popup-pane-right')).toHaveCount(0);
-    // Split, – closes the whole pop-up, and it opens again on one agent.
+    // Split, × closes the whole pop-up, and it opens again on one agent.
     await splitButton.click();
+    await window.getByRole('menuitem', { name: /^Another session beside/ }).click();
     await window.getByRole('menu').last().getByRole('menuitem').first().click();
     await expect(popup.getByTestId('agent-popup-pane-right')).toBeVisible();
     await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
@@ -265,6 +263,7 @@ test("a huddle's pop-up has one row of tabs, its Board, its chat and a tab for i
     await expect(popup).not.toHaveAttribute('data-split', 'true');
     // So does Esc.
     await splitButton.click();
+    await window.getByRole('menuitem', { name: /^Another session beside/ }).click();
     await window.getByRole('menu').last().getByRole('menuitem').first().click();
     await expect(popup.getByTestId('agent-popup-pane-right')).toBeVisible();
     await popup.locator('.agent-popup-head .session-window-head-fill').click();
@@ -367,16 +366,10 @@ test("Answer on a huddle's tile opens its pop-up on the helper that asks", async
   const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: '' });
   try {
     await window.emulateMedia({ reducedMotion: 'reduce' });
-    const zone = await window.evaluate(async (path) => {
-      const result = await globalThis.window.agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
-      if (result.status !== 'added') throw new Error(result.message);
-      return result.zone;
-    }, repo);
-    const settings = await openSettings(window, 'board.tiles');
-    await settings.getByRole('group', { name: 'Huddles open as' }).getByRole('button', { name: 'Card' }).click();
-    await settings.close();
-    const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
-    const helper = await start(window, { zoneId: zone.id, prompt: 'Ask permission', huddle: chat.sessionId });
+    const zone = await addRepoZone(window, repo);
+    await huddlesOpenAs(window, 'Card');
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+    const helper = await startAgent(window, { zoneId: zone.id, prompt: 'Ask permission', huddle: chat.sessionId });
     const card = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
     await expect(card).toBeVisible({ timeout: 30_000 });
 
@@ -403,17 +396,11 @@ test("a narrow huddle pop-up whose helpers all ask folds them into \"+n\" with a
     await window.emulateMedia({ reducedMotion: 'reduce' });
     // Wide, so the Board, the chat and all three helpers fit in the row until the pop-up is made narrow.
     await window.setViewportSize({ width: 1800, height: 1000 });
-    const zone = await window.evaluate(async (path) => {
-      const result = await globalThis.window.agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
-      if (result.status !== 'added') throw new Error(result.message);
-      return result.zone;
-    }, repo);
-    const settings = await openSettings(window, 'board.tiles');
-    await settings.getByRole('group', { name: 'Huddles open as' }).getByRole('button', { name: 'Card' }).click();
-    await settings.close();
-    const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+    const zone = await addRepoZone(window, repo);
+    await huddlesOpenAs(window, 'Card');
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
     const helpers = [];
-    for (let n = 0; n < 3; n++) helpers.push(await start(window, { zoneId: zone.id, prompt: 'Ask permission', huddle: chat.sessionId }));
+    for (let n = 0; n < 3; n++) helpers.push(await startAgent(window, { zoneId: zone.id, prompt: 'Ask permission', huddle: chat.sessionId }));
     const card = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
     await expect(card).toBeVisible({ timeout: 30_000 });
     await expect(card.getByTestId('tile-act')).toHaveText('Answer', { timeout: 30_000 });
@@ -496,17 +483,12 @@ test('on a wide board the pop-up stops at 1600px, centred; the header button fil
   // Zoomed out, the board's CSS pixels outnumber the screen's: a 1280px window at 0.35 is a board some 3600px wide.
   const zoom = (factor: number) => app.evaluate(({ BrowserWindow }, f) => BrowserWindow.getAllWindows().forEach((w) => w.webContents.setZoomFactor(f)), factor);
   const ACT = { timeout: 10_000 };
-  // Where it got to, printed as it goes, so a timeout shows the last stage reached.
-  const reached = (stage: string) => console.log(`wide board: ${stage} at ${Math.round(performance.now())}ms`);
   test.setTimeout(120_000);
-  reached('launched');
   try {
     await window.emulateMedia({ reducedMotion: 'reduce' });
     await pickFolderNext(app, repo);
     await browseForZone(window);
-    reached('zone added');
     await spawnAgent(window, 'monorepo', 'Pick a database');
-    reached('agent spawned');
     const popup = window.getByTestId('agent-popup');
     const fill = popup.getByTestId('agent-popup-fill');
     const agentTile = tile(window).filter({ hasText: 'Pick a database' });
@@ -515,7 +497,6 @@ test('on a wide board the pop-up stops at 1600px, centred; the header button fil
       await agentTile.dblclick(ACT);
       await expect(popup).toBeVisible();
       await expect(fill).toHaveCount(0);
-      reached('opened at 1x');
     });
 
     await test.step('a wide board: 1600 wide, centred, as tall as the board less its margin', async () => {
@@ -530,14 +511,12 @@ test('on a wide board the pop-up stops at 1600px, centred; the header button fil
       // Less its margins: on macOS the top one clears the traffic lights.
       const pad = await window.getByTestId('agent-popup-scrim').evaluate((el) => parseFloat(getComputedStyle(el).paddingTop) + parseFloat(getComputedStyle(el).paddingBottom));
       expect(Math.abs(capped.height - (board.height - pad))).toBeLessThan(2);
-      reached('capped');
     });
 
     await test.step('pressed, it fills the board, the button in the accent', async () => {
       await fill.click(ACT);
       await expect(fill).toHaveAttribute('aria-pressed', 'true');
       await expect.poll(width).toBeGreaterThan(1700);
-      reached('filled');
     });
 
     await test.step('a narrow board again: the button goes; the next pop-up, on a wide board, opens filled', async () => {
@@ -552,13 +531,10 @@ test('on a wide board the pop-up stops at 1600px, centred; the header button fil
       await expect.poll(width).toBeGreaterThan(1700);
       await fill.click(ACT);
       await expect.poll(width).toBe(1600);
-      reached('kept and un-filled');
     });
   } finally {
     await zoom(1).catch(() => {});
-    reached('closing');
     await app.close();
-    reached('closed');
     await removeDataDir(dataDir);
   }
 });
@@ -602,7 +578,7 @@ test("on a laptop-size board the pop-up opens as wide as the board less its marg
   }
 });
 
-test("a notification's click opens the agent's pop-up; ⌘K on the board moves the view, ⌘↵ pops it up, and ⌘K in the pop-up switches it at its size", async () => {
+test("a notification's click opens the agent's pop-up; ⌘K on the board pops it up on ↵, ⇧↵ only moving the view, and ⌘K in the pop-up switches it at its size", async () => {
   const { repo, env } = scratch('orchestrate');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: '' });
@@ -630,12 +606,12 @@ test("a notification's click opens the agent's pop-up; ⌘K on the board moves t
     await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
     await expect(popup).toHaveCount(0);
 
-    // ⌘K on the board: ↵ only moves the view to Alpha's tile and selects it; ⌘↵ opens it as a double-click does.
-    await pick('Alpha', 'Enter');
+    // ⌘K on the board: ⇧↵ only moves the view to Alpha's tile and selects it; ↵ opens it as a double-click does, and so does ⌘↵.
+    await pick('Alpha', 'Shift+Enter');
     await expect(window.locator('.react-flow__node.selected')).toContainText('Alpha');
     await expect(popup).toHaveCount(0);
     await expect(sessionWindow(window)).toHaveCount(0);
-    await pick('Alpha', process.platform === 'darwin' ? 'Meta+Enter' : 'Control+Enter');
+    await pick('Alpha', 'Enter');
     await expect(popup.locator('.session-window-head')).toContainText('Alpha');
     await expect(sessionWindow(window)).toHaveCount(0);
 

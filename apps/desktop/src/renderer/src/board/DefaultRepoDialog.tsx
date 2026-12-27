@@ -3,6 +3,7 @@ import { FolderOpen } from 'lucide-react';
 import type { Zone } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
 import { Button, Dialog, ErrorText, Hint } from '../ui';
+import { useAction } from '../use-action';
 import { FolderLine, FolderRow, useRecentFolders } from './RecentFolders';
 
 interface DefaultRepoDialogProps {
@@ -18,17 +19,9 @@ interface DefaultRepoDialogProps {
 export function DefaultRepoDialog({ zone, onSaved, onCancel }: DefaultRepoDialogProps) {
   const { folders, error: loadError } = useRecentFolders();
   const [picked, setPicked] = useState<string | null>(zone.defaultRepo);
-  const [busy, setBusy] = useState(false);
-  const [error, setError] = useState<string>();
+  const { busy, error, setError, run } = useAction();
 
-  const save = (path: string | null) => {
-    setBusy(true);
-    setError(undefined);
-    window.agentBoard.zones.setDefaultRepo(zone.id, path).then(onSaved, (failure: unknown) => {
-      setError(errorMessage(failure));
-      setBusy(false);
-    });
-  };
+  const save = (path: string | null) => run(() => window.agentBoard.zones.setDefaultRepo(zone.id, path), onSaved);
 
   const browse = () => {
     window.agentBoard.zones.browseFolder(`Default repo for ${zone.name}`).then(

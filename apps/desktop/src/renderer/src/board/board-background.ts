@@ -13,7 +13,7 @@ export const DEFAULT_BOARD_BACKGROUND: BoardBackground = 'standard';
 
 /** Each background's name and the line under it, as Settings shows them. */
 export const BOARD_BACKGROUND_LABELS: Record<BoardBackground, { name: string; hint: string }> = {
-  standard: { name: 'Standard', hint: 'Dots under Classic, plain under the Simplified design.' },
+  standard: { name: 'Standard', hint: 'Dots.' },
   'fine-dots': { name: 'Fine dots', hint: 'A closer grid of small dots, twice as close as the snap grid.' },
   'large-dots': { name: 'Large dots', hint: 'A wider grid of bigger dots, every other snap point.' },
   lines: { name: 'Lines', hint: 'A square grid of hairlines, one to each step of the snap grid.' },

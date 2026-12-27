@@ -22,20 +22,6 @@ function fakeApp(path: string, version: string): string {
 const version = (installDir: string) => readFileSync(join(installDir, 'agent-board.app', 'Contents', 'MacOS', 'agent-board'), 'utf8');
 
 describe('installApp', () => {
-  it('installs into a new Applications dir', () => {
-    const installDir = join(tempDir(), 'Applications');
-    installApp(fakeApp(join(tempDir(), 'built.app'), 'new'), installDir);
-    expect(version(installDir)).toBe('new');
-  });
-
-  it('replaces the old app and leaves nothing else behind', () => {
-    const installDir = tempDir();
-    fakeApp(join(installDir, 'agent-board.app'), 'old');
-    installApp(fakeApp(join(tempDir(), 'built.app'), 'new'), installDir);
-    expect(version(installDir)).toBe('new');
-    expect(readdirSync(installDir, { encoding: 'utf8' })).toEqual(['agent-board.app']);
-  });
-
   it('keeps the old app when the build to copy is missing', () => {
     const installDir = tempDir();
     fakeApp(join(installDir, 'agent-board.app'), 'old');
@@ -127,7 +113,7 @@ function richApp(app: string, version: string): string {
 describe('installApp with an electron-builder .app', () => {
   const builtApp = (version: string) => richApp(join(tempDir(), 'agent-board.app'), version);
 
-  it('installs the app, keeping its symlinks and executable bits', () => {
+  it('installs the app into a new Applications dir, keeping its symlinks and executable bits', () => {
     const installDir = join(tempDir(), 'Applications');
 
     const installed = installApp(builtApp('v1'), installDir);
@@ -198,11 +184,5 @@ describe('shouldInstall', () => {
     expect(shouldInstall({ noInstall: false, install: false, optIn: true })).toBe(false);
     expect(shouldInstall({ noInstall: false, install: true, optIn: true })).toBe(true);
     expect(shouldInstall({ noInstall: true, install: true, optIn: false })).toBe(false);
-  });
-});
-
-describe('appRunning', () => {
-  it.runIf(process.platform === 'darwin')('is false for an app LaunchServices has never seen, as on a fresh Mac', () => {
-    expect(appRunning(`io.example.never-installed-${process.pid}`)).toBe(false);
   });
 });

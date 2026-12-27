@@ -4,7 +4,8 @@
  *
  * Tokens are named for their role, not their look, and each role has its own token. A token whose value is another
  * token (var(--x)) shares that role's look on purpose: a dark theme overrides the literal ones under
- * :root[data-theme='dark'] and the aliases follow, unless it overrides them too.
+ * :root[data-theme='dark'] and the aliases follow, unless it overrides them too. What every dark theme draws alike is
+ * under :root[data-scheme='dark'].
  */
 :root {
   color-scheme: light; /* native controls and scrollbars; a dark theme sets dark */
@@ -304,7 +305,6 @@
   --zone-fill-default: 8;
   --zone-edge-base: 30%;
   --zone-edge-slope: 1.875;
-  --project-heading-backing: 94%; /* the desk's share behind a Simplified project's heading, over its tinted well */
   --zone-tab-mix: 14%; /* a zone's tab: its colour, lightly mixed into the tile's fill */
   --zone-tab-edge-mix: 40%; /* the hairline round it */
   --zone-dot-edge-mix: 0%; /* the ink in the outline of the colour square on it: none on a light tab */
@@ -336,7 +336,7 @@
   --agent-note-face-mark: 16px;
   --agent-note-face-ring: 1.5px;
   --agent-note-face-ring-mix: 55%; /* the harness's colour in the face's ring, over the border */
-  --agent-note-bubble-radius: var(--radius-2xl); /* a zone's rounding, so Simplified rounds it less */
+  --agent-note-bubble-radius: var(--radius-2xl); /* a zone's rounding */
   --agent-note-bubble-corner: var(--radius-sm); /* the bubble's corner under its tail, nearest the face */
   --agent-note-tail: 7px; /* how far the tail reaches out to the face */
   --agent-note-tail-top: 10px; /* from the bubble's top to its tail */
@@ -392,14 +392,6 @@
   --todo-board: color-mix(in srgb, var(--paint-teal) 82%, var(--text)); /* the clipboard look's board, behind its sheet */
   --todo-clip: color-mix(in srgb, var(--muted) 50%, var(--raised)); /* the clip at the board's top */
   --todo-clip-dark: color-mix(in srgb, var(--muted) 80%, var(--raised)); /* the clip's foot, for its metal shading */
-  /* An intake flow's tile: its mark in cyan, a dashed accent edge while it is a draft, and the amber of what it holds. */
-  --flow-mark: var(--shape-ink-cyan);
-  --flow-mark-soft: var(--shape-fill-cyan);
-  --flow-mark-edge: color-mix(in srgb, var(--paint-cyan) 40%, var(--border));
-  --flow-mark-ring: inset 0 0 0 1px var(--flow-mark-edge);
-  --flow-draft-edge: color-mix(in srgb, var(--accent) 55%, var(--border));
-  --flow-held-edge: color-mix(in srgb, var(--warning-ink) 30%, var(--control-edge)); /* round Review N */
-  --size-flow-source-dot: 5px; /* a source chip's dot */
   --agent-note-term-code: var(--window-added);
   --agent-note-term-prompt: var(--harness-claude); /* the ❯ before each line */
   --agent-note-term-link: #91a7f5; /* "show agent", and a link */
@@ -661,8 +653,6 @@
   --figure-eye: #1b1a19; /* a limbless body's flat eyes, dark on the body in every theme */
   --figure-ink: var(--text);
   --figure-paper: var(--raised);
-  --figure-hat: #1c1c1e; /* the Captain's tricorn, near-black in every theme */
-  --figure-hat-emblem: #f4f1ea; /* the skull and crossbones on it, bone-white in every theme */
 
   /* Session window: a terminal is dark whatever the theme */
   --window-bg: #1b1a18; /* the terminal */
@@ -741,13 +731,11 @@
   --shadow-attention: 0 0 0 3px var(--shadow-attention-ring);
   --shadow-tab-picked: 0 0 0 1px var(--border); /* the picked tab of a row of tabs */
   --shadow-row-picked: inset 0 0 0 1.5px var(--accent); /* the picked row of a list to pick from (Add zone) */
-  --shadow-chat-pop: 0 8px 20px -10px rgb(0 0 0 / 70%); /* an event opened beside the rail */
   --shadow-rail-token-selected: 0 0 0 3px var(--connector-halo); /* round a selected rail's token */
   --shadow-loose-dot: inset 0 0 0 1.5px var(--muted); /* the hollow dot for the board's loose sessions */
   --shadow-pane-focused: inset 0 -2px 0 var(--window-focus); /* under the strip of a session window's focused pane, of several */
   --shadow-tab-open: inset 0 -2px 0 var(--accent); /* under the open tab of a pop-up's row */
   --shadow-tab-from: inset 0 -2px 0 color-mix(in srgb, var(--muted) 45%, transparent); /* under the tab of that row the user came from */
-  --shadow-window-tab-picked: 0 0 0 1px var(--window-line); /* the picked tab in a session window's strip, under the Simplified design */
   --shadow-island: 0 1px 0 rgb(43 42 39 / 5%), 0 12px 32px -8px rgb(43 42 39 / 28%), 0 2px 6px rgb(43 42 39 / 8%);
   --shadow-tooltip: 0 6px 16px -6px rgb(0 0 0 / 40%);
   --shadow-toast: 0 12px 28px -10px rgb(0 0 0 / 45%);
@@ -984,6 +972,7 @@
   --size-edge-file: 120px; /* the least its payload file field narrows to before it wraps under the switch */
   --size-edge-history-time: 64px; /* its history's times: "14:01", "Fri 17:40" */
   --size-tile-head: 22px; /* a tile's head row */
+  --size-tile-command: 19px; /* a tile's row for the command it runs */
   --size-header-chip-min: 56px; /* a session window header's branch and "N of M" chips and its state pill, narrowest: they shrink before its title does */
   --size-header-name-min: 64px; /* a session window header's title, narrowest: its first few letters and an ellipsis, so the header still says whose it is */
   --size-tile-name: 96px; /* a tile's name, narrowest: it never gives way to badges */
@@ -991,7 +980,7 @@
   --size-prefab-side: 300px; /* the panel down the right of a prefab's own board */
   --size-prefab-save: 300px; /* Save as prefab…, beside an agent's tile */
   --prefab-bar-centre: calc((100% + var(--size-prefab-side)) / 2); /* the window's middle, from the left of a prefab board's canvas */
-  --size-prefabs-icon: 34px; /* a prefab's icon in its row of Settings › Prefabs */
+  --size-prefabs-icon: 34px; /* a prefab's icon in its row of Settings › Crew library */
   --prefab-side-top: calc(var(--island-inset) * 2 + var(--island-height)); /* a prefab board's panel starts under its top islands */
   --prefab-line-picked: 3px; /* a selected line on a prefab's own board */
   --size-prefab-number: 64px; /* a number typed in a prefab board's panel: rounds, minutes */
@@ -1023,6 +1012,9 @@
   --size-rail: 54px; /* the details collapsed to an icon rail */
   --size-composer: 42px; /* the composer's field, one line high */
   --size-composer-max: 200px; /* the most the composer's field grows to with the lines typed, before it scrolls */
+  --size-attachment: 56px; /* an image or file going with a message */
+  --size-attachment-max: 250px; /* the most a file's chip runs to */
+  --size-attachment-sent: 104px; /* an image in a message just sent */
   --window-header-height: 50px; /* a session window's header: the traffic lights' midline when popped out (main/chrome.ts) */
   --popup-edge: 8px; /* the strip along an agent's pop-up's edge that resizes it, in the margin round it */
   --popup-corner: 14px; /* the square off each of its corners that resizes it both ways, in the margin too */
@@ -1065,6 +1057,8 @@
   --size-switch-height: 18px;
   --size-knob: 14px; /* a switch's knob */
   --size-swatch: 18px; /* a colour swatch */
+  --swatch-icon-inset: calc((var(--icon-sm) - var(--size-swatch)) / 2); /* centres a swatch in a row icon's width */
+  --swatch-sm-icon-inset: calc((var(--icon-sm) - var(--size-swatch-sm)) / 2);
   --size-slider-value: 36px; /* the room for a menu slider's value */
   --size-swatch-lg: 20px; /* a colour swatch on a text item's or shape's bar */
   --size-swatch-ring: 1.5px; /* a fill's swatch's ring, in its outline's colour, and a fixed colour's mark's edge */
@@ -1078,6 +1072,10 @@
   --size-menu-max: 400px; /* a menu's widest: a longer row's label ends in an ellipsis */
   --size-menu-crew-max: 520px; /* the widest of one that lists crews */
   --size-menu-detail: 180px; /* the widest a menu row's muted words grow, such as a path to copy, before they are cut */
+  --size-new-tab: 264px; /* the + menu */
+  --size-new-tab-side: 244px; /* a list at its side */
+  --size-new-tab-list: 360px; /* how tall that list grows before it scrolls */
+  --size-new-tab-fade: 34px; /* the fade at the foot of a list with more below */
   --size-popover-wide: 420px; /* the widest a list popover grows, long lines cut with an ellipsis */
   --size-empty-body: 200px; /* an empty state's text, widest */
   --size-whiteboard-history: 52px; /* the history along a whiteboard's foot */
@@ -1121,8 +1119,6 @@
   --size-onboarding-picture: 128px; /* a welcome point's drawing */
   --size-onboarding-choice-picture: 210px; /* a finish choice's drawing */
   --size-onboarding-choice-icon: 28px;
-  --size-onboarding-captain: 480px; /* the Simplified first run's sheets */
-  --size-onboarding-check-mark: 22px; /* a readiness row's tick */
   --size-onboarding-menu-row: 24px;
   --size-onboarding-ring: 40px; /* the Connect step's progress ring */
   --size-onboarding-key: 300px; /* the Linear key field */
@@ -1221,6 +1217,7 @@
   color-scheme: dark;
   --surface: var(--window-chrome);
   --raised: var(--window-bg);
+  --panel: var(--window-panel);
   --sunken: var(--window-bg);
   --border: var(--window-line);
   --control-edge: var(--window-edge);
@@ -1246,6 +1243,18 @@
   --warning: var(--window-warning);
   --warning-ink: var(--window-warning);
   --warning-soft: var(--window-notice);
+  --agent-note-edited: var(--window-warning);
+  --agent-note-edited-soft: var(--window-notice);
+  --severity-blocker: var(--window-danger);
+  --severity-major: var(--window-warning);
+  --severity-minor: var(--window-ink-soft);
+  --on-severity: var(--window-bg);
+  --verdict-approve: var(--window-diff-added);
+  --verdict-approve-ink: var(--window-added);
+  --verdict-changes: var(--window-notice);
+  --verdict-changes-ink: var(--window-warning);
+  --review-resolved-ink: var(--window-ink-soft);
+  --review-location: var(--window-line);
   --focus: var(--window-focus);
   --focus-edge: var(--window-focus);
   --focus-halo: color-mix(in srgb, var(--window-focus) 30%, transparent);
@@ -1420,16 +1429,63 @@
 }
 
 /*
+ * What every dark theme draws alike, the theme packs' too: shadows, scrims and tints with no colour of a palette in them.
+ * A dark theme's own block comes later, so it may still set one of these for itself.
+ */
+:root[data-scheme='dark'] {
+  /* The clipboard look's board: the deep teal of a dark desk, not its bright paint */
+  --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
+
+  /* Surfaces */
+  --board-map-tile: var(--pressed); /* a step lighter than a zone's tint, so a plain tile shows on the dark map */
+  --board-map-tile-edge: color-mix(in srgb, var(--muted) 45%, var(--raised));
+  --agent-note-paper: var(--pressed); /* a step lighter than a tile, so a note is never a tile's colour */
+  --scrim: rgb(0 0 0 / 50%);
+  --scrim-window: rgb(0 0 0 / 60%);
+
+  /* On the dark, the blue lightens what it tints: a lighter share, so its text keeps AA in the dimmest packs. */
+  --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
+  --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
+  /* Its fill can take little blue on the dark, so its edge carries it: clearly bluer than the paused slate. */
+  --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
+
+  --rail-token-send: var(--badge);
+
+  /* Zones: a lighter tint on the dark desk */
+  --zone-fill-mix: 6%;
+  --zone-edge-mix: 40%;
+  --zone-fill-default: 6;
+  --zone-edge-base: 28%;
+  --zone-edge-slope: 2;
+
+  --sticky-swatch-edge: rgb(255 255 255 / 22%);
+
+  /* Shadows: mostly lost on the dark desk, so a tile's is a dark unblurred drop beside its border */
+  --shadow-tile: 0 1px 0 rgb(0 0 0 / 45%), 0 3px 0 -1px rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 3%);
+  --shadow-control: 0 1px 0 rgb(0 0 0 / 30%);
+  --shadow-primary: 0 1px 0 rgb(0 0 0 / 30%), inset 0 1px 0 rgb(255 255 255 / 12%);
+  --shadow-input: inset 0 1px 1px rgb(0 0 0 / 20%);
+  --shadow-overlay: 0 1px 0 rgb(0 0 0 / 30%), 0 12px 28px -12px rgb(0 0 0 / 70%);
+  --shadow-island: 0 12px 28px -10px rgb(0 0 0 / 70%), 0 2px 6px rgb(0 0 0 / 35%);
+  --shadow-lifted: 0 2px 0 rgb(0 0 0 / 30%), 0 10px 14px -4px rgb(0 0 0 / 40%), 0 34px 48px -16px rgb(0 0 0 / 70%);
+  --shadow-expanded: 0 1px 0 rgb(0 0 0 / 45%), 0 4px 0 -1px rgb(0 0 0 / 28%), 0 10px 0 -4px rgb(0 0 0 / 16%);
+  --shadow-spotlight: 0 24px 60px -18px rgb(0 0 0 / 80%);
+  --scrim-spotlight: rgb(0 0 0 / 45%);
+
+  /* Onboarding */
+  --shadow-sheet: 0 1px 0 rgb(0 0 0 / 30%), 0 30px 60px -20px rgb(0 0 0 / 75%), 0 8px 18px -10px rgb(0 0 0 / 40%);
+  --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
+  --tour-scrim: rgb(0 0 0 / 62%);
+}
+
+/*
  * The dark theme, Warm graphite. Near-black warm greys, the light
  * theme's blue kept for fills, state colours muted. It sets every colour the light theme writes as a literal, bar the
- * few that are the same in both (tokens.test.ts lists them), and the aliases that would otherwise follow the wrong way:
- * a scrim shaded with the light text, a zone's tab shaded towards it.
+ * few that are the same in both (tokens.test.ts lists them) and those every dark theme shares (above), and the aliases
+ * that would otherwise follow the wrong way: a zone's tab shaded towards the light text.
  */
 :root[data-theme='dark'] {
   color-scheme: dark;
-
-  /* The clipboard look's board: the deep teal of a dark desk, not its bright paint */
-  --todo-board: color-mix(in srgb, var(--paint-teal) 28%, var(--surface));
 
   /* Surfaces */
   --surface: #1b1a19;
@@ -1438,18 +1494,13 @@
   --raised-edge: #45423d;
   --border: #34322f;
   --control-edge: #3d3a36;
-  --board-map-tile: var(--pressed); /* a step lighter than a zone's tint, so a plain tile shows on the dark map */
-  --board-map-tile-edge: color-mix(in srgb, var(--muted) 45%, var(--raised));
   --separator: #2c2a28;
   --hover: #2f2d2a;
   --whiteboard-paper: #2a2723;
   --whiteboard-dot: #3a362f;
   --panel: #201f1e;
-  --agent-note-paper: var(--pressed); /* a step lighter than a tile, so a note is never a tile's colour */
   --agent-note-fill-mix: 70%;
   --pressed: #3a3733;
-  --scrim: rgb(0 0 0 / 50%);
-  --scrim-window: rgb(0 0 0 / 60%);
   --key-hint: #7d776c;
 
   /* Text */
@@ -1520,11 +1571,6 @@
   --state-hibernated: #9fb0e6;
   --state-hibernated-ink: #9fb0e6;
   --state-hibernated-soft: #262b3d;
-  /* On the dark, the blue lightens what it tints: a lighter share, so its text keeps AA in the dimmest packs. */
-  --frost-scheduled-fill: color-mix(in srgb, var(--state-scheduled) 3%, var(--frost-fill));
-  --frost-scheduled: color-mix(in srgb, var(--state-scheduled) 2%, transparent);
-  /* Its fill can take little blue on the dark, so its edge carries it: clearly bluer than the paused slate. */
-  --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
   --state-on-command: #5cc4d4;
   --state-on-command-soft: #16313a;
   --shelf-wants: #e8a640;
@@ -1544,19 +1590,12 @@
   --severity-minor: #a39d90;
   --on-severity: #1b1a19;
   --badge: #c2410c; /* a count under white: the waiting ink is too light for it */
-  --rail-token-send: var(--badge);
 
-  /* Zones: a lighter tint on the dark desk, and a stronger one on the tab, whose tile is dark too */
-  --zone-fill-mix: 6%;
-  --zone-edge-mix: 40%;
-  --zone-fill-default: 6;
-  --zone-edge-base: 28%;
-  --zone-edge-slope: 2;
+  /* Zones: a stronger tint on the tab, whose tile is dark too */
   --zone-tab-mix: 22%;
   --zone-dot-edge-mix: 40%;
 
   /* Sticky notes: each pastel dimmed to about 82% so it doesn't glare, with a dark ink of its own */
-  --sticky-swatch-edge: rgb(255 255 255 / 22%);
   --sticky-other-ink: #2b2614;
   --sticky-link: #1f3590;
   --sticky-yellow: #d9cc84;
@@ -1639,74 +1678,8 @@
   --ansi-bright-cyan: #8edede;
   --ansi-bright-white: #ece8df;
 
-  /* Shadows: mostly lost on the dark desk, so a tile's is a dark unblurred drop beside its border */
-  --shadow-tile: 0 1px 0 rgb(0 0 0 / 45%), 0 3px 0 -1px rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 3%);
-  --shadow-control: 0 1px 0 rgb(0 0 0 / 30%);
-  --shadow-primary: 0 1px 0 rgb(0 0 0 / 30%), inset 0 1px 0 rgb(255 255 255 / 12%);
-  --shadow-input: inset 0 1px 1px rgb(0 0 0 / 20%);
-  --shadow-overlay: 0 1px 0 rgb(0 0 0 / 30%), 0 12px 28px -12px rgb(0 0 0 / 70%);
-  --shadow-island: 0 12px 28px -10px rgb(0 0 0 / 70%), 0 2px 6px rgb(0 0 0 / 35%);
-  --shadow-lifted: 0 2px 0 rgb(0 0 0 / 30%), 0 10px 14px -4px rgb(0 0 0 / 40%), 0 34px 48px -16px rgb(0 0 0 / 70%);
-  --shadow-expanded: 0 1px 0 rgb(0 0 0 / 45%), 0 4px 0 -1px rgb(0 0 0 / 28%), 0 10px 0 -4px rgb(0 0 0 / 16%);
+  /* A window's shadow, with a hairline of the theme's own edge */
   --shadow-window: 0 0 0 1px #3d3a36, 0 30px 60px -18px rgb(0 0 0 / 80%), 0 12px 24px -12px rgb(0 0 0 / 50%);
-  --shadow-spotlight: 0 24px 60px -18px rgb(0 0 0 / 80%);
-  --scrim-spotlight: rgb(0 0 0 / 45%);
-
-  /* Onboarding */
-  --shadow-sheet: 0 1px 0 rgb(0 0 0 / 30%), 0 30px 60px -20px rgb(0 0 0 / 75%), 0 8px 18px -10px rgb(0 0 0 / 40%);
-  --shadow-coach: 0 1px 0 rgb(0 0 0 / 30%), 0 24px 48px -16px rgb(0 0 0 / 75%);
-  --tour-scrim: rgb(0 0 0 / 62%);
-}
-
-/*
- * The Simplified design (docs/adr/0022-simplified-design.md): a flag over the same components, shown while the root
- * has data-design='simplified'. A native macOS look: SF Pro and SF Mono, a plain desk with no dots, a hairline and one
- * soft shadow. Its colours are Classic's: the theme picked in Appearance gives the same desk, tiles, statuses, zones,
- * accent and notes under either design, so these blocks set no colour of the palette (tokens.test.ts). Bricolage
- * Grotesque stays for the wordmark alone. Over a theme pack, theme-packs.css gives it a block of its own per pack that
- * sets every token these do, so a pack's own shadows don't outrank the design's.
- */
-:root[data-design='simplified'] {
-  --surface-dot: var(--surface); /* no dots */
-  --zone-fill-mix: 5%; /* a fainter zone tint (Classic's is 8%) */
-
-  /* Connections: today's rails, a little finer, their tokens worded in the system's face */
-  --rail-width: 1.5px;
-  --rail-token-font: var(--font-sans);
-
-  /* A hairline and one soft shadow */
-  --shadow-tile: 0 0 0 0.5px rgb(0 0 0 / 12%), 0 2px 6px -2px rgb(0 0 0 / 12%);
-  /* A sticky is the user's own: its lift stays Classic's. */
-  --sticky-shadow: 0 1px 0 rgb(40 32 16 / 12%), 0 3px 0 -1px rgb(40 32 16 / 7%), 0 6px 0 -3px rgb(40 32 16 / 4%);
-  --shadow-expanded: var(--shadow-tile);
-  --shadow-control: none;
-  --shadow-primary: none;
-  --shadow-input: none;
-  --shadow-overlay: 0 0 0 0.5px rgb(0 0 0 / 12%), 0 8px 24px -8px rgb(0 0 0 / 22%);
-  --shadow-island: var(--shadow-overlay);
-  --scrim: rgb(0 0 0 / 18%); /* a sheet dims the window behind it lightly */
-
-  /* Radii: 10 for tiles, 6 for controls, 12 for cards and windows */
-  --radius-lg: 6px;
-  --radius-item: 6px;
-  --radius-window: 12px;
-  --radius-2xl: 12px;
-
-  /* Type: SF Pro at 13 and 11, SF Mono */
-  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro Text', 'Helvetica Neue', 'Inter Variable', system-ui, sans-serif;
-  --font-mono: ui-monospace, 'SF Mono', Menlo, monospace;
-  --font-wordmark: 'Bricolage Grotesque Variable', system-ui, sans-serif;
-  --font-size-xs: 11px;
-  --font-size-2xl: 15px; /* a dialog's title; also the session window name, the cheat-sheet and tour titles, the onboarding lead */
-}
-
-:root[data-design='simplified'][data-theme='dark'] {
-  /* A hairline and one soft shadow */
-  --shadow-tile: 0 0 0 0.5px rgb(255 255 255 / 14%), 0 2px 6px -2px rgb(0 0 0 / 50%);
-  --sticky-shadow: 0 1px 0 rgb(0 0 0 / 45%), 0 3px 0 -1px rgb(0 0 0 / 28%), inset 0 1px 0 rgb(255 255 255 / 3%);
-  --shadow-overlay: 0 0 0 0.5px rgb(255 255 255 / 14%), 0 8px 24px -8px rgb(0 0 0 / 60%);
-  --scrim: rgb(0 0 0 / 45%);
-  --zone-fill-mix: 4%; /* Classic's dark tint is 6% */
 }
 
 /* A toast is a light chip on the dark desk, where the lifted blue would fade: its focus stays the accent. A dark pack sets its own (theme-packs.css). */

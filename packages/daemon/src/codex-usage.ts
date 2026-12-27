@@ -2,7 +2,8 @@
 // with the plan's `rate_limits`. Codex fires no hook when a limit stops a turn, so the rollout is the only word of it.
 import type { Clock } from './clock.ts';
 import { readTranscriptTail, transcriptSizeSync } from './quiet-turns.ts';
-import { isObject, limitWindow, type UsageTaken } from './usage.ts';
+import { limitWindow, type UsageTaken } from './usage.ts';
+import { isObject } from './json.ts';
 
 /** The limit of the plan itself. Others (a model with a limit of its own) are not what the plan has left. */
 const PLAN_LIMIT = 'codex';

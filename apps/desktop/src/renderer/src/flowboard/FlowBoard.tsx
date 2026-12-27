@@ -59,6 +59,7 @@ import { pressed, type KeyId } from '../keys/registry';
 import { isTyping } from '../keys/typing';
 import { ContextMenu, EmptyState, IconButton, Island, IslandSeparator, Popover, SectionLabel, useToast } from '../ui';
 import { useNeedsYouShows } from '../needs-you-setting';
+import type { Rect } from '../geometry';
 import { ipcErrorMessage } from '../../../shared/errors';
 import { motionDuration, tokenNumber } from '../theme';
 import { usePrefabs } from '../crews/prefab-store';
@@ -73,7 +74,7 @@ import { TileActionsContext } from '../board/tile';
 import { keyAt, lanePaths, lineKey, litRule, stepKey } from './flow-board-paths';
 import { rejoin, takesDrop, takesLineFrom, type LineDrag } from './flow-board-rejoin';
 import { joinYourOk, NOT_SAVED, pickLabel, problemLine, type SaveProblem } from './flow-board-problems';
-import { flowBoardLayout, inEndOf, labelBox, LOOSE_FLOW, noteHeight, shownName, stepName, type OpenStep, type StepNote as NoteRoom, type FlowBoardLayout, type FlowBoardLine, type FlowBoardNode, type FlowLane, type FlowOut, type Rect } from './flow-board-layout';
+import { flowBoardLayout, inEndOf, labelBox, LOOSE_FLOW, noteHeight, shownName, stepName, type OpenStep, type StepNote as NoteRoom, type FlowBoardLayout, type FlowBoardLine, type FlowBoardNode, type FlowLane, type FlowOut } from './flow-board-layout';
 import { blanksOf, guideAt, guideOn, type Blank } from './flow-blanks';
 import type { FlowStart } from './flow-starters';
 import type { TrackerReads } from './flow-trackers';
@@ -181,7 +182,7 @@ const ADD_STAGGER = 24;
 const END_ICONS = { queue: ListChecks, huddle: Users, agent: Bot, message: Bot } as const;
 
 /** The board's keys for its selection, which it doesn't hear while a flow board is over it. */
-const BOARD_KEYS: readonly KeyId[] = ['edit.selectAll', 'edit.duplicate', 'edit.forward', 'edit.front', 'edit.backward', 'edit.back', 'edit.resetRotation'];
+const BOARD_KEYS: readonly KeyId[] = ['edit.selectAll', 'edit.duplicate', 'edit.front', 'edit.back', 'edit.resetRotation'];
 /** The toast saying why a line wasn't deleted: one, however often Delete is pressed. */
 const KEEPS_LINE = 'flow-board-keeps-line';
 
@@ -225,8 +226,8 @@ interface LaneData extends Record<string, unknown> {
   problem: string | undefined;
   /** Whether its last change wasn't saved: that is what it has to fix. */
   toFix: boolean;
-  /** Its versions, while the board is edited. */
-  versions: (() => Promise<IntakeLogLine[]>) | null;
+  /** Its versions, while the board is edited; `key` changes as another is made or its draft is kept. */
+  versions: { key: string; read: () => Promise<IntakeLogLine[]> } | null;
   /** Starts the guide at its first blank, while the board is edited. */
   onSetUp: (() => void) | null;
 }
@@ -300,7 +301,7 @@ function FlowBoardShown({ board, desk, world, mode, onMode, onOpenBoard, flows, 
   const [opened, setOpened] = useState<OpenedStep | null>(openedFirst ?? null);
   // How tall the open step measured, kept with which step it was, so a step opened next starts unmeasured.
   const [measured, setMeasured] = useState({ key: '', height: 0 });
-  const openKey = opened === null ? '' : `${opened.flowId}:${opened.stepId}`;
+  const openKey = opened === null ? '' : noteKey(opened);
   const openHeight = measured.key === openKey ? measured.height : 0;
   const setOpenHeight = useCallback((height: number) => setMeasured({ key: openKey, height }), [openKey]);
   const openedFlow = opened === null || edit === undefined ? undefined : shown.find((flow) => flow.id === opened.flowId);
@@ -449,7 +450,7 @@ function FlowBoardShown({ board, desk, world, mode, onMode, onOpenBoard, flows, 
     else {
       setTarget(flowId);
       setPicked({ flowId, step: stepId });
-      const step = steps.get(`${flowId}:${stepId}`);
+      const step = steps.get(noteKey({ flowId, stepId }));
       if (way.does === 'open' && step !== undefined && opensSheet(step)) setOpened({ flowId, stepId });
       else guideStep(flowId, stepId);
     }
@@ -469,10 +470,8 @@ function FlowBoardShown({ board, desk, world, mode, onMode, onOpenBoard, flows, 
     (rect: Rect | null, duration?: number) => {
       const { width, height } = flow.getState();
       if (rect === null || width === 0 || height === 0) return;
-      const bar = tokenNumber('--island-height');
       // Clear of the guide too, which sits over the islands at the foot.
-      const foot = bar + (guideBar.current?.offsetHeight ?? 0);
-      const room = fitPadding({ inset: tokenNumber('--island-inset'), bar, foot, margin: tokenNumber('--space-6') });
+      const room = fitRoom(guideBar.current?.offsetHeight ?? 0);
       void setViewport(fitViewport(rect, { width, height }, room, FIT_ZOOM), { duration });
     },
     [flow, setViewport],
@@ -495,9 +494,7 @@ function FlowBoardShown({ board, desk, world, mode, onMode, onOpenBoard, flows, 
     const steps = layout.lanes.find((lane) => lane.flowId === way.flowId)?.nodes.filter((node) => way.stepIds.includes(node.id)) ?? [];
     const { width, height, transform } = flow.getState();
     const inset = tokenNumber('--island-inset');
-    const bar = tokenNumber('--island-height');
-    const margin = tokenNumber('--space-6');
-    const room = fitPadding({ inset, bar, foot: bar, margin });
+    const room = fitRoom();
     const panel = Math.min(tokenNumber('--size-flow-trail'), width - 2 * inset);
     const [x, y, zoom] = transform;
     const view = trailViewport(steps, { x, y, zoom }, { width, height }, { ...room, right: room.right + inset + panel }, ZOOM_FLOOR);
@@ -583,7 +580,7 @@ function FlowBoardShown({ board, desk, world, mode, onMode, onOpenBoard, flows, 
   }, [joining, toasts]);
 
   // The board beneath has keys of its own for what it has selected: none of them reach it while this board is shown. Kept
-  // on the way up, not in capture, so a session window, which takes ⌘[ and ⌘] in capture, keeps them.
+  // on the way up, not in capture, so a session window, which takes its keys (⌘D) in capture, keeps them.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
       if (BOARD_KEYS.some((id) => pressed(id, event))) event.stopPropagation();
@@ -697,7 +694,7 @@ function FlowBoardShown({ board, desk, world, mode, onMode, onOpenBoard, flows, 
             for (const change of changes) if (change.type === 'position' && change.position !== undefined && change.dragging === true) drawAt(change.id, change.position);
           }}
           // Its neighbours stand where the open step pushed them, not where they are kept: one dragged closes it first.
-          onNodeDragStart={(_event, node) => opened !== null && node.id !== `${opened.flowId}:${opened.stepId}` && setOpened(null)}
+          onNodeDragStart={(_event, node) => opened !== null && node.id !== noteKey(opened) && setOpened(null)}
           onNodeDragStop={(_event, node) => node.type === 'step' && placed(node.id, node.position)}
           nodesConnectable={editing}
           // A click on an out end opens what can come next, or does nothing: a line is drawn by dragging from it.
@@ -872,7 +869,7 @@ function drawn({ lanes, loose }: FlowBoardLayout, held: HeldItems, world: FlowWo
         target: editing !== null && editing.target === lane.flowId,
         problem: problem?.stepId === null ? problemLine(problem) : undefined,
         toFix: problem !== undefined,
-        versions: editing === null ? null : () => editing.edit.versions(lane.flowId),
+        versions: editing === null ? null : { key: `${lane.flowId}:${flow?.version}:${lane.draft}`, read: () => editing.edit.versions(lane.flowId) },
         onSetUp: editing === null ? null : () => editing.setUp(lane.flowId, lane.graph),
       },
     });
@@ -904,8 +901,8 @@ function drawn({ lanes, loose }: FlowBoardLayout, held: HeldItems, world: FlowWo
       edges.push({
         id: `${lane.flowId}:${line.id}`,
         type: 'line',
-        source: `${lane.flowId}:${line.from}`,
-        target: `${lane.flowId}:${line.to}`,
+        source: nodeId({ flowId: lane.flowId, id: line.from }),
+        target: nodeId({ flowId: lane.flowId, id: line.to }),
         // A decider's line leaves from its own answer's end, one line per answer.
         ...(line.answer !== null ? { sourceHandle: line.answer } : {}),
         data: { flowId: lane.flowId, graph: lane.graph, line, color: lane.color, picked: linePicked, path: paths.lines.get(line.id) ?? '', pathKey: lineKey(lane.flowId, line.from, line.answer), name: `${line.answer === null ? 'The line' : `The ${line.answer} line`} from ${named(line.from)} to ${named(line.to)}`, onRejoin: linePicked && editing !== null ? (id) => rejoin(editing.edit, lane, line, id) : null },
@@ -923,8 +920,15 @@ const shownProblem = ({ title, text, fix }: SaveProblem, node: FlowBoardNode, po
   return { title, text, fix: fix === null ? null : { onYourOk, entries: entriesAfter(node, answer, ports), label: nextLabel(node, answer), pick: pickLabel(fix) } };
 };
 
-const noteKey = ({ flowId, stepId }: NoteRoom) => `${flowId}:${stepId}`;
-const nodeId = (node: FlowBoardNode) => `${node.flowId}:${node.id}`;
+/** A step's node id on the canvas. */
+const nodeId = ({ flowId, id }: Pick<FlowBoardNode, 'flowId' | 'id'>) => `${flowId}:${id}`;
+const noteKey = ({ flowId, stepId }: Pick<NoteRoom, 'flowId' | 'stepId'>) => nodeId({ flowId, id: stepId });
+
+/** The room a fit leaves clear of the islands round the board, and of `more` px over those at its foot. */
+const fitRoom = (more = 0) => {
+  const bar = tokenNumber('--island-height');
+  return fitPadding({ inset: tokenNumber('--island-inset'), bar, foot: bar + more, margin: tokenNumber('--space-6') });
+};
 
 /** A flow's name and how it stands, above its first step; a draft's in the banner of the outline round its steps. */
 function LaneHead({ data }: NodeProps<LaneNode>) {
@@ -980,25 +984,14 @@ function LaneHead({ data }: NodeProps<LaneNode>) {
 }
 
 /** Who made, saved and kept each of a flow's versions, newest first, read as it opens. */
-function VersionList({ versions }: { versions: () => Promise<IntakeLogLine[]> }) {
-  const [lines, setLines] = useState<IntakeLogLine[] | null>(null);
-  const [failed, setFailed] = useState<string | null>(null);
-  useEffect(() => {
-    let live = true;
-    versions().then(
-      (read) => live && setLines(read),
-      (error: unknown) => live && setFailed(error instanceof Error ? error.message : String(error)),
-    );
-    return () => {
-      live = false;
-    };
-  }, [versions]);
+function VersionList({ versions }: { versions: NonNullable<LaneData['versions']> }) {
+  const { value: lines, problem: failed } = useRead(versions.key, versions.read);
   return (
     <div className="flow-board-version-list">
       <SectionLabel>Versions</SectionLabel>
-      {failed !== null ? (
+      {failed !== undefined ? (
         <p className="flow-board-version-quiet">Could not read them: {failed}</p>
-      ) : lines === null ? (
+      ) : lines === undefined ? (
         <p className="flow-board-version-quiet">Reading…</p>
       ) : lines.length === 0 ? (
         <p className="flow-board-version-quiet">None saved yet</p>

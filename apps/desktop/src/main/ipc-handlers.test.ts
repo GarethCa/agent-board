@@ -22,6 +22,7 @@ const { registerBoardIpc } = await import('./boards');
 const { registerConnectorIpc } = await import('./connectors');
 const { registerExternalIpc } = await import('./external');
 const { registerFlowEdgeIpc } = await import('./flow-edges');
+const { registerNoticeIpc } = await import('./notices');
 const { registerIntakeIpc } = await import('./intake');
 const { registerItemIpc } = await import('./items');
 const { registerOrchestratorIpc } = await import('./orchestrators');
@@ -54,22 +55,26 @@ function registered(register: (daemon: DaemonLink) => void): string[] {
   return [...handlers.keys()].sort();
 }
 
+/** The Interface size setting at 100%. */
+const scale = { zoom: () => 1, openingSize: <T>(size: T) => size };
+
 const invoke = (channel: string, ...args: unknown[]) => handlers.get(channel)!({}, ...args);
 
 describe('the channels main handles', () => {
   beforeEach(() => handlers.clear());
 
   it.each([
-    ['agents', (d: DaemonLink) => registerAgentIpc(d, '/data'), ['agent:answer', 'agent:answerQuestion', 'agent:askSelection', 'agent:captureSelection', 'agent:carryOn', 'agent:clearChatIndex', 'agent:clearUndelivered', 'agent:clearUnsent', 'agent:continueOnCredits', 'agent:decidePermission', 'agent:decideRemove', 'agent:delete', 'agent:dismissFlag', 'agent:dismissStart', 'agent:interrupt', 'agent:link', 'agent:list', 'agent:markSeen', 'agent:models', 'agent:move', 'agent:nextName', 'agent:pasteImage', 'agent:pause', 'agent:placeOnHuddle', 'agent:readDoc', 'agent:readWatches', 'agent:releasePermission', 'agent:resendUndelivered', 'agent:restart', 'agent:restartWith', 'agent:resume', 'agent:retryStart', 'agent:searchChats', 'agent:sendAnswers', 'agent:sendUnsent', 'agent:setEffort', 'agent:setMuted', 'agent:setName', 'agent:setPinnedExpanded', 'agent:setRecordDeleted', 'agent:setRole', 'agent:setSchedule', 'agent:setWatches', 'agent:shellOutput', 'agent:spawn', 'agent:start', 'agent:startMaster', 'agent:starts', 'agent:stop', 'agent:subagentTranscript', 'agent:transcript', 'agent:trustFolder', 'agent:typeFirstPrompt', 'agent:updateStart', 'agent:wakeFresh', 'agent:worktreeUsage']],
-    ['boards', registerBoardIpc, ['board:create', 'board:delete', 'board:list', 'board:moveItems', 'board:open', 'board:pausePreview', 'board:reorder', 'board:setMuted', 'board:setPaused', 'board:undoDelete', 'board:undoMove', 'board:update']],
+    ['agents', (d: DaemonLink) => registerAgentIpc(d, '/data'), ['agent:answer', 'agent:answerQuestion', 'agent:askSelection', 'agent:captureSelection', 'agent:carryOn', 'agent:clearChatIndex', 'agent:clearUndelivered', 'agent:clearUnsent', 'agent:continueOnCredits', 'agent:decidePermission', 'agent:decideRemove', 'agent:delete', 'agent:dismissFlag', 'agent:dismissStart', 'agent:interrupt', 'agent:keptPicture', 'agent:link', 'agent:list', 'agent:markSeen', 'agent:models', 'agent:move', 'agent:pasteImage', 'agent:pause', 'agent:placeOnHuddle', 'agent:readDoc', 'agent:readWatches', 'agent:releasePermission', 'agent:resendUndelivered', 'agent:restart', 'agent:restartWith', 'agent:resume', 'agent:retryStart', 'agent:searchChats', 'agent:sendAnswers', 'agent:sendUnsent', 'agent:setEffort', 'agent:setMuted', 'agent:setName', 'agent:setPinnedExpanded', 'agent:setRecordDeleted', 'agent:setRole', 'agent:setSchedule', 'agent:setWatches', 'agent:shellOutput', 'agent:spawn', 'agent:start', 'agent:startMaster', 'agent:starts', 'agent:stop', 'agent:subagentTranscript', 'agent:transcript', 'agent:trustFolder', 'agent:typeFirstPrompt', 'agent:updateStart', 'agent:wakeFresh', 'agent:workflow', 'agent:worktreeUsage']],
+    ['boards', registerBoardIpc, ['board:create', 'board:delete', 'board:list', 'board:moveItems', 'board:open', 'board:pausePreview', 'board:reorder', 'board:setMuted', 'board:setPaused', 'board:undoDelete', 'board:undoMove', 'board:undoTileDelete', 'board:update']],
     ['connectors', registerConnectorIpc, ['connector:create', 'connector:delete', 'connector:list', 'connector:update']],
     ['external', registerExternalIpc, ['external:dismiss', 'external:hooksStatus', 'external:list', 'external:move', 'external:resume', 'external:resumePlan', 'external:setHooksEnabled']],
+    ['notices', registerNoticeIpc, ['notices:addChannel', 'notices:drop', 'notices:get', 'notices:removeChannel', 'notices:retry', 'notices:setEvent', 'notices:setQuietHours', 'notices:test', 'notices:updateChannel']],
     ['flow edges', registerFlowEdgeIpc, ['flow-edge:approve', 'flow-edge:commands', 'flow-edge:create', 'flow-edge:delete', 'flow-edge:drop', 'flow-edge:lastPayload', 'flow-edge:list', 'flow-edge:preview', 'flow-edge:send', 'flow-edge:setSettings', 'flow-edge:settings', 'flow-edge:update']],
     ['intake flows', registerIntakeIpc, ['intake:answers', 'intake:arrange', 'intake:discard', 'intake:done', 'intake:drop', 'intake:get', 'intake:items', 'intake:keep', 'intake:list', 'intake:live', 'intake:log', 'intake:loose', 'intake:ok', 'intake:origins', 'intake:replay', 'intake:save', 'intake:sendNow', 'intake:setLoose', 'intake:testFire', 'intake:trail', 'intake:webhook', 'intake:webhookSecret']],
     ['asks', registerAskIpc, ['ask:answer', 'ask:send', 'ask:toCard', 'doc:comment', 'doc:read', 'doc:save', 'plan:decide', 'plan:edit', 'plan:list', 'steps:answer', 'steps:send', 'steps:tick']],
     ['unsaved plan edits', registerUnsavedPlanEditIpc, ['plan:markUnsavedEdit', 'plan:unsavedEdits']],
     ['gates', registerGateIpc, ['gate:list', 'gate:log', 'gate:merge', 'gate:run', 'gate:sendFailure', 'gate:status', 'gate:stop']],
-    ['items', (d: DaemonLink) => registerItemIpc(d, '/data'), ['item:add-clock', 'item:change-queue', 'item:change-todo', 'item:clocks', 'item:create', 'item:delete', 'item:hand-job', 'item:import-image', 'item:list', 'item:queue-history', 'item:read-queue', 'item:run-clock', 'item:set-clock-only-if', 'item:taken-jobs', 'item:update']],
+    ['items', (d: DaemonLink) => registerItemIpc(d, '/data'), ['item:add-clock', 'item:change-queue', 'item:change-todo', 'item:clocks', 'item:create', 'item:delete', 'item:hand-job', 'item:import-image', 'item:list', 'item:paste', 'item:queue-history', 'item:read-queue', 'item:run-clock', 'item:set-clock-only-if', 'item:taken-jobs', 'item:update']],
     ['orchestrators', registerOrchestratorIpc, ['orchestrator:activity', 'orchestrator:arrange-huddle', 'orchestrator:check-prefab', 'orchestrator:crew-round', 'orchestrator:describe-crew', 'orchestrator:export-prefab', 'orchestrator:import-prefab', 'orchestrator:open-prefab-draft', 'orchestrator:prefab-drafts', 'orchestrator:prefabs', 'orchestrator:remove-prefab', 'orchestrator:remove-prefab-draft', 'orchestrator:save-prefab', 'orchestrator:set-huddle-chat', 'orchestrator:set-new-agents-on', 'orchestrator:start-prefab', 'orchestrator:stop-crew', 'orchestrator:usage']],
     ['pull requests', registerPullRequestIpc, ['pull-request:approve', 'pull-request:details', 'pull-request:merge', 'pull-request:search']],
     ['reviews', registerReviewIpc, ['review:dismiss', 'review:list', 'review:merge', 'review:pages', 'review:press', 'review:send', 'review:set-cap', 'review:start']],
@@ -77,8 +82,8 @@ describe('the channels main handles', () => {
     ['mermaid', () => registerMermaidIpc({ draw: async () => ({ error: '' }), withdraw: () => {} }), ['mermaid:draw', 'mermaid:withdraw']],
     ['whiteboards', registerWhiteboardIpc, ['whiteboard:change', 'whiteboard:create', 'whiteboard:history', 'whiteboard:list', 'whiteboard:place', 'whiteboard:read', 'whiteboard:undo']],
     ['web tabs', () => registerWebTabIpc({ isBoard: () => false, isSettings: () => false, keepLogins: async () => true }), ['web-tab:back', 'web-tab:cancelHandOff', 'web-tab:clearData', 'web-tab:close', 'web-tab:dismissOffered', 'web-tab:dismissPasskey', 'web-tab:find', 'web-tab:focus', 'web-tab:focusWindow', 'web-tab:forget', 'web-tab:forward', 'web-tab:handOff', 'web-tab:load', 'web-tab:open', 'web-tab:openInBrowser', 'web-tab:openOffered', 'web-tab:openPlan', 'web-tab:reload', 'web-tab:setBounds', 'web-tab:stopFind', 'web-tab:typing']],
-    ['settings window', () => registerSettingsWindow({ open: () => { throw new Error('no window in a unit test'); }, board: () => undefined }), ['setup:openSettings', 'setup:takeSettingsPane']],
-    ['overview window', () => registerOverviewWindow({ open: () => { throw new Error('no window in a unit test'); }, board: () => undefined, view: { get: async () => undefined, set: async () => {} } }), ['overview:markSeen', 'overview:seen']],
+    ['settings window', () => registerSettingsWindow({ open: () => { throw new Error('no window in a unit test'); }, board: () => undefined, scale }), ['setup:openSettings', 'setup:takeSettingsPane']],
+    ['overview window', () => registerOverviewWindow({ open: () => { throw new Error('no window in a unit test'); }, board: () => undefined, scale, view: { get: async () => undefined, set: async () => {} } }), ['overview:markSeen', 'overview:seen']],
     ['trackers', registerTrackerIpc, ['tracker:connect', 'tracker:disconnect', 'tracker:issueFilters', 'tracker:issues', 'tracker:openLink', 'tracker:projects', 'tracker:scopes', 'tracker:status']],
   ])('%s', (_name, register, channels) => {
     expect(registered(register)).toEqual(channels);
@@ -110,6 +115,7 @@ describe('what a pass-through sends the daemon', () => {
     expect(await invoke('shell:windowLayout', { kind: 'agent', id: 'a' })).toEqual({ method: 'shell.windowLayout', params: { owner: { kind: 'agent', id: 'a' } } });
     expect(await invoke('shell:unsplitTabs', { kind: 'agent', id: 'a' })).toEqual({ method: 'shell.unsplitTabs', params: { owner: { kind: 'agent', id: 'a' } } });
     expect(await invoke('shell:setWindowLayout', { kind: 'shell', id: 't' }, 'layout')).toEqual({ method: 'shell.setWindowLayout', params: { owner: { kind: 'shell', id: 't' }, layout: 'layout' } });
+    expect(await invoke('shell:delete', 's1', true)).toEqual({ method: 'shell.delete', params: { shellId: 's1', undoable: true } });
     expect(await invoke('shell:closeOwnPanes', 't')).toEqual({ method: 'shell.closeOwnPanes', params: { shellId: 't' } });
     const pr = { kind: 'pr', repo: 'acme/app', number: 7 };
     const tabs = { kind: 'tabs', id: 't' };
@@ -120,7 +126,8 @@ describe('what a pass-through sends the daemon', () => {
 
   it('answers undefined, not the daemon result, where the API returns void', async () => {
     registered(registerShellIpc);
-    expect(await invoke('shell:delete', 's1')).toBeUndefined();
+    registered(registerBoardIpc);
+    expect(await invoke('board:undoTileDelete', 'del_1')).toBeUndefined();
     registered(registerConnectorIpc);
     expect(await invoke('connector:delete', 'c1')).toBeUndefined();
     expect(await invoke('connector:update', { id: 'c1' })).toEqual({ method: 'connector.update', params: { id: 'c1' } });
@@ -170,6 +177,18 @@ describe('what a pass-through sends the daemon', () => {
     expect(await invoke('intake:arrange', 'flw_1', { a: { x: 1, y: 2 } })).toEqual({ method: 'intake.arrange', params: { id: 'flw_1', places: { a: { x: 1, y: 2 } } } });
     expect(await invoke('intake:loose', 'brd_1')).toEqual({ method: 'intake.loose', params: { boardId: 'brd_1' } });
     expect(await invoke('intake:setLoose', 'brd_1', graph, {})).toEqual({ method: 'intake.setLoose', params: { boardId: 'brd_1', graph, places: {} } });
+  });
+
+  it("never lets a window ask for this Mac's banners, and passes the rest of the notices calls on", async () => {
+    registered(registerNoticeIpc);
+    expect(await invoke('notices:get', { banners: 'by-switch' })).toEqual({ method: 'notices.get', params: undefined });
+    expect(await invoke('notices:setEvent', { event: 'finished', channels: [] })).toEqual({ method: 'notices.setEvent', params: { event: 'finished', channels: [] } });
+    expect(await invoke('notices:drop', 'banners', '3')).toEqual({ method: 'notices.drop', params: { channelId: 'banners', id: '3' } });
+    const channel = { kind: 'ntfy', server: 'https://ntfy.sh', topic: 'my-topic' };
+    expect(await invoke('notices:addChannel', { channel, events: ['needs-you'] })).toEqual({ method: 'notices.addChannel', params: { channel, events: ['needs-you'] } });
+    expect(await invoke('notices:updateChannel', { channelId: 'c1', name: 'Phone' })).toEqual({ method: 'notices.updateChannel', params: { channelId: 'c1', name: 'Phone' } });
+    expect(await invoke('notices:test', { channel })).toEqual({ method: 'notices.test', params: { channel } });
+    expect(await invoke('notices:removeChannel', 'c1')).toEqual({ method: 'notices.removeChannel', params: { channelId: 'c1' } });
   });
 
   it('passes the flow edge settings through the settings methods', async () => {

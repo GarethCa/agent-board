@@ -7,6 +7,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import { closeSync, createWriteStream, existsSync, mkdirSync, openSync, readSync, rmSync, statSync } from 'node:fs';
 import { join, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { agentNamed } from './agent-records.ts';
 import { stopGroup } from './flow-conditions.ts';
 import { applyGateEvent, finishGateSteps, lineStep, parseGateLine } from './gate-output.ts';
 import { failurePaste, gateCommandArgv, noGateCommand, noRepoWhy, shortCommit, type GateRun } from './gate-rules.ts';
@@ -167,11 +168,7 @@ export function createGateHost(options: GateHostOptions): GateHost {
   /** Whether a run's command marked no steps, so its one step's log is all its output. */
   const unmarked = (run: GateRun) => run.steps.length === 1 && run.steps[0]!.name === run.command;
 
-  const requireAgent = (sessionId: string): Agent => {
-    const agent = options.agent(sessionId);
-    if (agent === undefined) throw invalidParams(`no agent ${sessionId}`);
-    return agent;
-  };
+  const requireAgent = (sessionId: string) => agentNamed({ get: options.agent }, sessionId);
 
   async function worktreeState(sessionId: string): Promise<WorktreeState> {
     const agent = requireAgent(sessionId);

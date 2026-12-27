@@ -1,6 +1,7 @@
 // Drawing the eye to a tile ⌘K picked: a pulse once the board has flown to it, and the focus on it. Both wait for React
 // Flow to draw the node, which it only does once it is in view.
 import { tokenNumber } from '../theme';
+import { nodeElement } from './items/items';
 
 /** How long to look for a node to be drawn before giving up: the board moving to it, an expanded tile laid out. */
 const DRAWN_WITHIN_MS = 1500;
@@ -9,7 +10,7 @@ const DRAWN_WITHIN_MS = 1500;
 function whenDrawn(nodeId: string, selector: string, found: (element: HTMLElement) => void): void {
   const until = performance.now() + DRAWN_WITHIN_MS;
   const look = () => {
-    const node = document.querySelector(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`);
+    const node = nodeElement(nodeId);
     const element = selector === '' ? node : node?.querySelector(selector);
     if (element instanceof HTMLElement) found(element);
     else if (performance.now() < until) requestAnimationFrame(look);

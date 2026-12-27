@@ -1,9 +1,9 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { connectDaemon, type DaemonClient } from '@agent-board/daemon/client';
 import { daemonPaths } from '@agent-board/daemon/paths';
 import type { BoardItem } from '@agent-board/daemon/protocol';
 import { openSubmenu } from './agent-helpers.ts';
-import { drag } from './board-helpers.ts';
+import { drag, settledBox } from './board-helpers.ts';
 import { test, connectedDaemonPid, launchApp, removeDataDir, stopDaemon, tempDataDir } from './launch.ts';
 
 /** How far a duplicate lands from what it copies: the desk's dot gap. */
@@ -18,15 +18,26 @@ async function storedNotes(client: DaemonClient): Promise<{ id: string; x: numbe
     .toSorted((a, b) => a.y - b.y || a.x - b.x);
 }
 
-test('marquee-selects three stickies, duplicates and moves them, undoes twice and redoes once; a shortcut typed in a sticky is typed', async () => {
+/** Runs `body` with a new app's board and a client of its daemon, then closes both. */
+async function withDaemon(body: (window: Page, daemon: DaemonClient) => Promise<void>): Promise<void> {
   const dataDir = tempDataDir();
   const app = await launchApp(dataDir);
   let client: DaemonClient | undefined;
   try {
     const window = await app.firstWindow();
     await connectedDaemonPid(window);
-    const daemon = await connectDaemon(daemonPaths(dataDir).socket);
-    client = daemon;
+    client = await connectDaemon(daemonPaths(dataDir).socket);
+    await body(window, client);
+  } finally {
+    client?.close();
+    await app.close();
+    await stopDaemon(dataDir);
+    await removeDataDir(dataDir);
+  }
+}
+
+test('marquee-selects three stickies, duplicates and moves them, undoes twice and redoes once; a shortcut typed in a sticky is typed', async () => {
+  await withDaemon(async (window, daemon) => {
     // Three notes in a row, made by the daemon as another window would: they show here as they are made.
     for (const x of [100, 340, 580]) {
       await daemon.call('item.create', { kind: 'sticky', zoneId: null, x, y: 200, width: 200, height: 200, data: { text: `note ${x}`, color: '#fff3a3' } });
@@ -80,23 +91,11 @@ test('marquee-selects three stickies, duplicates and moves them, undoes twice an
     await expect(notes).toHaveCount(6);
     await expect(window.getByRole('button', { name: 'Text' })).toHaveAttribute('aria-pressed', 'false');
     await expect(window.getByRole('button', { name: 'Shape' })).toHaveAttribute('aria-pressed', 'false');
-  } finally {
-    client?.close();
-    await app.close();
-    await stopDaemon(dataDir);
-    await removeDataDir(dataDir);
-  }
+  });
 });
 
 test('select all asks before deleting a shell, notes alone are deleted at once, undo brings notes back with their connector; copy pastes at the pointer; the context menu aligns and colours; ] and [ restack', async () => {
-  const dataDir = tempDataDir();
-  const app = await launchApp(dataDir);
-  let client: DaemonClient | undefined;
-  try {
-    const window = await app.firstWindow();
-    await connectedDaemonPid(window);
-    const daemon = await connectDaemon(daemonPaths(dataDir).socket);
-    client = daemon;
+  await withDaemon(async (window, daemon) => {
     const note = (x: number, y: number, text: string) =>
       daemon.call('item.create', { kind: 'sticky', zoneId: null, x, y, width: 160, height: 160, data: { text, color: '#fff3a3' } });
     const a = await note(100, 160, 'A');
@@ -177,23 +176,11 @@ test('select all asks before deleting a shell, notes alone are deleted at once, 
     await expect.poll(async () => (await byId(a.id)).z === Math.max(...(await zs()))).toBe(true);
     await window.keyboard.press('[');
     await expect.poll(async () => (await byId(a.id)).z === Math.min(...(await zs()))).toBe(true);
-  } finally {
-    client?.close();
-    await app.close();
-    await stopDaemon(dataDir);
-    await removeDataDir(dataDir);
-  }
+  });
 });
 
 test('a dragged note snaps to the edge of one near it, showing the guide; a tile moved by dragging moves back on undo', async () => {
-  const dataDir = tempDataDir();
-  const app = await launchApp(dataDir);
-  let client: DaemonClient | undefined;
-  try {
-    const window = await app.firstWindow();
-    await connectedDaemonPid(window);
-    const daemon = await connectDaemon(daemonPaths(dataDir).socket);
-    client = daemon;
+  await withDaemon(async (window, daemon) => {
     const still = await daemon.call('item.create', { kind: 'sticky', zoneId: null, x: 100, y: 120, width: 160, height: 160, data: { text: 'still', color: '#fff3a3' } });
     const dragged = await daemon.call('item.create', { kind: 'sticky', zoneId: null, x: 420, y: 400, width: 160, height: 160, data: { text: 'dragged', color: '#fff3a3' } });
     const shell = await daemon.call('shell.create', { zoneId: null, position: { x: 700, y: 120 } });
@@ -223,23 +210,11 @@ test('a dragged note snaps to the edge of one near it, showing the guide; a tile
     await window.keyboard.press('ControlOrMeta+z');
     await expect.poll(async () => (await placeOf())?.y).toBe(120);
     expect((await placeOf())?.x).toBe(700);
-  } finally {
-    client?.close();
-    await app.close();
-    await stopDaemon(dataDir);
-    await removeDataDir(dataDir);
-  }
+  });
 });
 
 test('a note made here and deleted comes back on undo, alone or with others; the context menu copies and restacks', async () => {
-  const dataDir = tempDataDir();
-  const app = await launchApp(dataDir);
-  let client: DaemonClient | undefined;
-  try {
-    const window = await app.firstWindow();
-    await connectedDaemonPid(window);
-    const daemon = await connectDaemon(daemonPaths(dataDir).socket);
-    client = daemon;
+  await withDaemon(async (window, daemon) => {
     const first = await daemon.call('item.create', { kind: 'sticky', zoneId: null, x: 120, y: 160, width: 160, height: 160, data: { text: 'first', color: '#fff3a3' } });
     const notes = window.getByTestId('sticky');
     await expect(notes).toHaveCount(1);
@@ -290,29 +265,16 @@ test('a note made here and deleted comes back on undo, alone or with others; the
         return items.find((item) => item.id === first.id)!.z === Math.max(...items.map((item) => item.z));
       })
       .toBe(true);
-  } finally {
-    client?.close();
-    await app.close();
-    await stopDaemon(dataDir);
-    await removeDataDir(dataDir);
-  }
+  });
 });
 
 test('a zone moved by its tab moves back on undo, but not while typing in a note; Shift-marquee adds to the selection', async () => {
-  const dataDir = tempDataDir();
-  const app = await launchApp(dataDir);
-  let client: DaemonClient | undefined;
-  try {
-    let window = await app.firstWindow();
-    await connectedDaemonPid(window);
-    const daemon = await connectDaemon(daemonPaths(dataDir).socket);
-    client = daemon;
+  await withDaemon(async (window, daemon) => {
     const zone = await daemon.call('zone.addUnbound', { name: 'Ideas', x: 80, y: 120 });
     const a = await daemon.call('item.create', { kind: 'sticky', zoneId: null, x: 860, y: 120, width: 140, height: 140, data: { text: 'a', color: '#fff3a3' } });
     const b = await daemon.call('item.create', { kind: 'sticky', zoneId: null, x: 860, y: 420, width: 140, height: 140, data: { text: 'b', color: '#fff3a3' } });
     // Zones are listed when the board loads.
     await window.reload();
-    window = await app.firstWindow();
     await expect(window.getByTestId('zone')).toHaveCount(1);
     await expect(window.getByTestId('sticky')).toHaveCount(2);
     const zoneAt = async () => {
@@ -323,16 +285,8 @@ test('a zone moved by its tab moves back on undo, but not while typing in a note
     // Moved by its tab, holding the command key so nothing snaps. Its box once the board has fitted the view to it: the
     // zone is on the page before it is measured and the view fitted.
     const tabName = window.getByTestId('zone-tab').locator('.zone-tab-name');
-    let last = '';
-    await expect
-      .poll(async () => {
-        const box = JSON.stringify(await tabName.boundingBox());
-        const settled = box === last && box !== 'null';
-        last = box;
-        return settled;
-      })
-      .toBe(true);
-    const tab = JSON.parse(last) as { x: number; y: number; width: number; height: number };
+    await expect(tabName).toBeVisible();
+    const tab = await settledBox(tabName);
     const grip = { x: tab.x + tab.width / 2, y: tab.y + tab.height / 2 };
     await drag(window, grip, { x: grip.x + 40, y: grip.y + 60 }, { hold: 'ControlOrMeta' });
     await expect.poll(async () => (await zoneAt()).y > 150).toBe(true);
@@ -367,10 +321,5 @@ test('a zone moved by its tab moves back on undo, but not while typing in a note
     await drag(window, from, { x: boxB.x + boxB.width + 30, y: boxB.y + boxB.height + 30 }, { hold: 'Shift' });
     await expect(window.locator('.react-flow__node.selected')).toHaveCount(2);
     await expect(window.getByTestId('selection-label')).toHaveText('2 selected · 2 notes');
-  } finally {
-    client?.close();
-    await app.close();
-    await stopDaemon(dataDir);
-    await removeDataDir(dataDir);
-  }
+  });
 });

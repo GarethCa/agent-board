@@ -2,12 +2,14 @@
 // it does (pause, mute, a gate run, a tab), and what asks first or opens a dialog it asks the board for, which comes forward.
 import type { Agent } from '@agent-board/daemon/protocol';
 import type { Surface } from '@agent-board/daemon/window-layout';
-import type { AgentBoardApi, BoardAgentAction } from '../../../preload/api';
-import { whiteboardTab } from '../board/agent-popup';
+import type { AgentBoardApi, BoardAgentAction, WhiteboardStart } from '../../../preload/api';
+import { whiteboardOfTab, whiteboardTab } from '../board/agent-popup';
+import { wakeAct } from '../board/paused';
 import type { TileActions } from '../board/tile';
 import { turnOnSimulator } from '../board/items/use-simulators';
-import { surfaceOfPage } from '../review/open-review-page';
+import { reviewPageOfKey, surfaceOfPage } from '../review/open-review-page';
 import { documentSurfaceOf, gateSurfaceOf, planSurfaceOf, pullRequestSurfaceOf } from '../session/tabs';
+import { askStart } from '../whiteboard/sheet-starts';
 
 /** The rows of an agent's menu a popped-out window leaves out: it is open already, out of the board. */
 export const POP_OUT_DROPS = ['open', 'open-window', 'expand', 'pop-out', 'fold', 'pin-expanded'];
@@ -43,13 +45,23 @@ export async function wakeFromWindow(api: Pick<Api, 'agents' | 'windows'>, sessi
   if (woke.status === 'busy') await api.windows.requestBoard({ kind: 'agent', sessionId, action: 'restart' });
 }
 
+/** Shows what the board asked this window for: its Review view, or the tab `tab`, a blank whiteboard's with a card of kind `start` put on it. */
+export function showAsked({ sessionId, requestTab, requestReviewTab }: Omit<PopOutParts, 'api' | 'report'>, tab?: string, start?: WhiteboardStart): void {
+  const whiteboard = whiteboardOfTab(tab);
+  if (whiteboard !== undefined && start !== undefined) askStart(whiteboard, start);
+  // A review page's chip on the board asks for its tab; anything else is one of the header's views.
+  const page = tab === undefined ? undefined : reviewPageOfKey(tab);
+  if (page !== undefined) requestTab(sessionId, page);
+  else requestReviewTab(tab ?? sessionId);
+}
+
 /** The tile actions of a popped-out agent's window, over `base` (what does nothing there). */
 export function popOutActions(base: TileActions, { api, sessionId: own, requestTab, requestReviewTab, report }: PopOutParts): TileActions {
   const board = (sessionId: string, action: BoardAgentAction) => void api.windows.requestBoard({ kind: 'agent', sessionId, action });
   const ignore = () => {};
   return {
     ...base,
-    interruptAgent: (sessionId) => void api.agents.interrupt(sessionId).catch(report('interrupt the agent')),
+    interruptAgent: (sessionId) => void api.agents.interrupt(sessionId).catch(report('stop its turn')),
     pauseAgent: (sessionId) => api.agents.pause(sessionId).then(ignore, report('pause the agent')),
     resumeAgent: (sessionId) => wakeFromWindow(api, sessionId).catch(report('resume the agent')),
     continueOnCredits: (sessionId) => api.agents.continueOnCredits(sessionId).then(ignore, report('continue it on credits')),
@@ -92,8 +104,9 @@ export function popOutActions(base: TileActions, { api, sessionId: own, requestT
     stopAgent: (sessionId) => board(sessionId, 'stop'),
     restartAgent: (sessionId) => board(sessionId, 'restart'),
     restartWith: (agent) => board(agent.sessionId, 'restart-with'),
-    wakeAgent: async (agent) => board(agent.sessionId, 'wake'),
-    // On the board, as Wake is: its tile's guard keeps a second click from starting a second fresh start.
+    // A paused one wakes from here, as its notice's Wake does; the rest is the board's to start.
+    wakeAgent: (agent) => (wakeAct(agent) === 'resume' ? wakeFromWindow(api, agent.sessionId).catch(report('wake the agent')) : Promise.resolve(board(agent.sessionId, 'wake'))),
+    // On the board, as an ended one's Wake is: its tile's guard keeps a second click from starting a second fresh start.
     wakeFresh: async (agent) => board(agent.sessionId, 'wake-fresh'),
     scheduleAgent: (agent) => board(agent.sessionId, 'schedule'),
     linkIssue: (agent) => board(agent.sessionId, 'link-issue'),

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { SHAPE_TYPES } from '@agent-board/daemon/protocol';
-import { SHAPE_GROUPS, SHAPES } from './catalogue';
+import { SHAPES } from './catalogue';
 import { fitParts, mapPath } from './geometry';
 
 const box = { x: 10, y: 20, width: 200, height: 100 };
@@ -43,9 +43,7 @@ describe('fitParts', () => {
 });
 
 describe('the shape catalogue (row CK)', () => {
-  it('has the 43 shapes: 15 flowchart, 15 architecture and 13 UML, each named once', () => {
-    const counts = SHAPE_GROUPS.map(({ id }) => SHAPE_TYPES.filter((type) => SHAPES[type].group === id).length);
-    expect(counts).toEqual([15, 15, 13]);
+  it('has 43 shapes, each named once', () => {
     expect(new Set(SHAPE_TYPES.map((type) => SHAPES[type].name)).size).toBe(43);
   });
 

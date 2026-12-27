@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { rmSync } from 'node:fs';
-import { launch, spawnAgent } from './agent-helpers.ts';
+import { launch, spawnNew } from './agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 
@@ -11,11 +11,9 @@ const card = (window: Page) => window.getByTestId('triage-card');
 
 /** Starts an agent in the repo's zone, waits until Needs you lists `waiting` requests, and returns it. */
 async function spawn(page: Page, prompt: string, waiting: number): Promise<Agent> {
-  const before = await page.evaluate(() => window.agentBoard.agents.list());
-  await spawnAgent(page, 'monorepo', prompt);
+  const agent = await spawnNew(page, prompt);
   await expect(count(page)).toHaveAttribute('data-count', String(waiting));
-  const after = await page.evaluate(() => window.agentBoard.agents.list());
-  return after.find((agent) => !before.some((known) => known.sessionId === agent.sessionId))!;
+  return agent;
 }
 
 test('a triage run answers three requests card by card: an answer, Later, Dismiss with Undo, Esc to leave, Resume, and All clear', async () => {

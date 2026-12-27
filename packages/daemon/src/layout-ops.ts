@@ -4,7 +4,29 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { plural } from './text-words.ts';
-import { BoardError, BoardRefs, callerHuddle, connectorLine, connectorsIn, connectorsOnHuddle, itemLine, itemPlace, readEveryBoard, readBoardList, resolveBoard, huddleBoardName, REF_KINDS, resolveAgent, shapeSectionLines, zoneLine, type BoardSession, type BoardView, type ReadFace, type RefKind } from './board-ops.ts';
+import {
+  BoardError,
+  BoardRefs,
+  callerHuddle,
+  connectorLine,
+  connectorsIn,
+  connectorsOnHuddle,
+  itemLine,
+  itemPlace,
+  readEveryBoard,
+  readBoardList,
+  resolveBoard,
+  huddleBoardName,
+  REF_KINDS,
+  resolveAgent,
+  shapeSectionLines,
+  zoneLine,
+  type BoardSession,
+  type BoardView,
+  type ReadFace,
+  type RefKind,
+  named,
+} from './board-ops.ts';
 import { checkPlacements } from './params.ts';
 import {
   ARRANGE_BYS,
@@ -111,11 +133,7 @@ function layoutTarget(refs: BoardRefs, text: string, caller: BoardCaller | null)
 }
 
 /** The zone `text` names, by its id. */
-function zoneId(refs: BoardRefs, text: string, caller: BoardCaller | null): string {
-  const object = refs.resolve(text, caller);
-  if (object.kind !== 'zone') throw new BoardError(`${text} is a ${object.kind}, not a zone`);
-  return object.zone.id;
-}
+const zoneId = (refs: BoardRefs, text: string, caller: BoardCaller | null) => named(refs, text, caller, 'zone').zone.id;
 
 /** The huddle whose own board `ref` names: the caller's for `huddle`, else the huddle chat's it names. */
 function huddleOf(refs: BoardRefs, ref: string, caller: BoardCaller | null): string {
@@ -580,11 +598,7 @@ export async function addNote(session: BoardSession, options: NoteOptions): Prom
 }
 
 /** The note `text` names, by its id. */
-function noteId(refs: BoardRefs, text: string, caller: BoardCaller | null): string {
-  const object = refs.resolve(text, caller);
-  if (object.kind !== 'item') throw new BoardError(`${text} is a ${object.kind}, not a note`);
-  return object.item.id;
-}
+const noteId = (refs: BoardRefs, text: string, caller: BoardCaller | null) => named(refs, text, caller, 'item', ', not a note').item.id;
 
 /** `note edit`: the text, colour, size (`<w>x<h>`) or line budget (`0` for none) of any note; size and lines are an agent note's. */
 export async function editNote(session: BoardSession, ref: string, options: { text?: string; color?: string; size?: string; lines?: string | number }): Promise<BoardView> {
@@ -785,11 +799,8 @@ function connectorFields(options: ConnectorOptions): DiagramConnectorFields {
 }
 
 /** The item `text` names, by its id: an end of a connector. */
-function connectorEnd(refs: BoardRefs, text: string, caller: BoardCaller | null): string {
-  const object = refs.resolve(text, caller);
-  if (object.kind !== 'item') throw new BoardError(`${text} is a ${object.kind}: a connector joins board items (shapes, notes, cards)`);
-  return object.item.id;
-}
+const connectorEnd = (refs: BoardRefs, text: string, caller: BoardCaller | null) =>
+  named(refs, text, caller, 'item', ': a connector joins board items (shapes, notes, cards)').item.id;
 
 /** `connect`: joins two items with a connector, `from` to `to` as the relation reads, marked as made by the caller. */
 export async function connectItems(session: BoardSession, from: string, to: string, options: ConnectorOptions): Promise<BoardView> {
@@ -805,11 +816,7 @@ export async function connectItems(session: BoardSession, from: string, to: stri
 }
 
 /** The connector `text` names, by its id. */
-function connectorId(refs: BoardRefs, text: string, caller: BoardCaller | null): string {
-  const object = refs.resolve(text, caller);
-  if (object.kind !== 'connector') throw new BoardError(`${text} is a ${object.kind}, not a connector`);
-  return object.connector.id;
-}
+const connectorId = (refs: BoardRefs, text: string, caller: BoardCaller | null) => named(refs, text, caller, 'connector').connector.id;
 
 /** `connector edit`: the relation, style or labels of any connector. */
 export async function editConnector(session: BoardSession, ref: string, options: ConnectorOptions): Promise<BoardView> {

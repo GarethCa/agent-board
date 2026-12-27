@@ -166,7 +166,7 @@ const AgentChipNode = memo(function AgentChipNode({ data, selected, dragging }: 
 });
 
 /** Double-clicked, or Enter pressed on it, a card is typed in. */
-const BlockNode = memo(function BlockNode({ id, data, selected, dragging }: NodeProps<SheetOnlyNode>) {
+export const BlockNode = memo(function BlockNode({ id, data, selected, dragging }: NodeProps<SheetOnlyNode>) {
   const { item, editing = false } = data;
   const block = item.data as unknown as WhiteboardBlockData;
   const { openLink } = useContext(ItemActionsContext);

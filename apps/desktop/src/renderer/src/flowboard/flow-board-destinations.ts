@@ -2,6 +2,7 @@
 // depth, a huddle zone's agents, how an agent stands. Found as the daemon finds them as an item lands (a queue by its
 // id, else its title; an agent by its session, or the one behind each pull request).
 import { needsYouKind, type Agent, type Board, type BoardItem, type IntakeMessageTo, type IntakeOutcomeNode, type NeedsYouShows, type QueueData, type Zone } from '@agent-board/daemon/protocol';
+import { plural } from '@agent-board/daemon/text-words';
 
 /** What the flow board reads its destinations from: every board's zones, items and agents. */
 export interface FlowWorld {
@@ -26,8 +27,6 @@ export interface Destination {
   /** Why it can't be found, if it can't. */
   problem: string | null;
 }
-
-const plural = (count: number, one: string) => `${count} ${one}${count === 1 ? '' : 's'}`;
 
 /** Whom a message end messages, by its `config.to`. */
 const MESSAGED: Record<IntakeMessageTo, string> = { prAuthorAgent: 'Each pull request’s author', prReviewerAgent: 'Each pull request’s reviewer' };

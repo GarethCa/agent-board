@@ -8,13 +8,12 @@ import { useExtendedShortcuts } from '../keys/extended-shortcuts';
 import { pressed } from '../keys/registry';
 import { DetailsHandle } from '../session/DetailsHandle';
 import { SessionBody } from '../session/SessionBody';
-import { SessionDetails, useHomeDir } from '../session/SessionDetails';
-import { tildify } from '@agent-board/daemon/text-words';
+import { SessionDetails } from '../session/SessionDetails';
+import { useHomeDir } from '../session/use-home-dir';
+import { plural, tildify } from '@agent-board/daemon/text-words';
 import { AgentStatus, WindowHead } from '../session/WindowHead';
 import { useViewSettingsLoaded } from './view-settings';
 import { useSidebarCollapsed } from '../session/use-sidebar-collapsed';
-import { panesLabel } from '../session/panes';
-import { useSimplified } from '../design';
 import { STATE_LABELS } from '../states';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { Button, IconButton, PopOutButton, StatusPill, Tag } from '../ui';
@@ -24,8 +23,9 @@ import { poppedOutOf } from './agent-popup';
 import { useHuddleView } from './huddle-parts';
 import type { PopUpSplitting } from './agent-view/use-agent-view-row';
 import { BackToTileButton } from './BackToTile';
-import { headButtons, headDoubleClick } from './expanded-head';
+import { headButtons, headDoubleClick, type HeadPath } from './expanded-head';
 import { CommandFigure } from './CommandFigure';
+import { nodeElement } from './items/items';
 import { SubagentPerch } from './SubagentPerch';
 import { openInItsWindow } from './agent-menu';
 import { ClickOpensContext, TileActionsContext, type TileProps } from './tile';
@@ -45,9 +45,9 @@ const EDGES: readonly ControlPosition[] = ['top', 'right', 'bottom', 'left'];
 /**
  * A session tile expanded in place: still a node of the board, so it pans, zooms
  * and drags (by its header) with it. An agent's is its pop-up, tile-sized: the pop-up's header with its Chat | Terminal
- * switch, its one tab row, its + and ⋯, and its body, with Pin, ⤢ (the pop-up, which splits), Pop out and Collapse in
+ * switch, its one tab row, its + and ⋯, and its body, with Pin, ⤢ (the pop-up, which splits), Pop out and × in
  * the header. A huddle's is the same view of its chat, with a tab for each of its helpers. A shell's is a one-line
- * header with its folder and panes, and Maximise, Pop out, Delete and Collapse, over its panes. An external session has no terminal here, only its details. Its corners and edges resize it, what it would cover moving as it goes.
+ * header with its folder and panes, and Maximise, Pop out, Delete and ×, over its panes. An external session has no terminal here, only its details. Its corners and edges resize it, what it would cover moving as it goes.
  */
 type ExpandedTileProps = TileProps & {
   parent: ExpandedParent;
@@ -66,7 +66,6 @@ export function ExpandedTile(props: ExpandedTileProps) {
 function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: ExpandedTileProps) {
   const { collapse, expand, resizeExpanded, maximise, popUp, openAgent, popOutAgent, popOutShell, deleteShell, dismissExternal, setPinnedExpanded, setHuddleView } = useContext(TileActionsContext);
   const shows = useNeedsYouShows();
-  const simplified = useSimplified();
   const clickOpens = useContext(ClickOpensContext);
   // The header takes the focus (⌘J's way out) only with the extended keys on; off, a click on it leaves the focus as before.
   const extended = useExtendedShortcuts();
@@ -78,19 +77,19 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
   // window of its own is brought forward from its tab, not drawn here too.
   const { helpers } = tile;
   const windows = useContext(BoardWindowsContext);
-  // Collapse, Esc and ⌘Esc leave it as any agent's: one resting open in the terminal view is switched to its card by
+  // ×, Esc and ⌘Esc leave it as any agent's: one resting open in the terminal view is switched to its card by
   // hand (which collapses it, and it stays one); anything else collapses.
   const restsOpen = useHuddleView(id) === 'terminal' && helpers !== undefined;
   const leave = (via: 'leaveKeys' | 'button') => (restsOpen ? setHuddleView(id, 'card') : collapse(id, via));
   // Esc from its header (⌘J has the focus there), or ⌘Esc from anywhere in it: collapsed, the focus on its tile.
-  useLeaveKeys(root, () => leave('leaveKeys'));
+  useLeaveKeys(root, { leave: () => leave('leaveKeys') });
   // A tile too narrow for the shelves beside a terminal opens them on the rail, for itself alone: the choice every window
   // and tile shares is not changed by it. Asked as its pop-up's body first lays out, before this tile's own ref is set,
   // it measures its node, which is in the page by then. On a huddle's board it is always the one size, and another board
   // of the same huddle (its pop-up's Board tab) can hold a node of the same id: nothing there is measured.
   const narrow = () => {
     if (onHuddleBoard) return isNarrowTile(EXPANDED_SIZE.width);
-    const node = root.current ?? document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"]`);
+    const node = root.current ?? nodeElement(id);
     return isNarrowTile(node?.offsetWidth ?? EXPANDED_SIZE.width);
   };
   // A shell's or an external session's details strip; an agent's sidebar is its pop-up's.
@@ -108,20 +107,19 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
 
   const harness = tile.harness ?? 'shell';
   const name = agent?.name ?? shell?.name ?? external?.name ?? tile.label;
-  // Pinned expanded, it stays open where it is, at its size: no drag or resize moves it, and Unpin stands where Collapse
+  // Pinned expanded, it stays open where it is, at its size: no drag or resize moves it, and Unpin stands where ×
   // was. Its window and pop-out still open, and it is back where it was, pinned, once they close.
   const pinned = !onHuddleBoard && agent?.pinnedExpanded === true;
   const head = headButtons(tile, clickOpens);
-  const { maximise: maximiseButton, popOut: popOutButton } = onHuddleBoard ? {} : head;
+  const maximiseButton = onHuddleBoard ? undefined : head.maximise;
   const closer = onHuddleBoard ? 'collapse' : head.closer;
   const headOpens = onHuddleBoard ? undefined : headDoubleClick(clickOpens, tile);
+  const openBy = (path: HeadPath) => (path === 'popUp' && agent !== undefined ? popUp(agent, path) : maximise(tile, path));
   // On the header's own ground, not its buttons, its name or its chips.
   const onHeadDoubleClick = (event: MouseEvent) => {
     if (headOpens === undefined || (event.target as Element).closest('button, input, a, [contenteditable="true"]')) return;
-    if (headOpens.open === 'popUp' && tile.agent !== undefined) popUp(tile.agent, headOpens.path);
-    else maximise(tile, headOpens.path);
+    openBy(headOpens);
   };
-  const onMaximise = maximiseButton && (() => (maximiseButton.open === 'popUp' && agent !== undefined ? popUp(agent, maximiseButton.path) : maximise(tile, maximiseButton.path)));
   // A capture window never shows what a session printed.
   const hidden =
     CAPTURE_FRAME === undefined ? undefined : (
@@ -129,7 +127,7 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
         terminal hidden
       </div>
     );
-  // Its window buttons: Pin, ⤢ and Pop out, before an agent's ⋯ or a shell's Delete, then Collapse (or Unpin).
+  // Its window buttons: Pin, ⤢ and Pop out, before an agent's ⋯ or a shell's Delete, then × (or Unpin).
   const windowButtons = (
     <>
       {/* Shown on the header's hover or focus, in the fill's room, so the buttons after it never move. */}
@@ -143,11 +141,11 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
           onClick={() => setPinnedExpanded(agent.sessionId, true)}
         />
       )}
-      {maximiseButton && onMaximise && <IconButton icon={<Maximize2 />} size="sm" aria-label={maximiseButton.label} tooltip={maximiseButton.tooltip} onClick={onMaximise} />}
-      {popOutButton && popOut && <PopOutButton onClick={popOut} />}
+      {maximiseButton && <IconButton icon={<Maximize2 />} size="sm" aria-label={maximiseButton.label} tooltip={maximiseButton.tooltip} onClick={() => openBy(maximiseButton.path)} />}
+      {maximiseButton && popOut && <PopOutButton onClick={popOut} />}
     </>
   );
-  // Pinned, its pin, shown on, stands where Collapse was: the one way to unpin it from here.
+  // Pinned, its pin, shown on, stands where × was: the one way to unpin it from here.
   const closing = closer === 'unpin' ? (
       <IconButton
         icon={<Pin />}
@@ -159,7 +157,7 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
         onClick={() => setPinnedExpanded(agent!.sessionId, false)}
       />
     ) : (
-      <BackToTileButton from={root} leave={() => leave('button')} label="Collapse" />
+      <BackToTileButton from={root} leave={() => leave('button')} />
     );
   return (
     <section
@@ -247,7 +245,7 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
             tabIndex={extended ? -1 : undefined}
             onDoubleClick={onHeadDoubleClick}
             identity={{ kind: 'session', harness, shell, name, title: name, nodeId: id, status: external && <StatusPill state={external.state} label={STATE_LABELS[external.state]} /> }}
-            facts={<HeadFacts simplified={simplified} shell={shell} external={external} />}
+            facts={<HeadFacts shell={shell} external={external} />}
           >
             {windowButtons}
             {remove && <IconButton icon={<Trash2 />} size="sm" variant="danger" aria-label={remove.label} tooltip={remove.label} onClick={remove.run} />}
@@ -300,7 +298,7 @@ export function ExpandedMember({ id, agent }: { id: string; agent: Agent }) {
 const NO_SPLIT: PopUpSplitting = { split: undefined, onSplit: () => {}, agents: [] };
 
 /** A shell's or external session's header facts after its state: its branch or folder, a shell's panes. */
-function HeadFacts({ simplified, shell, external }: { simplified: boolean; shell?: Shell | undefined; external?: ExternalSession | undefined }) {
+function HeadFacts({ shell, external }: { shell?: Shell | undefined; external?: ExternalSession | undefined }) {
   const home = useHomeDir();
   const folder = shell?.cwd ?? external?.cwd;
   // A folder with its home written as `~`, as the session window's header writes it; its title keeps the full path.
@@ -316,17 +314,10 @@ function HeadFacts({ simplified, shell, external }: { simplified: boolean; shell
   }
   if (shell) {
     const panes = paneIds(shell.layout).length;
-    facts.push(<Tag key="panes">{panesLabel(panes)}</Tag>);
+    facts.push(<Tag key="panes">{plural(panes, 'pane')}</Tag>);
   }
   if (external) facts.push(<Tag key="external">external</Tag>);
-  // Branch, folder and panes are the technical layer: Show technical details adds them to the header's end.
-  return simplified ? (
-    <span className="expanded-tile-facts" data-technical-detail="">
-      {facts}
-    </span>
-  ) : (
-    <>{facts}</>
-  );
+  return <>{facts}</>;
 }
 
 /**

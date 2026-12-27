@@ -1,7 +1,7 @@
 import { useSyncExternalStore } from 'react';
 import { accepting, onAcceptChange, onAcceptUndone } from './accept-later';
 import { onDismissUndone } from './dismiss-later';
-import type { NeedsYouEffort, NeedsYouEffortSection, NeedsYouRow } from '../../../shared/needs-you';
+import { EFFORT_SECTIONS, type NeedsYouEffort, type NeedsYouEffortSection, type NeedsYouRow } from '../../../shared/needs-you';
 
 /*
  * Triage: the Needs-you list one card at a time. A run holds only what the list can't tell it: the order its items go
@@ -63,9 +63,6 @@ export interface TriageView {
   dismissed: number;
   skipped: number;
 }
-
-const SECTION_TITLES: Record<NeedsYouEffort, string> = { one: 'One click', read: 'Read, then decide', out: 'Outside the app' };
-const SECTION_ORDER: readonly NeedsYouEffort[] = ['one', 'read', 'out'];
 
 const listed = (sections: readonly NeedsYouEffortSection[]) => sections.flatMap((section) => section.rows.map((row) => ({ key: triageKey(row), row, section: section.id })));
 
@@ -134,13 +131,13 @@ export function triageView(run: TriageRun, sections: readonly NeedsYouEffortSect
     if (!live.has(key)) return 'done';
     return run.later.has(key) ? 'later' : 'next';
   };
-  const groups = SECTION_ORDER.map((id) => {
+  const groups = EFFORT_SECTIONS.map(({ id, title }) => {
     const keys = run.order.filter((key) => (live.get(key)?.section ?? run.sections.get(key)) === id).sort((x, y) => place.get(x)! - place.get(y)!);
     const items: TriageItem[] = keys.map((key) => {
       const row = live.get(key)?.row;
       return { key, step: stepOf(key), ...(row === undefined ? {} : { row }) };
     });
-    return { id, title: SECTION_TITLES[id], items, state: 'next' as TriageGroup['state'] };
+    return { id, title, items, state: 'next' as TriageGroup['state'] };
   }).filter((group) => group.items.length > 0);
   const pending = (item: TriageItem) => item.step === 'next' || item.step === 'later';
   const all = groups.flatMap((group) => group.items);

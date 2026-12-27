@@ -3,9 +3,9 @@ import type { Agent } from '@agent-board/daemon/protocol';
 import { AgentView } from '../board/agent-view/AgentView';
 import type { PopupSplit } from '../board/popup-split';
 import { frostedClasses } from '../board/paused';
+import { useBoardCommands } from '../board/commands';
 import { tileNodeId } from '../board/tiles';
-import { useSimplified } from '../design';
-import { useLeaveKeys } from '../keys/escape-hatch';
+import { leaveToTile, useLeaveKeys } from '../keys/escape-hatch';
 import { useExtendedShortcuts } from '../keys/extended-shortcuts';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { useViewSettingsLoaded } from '../board/view-settings';
@@ -14,7 +14,7 @@ import { agentWindowFrame } from './agent-window-frame';
 import { ShownWindowCloseProvider, useCloseKey } from './close-key';
 import { dropKey } from './shell-moves';
 import type { AttachState } from './TerminalPane';
-import { useMinimiseOnClickOutside, useNavKeys, useWindowFrame, type BoardFrame, type WindowNav } from './window-chrome';
+import { MINIMISE_TIP, useMinimiseOnClickOutside, useNavKeys, useWindowFrame, type BoardFrame, type WindowNav } from './window-chrome';
 
 interface AgentSessionWindowProps {
   agent: Agent;
@@ -42,19 +42,19 @@ export function AgentSessionWindow(props: AgentSessionWindowProps) {
   return useViewSettingsLoaded() ? <AgentSessionWindowShown {...props} /> : null;
 }
 
-function AgentSessionWindowShown({ agent, agents, popped, onClose, onMinimise, minimiseTip = 'Minimise to the dock; it keeps running', pin, notice, nav, frame }: AgentSessionWindowProps) {
+function AgentSessionWindowShown({ agent, agents, popped, onClose, onMinimise, minimiseTip = MINIMISE_TIP, pin, notice, nav, frame }: AgentSessionWindowProps) {
   const root = useRef<HTMLDivElement>(null);
   const [attach, setAttach] = useState<AttachState>('attaching');
   const [split, setSplit] = useState<PopupSplit>();
   const shows = useNeedsYouShows();
-  const simplified = useSimplified();
   // The header takes the focus (⌘J's way out) only with the extended keys on; off, a click on it leaves the focus as before.
   const extended = useExtendedShortcuts();
+  const board = useBoardCommands();
   const placed = useWindowFrame(root, frame);
   useNavKeys(nav);
   useMinimiseOnClickOutside(root, onMinimise);
-  // Esc from its header (⌘J has the focus there), or ⌘Esc from anywhere in it: minimised, the focus on its tile.
-  useLeaveKeys(root, onMinimise);
+  // ⌘Esc from anywhere in it goes back to its tile, as × does; Esc from its header (⌘J has the focus there) minimises it.
+  useLeaveKeys(root, { leave: onClose, select: board.selectNode }, { leave: onMinimise });
   // ⌘W closes the window, from anywhere in the board's window.
   const closeOnBoard = useCloseKey(root, onClose);
   return (
@@ -84,11 +84,9 @@ function AgentSessionWindowShown({ agent, agents, popped, onClose, onMinimise, m
         splitting={{ split, onSplit: setSplit, agents, popped: popped.filter((id) => id !== agent.sessionId) }}
         frame={agentWindowFrame({
           agent,
-          simplified,
-          shows,
           nav,
           pin,
-          onMinimise,
+          onMinimise: () => leaveToTile(root.current, onMinimise),
           minimiseTip,
           maximise: { maximised: placed.maximised, toggle: placed.toggleMaximised },
           onClose,

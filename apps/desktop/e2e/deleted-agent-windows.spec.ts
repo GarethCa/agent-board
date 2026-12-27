@@ -1,9 +1,8 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { agents, launch, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
+import { agents, clickPopOut, launch, minimiseWindow, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
-import { clickPopOut } from './agent-helpers';
 
 /** Deletes the first agent the way the CLI or an orchestrator does: not from its window's controls. */
 const deleteFromOutside = async (page: Page) => {
@@ -32,7 +31,7 @@ test('an agent deleted from outside its window takes its shown, docked and poppe
     await spawnAgent(window, 'monorepo', 'Second');
     await expect(tile(window)).toHaveAttribute('data-state', 'waiting');
     await tile(window).dblclick();
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await expect(window.getByTestId('dock-item')).toHaveCount(1);
     await deleteFromOutside(window);
     await expect(window.getByTestId('dock-item')).toHaveCount(0);

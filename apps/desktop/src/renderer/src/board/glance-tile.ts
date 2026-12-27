@@ -4,6 +4,7 @@
 
 import { needsYouKind, statusLine, type Agent, type NeedsYouShows } from '@agent-board/daemon/protocol';
 import type { HumanStatus, ImplementerFacts } from '@agent-board/daemon/human-status';
+import { firstLine } from '@agent-board/daemon/text-words';
 import { calmFace, type CalmAction } from './calm-tile';
 import { huddleSaysDone, huddleStatus, type HuddleAsk } from './huddle';
 import { frozenKind } from './paused';
@@ -101,7 +102,7 @@ export function glanceFace(agent: Agent, shows: NeedsYouShows, implementer?: Imp
   // Its status line is its summary alone: its bar shows the progress, so a line at the cap still fits its box.
   const summary = agent.status === null || agent.status.summary.trim() === '' ? null : agent.status.summary;
   const line = calm.line === word ? summary : agent.status !== null && calm.line === statusLine(agent.status) ? summary : calm.line;
-  return { status: calm.status, state, level: exited ? 0 : GLANCE_LEVELS[state], word, line: line ?? lastLine(agent), action: actionOf(agent, state, calm.action) };
+  return { status: calm.status, state, level: exited ? 0 : GLANCE_LEVELS[state], word, line: line ?? (firstLine(agent.lastMessage ?? '') || null), action: actionOf(agent, state, calm.action) };
 }
 
 function actionOf(agent: Agent, state: GlanceState, calm: CalmAction | null): CalmAction | null {
@@ -126,15 +127,9 @@ export function huddleGlanceFace(face: GlanceFace, own: HuddleAsk): GlanceFace {
   // chat's own state, word and button, save that a working or failed huddle reads so.
   if (huddleSaysDone(own)) return { status, state: 'done', level: GLANCE_LEVELS.done, word: own.word, line: own.line ?? face.line, action: null };
   // Its crew says who: "Reviewer working", "2 working", "Reviewer idle". The chat's own button stays (Wake, while it sleeps).
-  if (status === face.status && own.crew !== true) return { ...face, line: own.line ?? face.line };
+  if (status === face.status && own.crewWord !== true) return { ...face, line: own.line ?? face.line };
   const state = HUDDLE_GLANCE[status] ?? face.state;
   return { status, state, level: GLANCE_LEVELS[state], word: own.word, line: own.line ?? face.line, action: face.action };
-}
-
-/** The first line of its last message with words in it, or null. */
-function lastLine(agent: Pick<Agent, 'lastMessage'>): string | null {
-  const line = agent.lastMessage?.split('\n').find((each) => each.trim() !== '');
-  return line === undefined ? null : line.trim();
 }
 
 /** A glance tile's line, with a command it asks permission to run shown as the command itself, set in mono. */

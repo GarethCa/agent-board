@@ -2,7 +2,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
-import { BOARD_ERROR, needsYouKind, RPC_ERROR, waitsOnUser, type Agent, type AgentUpdatedEvent, type DaemonEvent, type RemoveAsk, type RemoveAskLeft, type RemoveAskResult } from '../src/protocol.ts';
+import { BOARD_ERROR, needsYouKind, RPC_ERROR, waitsOnUser, type Agent, type RemoveAsk, type RemoveAskLeft, type RemoveAskResult } from '../src/protocol.ts';
 import type { DaemonClient } from '../src/client.ts';
 import { BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from '../src/board-env.ts';
 import { runBoardCommand } from '../src/board-cli.ts';
@@ -30,14 +30,6 @@ async function setUp() {
 
 type Setup = Awaited<ReturnType<typeof setUp>>;
 
-/** Waits for an update in which the agent matches `match`. */
-async function untilAgent(setup: Setup, sessionId: string, match: (agent: Agent) => boolean): Promise<Agent> {
-  const event = await setup.recorder.waitFor(
-    (e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent),
-  );
-  return event.agent;
-}
-
 /** An orchestrator in `zoneId`, connected as itself: its board token presented, as its CLI does. */
 async function orchestratorIn(setup: Setup, zoneId: string) {
   const { daemon, client, recorder } = setup;
@@ -57,7 +49,7 @@ const userAgent = (client: DaemonClient, zoneId: string, name: string) => client
 async function finishedAgent(setup: Setup, zoneId: string, name: string): Promise<Agent> {
   const agent = await userAgent(setup.client, zoneId, name);
   await setup.client.call('agent.stop', { sessionId: agent.sessionId });
-  return untilAgent(setup, agent.sessionId, (seen) => seen.endedAt !== null && seen.shellSessionId !== null);
+  return setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.endedAt !== null && seen.shellSessionId !== null);
 }
 
 /** The names of the tiles on the board. */
@@ -66,7 +58,7 @@ const names = async (setup: Setup) => (await setup.client.call('agent.list')).ma
 /** The remove ask the orchestrator `sessionId` waits on, once the board shows it: a new one, not one already answered. */
 const answered = new Set<string>();
 async function askOf(setup: Setup, sessionId: string): Promise<RemoveAsk> {
-  const ask = (await untilAgent(setup, sessionId, (seen) => seen.removeAsk !== null && !answered.has(seen.removeAsk.id))).removeAsk!;
+  const ask = (await setup.recorder.waitForAgent(sessionId, (seen) => seen.removeAsk !== null && !answered.has(seen.removeAsk.id))).removeAsk!;
   answered.add(ask.id);
   return ask;
 }
@@ -90,7 +82,7 @@ async function reviewed(setup: Setup, zoneId: string): Promise<{ impl: Agent; re
 /** Ends `agent`'s session, leaving `draft.txt` unsaved in its worktree. */
 async function endedWithUnsavedWork(setup: Setup, agent: Agent): Promise<void> {
   await setup.client.call('agent.stop', { sessionId: agent.sessionId });
-  await untilAgent(setup, agent.sessionId, (seen) => seen.endedAt !== null);
+  await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.endedAt !== null);
   writeFileSync(join(agent.worktree, 'draft.txt'), 'unsaved');
 }
 
@@ -154,7 +146,7 @@ describe('asking the user to remove tiles', () => {
     const lead = await orchestratorIn(setup, setup.zone.id);
     const child = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'child' });
     await setup.client.call('agent.stop', { sessionId: lead.agent.sessionId });
-    await untilAgent(setup, lead.agent.sessionId, (seen) => seen.endedAt !== null);
+    await setup.recorder.waitForAgent(lead.agent.sessionId, (seen) => seen.endedAt !== null);
 
     const answer = connection.call('orchestrator.askRemove', { token, sessionIds: [done.sessionId, live.sessionId, lead.agent.sessionId] });
     const ask = await askOf(setup, me.sessionId);
@@ -293,7 +285,7 @@ describe('asking the user to remove tiles', () => {
     const lead = await orchestratorIn(setup, setup.other.id);
     const far = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'far' });
     await setup.client.call('agent.stop', { sessionId: far.sessionId });
-    await untilAgent(setup, far.sessionId, (seen) => seen.endedAt !== null);
+    await setup.recorder.waitForAgent(far.sessionId, (seen) => seen.endedAt !== null);
     writeFileSync(join(far.worktree, 'draft.txt'), 'unsaved');
 
     await expect(connection.call('orchestrator.close', { token, sessionId: far.sessionId, remove: true })).rejects.toMatchObject({
@@ -338,7 +330,7 @@ describe('asking the user to remove tiles', () => {
 
     connection.close();
     // Still up for the user, but no call waits on it: the orchestrator isn't waiting for it.
-    const left = await untilAgent(setup, me.sessionId, (seen) => seen.removeAsk?.left === true);
+    const left = await setup.recorder.waitForAgent(me.sessionId, (seen) => seen.removeAsk?.left === true);
     expect(left.removeAsk!.id).toBe(ask.id);
     expect(waitsOnUser(left)).toBe(false);
     expect(needsYouKind(left, 'explicit')).toBe('asks');
@@ -387,7 +379,7 @@ describe('asking the user to remove tiles', () => {
 
     // Stopped anyway: the user can't answer the ask of an orchestrator that isn't live, so nothing holds it hidden.
     await setup.client.call('agent.stop', { sessionId: me.sessionId });
-    const stopped = await untilAgent(setup, me.sessionId, (seen) => seen.endedAt !== null);
+    const stopped = await setup.recorder.waitForAgent(me.sessionId, (seen) => seen.endedAt !== null);
     expect(stopped.removeAsk).toBeNull();
     await expect(setup.client.call('removeAsk.decide', { sessionId: me.sessionId, askId: ask.id, allow: true })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
     expect(await names(setup)).toContain('old-a');

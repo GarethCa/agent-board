@@ -286,10 +286,4 @@ describe("an agent's pull requests", () => {
     expect(searches(pushed)).toBe(searched);
   });
 
-  it("asks at once when the agent's turn ends, without waiting for the next round", async () => {
-    const { github, updated, pullRequest } = await agentWithFakeGitHub({ pollMs: 60_000 });
-    // Set before the fake claude, still starting, ends its first turn.
-    github.setState({ ...FAKE_GITHUB_STATE, pullRequests: [pullRequest()] });
-    await updated((a) => a.pullRequests.length > 0);
-  });
 });

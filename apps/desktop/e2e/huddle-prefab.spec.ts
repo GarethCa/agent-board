@@ -6,7 +6,7 @@ import type { Agent } from '@agent-board/daemon/protocol';
 import { agents, launch, openSubmenu, SHELL_ENV, TURN_MS, zoneNamed } from './agent-helpers.ts';
 import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
-import { openSettings } from './settings-helpers.ts';
+import { huddlesOpenAs } from './huddle-helpers.ts';
 
 const sheetOf = (page: Page) => page.getByRole('dialog', { name: 'New huddle', exact: true });
 /** A huddle's tile by its chat's session: its card, or the tile opened in place (a live chat opens as its terminal). */
@@ -41,11 +41,7 @@ test('a huddle starts from its prefab with either kind of chat, and its ⋯ swit
     await pickFolderNext(app, repo);
     await browseForZone(window);
     // Huddles rest as their card; here they open as their terminal, whose header carries the builds mark.
-    const settings = await openSettings(window, 'board.tiles');
-    const asTerminal = settings.getByRole('group', { name: 'Huddles open as' }).getByRole('button', { name: 'Terminal' });
-    await asTerminal.click();
-    await expect(asTerminal).toHaveAttribute('aria-pressed', 'true');
-    await settings.close();
+    await huddlesOpenAs(window, 'Terminal');
     const sheet = sheetOf(window);
 
     // The implementer by default: one session, which builds.

@@ -91,6 +91,16 @@ export function linkTarget(url: string, shift: boolean, webTabs: boolean): LinkT
   return https ? 'browser' : undefined;
 }
 
+/** The hosts whose links open in the OS browser on a plain click, where the user is signed in: a web tab has logins of its own. */
+const CLICK_HOSTS = new Set(['claude.ai', 'www.claude.ai']);
+
+/** Where a plain click on `url` goes, if anywhere: the OS browser for a claude.ai link. Any other click stays the terminal's. */
+export function clickTarget(url: string): 'browser' | undefined {
+  if (!isWebUrl(url)) return undefined;
+  const { host, username, password } = new URL(url);
+  return CLICK_HOSTS.has(host) && username === '' && password === '' ? 'browser' : undefined;
+}
+
 /** One row of the terminal's buffer. */
 export interface BufferRow {
   /** What each cell holds: `''` for a blank one, `undefined` for the second half of a wide glyph. */
@@ -158,6 +168,7 @@ export function linkHint(url: string, webTabs: boolean, keys: { open: string; br
   const plain = linkTarget(url, false, webTabs);
   const browser = linkTarget(url, true, webTabs);
   if (plain === DRAFT_LINK) return `${keys.open} to open the draft`;
+  if (clickTarget(url) !== undefined) return `click to open in the browser${plain === 'web-tab' ? `, ${keys.open} for a web tab` : ''}`;
   const parts = [plain === undefined ? undefined : `${keys.open} to open in ${plain === 'web-tab' ? 'a web tab' : 'the browser'}`];
   if (browser !== undefined && plain !== 'browser') parts.push(`${keys.browser} for the browser`);
   return parts.filter((part) => part !== undefined).join(', ');

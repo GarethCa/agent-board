@@ -5,7 +5,7 @@
 import { createTempKeychain } from '@agent-board/tracker/testing';
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { launch, SHELL_ENV, windowKey } from './agent-helpers.ts';
-import { centreOf, drag, nodeRect, settledBox } from './board-helpers.ts';
+import { centreOf, drag, nodeRect, overlap, settledBox } from './board-helpers.ts';
 import { removeDataDir, stopDaemon, tempDataDir, test } from './launch.ts';
 
 /** Makes a flow board with a flow for each of `flows`, a rule to a Drop (by each of `answers` too), and opens it. */
@@ -43,13 +43,16 @@ const placeOf = async (window: Page, text: string) => {
   return { x: Math.round(x), y: Math.round(y) };
 };
 
-/** Where the daemon keeps the rule of the flow called `name`: null until it is dragged. The window's undo has the move by then too. */
-const savedPlace = (window: Page, name: string) =>
-  window.evaluate(async (flowName) => {
+/** The Flows board's flows, as the daemon keeps them. */
+const flowsOf = (window: Page) =>
+  window.evaluate(async () => {
     const { boards, intake } = globalThis.window.agentBoard;
     const board = (await boards.list()).find(({ kind }) => kind === 'flow')!;
-    return (await intake.list(board.id)).flows.find((flow) => flow.name === flowName)?.places.rule ?? null;
-  }, name);
+    return (await intake.list(board.id)).flows;
+  });
+
+/** Where the daemon keeps the rule of the flow called `name`: null until it is dragged. The window's undo has the move by then too. */
+const savedPlace = async (window: Page, name: string) => (await flowsOf(window)).find((flow) => flow.name === name)?.places.rule ?? null;
 
 /**
  * Picks `label` in the Edit menu with a click, as no key was pressed, once it is the board's own: for a moment after a menu
@@ -165,12 +168,7 @@ test('a blank board starts a whole flow, its guide asks for each blank in turn, 
   const { app, window } = await launch(dataDir, SHELL_ENV);
   try {
     await openFlowBoard(window, []);
-    const sources = () =>
-      window.evaluate(async () => {
-        const { boards, intake } = globalThis.window.agentBoard;
-        const board = (await boards.list()).find(({ kind }) => kind === 'flow')!;
-        return (await intake.list(board.id)).flows.map((flow) => flow.graph.sources.map((source) => source.config));
-      });
+    const sources = async () => (await flowsOf(window)).map((flow) => flow.graph.sources.map((source) => source.config));
     await window.getByTestId('flow-board-blank').getByRole('button', { name: 'GitHub issues to agents' }).click();
     await expect(window.getByTestId('flow-board-lane')).toHaveCount(1);
     const guide = window.getByTestId('flow-guide');
@@ -230,13 +228,10 @@ test('an answer with no line takes its next step from its + by keyboard, or join
       await boards.open(board.id);
     });
     /** Where the saved rule sends each answer. */
-    const next = () =>
-      window.evaluate(async () => {
-        const { boards, intake } = globalThis.window.agentBoard;
-        const board = (await boards.list()).find(({ kind }) => kind === 'flow')!;
-        const graph = (await intake.list(board.id)).flows[0]!.graph;
-        return { next: (graph.nodes.find((node) => node.id === 'rule') as { next: Record<string, string> }).next, kinds: graph.nodes.map((node) => ('outcome' in node ? node.outcome : node.kind)) };
-      });
+    const next = async () => {
+      const graph = (await flowsOf(window))[0]!.graph;
+      return { next: (graph.nodes.find((node) => node.id === 'rule') as { next: Record<string, string> }).next, kinds: graph.nodes.map((node) => ('outcome' in node ? node.outcome : node.kind)) };
+    };
     const flowBoard = window.getByTestId('flow-board');
 
     // The + is a button reached by keyboard: Enter opens what can come next, the likely step first.
@@ -318,23 +313,18 @@ test('a step opens where it stands, closes with Done, and comes back closed when
     await openFlowBoard(window, ['Issues', 'Support'], ['bug']);
     await expect(step(window, 'Support rule')).toBeVisible();
     const sheet = window.getByTestId('flow-sheet');
-    const rule = () =>
-      window.evaluate(async () => {
-        const { boards, intake } = globalThis.window.agentBoard;
-        const board = (await boards.list()).find(({ kind }) => kind === 'flow')!;
-        const graph = (await intake.list(board.id)).flows.find((flow) => flow.name === 'Issues')!.graph;
-        return graph.nodes.find((node) => node.id === 'rule') as { config: { answers: { when: unknown }[] }; next: Record<string, string> } | undefined;
-      });
-    const overlap = async () => {
-      const [a, b] = [await nodeRect(step(window, 'Issues rule')), await nodeRect(step(window, 'Support rule'))];
-      return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
+    const rule = async () => {
+      const graph = (await flowsOf(window)).find((flow) => flow.name === 'Issues')!.graph;
+      return graph.nodes.find((node) => node.id === 'rule') as { config: { answers: { when: unknown }[] }; next: Record<string, string> } | undefined;
     };
+    const rulesOverlap = async () =>
+      overlap(await nodeRect(step(window, 'Issues rule')), await nodeRect(step(window, 'Support rule')));
 
     // Opened, it covers no other step; a click inside it, on Done, closes it and opens nothing again.
     await settledBox(step(window, 'Issues rule'));
     await step(window, 'Issues rule').click();
     await expect(sheet).toBeVisible();
-    expect(await overlap()).toBe(false);
+    expect(await rulesOverlap()).toBe(false);
     await sheet.getByRole('button', { name: 'Done' }).click();
     await expect(sheet).toHaveCount(0);
 
@@ -373,15 +363,12 @@ test('a step left with nowhere to go says so on itself, and each of its buttons 
     const problem = step(window, 'Issues rule').getByTestId('flow-board-step-problem');
     const chip = flowBoard.getByTestId('flow-board-lane').getByText('1 thing to fix');
     /** What the saved rule's one line goes to. */
-    const goesTo = () =>
-      window.evaluate(async () => {
-        const { boards, intake } = globalThis.window.agentBoard;
-        const board = (await boards.list()).find(({ kind }) => kind === 'flow')!;
-        const { nodes } = (await intake.list(board.id)).flows[0]!.graph;
-        const { next } = nodes.find((node) => node.id === 'rule') as { next: Record<string, string> };
-        const to = nodes.find((node) => node.id === next.otherwise);
-        return to !== undefined && 'outcome' in to ? to.outcome : undefined;
-      });
+    const goesTo = async () => {
+      const { nodes } = (await flowsOf(window))[0]!.graph;
+      const { next } = nodes.find((node) => node.id === 'rule') as { next: Record<string, string> };
+      const to = nodes.find((node) => node.id === next.otherwise);
+      return to !== undefined && 'outcome' in to ? to.outcome : undefined;
+    };
     const deleteDrop = async () => {
       await settledBox(step(window, 'Drop'));
       await step(window, 'Drop').click();

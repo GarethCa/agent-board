@@ -7,7 +7,7 @@ import { scratch } from './scratch.ts';
 
 const named = (page: Page, name: string) => tile(page).filter({ has: page.getByText(name, { exact: true }) });
 
-test("Clean up gathers a Spine zone's notes to their bands and its finished ticket to the Done line, leaves the user's own things be, and Undo or ⌘Z puts all of it back", async () => {
+test("Tidying gathers a Spine zone's notes to their bands and its finished ticket to the Done line, leaves the user's own things be, and Undo or ⌘Z puts all of it back", async () => {
   const { repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window: page } = await launch(dataDir, env);

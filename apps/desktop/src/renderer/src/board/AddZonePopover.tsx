@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState, type FormEvent, type ReactElement, type ReactNode } from 'react';
-import { CircleCheck, Clock, Download, FolderGit2, FolderOpen, GitBranch, ListTodo, Search, SquareDashed } from 'lucide-react';
+import { CircleCheck, Clock, Download, FolderGit2, FolderOpen, GitBranch, ListTodo, Search, SquareDashedMousePointer } from 'lucide-react';
 import {
   ZONE_COLOR_NAMES,
   ZONE_COLORS,
@@ -16,15 +16,15 @@ import { errorMessage } from '../../../shared/errors';
 import { AnchoredPopover, takeHeldOpener, Button, Checkbox, ErrorText, Hint, Input, Kbd, Select, SwatchRadio, Tabs } from '../ui';
 import type { ZoneSource } from '../chrome/zones';
 import { tildify } from '@agent-board/daemon/text-words';
-import { useHomeDir } from '../session/SessionDetails';
+import { useHomeDir } from '../session/use-home-dir';
 import { matches, type PopoverPlacement } from './add-zone';
 import { apiKeyHint, GhLoginHelp, LINEAR_KEY_PLACEHOLDER } from './tracker-help';
 import { keyText } from '../keys/registry';
 
 
-/** A group first: a zone is a group until it is bound, and binding it to a source is optional. */
+/** A zone with no repo first: binding one to a source is optional, and can be done later. */
 const SOURCES: { id: ZoneSource; label: string; icon: ReactNode }[] = [
-  { id: 'empty', label: 'Group', icon: <SquareDashed /> },
+  { id: 'empty', label: 'Zone', icon: <SquareDashedMousePointer /> },
   { id: 'github', label: 'GitHub', icon: <GitBranch /> },
   { id: 'linear', label: 'Linear', icon: <ListTodo /> },
   { id: 'recent', label: 'Recent', icon: <Clock /> },
@@ -504,8 +504,8 @@ export function AddZonePopover({ layout, source: initialSource, placement, outli
           )}
           {source === 'empty' && (
             <Hint>
-              A group: a name and a colour. Agents in it keep their own repos, and new ones ask for one, unless you give
-              the group a default repo. Bind it to a repo, Linear or GitHub later from its tab, or bind it now from the
+              A zone with no repo: a name and a colour. Agents in it keep their own repos, and new ones ask for one,
+              unless you give the zone a default repo. Bind it to a repo, Linear or GitHub later from its tab, or bind it now from the
               other tabs.
             </Hint>
           )}

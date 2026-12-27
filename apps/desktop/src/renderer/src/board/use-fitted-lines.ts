@@ -7,17 +7,17 @@ const SPACING = ['paddingTop', 'paddingBottom', 'borderTopWidth', 'borderBottomW
  * fixed parts have theirs. The element is given that height by the tile's layout (`flex: 1 1 0` or shrinking, so its
  * own text never asks for more); this clamps the text to the whole lines that fit in it, with an ellipsis, and trims
  * the element to them so no part of the next line shows. Where not one line fits with its padding it drops it
- * (`data-tight`), and where still none fits it hides (the full text is in the tooltip). It fits again whenever the tile,
- * or any part of it, changes size: resized, or a footer that wraps.
+ * (`data-tight`), and where still none fits it hides (`data-none-fits`; the full text is in the tooltip). It fits again whenever the tile,
+ * or any part of it, changes size (resized, or a footer that wraps), and when a part beside it comes or goes.
  *
  * A `data-yields` element right after it (a byline under its text) comes second: it shows only in the room the lines
  * that fit leave over, so it never takes a line from the text.
  */
 export function useFittedLines(): RefCallback<HTMLElement> {
-  const observer = useRef<ResizeObserver | undefined>(undefined);
+  const stop = useRef<(() => void) | undefined>(undefined);
   return useCallback((element: HTMLElement | null) => {
-    observer.current?.disconnect();
-    observer.current = undefined;
+    stop.current?.();
+    stop.current = undefined;
     const tile = element?.parentElement;
     if (element === null || tile === null || tile === undefined) return;
     // A padded element has its text in a child of its own: overflow clips at the padding, so a line cut off in it would
@@ -41,6 +41,7 @@ export function useFittedLines(): RefCallback<HTMLElement> {
       }
       // Back to the stylesheet's ceiling and untrimmed, so what is measured is the room the tile leaves.
       element.removeAttribute('data-tight');
+      element.removeAttribute('data-none-fits');
       text.style.removeProperty('-webkit-line-clamp');
       text.style.maxHeight = 'none';
       element.style.maxHeight = 'none';
@@ -64,6 +65,7 @@ export function useFittedLines(): RefCallback<HTMLElement> {
       text.style.maxHeight = `${lines * measured.line}px`;
       element.style.maxHeight = `${lines * measured.line + measured.spacing}px`;
       element.style.visibility = measured.fits < 1 ? 'hidden' : '';
+      element.toggleAttribute('data-none-fits', measured.fits < 1);
       if (yielding === undefined) return;
       // What the lines left over, with the yielding element shown, still has to hold it.
       yielding.style.display = '';
@@ -84,7 +86,21 @@ export function useFittedLines(): RefCallback<HTMLElement> {
       if (measured.fits < 1 || room < yielding.offsetHeight) yielding.style.display = 'none';
     };
     fit();
-    observer.current = new ResizeObserver(fit);
-    for (const part of [tile, ...tile.children]) observer.current.observe(part);
+    const sizes = new ResizeObserver(fit);
+    const watch = () => {
+      sizes.disconnect();
+      for (const part of [tile, ...tile.children]) sizes.observe(part);
+    };
+    watch();
+    // A part that comes or goes beside the text (the row of a running command) changes the room, not always a size here.
+    const parts = new MutationObserver(() => {
+      watch();
+      fit();
+    });
+    parts.observe(tile, { childList: true });
+    stop.current = () => {
+      sizes.disconnect();
+      parts.disconnect();
+    };
   }, []);
 }

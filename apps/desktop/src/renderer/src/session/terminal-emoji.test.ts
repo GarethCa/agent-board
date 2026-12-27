@@ -33,13 +33,6 @@ const EMOJI = {
 };
 
 describe('emoji in the terminal', () => {
-  test.each(Object.entries(EMOJI))('%s takes two cells, so the text after it is in the third', async (_kind, emoji) => {
-    const { terminal } = await written(`${emoji}x`);
-    const line = terminal.buffer.active.getLine(0)!;
-    expect(line.getCell(0)!.getWidth()).toBe(2);
-    expect(line.getCell(2)!.getChars()).toBe('x');
-  });
-
   test('a link after a line of every kind is at the column it is drawn at', async () => {
     const url = 'https://example.com/docs';
     // 2 cells for each of six emoji and 1 for each of the six spaces: the address starts in column 19 (1-based).

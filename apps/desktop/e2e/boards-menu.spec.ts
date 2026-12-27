@@ -34,6 +34,51 @@ async function rowMenu(window: Page, name: string, item: string) {
   await window.getByRole('menuitem', { name: item }).click();
 }
 
+test("tabbing through the board menu brings each row clear of the fade at its scrolling part's edges", async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, SHELL_ENV);
+  try {
+    await withDaemon(dataDir, async (client) => {
+      for (let n = 1; n <= 12; n++) await client.call('boards.create', { name: `Board ${n}` });
+    });
+    await window.setViewportSize({ width: 1100, height: 520 });
+    await openMenu(window, 'My board');
+    await expect(rows(window)).toHaveCount(13);
+    const sections = window.locator('.board-menu-sections');
+    expect(await sections.evaluate((el) => el.scrollHeight > el.clientHeight)).toBe(true);
+
+    /** How far the focused control in the scrolling part reaches into a fade that is drawn, in px; null once focus has left it. */
+    const faded = () =>
+      sections.evaluate((el) => {
+        const focused = document.activeElement;
+        if (focused === null || focused === el || !el.contains(focused)) return null;
+        const [box, row] = [el.getBoundingClientRect(), focused.getBoundingClientRect()];
+        const fade = Number.parseFloat(getComputedStyle(el).scrollPaddingBottom);
+        const drawn = (el as HTMLElement).dataset.fade ?? '';
+        const above = drawn === 'top' || drawn === 'both' ? box.top + fade - row.top : 0;
+        const below = drawn === 'bottom' || drawn === 'both' ? row.bottom - (box.bottom - fade) : 0;
+        return Math.round(Math.max(0, above, below));
+      });
+    expect(await sections.evaluate((el) => Number.parseFloat(getComputedStyle(el).scrollPaddingBottom))).toBeGreaterThan(0);
+
+    await window.getByTestId('board-menu-boards').getByRole('button').first().focus();
+    for (const key of ['Tab', 'Shift+Tab']) {
+      let stops = 0;
+      for (; stops < 80; stops++) {
+        await window.keyboard.press(key);
+        if ((await faded()) === null) break;
+        await expect.poll(faded).toBe(0);
+      }
+      expect(stops).toBeGreaterThan(12);
+      // Back in at the last row, to go up through them.
+      if (key === 'Tab') await sections.getByRole('button').last().focus();
+    }
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
 test('the Boards section switches, renames, mutes and reorders boards, ⌘1–9 show them, and all of it survives a restart', async () => {
   const dataDir = tempDataDir();
   let { app, window } = await launch(dataDir, SHELL_ENV);

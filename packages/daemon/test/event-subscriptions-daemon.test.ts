@@ -6,7 +6,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testing';
-import { RPC_ERROR, type Agent, type AgentUpdatedEvent, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
+import { RPC_ERROR, type Agent, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
 import { connectTestClient, git, insertFakeSession, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
@@ -26,8 +26,7 @@ async function board({ dataDir, worktreesDir, home, repo } = place(), more: { gh
   const client = await connectTestClient(daemon);
   const recorder = recordEvents(client);
   const zone = (await client.call('zone.list'))[0] ?? (await client.call('zone.add', { path: repo, x: 0, y: 0 }));
-  const until = async (sessionId: string, match: (agent: Agent) => boolean) =>
-    (await recorder.waitFor((e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent))).agent;
+  const until = (sessionId: string, match: (agent: Agent) => boolean) => recorder.waitForAgent(sessionId, match);
   /** An agent at its prompt, the one given or a new one, and a connection that calls as it. */
   const agentSide = async (started?: Agent) => {
     const { sessionId } = started ?? (await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Print your board identity', ...SIZE }));
@@ -44,10 +43,20 @@ async function board({ dataDir, worktreesDir, home, repo } = place(), more: { gh
     recorder.events.flatMap((e) => (e.type === 'hook' && e.sessionId === sessionId && e.event === 'UserPromptSubmit' ? [String((e as HookEvent).payload.prompt)] : []));
   const prompted = (sessionId: string, text: string) =>
     recorder.waitFor((e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === sessionId && e.event === 'UserPromptSubmit' && String(e.payload.prompt).includes(text));
+  /** The prompts given to the agent that hold `text`. */
+  const told = (sessionId: string, text: string) => prompts(sessionId).filter((prompt) => prompt.includes(text));
   /** Resolves once the agent's turn under way is over. */
   const settled = (sessionId: string) =>
     vi.waitFor(async () => expect((await client.call('agent.list')).find((agent) => agent.sessionId === sessionId)?.state).toMatch(/idle|waiting/), { timeout: 15_000, interval: 100 });
-  return { daemon, client, zone, until, agentSide, prompts, prompted, settled };
+  return { daemon, client, zone, until, agentSide, prompts, told, prompted, settled };
+}
+
+/** An agent subscribed to its crew getting stuck, and the one member of the crew it started. */
+async function leadAndMember(b: Awaited<ReturnType<typeof board>>) {
+  const lead = await b.agentSide();
+  await lead.connection.call('board.subscribe', { token: lead.token, kinds: ['crew-stuck'] });
+  const member = await b.agentSide(await lead.connection.call('orchestrator.spawn', { token: lead.token, prompt: 'Print your board identity', name: 'One' }));
+  return { lead, member };
 }
 
 describe('an agent subscribed to board events', () => {
@@ -75,7 +84,7 @@ describe('an agent subscribed to board events', () => {
     await Promise.all(crew.map(({ connection, token }, index) => connection.call('board.needsYou', { token, reason: `which port, ${index}?` })));
     await b.prompted(lead.sessionId, 'which port, 0?');
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    const told = b.prompts(lead.sessionId).filter((prompt) => prompt.includes('which port'));
+    const told = b.told(lead.sessionId, 'which port');
     expect(told).toHaveLength(1);
     expect(told[0]).toContain('needs you: which port, 1?');
   }, 40_000);
@@ -83,15 +92,13 @@ describe('an agent subscribed to board events', () => {
   it('hears nothing while its board is paused, and once it goes on, though the daemon restarted meanwhile', async () => {
     const at = place();
     const before = await board(at);
-    const lead = await before.agentSide();
-    await lead.connection.call('board.subscribe', { token: lead.token, kinds: ['crew-stuck'] });
-    const member = await before.agentSide(await lead.connection.call('orchestrator.spawn', { token: lead.token, prompt: 'Print your board identity', name: 'One' }));
+    const { lead, member } = await leadAndMember(before);
     await before.client.call('agent.pause', { sessionId: lead.sessionId });
     await before.until(lead.sessionId, (seen) => seen.hibernated !== null);
     await before.client.call('boards.setPaused', { id: before.zone.boardId, paused: true });
     await member.connection.call('board.needsYou', { token: member.token, reason: 'which port?' });
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    expect(before.prompts(lead.sessionId).filter((prompt) => prompt.includes('which port?'))).toEqual([]);
+    expect(before.told(lead.sessionId, 'which port?')).toEqual([]);
     await before.daemon.stop();
 
     const after = await board(at);
@@ -100,16 +107,14 @@ describe('an agent subscribed to board events', () => {
     await after.client.call('boards.setPaused', { id: after.zone.boardId, paused: false });
     await after.prompted(lead.sessionId, 'which port?');
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    expect(after.prompts(lead.sessionId).filter((prompt) => prompt.includes('which port?'))).toHaveLength(1);
+    expect(after.told(lead.sessionId, 'which port?')).toHaveLength(1);
   }, 60_000);
 
   it('is still told a flag it had not heard as it handed its crew to a lead that is not subscribed, though the daemon restarted', async () => {
     const at = place();
     const before = await board(at);
-    const lead = await before.agentSide();
+    const { lead, member } = await leadAndMember(before);
     const next = await before.agentSide();
-    await lead.connection.call('board.subscribe', { token: lead.token, kinds: ['crew-stuck'] });
-    const member = await before.agentSide(await lead.connection.call('orchestrator.spawn', { token: lead.token, prompt: 'Print your board identity', name: 'One' }));
     // Neither lead is at its prompt until the daemon stops.
     for (const { sessionId } of [lead, next]) {
       await before.client.call('agent.answer', { sessionId, text: 'Work slowly in two steps' });
@@ -118,7 +123,7 @@ describe('an agent subscribed to board events', () => {
     await member.connection.call('board.needsYou', { token: member.token, reason: 'which port?' });
     await before.client.call('orchestrator.handover', { from: lead.sessionId, to: next.sessionId });
     await before.daemon.stop();
-    for (const { sessionId } of [lead, next]) expect(before.prompts(sessionId).filter((prompt) => prompt.includes('which port?'))).toEqual([]);
+    for (const { sessionId } of [lead, next]) expect(before.told(sessionId, 'which port?')).toEqual([]);
 
     const after = await board(at);
     await after.client.call('agent.resume', { sessionId: lead.sessionId });
@@ -127,9 +132,7 @@ describe('an agent subscribed to board events', () => {
 
   it('is not told of a flag it answered with a message that woke its crew member', async () => {
     const b = await board();
-    const lead = await b.agentSide();
-    await lead.connection.call('board.subscribe', { token: lead.token, kinds: ['crew-stuck'] });
-    const member = await b.agentSide(await lead.connection.call('orchestrator.spawn', { token: lead.token, prompt: 'Print your board identity', name: 'One' }));
+    const { lead, member } = await leadAndMember(b);
     await b.client.call('agent.answer', { sessionId: lead.sessionId, text: 'Work slowly in two steps' });
     await b.until(lead.sessionId, (seen) => seen.state === 'running');
     await member.connection.call('board.needsYou', { token: member.token, reason: 'which port?' });
@@ -141,7 +144,7 @@ describe('an agent subscribed to board events', () => {
     expect((await b.client.call('agent.list')).find((agent) => agent.sessionId === lead.sessionId)?.state).not.toMatch(/idle|waiting/);
     await b.settled(lead.sessionId);
     await new Promise((resolve) => setTimeout(resolve, 2500));
-    expect(b.prompts(lead.sessionId).filter((prompt) => prompt.includes('which port?'))).toEqual([]);
+    expect(b.told(lead.sessionId, 'which port?')).toEqual([]);
   }, 40_000);
 
   it('is not woken past the usage hold, and is once, as usage falls under it', async () => {
@@ -156,16 +159,14 @@ describe('an agent subscribed to board events', () => {
       });
       expect(answer.ok).toBe(true);
     };
-    const lead = await b.agentSide();
-    await lead.connection.call('board.subscribe', { token: lead.token, kinds: ['crew-stuck'] });
-    const member = await b.agentSide(await lead.connection.call('orchestrator.spawn', { token: lead.token, prompt: 'Print your board identity', name: 'One' }));
+    const { lead, member } = await leadAndMember(b);
     await b.client.call('agent.pause', { sessionId: lead.sessionId });
     await b.until(lead.sessionId, (seen) => seen.state === 'hibernated');
     await b.client.call('settings.set', { crewUsageHold: 80 });
     await usage(85);
     await member.connection.call('board.needsYou', { token: member.token, reason: 'which port?' });
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    const told = () => b.prompts(lead.sessionId).filter((prompt) => prompt.includes('which port?'));
+    const told = () => b.told(lead.sessionId, 'which port?');
     expect(told()).toEqual([]);
     await usage(40);
     await b.prompted(lead.sessionId, 'which port?');
@@ -175,22 +176,18 @@ describe('an agent subscribed to board events', () => {
 
   it('is told of an event that fires mid-turn once its turn ends', async () => {
     const b = await board();
-    const lead = await b.agentSide();
-    await lead.connection.call('board.subscribe', { token: lead.token, kinds: ['crew-stuck'] });
-    const member = await b.agentSide(await lead.connection.call('orchestrator.spawn', { token: lead.token, prompt: 'Print your board identity', name: 'One' }));
+    const { lead, member } = await leadAndMember(b);
     await b.client.call('agent.answer', { sessionId: lead.sessionId, text: 'Work slowly' });
     await b.until(lead.sessionId, (seen) => seen.state === 'running');
     await member.connection.call('board.needsYou', { token: member.token, reason: 'which port?' });
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    expect(b.prompts(lead.sessionId).filter((prompt) => prompt.includes('which port?'))).toEqual([]);
+    expect(b.told(lead.sessionId, 'which port?')).toEqual([]);
     await b.prompted(lead.sessionId, 'which port?');
   }, 40_000);
 
   it('is not told of a flag it answered in the turn it was raised in', async () => {
     const b = await board();
-    const lead = await b.agentSide();
-    await lead.connection.call('board.subscribe', { token: lead.token, kinds: ['crew-stuck'] });
-    const member = await b.agentSide(await lead.connection.call('orchestrator.spawn', { token: lead.token, prompt: 'Print your board identity', name: 'One' }));
+    const { lead, member } = await leadAndMember(b);
     await b.client.call('agent.answer', { sessionId: lead.sessionId, text: 'Work slowly' });
     await b.until(lead.sessionId, (seen) => seen.state === 'running');
     await member.connection.call('board.needsYou', { token: member.token, reason: 'which port?' });
@@ -199,14 +196,12 @@ describe('an agent subscribed to board events', () => {
     expect((await b.client.call('agent.list')).find((agent) => agent.sessionId === lead.sessionId)?.state).not.toMatch(/idle|waiting/);
     await b.settled(lead.sessionId);
     await new Promise((resolve) => setTimeout(resolve, 2500));
-    expect(b.prompts(lead.sessionId).filter((prompt) => prompt.includes('which port?'))).toEqual([]);
+    expect(b.told(lead.sessionId, 'which port?')).toEqual([]);
   }, 40_000);
 
   it('is not told of a flag its answer reached before its own turn ended, though the answer waited for a turn', async () => {
     const b = await board();
-    const lead = await b.agentSide();
-    await lead.connection.call('board.subscribe', { token: lead.token, kinds: ['crew-stuck'] });
-    const member = await b.agentSide(await lead.connection.call('orchestrator.spawn', { token: lead.token, prompt: 'Print your board identity', name: 'One' }));
+    const { lead, member } = await leadAndMember(b);
     await b.client.call('agent.answer', { sessionId: member.sessionId, text: 'Work slowly' });
     await b.prompted(member.sessionId, 'Work slowly');
     // The lead's turn ends well after the crew member's.
@@ -220,7 +215,7 @@ describe('an agent subscribed to board events', () => {
     expect((await b.client.call('agent.list')).find((agent) => agent.sessionId === lead.sessionId)?.state).not.toMatch(/idle|waiting/);
     await b.settled(lead.sessionId);
     await new Promise((resolve) => setTimeout(resolve, 2500));
-    expect(b.prompts(lead.sessionId).filter((prompt) => prompt.includes('which port?'))).toEqual([]);
+    expect(b.told(lead.sessionId, 'which port?')).toEqual([]);
   }, 40_000);
 
   it('is told once as the test slot frees', async () => {
@@ -232,7 +227,7 @@ describe('an agent subscribed to board events', () => {
     await b.client.call('gate.run', { sessionId: worker.sessionId });
     await b.prompted(lead.sessionId, 'The test slot is free');
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    expect(b.prompts(lead.sessionId).filter((prompt) => prompt.includes('test slot'))).toHaveLength(1);
+    expect(b.told(lead.sessionId, 'test slot')).toHaveLength(1);
   }, 40_000);
 
   it('is told once as a review of a branch in its zone is finished, and not again as its reviewer is removed', async () => {
@@ -248,7 +243,7 @@ describe('an agent subscribed to board events', () => {
     await b.prompted(lead.sessionId, 'finished review round 1');
     await b.client.call('agent.delete', { sessionId: reviewer.sessionId, force: true });
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    const told = b.prompts(lead.sessionId).filter((prompt) => prompt.includes('finished review'));
+    const told = b.told(lead.sessionId, 'finished review');
     expect(told).toHaveLength(1);
     expect(told[0]).toMatch(new RegExp(`critic .*finished review round 1 of ${worker.branch}: approve`));
   }, 40_000);
@@ -274,7 +269,7 @@ describe('an agent subscribed to board events', () => {
     show('COMPLETED', 'SUCCESS', 'APPROVED');
     await b.prompted(lead.sessionId, 'PR #41');
     await new Promise((resolve) => setTimeout(resolve, 1500));
-    const told = b.prompts(lead.sessionId).filter((prompt) => prompt.includes('PR #41'));
+    const told = b.told(lead.sessionId, 'PR #41');
     expect(told).toHaveLength(1);
     expect(told[0]).toContain('is approved');
     expect(told[0]).toContain('has all its checks green');

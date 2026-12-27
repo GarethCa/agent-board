@@ -113,17 +113,31 @@ const column = (app: ElectronApplication, x: number, top: number, bottom: number
     return Array.from({ length: height }, (_, y) => bitmap[(y * width + Math.floor(width / 2)) * 4]!);
   }, { x: Math.round(x), y: Math.round(top), width: 1, height: Math.round(bottom - top) });
 
+/** A shell tile expanded in place, drawing with `renderer` (WebGL unless the window keeps to the DOM renderer). */
+async function expandedShell(window: Page, renderer: 'webgl' | 'dom' = 'webgl'): Promise<Locator> {
+  await setClickOpens(window, 'Expand in place');
+  await newShell(window);
+  await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
+  await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
+  await window.getByTestId('shell-tile').dblclick();
+  const tile = window.getByTestId('expanded-tile');
+  await expect(xterm(tile)).toHaveAttribute('data-renderer', renderer);
+  return tile;
+}
+
+/** Whether `tile` is out of view: past the window's edge, or no longer drawn at all, as the board draws only what is in view. */
+const outOfView = async (tile: Locator): Promise<boolean> =>
+  (await tile.count()) === 0 ||
+  tile.evaluate((element) => {
+    const rect = element.getBoundingClientRect();
+    return rect.right < 0 || rect.left > globalThis.window.innerWidth;
+  });
+
 test('a block of colour in an expanded tile at a zoom other than 100% has no lines between its rows, where the DOM renderer draws them', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, GPU_ENV);
   try {
-    await setClickOpens(window, 'Expand in place');
-    await newShell(window);
-    await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-    await window.getByRole('button', { name: 'Close session window' }).click();
-    await window.getByTestId('shell-tile').dblclick();
-    const tile = window.getByTestId('expanded-tile');
-    await expect(xterm(tile)).toHaveAttribute('data-renderer', 'webgl');
+    const tile = await expandedShell(window);
     await tile.getByTestId('session-terminal').click();
     // Claude's block for a message the user typed: 24-bit white on grey 55, six rows of it from the top.
     await run(window, "clear; for n in 1 2 3 4 5 6; do printf '\\033[48;2;55;55;55m\\033[38;2;255;255;255m %-60s\\033[0m\\n' \"row $n\"; done");
@@ -158,29 +172,16 @@ test('an expanded pane panned out of view and back comes back on WebGL, and its 
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, GPU_ENV);
   try {
-    await setClickOpens(window, 'Expand in place');
-    await newShell(window);
-    await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-    await window.getByRole('button', { name: 'Close session window' }).click();
-    await window.getByTestId('shell-tile').dblclick();
-    const tile = window.getByTestId('expanded-tile');
-    await expect(xterm(tile)).toHaveAttribute('data-renderer', 'webgl');
+    const tile = await expandedShell(window);
     await expectFitted(window, tile);
     const cols = async () => (await window.evaluate(() => globalThis.window.agentBoard.sessions.list()))[0]!.cols;
     const before = await cols();
 
     // Out of view, then back by as much. The board stops drawing a tile once it is out of view, so this mostly checks
     // the unmount and the remount; a terminal kept, out of view, is the pool's unit tests'.
-    // Out of view: past the window's edge, or no longer drawn at all, as the board draws only what is in view.
-    const outOfView = async () =>
-      (await tile.count()) === 0 ||
-      tile.evaluate((element) => {
-        const rect = element.getBoundingClientRect();
-        return rect.right < 0 || rect.left > globalThis.window.innerWidth;
-      });
     let panned = 0;
-    for (; panned < 40 && !(await outOfView()); panned++) await pan(window, 200, 0);
-    expect(await outOfView()).toBe(true);
+    for (; panned < 40 && !(await outOfView(tile)); panned++) await pan(window, 200, 0);
+    expect(await outOfView(tile)).toBe(true);
     // Still drawn, out of view, it keeps its context while the budget has room, so nothing refits.
     if ((await tile.count()) > 0) await expect(xterm(tile)).toHaveAttribute('data-renderer', 'webgl');
     expect(await cols()).toBe(before);
@@ -196,18 +197,6 @@ test('an expanded pane panned out of view and back comes back on WebGL, and its 
 
 /** A window that paints as a Retina display does, with the app's own renderer choice. */
 const RETINA_ENV = { ...GPU_ENV, AGENT_BOARD_TEST_DEVICE_SCALE: '2' };
-
-/** A shell tile expanded in place, drawing with `renderer` (WebGL unless the window keeps to the DOM renderer). */
-async function expandedShell(window: Page, renderer: 'webgl' | 'dom' = 'webgl'): Promise<Locator> {
-  await setClickOpens(window, 'Expand in place');
-  await newShell(window);
-  await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-  await window.getByRole('button', { name: 'Close session window' }).click();
-  await window.getByTestId('shell-tile').dblclick();
-  const tile = window.getByTestId('expanded-tile');
-  await expect(xterm(tile)).toHaveAttribute('data-renderer', renderer);
-  return tile;
-}
 
 test('at a device pixel ratio of 2 an expanded terminal draws for each zoom it settles at, and the zoom never resizes its session', async () => {
   const dataDir = tempDataDir();
@@ -463,18 +452,12 @@ test('at a device pixel ratio of 2 a tile unmounted out of view, the board zoome
   try {
     const tile = await expandedShell(window);
     await expectSharp(tile.getByTestId('session-terminal'));
-    const outOfView = async () =>
-      (await tile.count()) === 0 ||
-      tile.evaluate((element) => {
-        const rect = element.getBoundingClientRect();
-        return rect.right < 0 || rect.left > globalThis.window.innerWidth;
-      });
     let panned = 0;
-    for (; panned < 40 && !(await outOfView()); panned++) await pan(window, 200, 0);
-    expect(await outOfView()).toBe(true);
+    for (; panned < 40 && !(await outOfView(tile)); panned++) await pan(window, 200, 0);
+    expect(await outOfView(tile)).toBe(true);
     await window.getByRole('button', { name: 'Zoom In' }).click();
     await viewSettled(window);
-    for (let back = 0; back < 60 && (await outOfView()); back++) await pan(window, -200, 0);
+    for (let back = 0; back < 60 && (await outOfView(tile)); back++) await pan(window, -200, 0);
     await expect(tile).toBeVisible();
     await settledBox(tile);
     expect(await boardZoom(window)).toBeGreaterThan(1.1);

@@ -55,7 +55,6 @@ test('Delete… moves a board’s shell to the board used last, or deletes a boa
     await expect(confirm(window).getByTestId('delete-board-contents')).toHaveText('It has 1 shell and 1 zone.');
     await expect(confirm(window).getByTestId('delete-board-to')).toHaveValue(seeded.mine.id);
     await expect(confirm(window).getByRole('button', { name: 'Close them and delete' })).toBeVisible();
-    await window.screenshot({ path: test.info().outputPath('delete-asks.png') });
 
     // Move takes the zone and its shell, still running, then the board goes and the app shows where they went.
     await confirm(window).getByRole('button', { name: 'Move them to My board' }).click();

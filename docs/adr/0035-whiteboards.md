@@ -138,11 +138,15 @@ holds no agents, shells or zones.
   SVG is stored, and an SVG image is refused, as on the board. Whatever draws a block treats its source as hostile.
 - **Mermaid source is drawn away from the app, and shown as a picture.** Mermaid runs script on what an agent wrote, so
   it runs in a hidden page of its own: a sandboxed process, no preload, a session kept in memory that refuses every
-  request but for the page's own scripts, and a content security policy with nothing remote in it. The app's own policy
-  is unchanged.
+  request but for the page's own scripts and is held as a plan's is (ADR-0014), and a content security policy
+  with nothing remote in it. The app's own policy is unchanged.
   - Mermaid is in strict mode with HTML labels off. A diagram's front matter and init blocks can't change that, nor its
-    limits. The answer is then cleaned: scripts, links and anything that loads are taken out, and one drawn with HTML in
-    it is refused.
+    limits. The answer is then cleaned: only elements and attributes on a list stay, with no script, link or anything
+    that loads, and one drawn with HTML in it is refused.
+  - Main doesn't take the page's word for it. It reads the answer with an XML parser, refuses one with anything not on
+    the same list (or that the parser so much as warns about), and keeps what it writes from what it read, never the
+    text the page sent: two parsers can read the same text differently. It also refuses a picture over its limits on
+    size, and a `<use>` that leads to another `<use>`, as a few of those can stand for any number of shapes.
   - The board gets the address of an SVG that main holds in memory, and shows it in an `<img>`, where nothing in an SVG
     runs or loads. An export can take the same SVG.
 - **A drawing has a real time limit.** One Mermaid never finishes would hold any timer on its own thread, so main keeps
@@ -201,7 +205,8 @@ holds no agents, shells or zones.
 - The app must know the new board item kind; one that doesn't shows the object as a plain card. The app draws it as a
   frame with a live picture of the sheet, which opens in a pop-up with the same sheet as the tab. The picture is drawn
   only while the frame is on the screen and close enough to make out, so many on a board cost little, and it says who
-  drew what only with View › Show marks on.
+  drew what only with View › Show marks on. A blank one offers ways to start it, on the frame and on the sheet: a
+  Mermaid or Markdown card, or a message to an agent already running on that board, sent as the user's own words.
 
 ## Considered and rejected
 

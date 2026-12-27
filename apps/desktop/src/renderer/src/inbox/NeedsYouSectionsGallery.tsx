@@ -5,9 +5,9 @@ import { Inbox } from './Inbox';
 import { dismissingText } from './dismiss-later';
 
 /** A time `minutes` before the gallery is drawn, so a row's age always reads the same. */
-const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
+export const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
-const agent = (sessionId: string, name: string, fields: Partial<Agent>): Agent => ({
+export const agent = (sessionId: string, name: string, fields: Partial<Agent>): Agent => ({
   ...galleryAgent('idle'),
   sessionId,
   name,

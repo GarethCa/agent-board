@@ -1,7 +1,8 @@
 // The shapes: each one's name, group, other words for it, size and drawing.
 import { clamp } from '@agent-board/daemon/board-layout';
 import { SHAPE_SECTIONS, SHAPE_TYPES, type ShapeSection, type ShapeType } from '@agent-board/daemon/protocol';
-import { closed, fitParts, type Box, type Fit, type MockPart, type ShapePart } from './geometry';
+import type { Rect } from '../../../geometry';
+import { closed, fitParts, type Fit, type MockPart, type ShapePart } from './geometry';
 
 export type ShapeGroup = 'flowchart' | 'architecture' | 'uml';
 
@@ -43,7 +44,7 @@ export interface ShapeKind {
   /** The stereotype shown over its name when the name gives none, as `«interface»` over a box interface's. */
   stereotype?: string;
   /** Its parts in `box`, the node's box inset by half the stroke so the outline meets the edges. */
-  draw(box: Box): ShapePart[];
+  draw(box: Rect): ShapePart[];
 }
 
 /** A shape's size when one isn't given. */
@@ -58,12 +59,12 @@ const inset = (top: number, right = top, bottom = top, left = right): LabelBox =
  */
 const UNDER = 0.28;
 const underFigure: LabelBox = { top: 1 - UNDER, right: 0, bottom: 0, left: 0, tight: true, outside: true };
-const aboveText = (box: Box): Box => ({ ...box, height: box.height * (1 - UNDER) });
+const aboveText = (box: Rect): Rect => ({ ...box, height: box.height * (1 - UNDER) });
 
 /** A shape drawn from the mock's parts, mapped onto `frame` of its cell. */
 const mock =
-  (frame: readonly [number, number, number, number], parts: readonly MockPart[], fit: Fit = 'stretch', area: (box: Box) => Box = (box) => box) =>
-  (box: Box) =>
+  (frame: readonly [number, number, number, number], parts: readonly MockPart[], fit: Fit = 'stretch', area: (box: Rect) => Rect = (box) => box) =>
+  (box: Rect) =>
     fitParts(parts, frame, fit, area(box));
 
 const s = 'shape' as const;
@@ -73,13 +74,13 @@ const k = 'solid' as const;
 /** An ellipse filling the box, its text inside: Ellipse and Use case. */
 const OVAL = {
   label: inset(0.146),
-  draw: (b: Box): ShapePart[] => [{ el: 'ellipse', ink: s, cx: b.x + b.width / 2, cy: b.y + b.height / 2, rx: b.width / 2, ry: b.height / 2 }],
+  draw: (b: Rect): ShapePart[] => [{ el: 'ellipse', ink: s, cx: b.x + b.width / 2, cy: b.y + b.height / 2, rx: b.width / 2, ry: b.height / 2 }],
 };
 
 /** A diamond touching the middle of each side, its text inside: Decision and Choice. */
 const RHOMBUS = {
   label: { ...inset(0.25), tight: true },
-  draw: (b: Box): ShapePart[] => [
+  draw: (b: Rect): ShapePart[] => [
     {
       el: 'path',
       ink: s,

@@ -1,5 +1,6 @@
 import mermaid from 'mermaid';
 import { expect, it } from 'vitest';
+import { MERMAID_KINDS } from './mermaid-kinds-fixture';
 import { mermaidIn } from './mermaid-source';
 
 it.each([
@@ -34,15 +35,13 @@ it.each(['\r', '\u2028'])('reads a first line of endless spaces round a lone %j 
   expect(performance.now() - started).toBeLessThan(1_000);
 });
 
-/** How each kind the app's Mermaid draws starts, by the name Mermaid gives it. */
-const STARTS: Record<string, string> = {
-  agentflow: 'agentflow-beta', architecture: 'architecture-beta', block: 'block-beta', c4: 'C4Context', class: 'classDiagram', classDiagram: 'classDiagram-v2',
-  cynefin: 'cynefin-beta', er: 'erDiagram', eventmodeling: 'eventmodeling', flowchart: 'graph TD', 'flowchart-elk': 'flowchart-elk TD', 'flowchart-v2': 'flowchart TD', gantt: 'gantt',
-  gitGraph: 'gitGraph', ishikawa: 'ishikawa', journey: 'journey', kanban: 'kanban', mindmap: 'mindmap', packet: 'packet-beta', pie: 'pie', quadrantChart: 'quadrantChart',
-  radar: 'radar-beta', railroad: 'railroad-beta', railroadAbnf: 'railroad-abnf-beta', railroadEbnf: 'railroad-ebnf-beta', railroadPeg: 'railroad-peg-beta', requirement: 'requirementDiagram',
-  sankey: 'sankey-beta', sequence: 'sequenceDiagram', state: 'stateDiagram', stateDiagram: 'stateDiagram-v2', swimlane: 'swimlane-beta', timeline: 'timeline', treemap: 'treemap-beta',
-  treeView: 'treeView-beta', usecase: 'usecase-beta', venn: 'venn-beta', wardley: 'wardley-beta', xychart: 'xychart-beta',
-};
+it('reads a huge paste of nothing but whitespace after a first word at once', () => {
+  const started = performance.now();
+  for (const start of ['', 'journey', 'journey title', 'timeline LR', 'packet', 'block', 'kanban', 'graph', '%%', '```mermaid\n```'])
+    for (const space of [' ', '\t', '\n', '\r\n', '\u00a0', '\u2028']) mermaidIn(`${start}${space.repeat(200_000)}x\n  a`);
+  expect(performance.now() - started).toBeLessThan(5_000);
+});
+
 /** Not a diagram: a mistake, front matter with no end, and Mermaid's own version. */
 const NONE = ['error', '---', 'info'];
 
@@ -51,5 +50,5 @@ it('knows every kind this Mermaid draws', async () => {
   await mermaid.parse('none', { suppressErrors: true });
   const kinds = mermaid.getRegisteredDiagramsMetadata().map(({ id }) => id).filter((id) => !NONE.includes(id));
   expect(kinds.length).toBeGreaterThan(30);
-  expect(kinds.filter((id) => STARTS[id] === undefined || mermaidIn(`${STARTS[id]}\n  a`) === undefined)).toEqual([]);
+  expect(kinds.filter((id) => mermaidIn(MERMAID_KINDS[id] ?? '') !== MERMAID_KINDS[id])).toEqual([]);
 });

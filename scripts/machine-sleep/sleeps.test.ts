@@ -59,7 +59,7 @@ describe('the note a gate prints about sleep', () => {
 describe('the warning a gate prints on battery', () => {
   it('names the charge when the machine runs on battery', () => {
     const batt = "Now drawing from 'Battery Power'\n -InternalBattery-0 (id=22610019)\t9%; discharging; 1:02 remaining present: true\n";
-    expect(batteryNote(batt)).toBe('On battery at 9%: plug in, a closed lid or a low battery will still sleep the machine mid-run.');
+    expect(batteryNote(batt)).toBe('On battery at 9%: plug in. The tests run slower, and a closed lid or a low battery will still sleep the machine mid-run.');
   });
 
   it('says nothing on AC power, charging or not', () => {
@@ -72,7 +72,7 @@ describe('the warning a gate prints on battery', () => {
   });
 
   it('still warns when the charge is missing', () => {
-    expect(batteryNote("Now drawing from 'Battery Power'\n")).toBe('On battery: plug in, a closed lid or a low battery will still sleep the machine mid-run.');
+    expect(batteryNote("Now drawing from 'Battery Power'\n")).toBe('On battery: plug in. The tests run slower, and a closed lid or a low battery will still sleep the machine mid-run.');
   });
 });
 

@@ -4,11 +4,15 @@
 // them (`STOP_AT_REPOS`), and each is asked here, with the filters its own config names off.
 import { lstat, readdir, stat } from 'node:fs/promises';
 import { dirname, join } from 'node:path';
+import { isPathInside } from './folder-walk.ts';
 import { NOT_UTF8, runGit } from './git.ts';
 import { plural } from './text-words.ts';
 
-/** How long the look into every repo inside a worktree may take, those inside them included, unless its caller says. */
-const UNSAVED_TIMEOUT_MS = 60_000;
+/**
+ * How long a look for unsaved work may take, unless its caller says: each read of the worktree, and the look into every
+ * repo inside it, those inside them included. Git waits for ever on a pipe an agent named `.gitignore`.
+ */
+export const UNSAVED_TIMEOUT_MS = 60_000;
 
 /** The most output a look at every file of a worktree takes. */
 export const MAX_GIT_OUTPUT = 64 * 1024 * 1024;
@@ -18,6 +22,16 @@ export const MAX_GIT_OUTPUT = 64 * 1024 * 1024;
  * not one with uncommitted changes: a caller that needs those asks `unsavedReposInside` too.
  */
 export const STOP_AT_REPOS = '--ignore-submodules=dirty';
+
+/** Lists the tracked files with a tag for each, for `overlooked`. */
+export const LIST_TAGGED = ['ls-files', '-v', '-z'];
+
+/** Of what `LIST_TAGGED` printed, the files git is told not to look at for changes, so that no diff or status names them: a lowercase tag is `assume-unchanged`, `S` is `skip-worktree` (a sparse checkout's, when the file isn't there). */
+export const overlooked = (listed: string): string[] =>
+  listed
+    .split('\0')
+    .filter((line) => /^[a-zS] /.test(line))
+    .map((line) => line.slice(2));
 
 /** A repo inside a worktree that holds uncommitted work, or may. */
 export interface UnsavedRepo {
@@ -90,7 +104,7 @@ async function unsavedIn(worktree: string, msLeft: () => number, env: Record<str
 async function heldIn(worktree: string, path: string, msLeft: () => number): Promise<string | undefined> {
   // Else it would look for another folder, find none, and take the repo as never checked out.
   if (path.includes(NOT_UTF8)) throw new Error("its path isn't UTF-8");
-  if (path.split('/').some((part) => part === '' || part === '.' || part === '..')) throw new Error("its path isn't one inside the worktree");
+  if (!isPathInside(path)) throw new Error("its path isn't one inside the worktree");
   // Through a link it could be a repo outside the worktree, or one it is itself in, which would have no end.
   if (await throughSymlink(worktree, dirname(path))) throw new Error('its path goes through a symbolic link');
   const dir = join(worktree, path);

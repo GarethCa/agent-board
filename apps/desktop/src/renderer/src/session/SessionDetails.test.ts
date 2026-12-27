@@ -14,7 +14,6 @@ const external = {
   worktree: '/tmp/wt',
   branch: 'feature/x',
   description: null,
-  status: null,
   subagents: [],
 } as unknown as ExternalSession;
 
@@ -31,7 +30,7 @@ describe('the details strip', () => {
   it('draws the rail’s section icons before its headings, aria-hidden', () => {
     const rail = iconsIn(render(true));
     const strip = iconsIn(render(false));
-    for (const icon of ['file-text', 'folder-git-2', 'bot']) expect(rail).toContain(icon);
+    for (const icon of ['folder-git-2', 'bot']) expect(rail).toContain(icon);
     for (const icon of rail) expect(strip).toContain(icon);
     expect(render(false)).not.toMatch(/<svg(?![^>]*aria-hidden="true")/);
   });

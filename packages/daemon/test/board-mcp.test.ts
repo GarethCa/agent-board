@@ -5,7 +5,7 @@ import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import { COMMAND_HELP, COMMAND_OPTIONS, runBoardCommand, TOOL_COMMANDS } from '../src/board-cli.ts';
 import { waitForAgents } from '../src/board-ops.ts';
 import { boardMcpHandlers, BOARD_MCP_INSTRUCTIONS, BOARD_MCP_TOOLS, CREW_HELP_INSTRUCTIONS, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_MCP_TOOLS } from '../src/board-mcp.ts';
-import { DEFAULT_ORCHESTRATOR_WAIT_MS, FIXED_MODELS, PAGE_ICONS, type Agent, type AgentUpdatedEvent, type DaemonEvent, type Harness } from '../src/protocol.ts';
+import { DEFAULT_ORCHESTRATOR_WAIT_MS, FIXED_MODELS, PAGE_ICONS, type Harness } from '../src/protocol.ts';
 import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
@@ -42,14 +42,6 @@ function descendants(pid: number): string[] {
   return rows.filter((row) => row.pid !== pid && under.has(row.pid)).map((row) => row.command);
 }
 
-/** Waits for an update in which the agent matches `match`. */
-async function untilAgent(recorder: ReturnType<typeof recordEvents>, sessionId: string, match: (agent: Agent) => boolean): Promise<Agent> {
-  const event = await recorder.waitFor(
-    (e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent),
-  );
-  return event.agent;
-}
-
 describe('the board MCP server in an agent', () => {
   it.each<Harness>(['claude', 'codex'])('lets a %s agent learn where it is and set its own status', async (harness) => {
     const { client, recorder, zone } = await boardDaemon();
@@ -58,7 +50,7 @@ describe('the board MCP server in an agent', () => {
 
     // First set_status over MCP, then `agent-board status set` in its shell.
     for (const progress of [10, 20]) {
-      const updated = await untilAgent(recorder, agent.sessionId, (seen) => seen.status?.progress === progress);
+      const updated = await recorder.waitForAgent(agent.sessionId, (seen) => seen.status?.progress === progress);
       expect(updated.status).toMatchObject({ summary: 'Moving session ids to the daemon', progress });
     }
     // A Claude agent's MCP calls went to the daemon over HTTP: it started no `agent-board mcp` of its own.
@@ -98,7 +90,7 @@ describe('the board MCP server in an agent', () => {
     expect(screen).toContain('(an agent)');
     // Only `agent-board status set`, in its shell, set its status.
     // (A finished turn drops the progress, so watch the update that carried it rather than the list afterwards.)
-    const updated = await untilAgent(recorder, agent.sessionId, (seen) => seen.status?.progress === 20);
+    const updated = await recorder.waitForAgent(agent.sessionId, (seen) => seen.status?.progress === 20);
     expect(updated.status).toMatchObject({ summary: 'Look around', progress: 20 });
   });
 });

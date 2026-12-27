@@ -28,14 +28,23 @@ import { toolSummary, waitsOnBoard } from '../../../shared/needs-you';
 import { keepPlanning, planChoices, planTitle } from '../../../shared/claude-plan';
 import { duration, msBetween, startLiveClock, pastedParts, runOpen, toolKind, toolLine, type RunsMode, type ToolCall, type ToolKind } from './chat';
 import type { SenderLook } from './agent-message';
+import type { Shell } from './shells';
 import type { LiveState } from './chat-live';
 import { DEFAULT_CHAT_STYLE, type ChatStyle } from './chat-style';
+import type { SentRecord } from './sent-attachments';
+
+/** The background shells and workflows a chat's calls started, by call, and the card their badges open. */
+export interface ChatShells {
+  byCall: ReadonlyMap<string, Shell>;
+  /** The shell the card is open at. */
+  at?: string;
+  /** Opens the card at a shell, or closes it when it is there. */
+  onPress(id: string): void;
+}
 
 /** What every part of one chat shares, that changes far less often than the agent's hooks. */
 export interface ChatSetting {
   style: ChatStyle;
-  /** Drawn as the Timeline, which is none of the looks: `style` is then only for a subagent's conversation opened in it. */
-  rail?: boolean;
   harness: Harness;
   sessionId: string;
   onOpenLink(url: string): void;
@@ -53,12 +62,14 @@ export interface ChatSetting {
   subagent?: boolean;
   /** Who a message's sender is (its ref), if the board still has them: what its bubble's character looks like. */
   senderLook?(ref: string): SenderLook | undefined;
-  /** Whether the Captain stands in its tricorn, as it does under the Simplified design. */
-  captainHat?: boolean;
   /** Shows the messages other agents sent again, from the line that says they are hidden. */
   onShowAgents?(): void;
   /** The agent's review pages, once its chat shows a press of one's button: what each press was on. */
   reviewPages?: readonly ReviewPage[];
+  /** Its background shells and workflows, where there is a card to show them in; a subagent's own conversation has none. */
+  shells?: ChatShells;
+  /** What was attached to the messages sent, to show with their copies. */
+  sentRecords?: readonly SentRecord[];
 }
 
 export const ChatSettingContext = createContext<ChatSetting>({ style: DEFAULT_CHAT_STYLE, harness: 'claude', sessionId: '', onOpenLink: () => {}, atWork: false });

@@ -99,7 +99,7 @@ export function ActivityLog({ orchestrator, activity, titled = true }: { orchest
       )}
       {error !== undefined && <ErrorText>{error}</ErrorText>}
       {lines.length === 0 ? (
-        <p className="activity-log-empty">Nothing yet. The agents it starts, messages, interrupts and closes show here, with the edges it makes and the hand-offs it sends, and anything it tries and is refused.</p>
+        <p className="activity-log-empty">Nothing yet. The agents it starts, messages, stops and closes show here, with the edges it makes and the hand-offs it sends, and anything it tries and is refused.</p>
       ) : (
         <ol className="activity-log-lines">
           {lines.map((line) => (

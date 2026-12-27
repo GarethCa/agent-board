@@ -3,12 +3,15 @@ import type { PageInput } from './page-keys';
 import { isWebTabUrl, WEB_TAB_RULE } from '@agent-board/daemon/web-url';
 import { WEB_TAB_IPC, type FindResult, type WebTabBounds, type WebTabKey, type WebTabState } from '../preload/api';
 import { isHeadless } from './background';
+import { scaledBox } from './interface-size';
 import { openWebLink, openWebTabLink } from './links';
+import { pageGoneWatch } from './page-gone';
 import { addressRowHold } from './web-address-hold';
 import { takesKeyboard, webKey } from './web-keys';
 import { windowKeysFor } from '../renderer/src/keys/menu-bar';
 import { passkeyNotice, probePasskeys } from './web-passkeys';
 import { lockDownContents, lockDownSession } from './web-lockdown';
+import { keepSessionOffline } from './offline';
 import { lockDownPlanContents, lockDownPlanSession, PLAN_URL } from './plan-lockdown';
 
 /** How long a find waits for the page to count its matches before it says none. */
@@ -142,7 +145,6 @@ export function registerWebTabIpc({
   isBoard,
   isSettings,
   keepLogins,
-  simplified = () => false,
   extended = () => true,
   pageKept = () => {},
 }: {
@@ -150,14 +152,13 @@ export function registerWebTabIpc({
   /** Whether `contents` is the Settings window's page, whose Clear browsing data empties the shared session. */
   isSettings(contents: WebContents): boolean;
   keepLogins(): Promise<boolean>;
-  /** Whether the Simplified design is on, whose window keys a page hands on too. */
-  simplified?(): boolean;
   /** Whether "Extended keyboard shortcuts" is on, whose ⌘J a page hands on; off, the page keeps it. */
   extended?(): boolean;
   /** A page kept a press it has no action for, in the window `owner`: the menu bar drops its accelerator for it. */
   pageKept?(owner: WebContents, input: PageInput): void;
 }): {
   stopKeepingLogins(): void;
+  placeAgain(owner: WebContents): void;
 } {
   const tabs = new Map<string, WebTab>();
   /** Where each tab's renderer last placed its page, kept for one placed before its page was made (its effects' order). */
@@ -170,8 +171,6 @@ export function registerWebTabIpc({
   const hold = addressRowHold();
   /** How many times Keep logins between sessions has gone off: a page whose open read it on and saw this change is made private. */
   let stops = 0;
-  /** The renderers whose going is already watched, so each takes its pages with it once. */
-  const watched = new WeakSet<WebContents>();
   const lockedSessions = new WeakSet<Electron.Session>();
   /** Pages handed off to another window, by tab id: each with the key it had, and its time to go if no window takes it. */
   const handedOff = new Map<string, { tab: WebTab; from: string; expiry: ReturnType<typeof setTimeout> }>();
@@ -210,8 +209,7 @@ export function registerWebTabIpc({
       tab.view.setVisible(false);
       return;
     }
-    const zoom = tab.owner.getZoomFactor();
-    tab.view.setBounds({ x: Math.round(bounds.x * zoom), y: Math.round(bounds.y * zoom), width: Math.round(bounds.width * zoom), height: Math.round(bounds.height * zoom) });
+    tab.view.setBounds(scaledBox(bounds, tab.owner.getZoomFactor()));
     tab.view.setVisible(true);
   };
 
@@ -230,8 +228,8 @@ export function registerWebTabIpc({
   /** Whether the tab's page lives on elsewhere: handed off, or taken by another window since. */
   const livesOn = (tabId: string) => handedOff.has(tabId) || [...tabs.keys()].some((key) => key.endsWith(`:${tabId}`));
   /** Its renderer gone or reloading, each of its tabs' pages goes, and a partition of its own with its data: not one that lives on elsewhere. */
-  const destroyAllOf = (owner: WebContents) => {
-    const prefix = `${owner.id}:`;
+  const destroyAllOf = (ownerId: number) => {
+    const prefix = `${ownerId}:`;
     for (const key of new Set([...tabs.keys(), ...placed.keys()])) {
       if (!key.startsWith(prefix)) continue;
       destroy(key);
@@ -241,14 +239,7 @@ export function registerWebTabIpc({
     }
   };
   /** Its pages go with the renderer: when it goes, and when it reloads, as nothing there lays them out any more. */
-  const watch = (owner: WebContents) => {
-    if (watched.has(owner)) return;
-    watched.add(owner);
-    owner.once('destroyed', () => destroyAllOf(owner));
-    owner.on('did-start-navigation', (details) => {
-      if (details.isMainFrame && !details.isSameDocument) destroyAllOf(owner);
-    });
-  };
+  const watch = pageGoneWatch(destroyAllOf);
 
   /**
    * The page handed off goes: no window took it, as the window it went to isn't open. Its partition stays: the tab is
@@ -311,6 +302,13 @@ export function registerWebTabIpc({
     opening.set(key, mark);
     const stopsBefore = stops;
     let own = 'plan' in page || page.private || !(await keepLogins().catch(() => false));
+    // A plan's session has its proxy before there is a view for anything to load in.
+    if ('plan' in page) {
+      await keepSessionOffline(sessions.fromPartition(partitionOf(tabId))).catch((error: unknown) => {
+        if (opening.get(key) === mark) opening.delete(key);
+        throw error;
+      });
+    }
     await clearing.get(tabId)?.catch(() => {});
     if (opening.get(key) !== mark || owner.isDestroyed()) return;
     // The setting went off while it was read: the page isn't in `tabs` yet for that to move it, so it starts private.
@@ -395,7 +393,7 @@ export function registerWebTabIpc({
       // A window gone, or not loaded yet, has no keys to hand over: the page keeps them.
       if (tab.owner.isDestroyed() || !URL.canParse(tab.owner.getURL())) return;
       // The keys the tab's window handles, by the query it opened with: a session window of its own has no Captain.
-      const action = webKey(key, undefined, simplified(), extended(), windowKeysFor(new URL(tab.owner.getURL()).searchParams));
+      const action = webKey(key, undefined, extended(), windowKeysFor(new URL(tab.owner.getURL()).searchParams));
       if (action === undefined) {
         if (key.type === 'keyDown' && !tab.owner.isDestroyed()) pageKept(tab.owner, key);
         return;
@@ -585,6 +583,13 @@ export function registerWebTabIpc({
   });
 
   return {
+    /** Places the pages over the window `owner` again, as its page is drawn at another zoom: its renderer sends their bounds only when those change. */
+    placeAgain(owner) {
+      for (const [key, tab] of tabs) {
+        const bounds = placed.get(key);
+        if (tab.owner === owner && bounds !== undefined && !tab.window.isDestroyed()) place(tab, bounds);
+      }
+    },
     /**
      * Keep logins between sessions went off: every web page in the shared session is made again in a partition of its
      * own, at the page it was at, signed out; one handed off goes, to load afresh, privately, when its window opens.

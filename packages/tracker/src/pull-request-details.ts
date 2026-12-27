@@ -1,11 +1,12 @@
 // One pull request read whole for its PR tab: its description, checks, changed files with their diffs,
 // reviews and comments, and whether the user may merge or approve it, through the user's own `gh` login.
-import { runGh, type GhOptions } from './gh.ts';
+import { GHOST, runGh, type GhOptions } from './gh.ts';
 import { listOf, objectOf, parseJson, stringOf } from './shape.ts';
 import { TrackerError } from './tracker.ts';
 import { isWebUrl } from './web-link.ts';
 import type { PullRequestRef } from './pull-request-ref.ts';
 import { checksState, pullRequestState, type ChecksState, type PullRequestState } from './pull-requests.ts';
+import { ghLogin } from './pull-request-watch.ts';
 
 
 /** One check of a pull request: a check run, or a commit status. */
@@ -187,9 +188,6 @@ const VIEW_FIELDS = [
   ...['statusCheckRollup', 'mergeable', 'mergeStateStatus', 'reviews', 'comments', 'changedFiles', 'additions', 'deletions'],
 ].join(',');
 
-/** A deleted account's login, as GitHub shows it. */
-const GHOST = 'ghost';
-
 /**
  * Reads the pull request whole through the user's own `gh` login: five calls at once, each naming the repo. Failures
  * are `TrackerError`s, GitHub's rate limit among them (`unavailable`).
@@ -197,12 +195,12 @@ const GHOST = 'ghost';
 export async function pullRequestDetails(ref: PullRequestRef, options: GhOptions & { cwd?: string } = {}): Promise<PullRequestDetails> {
   const json = async <T>(args: string[]) => parseJson(await runGh(args, options), 'GitHub') as T;
   const pulls = `repos/${ref.repo}/pulls/${ref.number}`;
-  const [view, files, inline, viewer, user] = await firstFailure([
+  const [view, files, inline, viewer, login] = await firstFailure([
     json<GhPullRequestView>(['pr', 'view', String(ref.number), '--repo', ref.repo, '--json', VIEW_FIELDS]),
     json<RestFile[]>(['api', `${pulls}/files?per_page=${MAX_FILES}`]),
     json<RestReviewComment[]>(['api', `${pulls}/comments?per_page=${MAX_FILES}`]),
     json<{ viewerPermission: string; squashMergeAllowed: boolean }>(['repo', 'view', ref.repo, '--json', 'viewerPermission,squashMergeAllowed']),
-    json<{ login: string }>(['api', 'user']),
+    ghLogin(options),
   ] as const);
   // gh's answers are read as typed below: check the parts a partial answer would leave undefined.
   objectOf(view, 'the pull request', 'GitHub');
@@ -211,7 +209,6 @@ export async function pullRequestDetails(ref: PullRequestRef, options: GhOptions
   listOf(files, 'the changed files', 'GitHub');
   listOf(inline, 'the review comments', 'GitHub');
   const { viewerPermission, squashMergeAllowed } = objectOf(viewer, 'the repo', 'GitHub') as typeof viewer;
-  const { login } = objectOf(user, 'the GitHub user', 'GitHub') as typeof user;
   const author = view.author?.login ?? GHOST;
   const rollup = view.statusCheckRollup == null ? [] : listOf<Record<string, unknown>>(view.statusCheckRollup, 'the checks', 'GitHub');
   const comments: PullRequestComment[] = [

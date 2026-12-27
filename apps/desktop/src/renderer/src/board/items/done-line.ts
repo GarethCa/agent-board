@@ -2,6 +2,7 @@
 // is full. Pure, so the row's fitting is tested without a browser.
 import type { Node } from '@xyflow/react';
 import { shortIssueId, type DoneTicket } from '@agent-board/daemon/protocol';
+import { firstLine } from '@agent-board/daemon/text-words';
 import { agentNoteData } from './agent-note';
 
 /** How wide a text is, px, in the chips' font. */
@@ -58,8 +59,8 @@ export type DonePart =
   | { kind: 'doc'; id: string; label: string; sessionId: string; documentId: string };
 
 /** The first line of a note, cut short, to name it by. */
-const firstLine = (text: string): string => {
-  const line = text.split('\n').find((each) => each.trim() !== '')?.trim() ?? '';
+const noteName = (text: string): string => {
+  const line = firstLine(text);
   return line.length > 40 ? `${line.slice(0, 39)}…` : line;
 };
 
@@ -81,7 +82,7 @@ export function donePartsOf(ticket: DoneTicket, nodeOf: (id: string) => Node | u
       return [{ kind: 'doc', id, label: typeof data.title === 'string' ? data.title : 'Document', sessionId: String(data.agent?.sessionId ?? ''), documentId: String(data.documentId ?? '') }];
     }
     const text = item.kind === 'agent-note' ? agentNoteData(item.data).text : typeof item.data.title === 'string' ? item.data.title : '';
-    return [{ kind: 'note', id, label: firstLine(text) || item.kind, text }];
+    return [{ kind: 'note', id, label: noteName(text) || item.kind, text }];
   });
   return [...agents, ...items];
 }

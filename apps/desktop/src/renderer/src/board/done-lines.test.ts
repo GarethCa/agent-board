@@ -58,7 +58,7 @@ describe('withDoneLines', () => {
     ]);
     expect(byId(nodes, 'agent:reviewer').className).toBe(FINISHED_IN_BAND);
     expect(byId(nodes, 'agent:builder').className).toBeUndefined();
-    // A ticket all of whose agents ended waits for Clean up to fold it: nothing to dim it against.
+    // A ticket all of whose agents ended waits for a tidy to fold it: nothing to dim it against.
     expect(byId(nodes, 'agent:alone').className).toBeUndefined();
   });
 
@@ -100,10 +100,10 @@ describe('toDone', () => {
 describe('undoCleanUp', () => {
   const history = (keys: string[]) => {
     const undone: string[] = [];
-    return { undone, undoKeys: () => new Set(keys), undo: () => (undone.push('undo'), true) };
+    return { undone, undoKeys: () => new Set(keys), undoStep: () => (undone.push('undo'), true) };
   };
 
-  it("undoes a zone's Clean up while it is the step ⌘Z would undo, and nothing once another step came after it", () => {
+  it("undoes a zone's tidy while it is the step ⌘Z would undo, and nothing once another step came after it", () => {
     const last = history([historyKey.cleanUp('z')]);
     expect(undoCleanUp(last, 'z')).toBe(true);
     expect(last.undone).toEqual(['undo']);

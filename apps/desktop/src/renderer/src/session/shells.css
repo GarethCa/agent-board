@@ -1,0 +1,658 @@
+/*
+ * An agent's background shells and workflows in its chat: the badge on the line of the call that started one, the chip
+ * beside a closed summary, the bar over the message box, and their card over the bar.
+ */
+
+.shell-mark {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.shell-time {
+  flex: none;
+  color: var(--window-ink-soft);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  font-variant-numeric: tabular-nums;
+}
+
+:is(.shell-badge, .shell-chip, .shell-row-line):focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+}
+
+/* The bar goes from edge to edge, and the card fills its shelf, so their outline is inside them. */
+:is(.shell-bar-head, .shell-card):focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+/* ---- The badge ---- */
+
+.shell-badge {
+  display: inline-flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-1-5);
+  padding: var(--space-px) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--window-live) 14%, transparent);
+  color: var(--window-ink);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-read);
+  white-space: nowrap;
+  cursor: pointer;
+}
+
+.shell-badge:is(:hover, [aria-expanded='true']) {
+  background: color-mix(in srgb, var(--window-live) 26%, transparent);
+}
+
+.shell-badge:is([data-state='finished'], [data-state='stopped'], [data-state='ended']) {
+  background: none;
+  color: var(--window-ink-soft);
+}
+
+.shell-badge:is([data-state='finished'], [data-state='stopped'], [data-state='ended']):is(:hover, [aria-expanded='true']) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.shell-badge[data-state='failed'] {
+  background: color-mix(in srgb, var(--window-danger) 14%, transparent);
+  color: var(--window-danger);
+}
+
+/* A lighter fill than a running one's and a deeper red, or its words would be hard to read on it. */
+.shell-badge[data-state='failed']:is(:hover, [aria-expanded='true']) {
+  background: color-mix(in srgb, var(--window-danger) 20%, transparent);
+  color: color-mix(in srgb, var(--window-danger) 80%, var(--window-ink));
+}
+
+/* In the Chips look a command's chip and its badge share one frame, so the row never wraps between them. */
+.shell-chip-pair {
+  display: inline-flex;
+  align-items: center;
+  box-sizing: border-box;
+  max-width: 100%;
+  height: var(--space-6-5);
+  padding-right: var(--space-0-5);
+  border: 1px solid var(--window-line);
+  border-radius: var(--radius-md);
+  background: var(--window-panel);
+}
+
+.shell-chip-pair > .chat-chip {
+  min-width: 0;
+  height: 100%;
+  border: 0;
+  background: none;
+}
+
+.shell-chip-pair:has(> .chat-chip:hover) {
+  border-color: var(--window-edge);
+}
+
+.shell-chip-pair:has(> .chat-chip[aria-expanded='true']) {
+  border-color: var(--window-ink-soft);
+  background: var(--window-pressed);
+}
+
+/* ---- The chips beside a closed summary ---- */
+
+.shell-chips {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-width: 0;
+  max-width: 100%;
+  margin-top: var(--space-1);
+}
+
+.chat-folded:has(> .shell-chips) {
+  flex-flow: row wrap;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.chat-folded > .shell-chips {
+  margin-top: 0;
+}
+
+.shell-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1-75);
+  box-sizing: border-box;
+  min-width: 0;
+  max-width: min(100%, 340px);
+  padding: var(--space-1-5) var(--space-3);
+  border: 1px solid color-mix(in srgb, var(--window-live) 45%, var(--window-line));
+  border-radius: var(--radius-pill);
+  background: color-mix(in srgb, var(--window-live) 9%, transparent);
+  color: var(--window-ink);
+  font: inherit;
+  font-size: var(--font-size-md);
+  cursor: pointer;
+}
+
+.shell-chip code {
+  min-width: 0;
+  overflow: hidden;
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-chip > :not(code, b) {
+  flex: none;
+}
+
+/* A workflow goes by its name, not by a command. */
+:is(.shell-chip, .shell-row-line) > b {
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--weight-semibold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-row-line > b {
+  flex: 1;
+  font-size: var(--font-size-sm);
+}
+
+.shell-chip:is(:hover, [aria-expanded='true']) {
+  background: color-mix(in srgb, var(--window-live) 20%, transparent);
+}
+
+.shell-chip:is([data-state='finished'], [data-state='stopped'], [data-state='ended']) {
+  border-color: var(--window-line);
+  background: none;
+  color: var(--window-ink-soft);
+}
+
+.shell-chip:is([data-state='finished'], [data-state='stopped'], [data-state='ended']):is(:hover, [aria-expanded='true']) {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.shell-chip[data-state='failed'] {
+  border-color: transparent;
+  background: var(--window-danger-soft);
+  color: var(--window-danger);
+}
+
+.shell-chip[data-state='failed']:is(:hover, [aria-expanded='true']) {
+  border-color: currentcolor;
+}
+
+/* ---- The bar over the message box ---- */
+
+.shell-bar,
+.shell-tray {
+  flex: none;
+  background: var(--window-composer);
+  color: var(--window-ink);
+}
+
+/* On the message box's own colour, whichever its look has. */
+:is(.shell-bar, .shell-tray):has(~ .composer[data-chat-look]:where(:not([data-chat-look='cards']))) {
+  background: var(--window-bg);
+}
+
+.shell-bar {
+  border-top: 1px solid var(--window-line);
+}
+
+/* The bar has the line that parts them from the chat, so the message box has none of its own. */
+:is(.shell-bar, .shell-tray) + .composer,
+:is(.shell-bar, .shell-tray) + .composer[data-chat-look][data-across-panes] {
+  padding-top: var(--space-1);
+  border-top: 0;
+}
+
+.shell-bar-head,
+.shell-row-line {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  width: 100%;
+  min-width: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  font-size: var(--font-size-md);
+  text-align: left;
+  cursor: pointer;
+}
+
+/* Every mark in the same room, the smaller live dot too, so what follows starts on one line. */
+.shell-mark-slot {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: center;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.shell-bar-head {
+  min-height: 38px;
+  padding: var(--space-1-5) calc(var(--space-3-5) + var(--space-3));
+}
+
+.shell-bar-head:hover {
+  background: var(--hover);
+  color: var(--text);
+}
+
+.shell-bar-head b {
+  flex: none;
+  font-weight: var(--weight-semibold);
+}
+
+:is(.shell-bar-head, .shell-row-line) code {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--window-ink-soft);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.shell-bar[data-state='failed'] :is(.shell-mark, .shell-bar-failed) {
+  color: var(--window-danger);
+}
+
+.shell-bar-to {
+  flex: none;
+  color: var(--window-ink-soft);
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-semibold);
+}
+
+.shell-bar-head:hover .shell-bar-to {
+  color: inherit;
+}
+
+/* ---- The card, over the bar ---- */
+
+/* It takes its room from the chat, up to about half the pane; past that its list scrolls. */
+.shell-tray {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  max-height: 55%;
+}
+
+/*
+ * With a question under the chat as well, a line or two of it still shows: the card gives way and scrolls. The card has
+ * no least height of its own, or the two together could push the message box out of a short window.
+ */
+.session-panes:has(~ .shell-tray) {
+  min-height: calc(2 * var(--space-8));
+}
+
+.shell-card {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  margin: var(--space-2) var(--space-3-5);
+  padding: var(--space-2-5) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-xl);
+  background: var(--raised);
+  box-shadow: var(--shadow-control);
+}
+
+.shell-card-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+}
+
+/* With room at its edges for a row's outline, which the scroll would cut off. */
+.shell-card-list {
+  min-height: 0;
+  margin: calc(-1 * var(--focus-ring-width));
+  padding: var(--focus-ring-width);
+  overflow-y: auto;
+}
+
+.shell-card-one {
+  min-width: 0;
+}
+
+.shell-card-one:not(:last-child) {
+  padding-bottom: var(--space-1-5);
+}
+
+.shell-card-one + .shell-card-one {
+  padding-top: var(--space-1-5);
+  border-top: 1px solid var(--separator);
+}
+
+.shell-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.shell-row-line {
+  position: relative;
+  flex: 1;
+  min-height: 28px;
+  padding: 0;
+  border-radius: var(--radius-md);
+  color: var(--text);
+}
+
+.shell-row-line code {
+  color: var(--text);
+  font-weight: var(--weight-semibold);
+}
+
+button.shell-row-line:hover > :is(code, b) {
+  text-decoration: underline;
+}
+
+.shell-row-line .shell-time {
+  color: var(--muted);
+}
+
+.shell-said {
+  flex: none;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+
+.shell-card-one[data-state='failed'] :is(.shell-mark, .shell-said) {
+  color: var(--window-danger);
+}
+
+/* Open, a long command wraps to three lines, and what is beside it stays by the first. */
+.shell-card-one[data-open='true'] .shell-row-line {
+  align-items: flex-start;
+}
+
+.shell-card-one[data-open='true'] .shell-row-line > :is(code, b) {
+  display: -webkit-box;
+  margin: var(--space-1) 0;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+  overflow-wrap: anywhere;
+  white-space: normal;
+}
+
+.shell-card-one[data-open='true'] .shell-row-line > :is(.shell-mark, .shell-mark-slot) {
+  margin-top: var(--space-1-5);
+}
+
+.shell-card-one[data-open='true'] .shell-row-line > :is(.shell-time, .shell-said) {
+  padding-top: var(--space-1);
+}
+
+/* In the sidebar a row does nothing pressed: everything shows. */
+div.shell-row-line {
+  cursor: default;
+}
+
+/* The sidebar's shelf has the room round the card, and scrolls the whole of it. */
+.shelf-shells .shell-card {
+  margin: 0;
+  color: var(--text);
+}
+
+.shelf-shells .shell-card-list {
+  overflow-y: visible;
+}
+
+/* Narrow, the time or ending and the button go under the command, which has the rest of the width. */
+.shelf-shells {
+  container-type: inline-size;
+}
+
+@container (max-width: 260px) {
+  .shelf-shells .shell-row {
+    position: relative;
+    display: grid;
+    grid-template-columns: auto minmax(0, 1fr) auto;
+    align-items: center;
+    column-gap: var(--space-2);
+  }
+
+  .shelf-shells .shell-row-line {
+    display: contents;
+  }
+
+  .shelf-shells .shell-row-line > .shell-mark-slot {
+    align-self: start;
+  }
+
+  .shelf-shells .shell-row-line > :is(code, b) {
+    grid-column: 2 / -1;
+  }
+
+  /* A workflow's icon would take a column of its own. */
+  .shelf-shells .shell-row-line > .shell-mark {
+    display: none;
+  }
+
+  .shelf-shells .shell-card-one[data-open='true'] .shell-row-line > :is(.shell-time, .shell-said) {
+    grid-column: 2;
+    padding-top: 0;
+  }
+
+  .shelf-shells .shell-row > button {
+    grid-column: 3;
+  }
+}
+
+/* What a press of the bar or a badge has just opened here: the card, or that shell in it. */
+@media (prefers-reduced-motion: no-preference) {
+  .shelf-shells [data-chat-jumped] {
+    animation: chat-jumped var(--motion-chat-jump) var(--ease-out);
+  }
+}
+
+/* Never of no height, or it would not count as in view before its first lines are read. */
+.shell-card-tail {
+  min-height: var(--space-7);
+}
+
+.shell-card-out {
+  margin: 0 0 var(--space-1);
+  padding: var(--space-2) var(--space-2-5);
+  border-radius: var(--radius-md);
+  background: var(--window-panel);
+  color: var(--window-ink);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  line-height: var(--leading-read);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+/* A few long lines wrap to many rows: only the last ones show, cut at the top on a whole row. */
+.shell-card-rows {
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  max-height: 5lh;
+  overflow: hidden;
+}
+
+.shell-card-out[data-alone='true'] .shell-card-rows {
+  max-height: 10lh;
+}
+
+.shell-card-none {
+  margin: 0;
+  padding: var(--space-1) 0 var(--space-1-5);
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+}
+
+/* ---- What a workflow is at, under its row ---- */
+
+.workflow-run {
+  container-type: inline-size;
+  font-family: var(--font-sans);
+  font-size: var(--font-size-sm);
+  white-space: normal;
+}
+
+.workflow-run :is(ol, ul, p) {
+  margin: 0;
+  padding: 0;
+  list-style: none;
+}
+
+.workflow-run b {
+  font-weight: var(--weight-semibold);
+}
+
+.workflow-phases {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-0-5) var(--space-1-75);
+}
+
+.workflow-phases li {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1-25);
+  min-width: 0;
+}
+
+.workflow-phases :is(.workflow-phase, .workflow-next) {
+  color: var(--window-ink-soft);
+}
+
+.workflow-phase {
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.workflow-phase b {
+  margin-right: var(--space-0-5);
+  color: var(--window-ink);
+}
+
+/* A long phase wraps, its count after it: its marks stay with its first line. */
+.workflow-phases :is(.workflow-mark, .workflow-next) {
+  height: 1lh;
+}
+
+.workflow-phases .chat-pulse {
+  margin-top: var(--space-1-5);
+}
+
+/* Planned, or never run. */
+.workflow-phases li:not([data-mark]) b {
+  color: var(--window-ink-soft);
+  font-weight: var(--weight-medium);
+}
+
+:is(.workflow-mark, .workflow-next, .workflow-done svg) {
+  flex: none;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
+}
+
+.workflow-phases + :is(.workflow-agents, .workflow-total) {
+  margin-top: var(--space-1-5);
+  padding-top: var(--space-1);
+  border-top: 1px solid var(--window-line);
+}
+
+.workflow-agent {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  min-height: 25px;
+}
+
+.workflow-agent b {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+/* A long name keeps some room for what the agent does, which gives way first. */
+.workflow-agent code {
+  flex: 1 1 0;
+  min-width: 0;
+  overflow: hidden;
+  color: var(--window-ink-soft);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-xs);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.workflow-done {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  min-height: 25px;
+  padding: 0;
+  border: 0;
+  border-radius: var(--radius-sm);
+  background: none;
+  color: var(--window-ink-soft);
+  font: inherit;
+  cursor: pointer;
+}
+
+.workflow-done:hover {
+  color: var(--window-ink);
+}
+
+.workflow-done:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+}
+
+.workflow-done[aria-expanded='true'] svg {
+  transform: rotate(90deg);
+}
+
+.workflow-run .workflow-done-list {
+  padding-left: calc(var(--icon-xs) + var(--space-1-5));
+  color: var(--window-ink-soft);
+}
+
+.workflow-total {
+  color: var(--window-ink-soft);
+}
+
+.workflow-total em {
+  color: var(--window-danger);
+  font-style: normal;
+}
+
+/* On a phone or in a narrow sidebar an agent's name has the width its call would take. */
+@container (max-width: 360px) {
+  .workflow-agent code {
+    display: none;
+  }
+
+  .workflow-agent b {
+    flex: 1;
+  }
+}

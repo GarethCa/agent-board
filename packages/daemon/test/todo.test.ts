@@ -1,11 +1,10 @@
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { runBoardCommand } from '../src/board-cli.ts';
 import { overlaps, SPACING_GAPS } from '../src/board-layout.ts';
 import { BOARD_ERROR, MAX_TODO_LINES, type AgentUpdatedEvent, type BoardItem, type DaemonEvent, type StepsWho, type TodoData, type TodoLine } from '../src/protocol.ts';
 import { changeTodoLines, checkTodoData } from '../src/todos.ts';
 import { clockText } from '../src/todo-ops.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, runCli } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 const USER: StepsWho = { kind: 'user' };
@@ -34,14 +33,6 @@ async function boardDaemon(dataDir = tempDataDir()) {
   };
   const lists = async () => (await client.call('item.list')).filter((item) => item.kind === 'todo');
   return { daemon, dataDir, client, recorder, zone, start, lists };
-}
-
-/** Runs `agent-board <command> <args>` with `env`: what it printed and its exit code. */
-async function cli(env: NodeJS.ProcessEnv, command: string, ...args: string[]) {
-  let out = '';
-  let err = '';
-  const code = await runBoardCommand(command, args, { out: (text) => (out += text), err: (text) => (err += text), env });
-  return { code, out, err };
 }
 
 describe('to-do lines', () => {
@@ -137,7 +128,7 @@ describe('to-do lists', () => {
     ]);
 
     // The next to-do goes on the same list; one list per agent.
-    expect((await cli(env, 'remind', 'Reply to the CLA question')).out).toMatch(/^Added 1 to-do to your list item:\w+ in your zone's top row: 3 open for the user\./);
+    expect((await runCli(['remind', 'Reply to the CLA question'], env)).out).toMatch(/^Added 1 to-do to your list item:\w+ in your zone's top row: 3 open for the user\./);
     expect(await lists()).toHaveLength(1);
 
     // The user ticks a line: saved with who and when, and nothing typed at the agent.
@@ -152,7 +143,7 @@ describe('to-do lists', () => {
     expect(await stateOf()).toBe(before);
 
     // It reads its list when it wants to know.
-    const mine = await cli(env, 'remind', 'ls', '--mine');
+    const mine = await runCli(['remind', 'ls', '--mine'], env);
     expect(mine.out).toContain('To do, yours  2 to do of 3');
     expect(mine.out).toContain(`1. [x] Send the PR for approval · you, ${clockText(linesOf(ticked)[0]!.done!.at)}`);
     expect(mine.out).toContain('2. [ ] Restart the app');
@@ -160,7 +151,7 @@ describe('to-do lists', () => {
     // A line the user put in progress says so; ticked, it says who ticked it instead.
     const second = linesOf(list!)[1]!;
     await client.call('todo.change', { id: list!.id, change: { action: 'place', line: second.id, lane: 'doing' } });
-    expect((await cli(env, 'remind', 'ls', '--mine')).out).toContain('2. [ ] Restart the app · In progress');
+    expect((await runCli(['remind', 'ls', '--mine'], env)).out).toContain('2. [ ] Restart the app · In progress');
   });
 
   it("gives lists, queues and clocks made in one zone at once each its own spot in the top row", async () => {
@@ -168,10 +159,10 @@ describe('to-do lists', () => {
     const first = await start('Print your board identity', zone.id, 'Lead');
     const second = await start('Print your board identity', zone.id, 'Impl');
     await Promise.all([
-      cli(first.env, 'remind', 'Send the PR'),
-      cli(second.env, 'remind', 'Restart the app'),
-      cli(first.env, 'queue', 'new', 'Ideas'),
-      cli(second.env, 'queue', 'new', 'Bugs'),
+      runCli(['remind', 'Send the PR'], first.env),
+      runCli(['remind', 'Restart the app'], second.env),
+      runCli(['queue', 'new', 'Ideas'], first.env),
+      runCli(['queue', 'new', 'Bugs'], second.env),
       client.call('clock.add', { place: { beside: first.agent.sessionId }, data: { cron: '*/1 * * * *', prompt: 'Check in' } }),
     ]);
     const made = (await client.call('item.list')).filter((item) => item.zoneId === zone.id && ['todo', 'queue', 'clock'].includes(item.kind));
@@ -189,17 +180,17 @@ describe('to-do lists', () => {
     const yours = await client.call('todo.change', { id: list!.id, change: { action: 'add', text: 'Check the screenshots' } });
     expect(linesOf(yours)[1]!.by).toEqual({ kind: 'user' });
 
-    expect((await cli(env, 'remind', 'done', '1')).out).toContain('Ticked “Send the PR”.');
-    expect((await cli(env, 'remind', 'undo', '1')).out).toContain('Unticked “Send the PR”.');
-    const theirs = await cli(env, 'remind', 'rm', '2');
+    expect((await runCli(['remind', 'done', '1'], env)).out).toContain('Ticked “Send the PR”.');
+    expect((await runCli(['remind', 'undo', '1'], env)).out).toContain('Unticked “Send the PR”.');
+    const theirs = await runCli(['remind', 'rm', '2'], env);
     expect(theirs.code).not.toBe(0);
     expect(theirs.err).toContain('the user wrote that line');
     await expect(connection.call('board.changeTodo', { token, change: { action: 'remove', line: linesOf(yours)[1]!.id } })).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
     // Only a tick or a take-off: an agent doesn't rewrite the user's list.
     await expect(connection.call('board.changeTodo', { token, change: { action: 'clear' } as never })).rejects.toThrow(/change must be/);
-    expect((await cli(env, 'remind', 'rm', '1')).out).toContain('Took off “Send the PR”.');
+    expect((await runCli(['remind', 'rm', '1'], env)).out).toContain('Took off “Send the PR”.');
     expect(linesOf((await lists())[0]!).map((line) => line.text)).toEqual(['Check the screenshots']);
-    expect((await cli(env, 'remind', 'rm', '5')).err).toContain('give a line from 1 to 1');
+    expect((await runCli(['remind', 'rm', '5'], env)).err).toContain('give a line from 1 to 1');
   });
 
   it('tells an agent with no list to make one, naming the tool and its command', async () => {
@@ -220,7 +211,7 @@ describe('to-do lists', () => {
     expect(read.map((each) => each.id)).not.toContain(list!.id);
     expect(read).toHaveLength(1);
     expect((await stranger.connection.call('item.list')).some((item) => item.id === list!.id)).toBe(false);
-    expect((await cli(stranger.env, 'remind', 'ls')).out).not.toContain('Send the PR');
+    expect((await runCli(['remind', 'ls'], stranger.env)).out).not.toContain('Send the PR');
     // Its own list, under its own tile.
     expect(await lists()).toHaveLength(2);
   });
@@ -251,7 +242,7 @@ describe('to-do lists', () => {
     await recorder.waitForText(agent.sessionId, "in your zone's top row");
     const [list] = await lists();
     await Promise.all([
-      ...Array.from({ length: 5 }, (_, at) => cli(env, 'remind', `Agent ${at}`)),
+      ...Array.from({ length: 5 }, (_, at) => runCli(['remind', `Agent ${at}`], env)),
       ...Array.from({ length: 5 }, (_, at) => client.call('todo.change', { id: list!.id, change: { action: 'add', text: `User ${at}` } })),
       client.call('todo.change', { id: list!.id, change: { action: 'tick', line: linesOf(list!)[0]!.id, done: true } }),
     ]);

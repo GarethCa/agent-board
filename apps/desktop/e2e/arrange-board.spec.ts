@@ -1,12 +1,10 @@
 import { expect, type Page } from '@playwright/test';
 import { launch, setClickOpens, SHELL_ENV, zoneNamed, zones } from './agent-helpers.ts';
-import { viewSettled } from './board-helpers.ts';
+import { type Rect, viewSettled } from './board-helpers.ts';
 import { removeDataDir, tempDataDir, test } from './launch.ts';
 
 /** The gap the board's arrange keeps between zones (Roomy). */
 const GAP = 80;
-
-type Rect = { x: number; y: number; width: number; height: number };
 
 /** Each zone's layout by name, as the daemon stores it. */
 const zoneLayouts = async (page: Page): Promise<Record<string, Rect>> =>
@@ -22,7 +20,7 @@ const itemPlaces = (page: Page) => page.evaluate(async () => Object.fromEntries(
 /** The space between two rects, along the axis they are apart on (negative: they overlap). */
 const spaceBetween = (a: Rect, b: Rect) => Math.max(b.x - (a.x + a.width), a.x - (b.x + b.width), b.y - (a.y + a.height), a.y - (b.y + b.height));
 
-test('Arrange the board lays messy zones out a gap apart with the loose shells below, never what is in them, and one undo puts it back', async () => {
+test('Tidy the board lays messy zones out a gap apart with the loose shells below, never what is in them, and one undo puts it back', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, SHELL_ENV);
   try {
@@ -52,7 +50,7 @@ test('Arrange the board lays messy zones out a gap apart with the loose shells b
     const before = { zones: await zoneLayouts(window), shells: await shellPlaces(window), items: await itemPlaces(window) };
 
     await window.locator('.react-flow__pane').click({ button: 'right', position: { x: 60, y: 600 } });
-    await window.getByRole('menuitem', { name: 'Arrange the board' }).click();
+    await window.getByRole('menuitem', { name: 'Tidy the board' }).click();
 
     // Every zone a gap from every other, at its own size; the loose shells below them all.
     await expect
@@ -86,7 +84,7 @@ test('Arrange the board lays messy zones out a gap apart with the loose shells b
     await window.keyboard.press('ControlOrMeta+z');
     await expect.poll(() => zoneLayouts(window)).toEqual(before.zones);
     await window.getByRole('button', { name: 'Board menu' }).click();
-    await window.getByRole('button', { name: 'Arrange the board' }).click();
+    await window.getByRole('button', { name: 'Tidy the board' }).click();
     await expect.poll(() => zoneLayouts(window)).toEqual(after);
   } finally {
     await app.close();
@@ -94,7 +92,7 @@ test('Arrange the board lays messy zones out a gap apart with the loose shells b
   }
 });
 
-test('Arrange the board keeps a zone at its own size while a tile in it is expanded, the room round that tile unsaved', async () => {
+test('Tidy the board keeps a zone at its own size while a tile in it is expanded, the room round that tile unsaved', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, SHELL_ENV);
   try {
@@ -115,7 +113,7 @@ test('Arrange the board keeps a zone at its own size while a tile in it is expan
     await viewSettled(window);
 
     await window.getByRole('button', { name: 'Board menu' }).click();
-    await window.getByRole('button', { name: 'Arrange the board' }).click();
+    await window.getByRole('button', { name: 'Tidy the board' }).click();
     // Still expanded, so the zone is still drawn bigger than its saved size: what the sizes below are checked against.
     await expect(window.getByTestId('expanded-tile')).toHaveCount(1);
     await expect.poll(async () => (await zoneLayouts(window)).beside!.x).not.toBe(before.beside!.x);
@@ -128,7 +126,7 @@ test('Arrange the board keeps a zone at its own size while a tile in it is expan
   }
 });
 
-test('Arrange the board keeps the size a zone was given since this window last saved it', async () => {
+test('Tidy the board keeps the size a zone was given since this window last saved it', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, SHELL_ENV);
   try {

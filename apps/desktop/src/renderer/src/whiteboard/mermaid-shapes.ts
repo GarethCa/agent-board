@@ -1,19 +1,15 @@
 // A whiteboard's Mermaid block turned into shapes, and back. Its shapes have the block as their `parent`: while there is
 // one, they are drawn in place of the block, which keeps its source. No React here, so it is unit-tested.
-import type { WhiteboardBlockData, WhiteboardConnectorData, WhiteboardItem, WhiteboardOp } from '@agent-board/daemon/protocol';
+import type { WhiteboardBlockData, WhiteboardItem, WhiteboardOp } from '@agent-board/daemon/protocol';
 import { diagramCopy } from '../board/editing/clipboard';
-import { boundsOf } from '../board/editing/snap';
-import { authorName } from './sections';
+import { authorName, endsOf } from './sections';
 import type { AddedOp } from './sheet-drawing';
+import { boundsOf } from '../geometry';
 
 const isLine = ({ kind }: WhiteboardItem) => kind === 'connector';
 /** The shapes that stand in for block `blockId`. Only shapes do: anything else said to be made from it is drawn beside it. */
 export const standIns = (items: readonly WhiteboardItem[], blockId: string) => items.filter(({ kind, parent }) => kind === 'shape' && parent === blockId);
-const joins = (item: WhiteboardItem, ids: ReadonlySet<string>) => {
-  if (!isLine(item)) return false;
-  const { from, to } = item.data as unknown as WhiteboardConnectorData;
-  return ids.has(from.id) || ids.has(to.id);
-};
+const joins = (item: WhiteboardItem, ids: ReadonlySet<string>) => isLine(item) && endsOf(item.data).some((id) => ids.has(id));
 
 /** The Mermaid blocks among `items` that shapes stand in for. */
 function convertedIn(items: readonly WhiteboardItem[]): ReadonlySet<string> {

@@ -1,10 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useSyncExternalStore } from 'react';
-import { FolderOpen, Presentation } from 'lucide-react';
+import { Presentation } from 'lucide-react';
 import type { Agent, Whiteboard } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
 import { whiteboardTab } from '../board/agent-popup';
 import { binding, isActive, keyText } from '../keys/registry';
-import { Chip, useToast, type MenuEntry } from '../ui';
+import type { NewTabOffers } from '../session/new-tab-menu';
+import { Chip, useToast } from '../ui';
 import { chipOpens, makeWhiteboard, othersToOpen } from './whiteboard-adds';
 import { createWhiteboardStore, type WhiteboardStore } from './whiteboard-store';
 
@@ -91,11 +92,8 @@ export function useNewWhiteboard(): () => Promise<string | undefined> {
   return useCallback(() => make(undefined), [make]);
 }
 
-/** What a huddle's + offers for whiteboards, `open` going to the tab of the one made or brought in. */
-export interface WhiteboardAdds {
-  create(): void;
-  entries: MenuEntry[];
-}
+/** What a huddle's + offers for whiteboards, each going to the tab of the one made or brought in. */
+export type WhiteboardAdds = NonNullable<NewTabOffers['whiteboards']>;
 
 /** The whiteboard rows of the + of the huddle of chat `huddle`, and its ⌥⌘W; undefined for one agent alone. */
 export function useWhiteboardAdds(huddle: string | undefined, agents: readonly Agent[], open: (tab: string) => void): WhiteboardAdds | undefined {
@@ -110,25 +108,9 @@ export function useWhiteboardAdds(huddle: string | undefined, agents: readonly A
       () => open(whiteboardTab(id)),
       (error: unknown) => toast.show({ tone: 'error', message: `Could not open the whiteboard: ${errorMessage(error)}` }),
     );
-  const others = othersToOpen(all.values(), huddle, agents);
   return {
     create,
-    entries: [
-      { heading: 'Whiteboards' },
-      { label: 'New whiteboard', icon: <Presentation />, shortcut: isActive(binding('window.newWhiteboard')) ? keyText('window.newWhiteboard') : undefined, onSelect: create },
-      ...(others.length === 0
-        ? []
-        : [
-            {
-              label: 'Open a whiteboard…',
-              icon: <FolderOpen />,
-              entries: others.map(({ id, title, from }) => ({
-                label: title,
-                hint: from === undefined ? undefined : `Moves here from ${from}`,
-                onSelect: () => bringIn(id),
-              })),
-            },
-          ]),
-    ],
+    shortcut: isActive(binding('window.newWhiteboard')) ? keyText('window.newWhiteboard') : undefined,
+    others: othersToOpen(all.values(), huddle, agents).map(({ id, title, from }) => ({ id, title, from, open: () => bringIn(id) })),
   };
 }

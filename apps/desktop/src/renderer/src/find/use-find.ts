@@ -1,12 +1,15 @@
 import { useEffect, useState } from 'react';
 import { pressed } from '../keys/registry';
 
-/** Whether a key pressed at `target` is for the tab at `root`: pressed inside it, or with nothing focused while the pointer is over it. Never a terminal's. */
+/**
+ * Whether a key pressed at `target` is for the tab at `root`: pressed inside it, or with the pointer over it and pressed on
+ * what is around it (the page, or the tab's view or window, where a click on a blank part leaves the focus). Never a terminal's.
+ */
 export function findKeyIsFor(root: Element, target: EventTarget | null): boolean {
   if (!(target instanceof Element)) return false;
   if (target.closest('.xterm') !== null) return false;
   if (root.contains(target)) return true;
-  return (target === document.body || target === document.documentElement) && root.matches(':hover');
+  return target.contains(root) && root.matches(':hover');
 }
 
 /**

@@ -1,10 +1,10 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { agents, launch, openSubmenu, tileGroup, sessionWindow, SHELL_ENV, spawnAgent, tile, tileAction, zoneNamed, zones } from './agent-helpers.ts';
-import { test, addEmptyZone, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
+import { agents, clickPopOut, launch, minimiseWindow, sessionWindow, SHELL_ENV, spawnAgent, tile, tileAction, windowKey, zoneNamed, zones } from './agent-helpers.ts';
+import { test, addEmptyZone, browseForZone, pickFolderNext, removeDataDir, tempDataDir, newShellInZone } from './launch.ts';
 import { scratch } from './scratch.ts';
+import { serveWebPages } from './web-server.ts';
 import { clickClosing } from './windows.ts';
-import { clickPopOut } from './agent-helpers';
 
 const shells = (page: Page) => page.evaluate(() => window.agentBoard.shells.list());
 /**
@@ -55,7 +55,7 @@ test('renames an agent by a slow click on its name and the pencil, a shell with 
     expect(renamed).toMatchObject({ name: 'Fix the login', sessionId: original!.sessionId, branch: original!.branch, worktree: original!.worktree });
 
     // Escape cancels, and a blank name reverts.
-    await tileAction(tile(window), 'Rename', 'Settings');
+    await tileAction(tile(window), 'Rename');
     await field(window).fill('Never saved');
     await field(window).press('Escape');
     await expect(tile(window).locator('.hybrid-tile-name')).toHaveText('Fix the login');
@@ -74,7 +74,7 @@ test('renames an agent by a slow click on its name and the pencil, a shell with 
     // A shell: F2 with its tile selected.
     await window.getByTestId('zone').getByRole('button', { name: 'New shell in zone' }).click();
     await expect(sessionWindow(window)).toBeVisible();
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     const shellTile = window.getByTestId('shell-tile');
     await shellTile.locator('.hybrid-tile-name').click();
     await window.keyboard.press('F2');
@@ -135,7 +135,7 @@ test('renames from the session window header, the menus and a popped-out window,
     await expect(head).toHaveText('By pencil');
 
     // The dock follows the name.
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await expect(window.getByTestId('dock-item')).toContainText('By pencil');
     await window.getByTestId('dock-item').locator('.session-dock-open').click();
 
@@ -151,12 +151,10 @@ test('renames from the session window header, the menus and a popped-out window,
     await expect.poll(() => popped.title()).toBe('From pop-out');
     await expect(name).toHaveText('From pop-out');
     await clickClosing(popped, popped.getByRole('button', { name: 'Back to board' }));
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
 
     // The tile's context menu, then its More menu, the same menu (Escape leaves the name alone).
     await name.click({ button: 'right' });
-    await openSubmenu(window, tileGroup('Settings'));
-    // By its start: Agent ▸ also copies the branch, which this test's name puts in.
     await window.getByRole('menuitem', { name: /^Rename/ }).click();
     await expect(field(window)).toBeFocused();
     await field(window).fill('From context menu');
@@ -164,7 +162,6 @@ test('renames from the session window header, the menus and a popped-out window,
     await expect(name).toHaveText('From context menu');
     await tile(window).hover();
     await tile(window).getByRole('button', { name: 'More', exact: true }).click();
-    await openSubmenu(window, tileGroup('Settings'));
     await window.getByRole('menuitem', { name: /^Rename/ }).click();
     await expect(field(window)).toBeFocused();
     await field(window).press('Escape');
@@ -185,7 +182,7 @@ test('redoes a shell rename, labels a pane with its pencil, clears the label wit
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await window.getByTestId('zone').getByRole('button', { name: 'New shell in zone' }).click();
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     const shellTile = window.getByTestId('shell-tile');
     const shellName = async () => (await shells(window))[0]!.name;
     const layout = async () => JSON.stringify((await shells(window))[0]!.layout);
@@ -263,7 +260,7 @@ test('keys typed straight after F2 go to the name, not to the board: no sticky n
   try {
     await addEmptyZone(window, 'G1');
     await zoneNamed(window, 'G1').getByRole('button', { name: 'New shell in zone' }).click();
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     const shellTile = window.getByTestId('shell-tile');
     await shellTile.locator('.hybrid-tile-name').click();
     // No wait for the field: N is the board's sticky-note key, and it must not land there.
@@ -275,5 +272,183 @@ test('keys typed straight after F2 go to the name, not to the board: no sticky n
   } finally {
     await app.close();
     await removeDataDir(dataDir);
+  }
+});
+
+/** Right-clicks a tab and picks Rename, which leads the menu of any tab but an agent's (`ofAgent`): the name field opens in the tab with its name selected. */
+async function renameTab(page: Page, tab: Locator, ofAgent = false): Promise<void> {
+  await tab.click({ button: 'right' });
+  const rename = page.getByRole('menu').getByRole('menuitem', { name: /^Rename/ });
+  if (!ofAgent) await expect(page.getByRole('menu').getByRole('menuitem').first()).toHaveText(/^Rename/);
+  await rename.click();
+  await expect(tab.getByTestId('rename-field')).toBeFocused();
+}
+
+test("a right-click renames a shell's tab and a web page's in a session window, kept across a restart; blank goes back to the automatic name", async () => {
+  const server = await serveWebPages();
+  const { dir, repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const appEnv = { ...env, ...SHELL_ENV };
+  let { app, window } = await launch(dataDir, appEnv);
+  const tabs = () => sessionWindow(window).getByTestId('session-tab');
+  const label = (name: string) => tabs().getByRole('tab', { name, exact: true });
+  try {
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await newShellInZone(window);
+    await expect(tabs()).toHaveCount(1);
+
+    // A shell tab: Enter saves, and the keyboard goes back to its tab.
+    await window.keyboard.press(windowKey('t'));
+    await expect(label('sh')).toBeVisible();
+    await renameTab(window, tabs().nth(1));
+    await field(window).fill('logs');
+    await field(window).press('Enter');
+    await expect(label('logs')).toBeFocused();
+    // Escape leaves the name.
+    await renameTab(window, tabs().nth(1));
+    await field(window).fill('Never saved');
+    await field(window).press('Escape');
+    await expect(label('logs')).toBeFocused();
+
+    // A web page: clicking away saves, and the name stays as the page moves on.
+    await sessionWindow(window).getByRole('button', { name: 'New tab' }).click();
+    await window.getByRole('menuitem', { name: /^Web page…/ }).click();
+    const address = sessionWindow(window).getByTestId('web-address');
+    await address.fill(server.url);
+    await address.press('Enter');
+    await expect.poll(() => server.hits()).toContain('/');
+    await renameTab(window, tabs().nth(2));
+    await field(window).fill('Docs');
+    await tabs().nth(1).click();
+    await expect(label('Docs')).toBeVisible();
+    await label('Docs').click();
+    await address.fill(new URL('/next', server.url).href);
+    await address.press('Enter');
+    await expect.poll(() => server.hits()).toContain('/next');
+    await expect(label('Docs')).toBeVisible();
+
+    await app.close();
+    ({ app, window } = await launch(dataDir, appEnv));
+    // The window open when it quit opens again.
+    await expect(label('logs')).toBeVisible();
+    await expect(label('Docs')).toBeVisible();
+
+    // Blank: the shell's own name again, and the page's address.
+    await renameTab(window, tabs().nth(1));
+    await field(window).fill('');
+    await field(window).press('Enter');
+    await expect(label('sh')).toBeVisible();
+    await renameTab(window, tabs().nth(2));
+    await field(window).fill('');
+    await field(window).press('Enter');
+    await expect(label('Docs')).toHaveCount(0);
+    await expect(tabs()).toHaveCount(3);
+  } finally {
+    await app.close();
+    await server.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+const LONG_NAME = 'Watch settings for a zone, second try';
+
+test("a right-click renames a helper's tab and a whiteboard's in a huddle's pop-up, everywhere they show", async () => {
+  const { dir, repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_TILE_DESIGN: '', AGENT_BOARD_CLICK_OPENS: 'popup' });
+  try {
+    const { chat, helper, whiteboard } = await window.evaluate(async (path) => {
+      const { agentBoard } = globalThis.window;
+      const added = await agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
+      if (added.status !== 'added') throw new Error(added.message);
+      const start = async (params: { prompt: string; huddleChat?: boolean; huddle?: string }) => {
+        const result = await agentBoard.agents.spawn({ zoneId: added.zone.id, cols: 100, rows: 30, ...params });
+        if (result.status !== 'started') throw new Error(result.message);
+        return result.agent.sessionId;
+      };
+      const chat = await start({ prompt: 'Plan the checkout', huddleChat: true });
+      const helper = await start({ prompt: 'Build the basket', huddle: chat });
+      return { chat, helper, whiteboard: (await agentBoard.whiteboards.create({ title: 'Plan', huddle: chat })).id };
+    }, repo);
+    const card = window.locator(`[data-huddle][data-session-id="${chat}"]`);
+    await expect(card).toBeVisible({ timeout: 30_000 });
+    await card.getByTestId('tile-whiteboard').click();
+    const row = window.getByTestId('agent-popup').getByTestId('agent-popup-tabs');
+
+    await renameTab(window, row.locator(`[data-testid="session-tab"][data-tab="${helper}"]`), true);
+    await field(window).fill(LONG_NAME);
+    await field(window).press('Enter');
+    await expect(row.getByRole('tab', { name: LONG_NAME })).toBeFocused();
+    await expect.poll(async () => (await agents(window)).find((agent) => agent.sessionId === helper)?.name).toBe(LONG_NAME);
+
+    // A long name's field is about as wide as its label was, so the name can be read while it is changed and the tab keeps its width.
+    const helperTab = row.locator(`[data-testid="session-tab"][data-tab="${helper}"]`);
+    const before = (await helperTab.boundingBox())!.width;
+    await renameTab(window, helperTab, true);
+    expect((await field(window).boundingBox())!.width).toBeGreaterThan(200);
+    expect(Math.abs((await helperTab.boundingBox())!.width - before)).toBeLessThan(30);
+
+    // A field left as it opened saves nothing, though the agent was given another name meanwhile.
+    await window.evaluate((id) => globalThis.window.agentBoard.agents.setName(id, 'Trolley'), helper);
+    await expect(row.getByRole('tab', { name: /Trolley/ })).toHaveCount(0);
+    await field(window).press('Enter');
+    await expect(row.getByRole('tab', { name: /Trolley/ })).toBeVisible();
+    expect((await agents(window)).find((agent) => agent.sessionId === helper)?.name).toBe('Trolley');
+
+    await renameTab(window, row.locator(`[data-testid="session-tab"][data-tab="whiteboard:${whiteboard}"]`));
+    await field(window).fill('Checkout sketch');
+    await field(window).press('Enter');
+    await expect(row.getByRole('tab', { name: /Checkout sketch/ })).toBeVisible();
+    await expect.poll(() => window.evaluate(async (id) => (await globalThis.window.agentBoard.whiteboards.list()).find((each) => each.id === id)?.title, whiteboard)).toBe('Checkout sketch');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a right-click renames a shell's tab in its window, popped out and in its expanded tile", async () => {
+  const { dir, repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, ...SHELL_ENV });
+  const second = (scope: Locator) => scope.getByTestId('session-tab').nth(1);
+  const rename = async (page: Page, scope: Locator, name: string) => {
+    await renameTab(page, second(scope));
+    await field(page).fill(name);
+    await field(page).press('Enter');
+    await expect(second(scope).getByRole('tab', { name, exact: true })).toBeFocused();
+  };
+  try {
+    await window.evaluate(async (path) => {
+      const { agentBoard } = globalThis.window;
+      const added = await agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
+      if (added.status !== 'added') throw new Error(added.message);
+      await agentBoard.shells.create({ zoneId: added.zone.id, position: { x: 80, y: 120 } });
+    }, repo);
+    const shellTile = window.getByTestId('shell-tile');
+    await shellTile.dblclick({ position: { x: 40, y: 70 } });
+    await expect(sessionWindow(window)).toBeVisible();
+    await window.keyboard.press(windowKey('t'));
+    await expect(sessionWindow(window).getByTestId('session-tab')).toHaveCount(2);
+    await rename(window, sessionWindow(window), 'logs');
+
+    const [popped] = await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(window))]);
+    await expect(second(sessionWindow(popped))).toContainText('logs');
+    await rename(popped, sessionWindow(popped), 'server');
+    await clickClosing(popped, popped.getByRole('button', { name: 'Back to board' }));
+    await expect(second(sessionWindow(window))).toContainText('server');
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
+
+    await shellTile.hover();
+    await shellTile.getByRole('button', { name: 'Expand', exact: true }).click();
+    const expanded = window.getByTestId('expanded-tile');
+    await expect(second(expanded)).toContainText('server');
+    await rename(window, expanded, 'api');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
   }
 });

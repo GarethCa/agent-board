@@ -1,21 +1,7 @@
-import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it, onTestFinished } from 'vitest';
-import { MIGRATIONS, migrate } from '../src/migrate.ts';
+import type { DatabaseSync } from 'node:sqlite';
+import { describe, expect, it } from 'vitest';
 import { BUILT_IN_PREFABS, parsePrefab, prefabFile } from '../src/crew-prefabs.ts';
-
-const PLAIN = MIGRATIONS.findIndex((migration) => migration.name === 'plain_agent');
-const BEFORE_PLAIN = MIGRATIONS.slice(0, PLAIN);
-/** Up to and through the migration, not past it: later ones rewrite flows too. */
-const THROUGH = MIGRATIONS.slice(0, PLAIN + 1);
-
-function open(): DatabaseSync {
-  const db = new DatabaseSync(':memory:');
-  db.exec('PRAGMA foreign_keys = ON');
-  onTestFinished(() => {
-    if (db.isOpen) db.close();
-  });
-  return db;
-}
+import { databaseBefore } from './migration-db.ts';
 
 const all = <T>(db: DatabaseSync, sql: string): T[] => db.prepare(sql).all() as T[];
 
@@ -40,7 +26,6 @@ const prefabsOf = (db: DatabaseSync, table: string) =>
 
 /** A board at the migration before: flows, a proposal and crews naming Solo agent, and maybe a saved Plain agent. */
 function populated(db: DatabaseSync, { savedPlain }: { savedPlain: boolean }): void {
-  migrate(db, BEFORE_PLAIN);
   db.exec("INSERT INTO zones (id, name, color, x, y, width, height, board_id) SELECT 'zone', 'Work', '#4c6ef5', 0, 0, 800, 600, id FROM boards LIMIT 1");
   db.exec("INSERT INTO intake_flows (id, zone_id, name, version, created_at, updated_at) VALUES ('flow', 'zone', 'Bugs', 2, 1, 1)");
   const version = db.prepare("INSERT INTO intake_flow_versions (flow_id, version, graph, saved_at, saved_by) VALUES ('flow', ?, ?, 1, '{\"kind\":\"user\"}')");
@@ -59,9 +44,9 @@ function populated(db: DatabaseSync, { savedPlain }: { savedPlain: boolean }): v
 
 describe('the plain agent migration', () => {
   it('points every saved flow version and proposal that named Solo agent, in any case and padded, at Plain agent', () => {
-    const db = open();
+    const { db, through } = databaseBefore('plain_agent');
     populated(db, { savedPlain: false });
-    migrate(db, THROUGH);
+    through();
     const renamed = [
       ['rule', null],
       ['solo', 'Plain agent'],
@@ -73,9 +58,9 @@ describe('the plain agent migration', () => {
   });
 
   it('shows the crews started from Solo agent as Plain agent, their saved prefab read under its new name', () => {
-    const db = open();
+    const { db, through } = databaseBefore('plain_agent');
     populated(db, { savedPlain: false });
-    migrate(db, THROUGH);
+    through();
     const crews = all<{ id: string; prefab: string; body: string }>(db, 'SELECT id, prefab, body FROM crews ORDER BY id');
     expect(crews.map((crew) => [crew.id, crew.prefab, parsePrefab(crew.body).name])).toEqual([
       ['mine', 'Plain agent', 'Plain agent'],
@@ -85,9 +70,9 @@ describe('the plain agent migration', () => {
   });
 
   it("moves the user's own Plain agent out of the built-in's way, with the flows and crews that named it", () => {
-    const db = open();
+    const { db, through } = databaseBefore('plain_agent');
     populated(db, { savedPlain: true });
-    migrate(db, THROUGH);
+    through();
     const saved = all<{ name: string; body: string }>(db, 'SELECT name, body FROM crew_prefabs ORDER BY name');
     expect(saved.map((row) => [row.name, parsePrefab(row.body).name])).toEqual([
       ['Docs pass', 'Docs pass'],
@@ -109,12 +94,12 @@ describe('the plain agent migration', () => {
   });
 
   it("takes the next free name for the user's own Plain agent when Plain agent (saved) is taken, and keeps that one's references", () => {
-    const db = open();
+    const { db, through } = databaseBefore('plain_agent');
     populated(db, { savedPlain: true });
     db.prepare("INSERT INTO crew_prefabs (name, body) VALUES ('plain agent (SAVED)', ?)").run(prefabBody('plain agent (SAVED)'));
     const crew = db.prepare("INSERT INTO crews (id, prefab, body, builder, prompt, round_limit) VALUES (?, ?, ?, 'agent', 'Go', 3)");
     crew.run('taken', 'plain agent (SAVED)', prefabBody('plain agent (SAVED)'));
-    migrate(db, THROUGH);
+    through();
     const saved = all<{ name: string; body: string }>(db, 'SELECT name, body FROM crew_prefabs ORDER BY name');
     expect(saved.map((row) => [row.name, parsePrefab(row.body).name])).toEqual([
       ['Docs pass', 'Docs pass'],

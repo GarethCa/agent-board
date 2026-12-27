@@ -14,12 +14,6 @@ afterEach(() => {
 const SHA = 'a'.repeat(40);
 const TREE = 'd'.repeat(40);
 
-it('reads back when a commit passed the full gate', () => {
-  dir = join(mkdtempSync(join(tmpdir(), 'ab-stamp-')), 'stamps');
-  writeStamp(dir, SHA, new Date('2026-10-23T17:02:00Z'));
-  expect(readStamp(dir, SHA)).toEqual(new Date('2026-10-23T17:02:00Z'));
-});
-
 it('has no stamp for a commit that never passed', () => {
   dir = mkdtempSync(join(tmpdir(), 'ab-stamp-'));
   writeStamp(dir, SHA, new Date('2026-10-23T17:02:00Z'));
@@ -27,25 +21,28 @@ it('has no stamp for a commit that never passed', () => {
   expect(readStamp(join(dir, 'missing'), SHA)).toBeUndefined();
 });
 
-it('a later pass of the same commit replaces the earlier one', () => {
-  dir = mkdtempSync(join(tmpdir(), 'ab-stamp-'));
+it('reads back when a commit passed the full gate: the later pass, in a directory it makes itself', () => {
+  dir = join(mkdtempSync(join(tmpdir(), 'ab-stamp-')), 'stamps');
   writeStamp(dir, SHA, new Date('2026-10-23T10:00:00Z'));
   writeStamp(dir, SHA, new Date('2026-10-23T17:02:00Z'));
   expect(readStamp(dir, SHA)).toEqual(new Date('2026-10-23T17:02:00Z'));
 });
 
-it(`forgets stamps more than ${STAMP_KEEP_DAYS} days old when it writes one, so the directory does not grow for ever`, () => {
+it(`forgets commit and tree stamps more than ${STAMP_KEEP_DAYS} days old when it writes one, so the directory does not grow for ever`, () => {
   dir = mkdtempSync(join(tmpdir(), 'ab-stamp-'));
   const day = 86_400_000;
   const now = new Date('2026-10-23T17:00:00Z');
   const old = 'b'.repeat(40);
   const recent = 'c'.repeat(40);
-  writeStamp(dir, old, new Date(now.getTime() - (STAMP_KEEP_DAYS + 1) * day));
-  writeStamp(dir, recent, new Date(now.getTime() - (STAMP_KEEP_DAYS - 1) * day));
-  writeStamp(dir, SHA, now);
+  writeStamp(dir, old, new Date(now.getTime() - (STAMP_KEEP_DAYS + 1) * day), 'e'.repeat(40));
+  writeStamp(dir, recent, new Date(now.getTime() - (STAMP_KEEP_DAYS - 1) * day), 'f'.repeat(40));
+  writeStamp(dir, SHA, now, TREE);
   expect(readStamp(dir, old)).toBeUndefined();
   expect(readStamp(dir, recent)).toBeInstanceOf(Date);
   expect(readStamp(dir, SHA)).toEqual(now);
+  expect(readTreeStamp(dir, 'e'.repeat(40))).toBeUndefined();
+  expect(readTreeStamp(dir, 'f'.repeat(40))?.commit).toBe(recent);
+  expect(readTreeStamp(dir, TREE)?.at).toEqual(now);
 });
 
 it('refuses anything but a full commit SHA, so a short or symbolic ref never matches', () => {
@@ -98,18 +95,6 @@ describe('tree stamps', () => {
       writeFileSync(join(dir, 'trees', TREE), text);
       expect(readTreeStamp(dir, TREE)).toBeUndefined();
     }
-  });
-
-  it(`forgets tree stamps more than ${STAMP_KEEP_DAYS} days old when it writes one`, () => {
-    dir = mkdtempSync(join(tmpdir(), 'ab-stamp-'));
-    const now = new Date('2026-11-06T09:00:00Z');
-    const day = 86_400_000;
-    writeStamp(dir, 'b'.repeat(40), new Date(now.getTime() - (STAMP_KEEP_DAYS + 1) * day), 'e'.repeat(40));
-    writeStamp(dir, 'c'.repeat(40), new Date(now.getTime() - (STAMP_KEEP_DAYS - 1) * day), 'f'.repeat(40));
-    writeStamp(dir, SHA, now, TREE);
-    expect(readTreeStamp(dir, 'e'.repeat(40))).toBeUndefined();
-    expect(readTreeStamp(dir, 'f'.repeat(40))?.commit).toBe('c'.repeat(40));
-    expect(readTreeStamp(dir, TREE)?.at).toEqual(now);
   });
 });
 

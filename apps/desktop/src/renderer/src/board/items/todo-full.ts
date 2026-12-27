@@ -2,6 +2,7 @@
 // chips leave, where ⌥↑⌥↓ put the picked line, its keys, and who wrote a line and who ticked it. Kept apart from React,
 // so it is tested on its own.
 import type { TodoFullView, TodoLine } from '@agent-board/daemon/protocol';
+import { hasEveryWord } from './list-card-text';
 import { todoKey, writerOf, type TodoKeyAction, type TodoLookup } from './todo-view';
 
 export type TodoGroupId = 'left' | 'ticked';
@@ -32,13 +33,11 @@ export function writerCounts(lines: readonly TodoLine[]): { yours: number; agent
 
 /** The lines the search and the chip leave, in the list's order: what both the list and the board show. */
 export function filterLines(lines: readonly TodoLine[], filter: TodoFilter, lookup: TodoLookup): TodoLine[] {
-  const words = filter.search.toLowerCase().split(/\s+/).filter((word) => word !== '');
   return lines.filter((line) => {
     if (filter.writers === 'yours' && !isYours(line)) return false;
     if (filter.writers === 'agents' && isYours(line)) return false;
     const writer = writerOf(line.by, lookup);
-    const text = `${line.text} ${writer.kind === 'you' ? 'you' : writer.name}`.toLowerCase();
-    return words.every((word) => text.includes(word));
+    return hasEveryWord(`${line.text} ${writer.kind === 'you' ? 'you' : writer.name}`, filter.search);
   });
 }
 

@@ -96,7 +96,7 @@ export function FrozenChip({ agent, now }: { agent: FrostFacts; now?: number }) 
   );
 }
 
-/** Its head's state: the frozen chip while it is frozen, else `live` (its state pill or Simplified's status). */
+/** Its head's state: the frozen chip while it is frozen, else `live` (its state pill). */
 export function FrozenOr({ agent, children }: { agent: FrostFacts; children: ReactNode }) {
   return frozenKind(agent, useNeedsYouShows()) === undefined ? children : <FrozenChip agent={agent} />;
 }

@@ -26,7 +26,7 @@ export function minimapLook(shows: NeedsYouShows): MinimapLook {
     fill(node) {
       const shown = node as BoardNode;
       if (isZone(shown)) return wash(shown.data.zone.color, '--minimap-zone-fill');
-      if (isItemNode(shown)) return itemKind(shown.data.item.kind).minimapColor(shown.data.item.data);
+      if (isItemNode(shown)) return itemKind(shown.data.item.kind).minimapColor?.(shown.data.item.data) ?? 'var(--raised)';
       return agentsOf(node).some((agent) => needsYouNow(agent, shows)) ? 'var(--state-waiting)' : 'var(--minimap-tile)';
     },
     edge(node) {

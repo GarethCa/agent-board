@@ -1,9 +1,5 @@
-import { memo, type ReactNode } from 'react';
-import { HUMAN_STATUS_LABELS, type HumanStatus } from '@agent-board/daemon/human-status';
-import type { Harness } from '@agent-board/daemon/protocol';
-import type { CharacterLook } from '@agent-board/daemon/character';
-import { useCharacterStyle } from './characters';
-import { TileCharacter } from './TileCharacter';
+import type { ReactNode } from 'react';
+import type { HumanStatus } from '@agent-board/daemon/human-status';
 
 /**
  * Each status's glyph on a 16 px grid. Only the two that want the user, Needs you and Problem, are filled; their marks
@@ -56,40 +52,7 @@ const GLYPHS: Record<HumanStatus, ReactNode> = {
   ),
 };
 
-/** The height of an agent's character in its status mark, in px. */
-export const MARK_CHARACTER_HEIGHT = 22;
-
-/**
- * An agent's status as the Simplified design draws it: its glyph, or with `character` given and a style picked the
- * agent's character acting it out, and always its word, so the status never rests on a shape or a colour alone.
- */
-export const StatusMark = memo(function StatusMark({
-  status,
-  character,
-  word,
-  ask,
-  title,
-}: {
-  status: HumanStatus;
-  character?: CharacterLook & { harness: Harness };
-  /** Its word in place of the status's own: a huddle's Ready to merge, New review or Done. */
-  word?: string | undefined;
-  /** A huddle's ask that stands up in its own colour: green to merge, blue for a new review. */
-  ask?: 'merge' | 'new';
-  /** Its words on hover, where a narrow place hides its word. */
-  title?: string;
-}) {
-  const style = useCharacterStyle();
-  const drawn = character !== undefined && style !== 'off' ? style : undefined;
-  return (
-    <span className="status-mark" data-testid="status-mark" data-status={status} data-ask={ask} data-look={drawn ?? 'icons'} title={title}>
-      {drawn === undefined ? <StatusGlyph status={status} className="status-mark-glyph" /> : <TileCharacter {...character!} style={drawn} height={MARK_CHARACTER_HEIGHT} />}
-      <span className="status-mark-word">{word ?? HUMAN_STATUS_LABELS[status]}</span>
-    </span>
-  );
-});
-
-/** A status's glyph alone, for a control that names the status in its own words, such as the Needs you button. */
+/** A status's glyph, beside a control's own word for the status, such as the Needs you button's. */
 export function StatusGlyph({ status, className }: { status: HumanStatus; className?: string }) {
   return (
     <svg className={className} viewBox="0 0 16 16" width="14" height="14" aria-hidden="true">

@@ -1,11 +1,11 @@
 import { createContext, memo, useContext } from 'react';
 import { NodeToolbar, Position, type NodeProps } from '@xyflow/react';
-import { ExternalLink, Play, Trash2 } from 'lucide-react';
+import { ExternalLink, Play } from 'lucide-react';
 import { issueCardData, shortIssueId, type BoardItem, type IssueCardData } from '@agent-board/daemon/protocol';
-import { Button, IconButton, Kbd, Tag, Truncate } from '../../ui';
-import { ItemResizer } from './ItemHandles';
+import { Button, IconButton, Tag, Truncate } from '../../ui';
+import { DeleteButton } from './DeleteButton';
+import { StickyResizer } from './ItemHandles';
 import { ItemActionsContext, type ItemNodeType } from './items';
-import { keyText } from '../../keys/registry';
 
 export const ISSUE_CARD_SIZE = { width: 240, height: 112 };
 const MIN_ISSUE_CARD_SIZE = { width: 180, height: 84 };
@@ -39,27 +39,15 @@ export const IssueNode = memo(function IssueNode({ data, selected, dragging }: N
   const whyNot = cards.whyNoStart(item);
   return (
     <div className="issue-card" data-testid="issue-card" data-issue={issue.id} data-zone={item.zoneId ?? ''}>
-      <ItemResizer
+      <StickyResizer
         isVisible={selected}
-        color="var(--sticky-resizer)"
         minWidth={MIN_ISSUE_CARD_SIZE.width}
         minHeight={MIN_ISSUE_CARD_SIZE.height}
         onResizeEnd={(_event, { x, y, width, height }) => update({ id: item.id, x, y, width, height })}
       />
       <NodeToolbar isVisible={selected && !dragging} position={Position.Top} className="sticky-toolbar">
         <IconButton icon={<ExternalLink />} size="sm" aria-label="Open issue" tooltip="Open the issue" onClick={() => openLink(issue.url)} />
-        <IconButton
-          icon={<Trash2 />}
-          size="sm"
-          aria-label="Delete issue card"
-          tooltip={
-            <>
-              Delete issue card
-              <Kbd>{keyText('edit.delete')}</Kbd>
-            </>
-          }
-          onClick={() => remove(item.id)}
-        />
+        <DeleteButton label="Delete issue card" onClick={() => remove(item.id)} />
       </NodeToolbar>
       <div className="issue-card-head">
         <Truncate className="issue-card-id" text={shortIssueId(issue)} />

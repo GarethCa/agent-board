@@ -121,22 +121,12 @@ describe('a crew card', () => {
     expect(crewCardModel(card(), [agent('b1', { state: 'idle', flag: flag('ready', 'orchestrator'), ledBy: 'lead' })], 'explicit').tone).toBe('running');
   });
 
-  it('reads an agent whose turn is on by its status under the Simplified design, and where the crew has a member the same in both', () => {
+  it('reads an agent whose turn is on by its own state', () => {
     const reviewing = card({ phase: 'reviewing', reviewers: [reviewer('code-review', 1), reviewer('design-review', 1)] });
     const agents = [agent('b1', { state: 'idle' }), agent('code-review-1', { state: 'thinking' }), agent('design-review-1', { state: 'needs-permission' })];
 
-    const human = crewCardModel(reviewing, agents, 'explicit', true);
-    expect(rowsOf(human)).toEqual(['Builder: waits · for the reviews', 'Code review: Working · r1', 'Design review: Needs you · r1']);
-    expect(human.rows.map((row) => row.status)).toEqual([undefined, 'working', 'needs-you']);
-    expect(human.rows.map((row) => row.mark)).toEqual(['waits', undefined, undefined]);
-    // Its builder at work, and at its prompt with nothing asked.
-    expect(rowsOf(crewCardModel(card(), [agent('b1', { state: 'running' })], 'explicit', true))).toContain('Builder: Working');
-    expect(rowsOf(crewCardModel(card(), [agent('b1', { state: 'idle' })], 'explicit', true))).toContain('Builder: Done');
-
-    // Classic, and Simplified with its technical details shown: the agent's own state.
-    const classic = crewCardModel(reviewing, agents, 'explicit');
-    expect(rowsOf(classic)).toEqual(['Builder: waits · for the reviews', 'Code review: thinking · r1', 'Design review: allow? · r1']);
-    expect(classic.rows.map((row) => row.status)).toEqual([undefined, undefined, undefined]);
+    const model = crewCardModel(reviewing, agents, 'explicit');
+    expect(rowsOf(model)).toEqual(['Builder: waits · for the reviews', 'Code review: thinking · r1', 'Design review: allow? · r1']);
   });
 
   it('asks you to try again when its round’s reviewers did not start, though the crew’s own flag sits on its builder', () => {

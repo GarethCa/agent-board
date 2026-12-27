@@ -5,6 +5,7 @@ import { useContext, useState } from 'react';
 import { useStore, type Node } from '@xyflow/react';
 import { Eye, Maximize2 } from 'lucide-react';
 import type { BoardItem, TodoData, TodoLine } from '@agent-board/daemon/protocol';
+import { sameItems } from '../../same-items';
 import { useBoardCommands } from '../commands';
 import { isItemNode } from './items';
 import { Box, LineField } from './TodoCard';
@@ -16,8 +17,6 @@ import { useTodoChanges, type TodoChanges } from './use-todo-changes';
 export function* boardItems(nodes: readonly Node[]): Generator<BoardItem> {
   for (const node of nodes) if (isItemNode(node)) yield node.data.item;
 }
-
-const sameItems = (a: readonly BoardItem[], b: readonly BoardItem[]) => a.length === b.length && a.every((item, at) => item === b[at]);
 
 /** The popover's lists: drawn again only as one of the zone's lists changes. */
 export function ZoneTodoPopover({ zoneId, onShown }: { zoneId: string; onShown(): void }) {

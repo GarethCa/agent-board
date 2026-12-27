@@ -1,6 +1,6 @@
 // Installing the packaged macOS app, shared by the scripts that put a fresh build in ~/Applications.
 // Node built-ins only, so it runs before anything is installed.
-import { execFileSync } from 'node:child_process';
+import { execFileSync, spawnSync } from 'node:child_process';
 import { cpSync, existsSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { type AppControl, quitAndWait } from './quit-and-wait.ts';
@@ -95,6 +95,16 @@ export function appRunning(bundleId: string): boolean {
 /** Asks the running app to quit. */
 export function quitInstalledApp(bundleId: string): void {
   osascript(`tell application id "${bundleId}" to quit`);
+}
+
+/** Opens the app at `path`. */
+export const openApp = (path: string): void => void execFileSync('open', [path]);
+
+/** Runs a command with the terminal attached, throwing if it fails. */
+export function runAttached(command: string, args: string[], cwd: string): void {
+  const { status, error } = spawnSync(command, args, { cwd, stdio: 'inherit' });
+  if (error) throw new Error(`could not run ${command}: ${error.message}`);
+  if (status !== 0) throw new Error(`${command} ${args.join(' ')} failed (exit ${status})`);
 }
 
 function osascript(script: string): string {

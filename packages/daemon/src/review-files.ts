@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { createHash } from 'node:crypto';
 import { lstatSync, readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { NO_HOOKS, repoFiltersOffEnvOf } from './git.ts';
+import { NO_HOOKS, withRepoFiltersOffSync } from './git.ts';
 import { MAX_DOC_BYTES } from './protocol.ts';
 import { realPath, withPlainFile } from './user-files.ts';
 
@@ -127,13 +127,13 @@ function isStored(worktree: string, stored: readonly StoredReview[], name: strin
   if (same.length === 0) return false;
   if (same.some(({ hash }) => sameText(git(worktree, ['cat-file', 'blob', hash]), content.toString('utf8')))) return true;
   const config = git(worktree, ['config', '--show-scope', '--list', '-z']);
-  // Off for the hashing too: the attributes may change once they are read.
-  const filtersOff = config === undefined ? undefined : repoFiltersOffEnvOf(config, process.env);
+  const commonDir = git(worktree, ['rev-parse', '--path-format=absolute', '--git-common-dir'])?.trim();
   return same.some(({ hash, path }) => {
+    // Off for the hashing too: the attributes may change once they are read.
     const hashed =
-      filtersOff === undefined || picksFilter(worktree, path)
+      config === undefined || commonDir === undefined || picksFilter(worktree, path)
         ? undefined
-        : git(worktree, ['hash-object', '--stdin', '--path', path], { input: content, env: filtersOff })?.trim();
+        : withRepoFiltersOffSync({ config, commonDir }, (env) => git(worktree, ['hash-object', '--stdin', '--path', path], { input: content, env }))?.trim();
     if (hashed === undefined) log(`took no review from ${join(worktree, path)}: the branch has that file, and git could not compare them`);
     return hashed === undefined || hashed === hash;
   });

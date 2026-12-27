@@ -1,7 +1,8 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { Agent } from '@agent-board/daemon/protocol';
 import type { MenuBarRow } from '../../../shared/menu-bar';
-import { agentMenu, menuIds, type ModelEntry } from '../board/menu-model';
+import { agentMenuEntries } from '../board/agent-menu';
+import { menuIds, type ModelEntry } from '../board/menu-model';
 import { galleryAgent } from '../board/TileGallery';
 import { createMenuBarBridge, type MenuBarWindow } from './menu-bar-bridge';
 import { WINDOW_QUERY } from '../../../preload/api';
@@ -17,13 +18,11 @@ describe('a chord as an accelerator', () => {
     expect(acceleratorOf(binding('window.next').keys[0]!, true)).toBe('CommandOrControl+]');
     expect(acceleratorOf(binding('move.boardMenu').keys[0]!, true)).toBe('CommandOrControl+\\');
     expect(acceleratorOf(binding('move.cheatSheetAnywhere').keys[0]!, true)).toBe('CommandOrControl+/');
-    expect(acceleratorOf(binding('window.terminalView').keys[0]!, true)).toBe('CommandOrControl+Alt+T');
   });
 
   it('writes a window chord off macOS with Shift, as it is pressed there', () => {
     expect(acceleratorOf(binding('window.splitBeside').keys[0]!, false)).toBe('CommandOrControl+Shift+D');
-    expect(acceleratorOf(binding('window.terminalView').keys[0]!, false)).toBe('CommandOrControl+Shift+Alt+T');
-    expect(menuBarKey(binding('window.splitBelow'), false, true, true).accelerator).toBe('CommandOrControl+Shift+Alt+D');
+    expect(menuBarKey(binding('window.splitBelow'), false, true).accelerator).toBe('CommandOrControl+Shift+Alt+D');
   });
 
   it('gives a bare key, a range or a held key none', () => {
@@ -35,17 +34,16 @@ describe('a chord as an accelerator', () => {
 
 describe('the keys the menu bar shows', () => {
   it('writes each key as the registry does, and greys a key that is off', () => {
-    const keys = menuBarKeys(true, false, false);
+    const keys = menuBarKeys(true, false);
     expect(keys['make.agent']).toEqual({ text: 'A', enabled: true });
     expect(keys['edit.duplicate']).toEqual({ accelerator: 'CommandOrControl+D', text: '⌘D', enabled: true });
-    // `new`, with the extended keys off; Simplified's own, under Classic.
+    // `new`, with the extended keys off.
     expect(keys['edit.arrangeBoard']!.enabled).toBe(false);
-    expect(keys['window.terminalView']!.enabled).toBe(false);
-    expect(menuBarKeys(true, true, true)['window.terminalView']!.enabled).toBe(true);
+    expect(menuBarKeys(true, true)['edit.arrangeBoard']!.enabled).toBe(true);
   });
 
   it('greys a key where it would do nothing, or something else: ⌘D on the board is Duplicate, in a session window Split', () => {
-    const where = (more: Partial<MenuBarWhere>): MenuBarWhere => ({ board: false, selection: false, arrows: false, session: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false, ...more });
+    const where = (more: Partial<MenuBarWhere>): MenuBarWhere => ({ board: false, selection: false, arrows: false, session: false, closedTab: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false, ...more });
     const can = (id: KeyId, at: MenuBarWhere) => keyAvailable(binding(id), at);
     // The board with nothing selected: it makes things, but has nothing to duplicate, order or delete.
     expect(can('make.note', where({ board: true }))).toBe(true);
@@ -78,15 +76,22 @@ describe('the keys the menu bar shows', () => {
     }
     // The keys for anywhere stay.
     expect(can('move.spotlight', where({}))).toBe(true);
-    expect(menuBarKeys(true, true, true, where({ board: true }))['edit.duplicate']!.enabled).toBe(false);
-    expect(menuBarKeys(true, true, true)['edit.duplicate']!.enabled).toBe(true);
+    expect(menuBarKeys(true, true, where({ board: true }))['edit.duplicate']!.enabled).toBe(false);
+    expect(menuBarKeys(true, true)['edit.duplicate']!.enabled).toBe(true);
     // Focus in a session window on the board: ⌘D is Split Beside's, so Duplicate is off.
     expect(can('edit.duplicate', where({ board: true, selection: true, session: true }))).toBe(false);
     expect(can('window.splitBeside', where({ board: true, selection: true, session: true }))).toBe(true);
   });
 
+  it('greys Reopen Closed Tab outside a session window, and in one with no closed tab to bring back', () => {
+    const at: MenuBarWhere = { board: true, selection: false, arrows: false, session: true, closedTab: true, sessionWindow: true, flowBoard: false, flowPicked: false, history: false, typing: false };
+    expect(keyAvailable(binding('window.reopenTab'), at)).toBe(true);
+    expect(keyAvailable(binding('window.reopenTab'), { ...at, closedTab: false })).toBe(false);
+    expect(keyAvailable(binding('window.reopenTab'), { ...at, session: false })).toBe(false);
+  });
+
   it('greys the keys a kind of window has no handler for: in Settings and the Overview, the switcher, the cheat sheet and the Captain', () => {
-    const at = (handles: MenuBarWhere['handles']): MenuBarWhere => ({ handles, board: false, selection: false, arrows: false, session: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false });
+    const at = (handles: MenuBarWhere['handles']): MenuBarWhere => ({ handles, board: false, selection: false, arrows: false, session: false, closedTab: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false });
     const can = (id: KeyId, where: MenuBarWhere) => keyAvailable(binding(id), where);
     for (const id of ['move.spotlight', 'move.cheatSheetAnywhere', 'move.master'] as const) {
       expect(can(id, at(WINDOW_KEYS.settings)), id).toBe(false);
@@ -111,19 +116,26 @@ describe('the keys the menu bar shows', () => {
     expect(of({ [WINDOW_QUERY.overview]: '' })).toBe(WINDOW_KEYS.overview);
     expect(of({ [WINDOW_QUERY.popOut]: 'agent:1', [WINDOW_QUERY.kind]: 'agent' })).toBe(WINDOW_KEYS.popOut);
     expect(of({})).toBe(WINDOW_KEYS.board);
-    expect(of({ [WINDOW_QUERY.design]: 'simplified' })).toBe(WINDOW_KEYS.board);
   });
 
   it('keeps an item whose key is off clickable when the window can run it, without the key’s accelerator', () => {
-    const board: MenuBarWhere = { board: true, selection: false, arrows: false, session: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false };
-    expect(menuBarKeys(true, false, false, board)['edit.arrangeBoard']!.enabled).toBe(false);
-    expect(menuBarKeys(true, false, false, board, new Set(['edit.arrangeBoard']))['edit.arrangeBoard']!.enabled).toBe(true);
-    const save = menuBarKeys(true, false, false, { ...board, session: true }, new Set(['window.saveDoc']))['window.saveDoc']!;
+    const board: MenuBarWhere = { board: true, selection: false, arrows: false, session: false, closedTab: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false };
+    expect(menuBarKeys(true, false, board)['edit.arrangeBoard']!.enabled).toBe(false);
+    expect(menuBarKeys(true, false, board, new Set(['edit.arrangeBoard']))['edit.arrangeBoard']!.enabled).toBe(true);
+    const save = menuBarKeys(true, false, { ...board, session: true }, new Set(['window.saveDoc']))['window.saveDoc']!;
     expect(save).toEqual({ text: '⌘S', enabled: true });
   });
 
+  it('keeps Bring Forward and Send Backward in the menu with no key, on while something is selected', () => {
+    const board: MenuBarWhere = { board: true, selection: true, arrows: false, session: false, closedTab: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false };
+    for (const id of ['edit.forward', 'edit.backward'] as const) {
+      expect(menuBarKeys(true, true, board)[id], id).toEqual({ enabled: true });
+      expect(menuBarKeys(true, true, { ...board, selection: false })[id], id).toEqual({ enabled: false });
+    }
+  });
+
   it('lists every binding', () => {
-    expect(Object.keys(menuBarKeys(true, true, true))).toEqual(KEYS.map((entry) => entry.id));
+    expect(Object.keys(menuBarKeys(true, true))).toEqual(KEYS.map((entry) => entry.id));
   });
 });
 
@@ -136,7 +148,7 @@ describe('the press a picked item makes', () => {
 
   it.each([true, false])('is the key itself (macOS: %s)', (isMac) => {
     for (const entry of pressable(isMac)) {
-      expect(pressed(entry.id as KeyId, pressOf(entry, isMac) as KeyboardEvent, { isMac, extended: true, simplified: true }), entry.id).toBe(true);
+      expect(pressed(entry.id as KeyId, pressOf(entry, isMac) as KeyboardEvent, { isMac, extended: true }), entry.id).toBe(true);
     }
   });
 
@@ -174,9 +186,27 @@ describe('a model menu in the menu bar', () => {
   });
 
   it("gives an agent's rows the ids the menu model knows them by", () => {
-    const entries = agentMenu({ nodeId: 'n1', agent: galleryAgent('running') as Agent, clickOpens: 'window', gate: undefined, rounds: [], rename: () => {}, actions: new Proxy({}, { get: () => () => {} }) as never });
+    const entries = agentMenuEntries({
+      place: 'pop-up',
+      input: { nodeId: 'n1', agent: galleryAgent('running') as Agent, clickOpens: 'window', gate: undefined, rounds: [], review: undefined, shows: 'explicit', rename: () => {}, copy: () => {}, actions: new Proxy({}, { get: () => () => {} }) as never },
+    });
     const ids = (rows: readonly MenuBarRow[]): string[] => rows.flatMap((row) => (row === 'separator' || 'heading' in row ? [] : [row.id, ...ids(row.entries ?? [])]));
     expect(ids(menuBarRows(entries))).toEqual(menuIds(entries));
+  });
+
+  it("lists a row's second action with an id as a row after it, and runs each by its path", () => {
+    const restart = vi.fn();
+    const restartWith = vi.fn();
+    const rows: ModelEntry[] = [{ id: 'restart', label: 'Restart', onSelect: restart, aside: { id: 'with', label: 'Restart with…', icon: null, onSelect: restartWith } }];
+    expect(menuBarRows(rows)).toEqual([
+      { id: 'restart', label: 'Restart', enabled: true },
+      { id: 'restart/with', label: 'Restart with…', enabled: true },
+    ]);
+    expect(runRow(rows, 'restart/with')).toBe(true);
+    expect([restart, restartWith].map((each) => each.mock.calls.length)).toEqual([0, 1]);
+    expect(runRow(rows, 'restart')).toBe(true);
+    expect(restart).toHaveBeenCalledOnce();
+    expect(runRow(rows, 'restart/other')).toBe(false);
   });
 
   it('runs a row by its path, a submenu row and a swatch too', () => {
@@ -294,12 +324,12 @@ describe("the window's half of the menu bar", () => {
     const { bridge: menuBar } = bridge({ inSession: () => session, keys: (where) => (asked.push(where), {}) });
     const [board, tile] = [Symbol('board'), Symbol('tile')];
     menuBar.report(true);
-    expect(asked.at(-1)).toEqual({ handles: WINDOW_KEYS.board, board: false, selection: false, arrows: false, session: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false });
+    expect(asked.at(-1)).toEqual({ handles: WINDOW_KEYS.board, board: false, selection: false, arrows: false, session: false, closedTab: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false });
     menuBar.setWhen('board', board, true);
     menuBar.setWhen('selection', tile, true);
     session = true;
     menuBar.changed();
-    expect(asked.at(-1)).toEqual({ handles: WINDOW_KEYS.board, board: true, selection: true, arrows: false, session: true, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false });
+    expect(asked.at(-1)).toEqual({ handles: WINDOW_KEYS.board, board: true, selection: true, arrows: false, session: true, closedTab: false, sessionWindow: false, flowBoard: false, flowPicked: false, history: false, typing: false });
     menuBar.setWhen('selection', tile, false);
     expect(asked.at(-1)).toMatchObject({ selection: false });
     const shown = Symbol('session window');

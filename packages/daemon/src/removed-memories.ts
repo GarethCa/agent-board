@@ -5,7 +5,8 @@ import { randomUUID } from 'node:crypto';
 import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
-import { TODO_CARD_SIZE, type DaemonCall, type StepsWho, type TodoData } from './protocol.ts';
+import { TODO_CARD_SIZE, type DaemonCall, type TodoData } from './protocol.ts';
+import { USER } from './who.ts';
 
 interface MemoryRow {
   id: string;
@@ -20,8 +21,6 @@ interface EntryRow {
   text: string;
   pinned: number;
 }
-
-const USER: StepsWho = { kind: 'user' };
 
 /** The migration that drops memories; the file is written just before it runs, at the schema it was written for. */
 export const REMOVE_MEMORIES = 'remove_memories';

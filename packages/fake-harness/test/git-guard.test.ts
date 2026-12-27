@@ -1,5 +1,8 @@
-import { afterAll, describe, expect, it, vi } from 'vitest';
+import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
+import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join, resolve, sep } from 'node:path';
 import { assertCoreConfigUnchanged, coreConfigOf, leakedGitVars, scrubGitEnv } from '../src/index.ts';
 import { removeTempDirs, tempDir } from './run-fake.ts';
 
@@ -30,6 +33,45 @@ describe('git guard', () => {
     expect(() => execFileSync('sh', ['-c', 'git init --bare'], { cwd: elsewhere, env: { ...process.env, GIT_WORK_TREE: elsewhere } })).toThrow(/GIT_WORK_TREE/);
 
     assertCoreConfigUnchanged(repo, before);
+  });
+
+  it("lets git have a copy of a test repo's config as its GIT_COMMON_DIR, but not a repo's own folder, nor a copy for this checkout", () => {
+    const repo = newRepo();
+    const copyFor = (objects: string) => {
+      const copy = tempDir('git-guard-copy-');
+      writeFileSync(join(copy, 'config'), '[core]\n\tbare = false\n');
+      symlinkSync(objects, join(copy, 'objects'));
+      return copy;
+    };
+    const common = execFileSync('git', ['rev-parse', '--git-common-dir'], { encoding: 'utf8' }).trim();
+    const leaked = (dir: string) => leakedGitVars({ GIT_COMMON_DIR: dir });
+    expect(leaked(copyFor(join(repo, '.git', 'objects')))).toEqual([]);
+    expect(leaked(join(repo, '.git'))).toEqual(['GIT_COMMON_DIR']);
+    // In the temp folder, this checkout looks like any test's repo.
+    if (!realpathSync(common).startsWith(realpathSync(tmpdir()) + sep)) expect(leaked(copyFor(resolve(common, 'objects')))).toEqual(['GIT_COMMON_DIR']);
+    expect(leaked('/nowhere')).toEqual(['GIT_COMMON_DIR']);
+    expect(leakedGitVars({ GIT_DIR: join(repo, '.git'), GIT_COMMON_DIR: copyFor(join(repo, '.git', 'objects')) })).toEqual(['GIT_DIR']);
+  });
+
+  it("lets git have the daemon's copy of an index as its GIT_INDEX_FILE, but not a repo's own index, nor one anywhere else", () => {
+    const leaked = (file: string) => leakedGitVars({ GIT_INDEX_FILE: file });
+    const copies = mkdtempSync(join(tmpdir(), 'git-index-'));
+    onTestFinished(() => rmSync(copies, { recursive: true, force: true }));
+    expect(leaked(join(copies, 'index'))).toEqual([]);
+    expect(leaked(join(newRepo(), '.git', 'index'))).toEqual(['GIT_INDEX_FILE']);
+    expect(leaked(join(tempDir('git-guard-other-'), 'index'))).toEqual(['GIT_INDEX_FILE']);
+    expect(leaked(join(copies, 'none', 'git-index-gone', 'index'))).toEqual(['GIT_INDEX_FILE']);
+    expect(leaked('.git/index')).toEqual(['GIT_INDEX_FILE']);
+  });
+
+  it("knows a test repo's config copy where the test points TMPDIR at a folder that isn't there", () => {
+    const copy = tempDir('git-guard-copy-');
+    writeFileSync(join(copy, 'config'), '');
+    symlinkSync(join(newRepo(), '.git', 'objects'), join(copy, 'objects'));
+    vi.stubEnv('TMPDIR', join(copy, 'none'));
+    onTestFinished(() => void vi.unstubAllEnvs());
+
+    expect(leakedGitVars({ GIT_COMMON_DIR: copy })).toEqual([]);
   });
 
   it('lets the same helper run with a scrubbed env', () => {

@@ -6,9 +6,9 @@ import { CanvasLayer } from '../items/CanvasLayer';
 import { boundsOnBoard, isItemNode, isKnownItemKind, ITEM_NODE_PREFIX } from '../items/items';
 import { SelectionRotateHandle } from '../items/Rotatable';
 import { AGENT_NODE_PREFIX, EXTERNAL_NODE_PREFIX, SHELL_NODE_PREFIX } from '../tiles';
-import type { Rect } from '../../geometry';
+import { boundsOf, type Rect } from '../../geometry';
 import { selectedNodes } from './selection';
-import { boundsOf, type Guide } from './snap';
+import type { Guide } from './snap';
 import { keyText } from '../../keys/registry';
 import { Kbd } from '../../ui';
 

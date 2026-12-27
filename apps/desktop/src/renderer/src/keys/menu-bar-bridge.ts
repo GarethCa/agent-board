@@ -8,10 +8,9 @@
 import { useEffect, useRef } from 'react';
 import { MENU_BAR_ACTIONS, type MenuBarAction, type MenuBarCommand, type MenuBarKey, type MenuBarRow, type MenuBarSection, type MenuBarState } from '../../../shared/menu-bar';
 import type { ModelEntry } from '../board/menu-model';
-import { isSimplified, observeRoot } from '../design';
 import { extendedShortcuts, onExtendedShortcuts } from './extended-shortcuts';
 import { menuBarKeys, menuBarRows, pressOf, runRow, type MenuBarWhere, type WindowKeys } from './menu-bar';
-import { chordsOf, chordPressed, KEYS, type KeyBinding } from './registry';
+import { chordsOf, chordPressed, isMac, KEYS, type KeyBinding } from './registry';
 import { isTyping } from './typing';
 import { inOverlay } from '.';
 
@@ -42,16 +41,16 @@ export interface MenuBarWindow {
 
 /**
  * What a part of the window says it has, for the menu bar's items to follow: the board, a selection, an arrow selected,
- * a session window shown on the board, a flow board and something picked on it, a board with an undo history.
+ * a closed tab to reopen, a session window shown on the board, a flow board and something picked on it, a board with an undo history.
  */
-export type MenuBarCondition = 'board' | 'selection' | 'arrows' | 'sessionWindow' | 'flowBoard' | 'flowPicked' | 'history';
+export type MenuBarCondition = 'board' | 'selection' | 'arrows' | 'closedTab' | 'sessionWindow' | 'flowBoard' | 'flowPicked' | 'history';
 
 export function createMenuBarBridge(window: MenuBarWindow) {
   const sections: Record<MenuBarSection, Map<symbol, { entries: readonly ModelEntry[]; rows: string }>> = { agent: new Map(), project: new Map() };
   const actions = new Map<MenuBarAction, { owner: symbol; run(): void; checked?: boolean }>();
   // A key's own action, run when its item is clicked, by the part that has it; the newest is the one run.
   const runners = new Map<string, Map<symbol, () => void>>();
-  const conditions: Record<MenuBarCondition, Set<symbol>> = { board: new Set(), selection: new Set(), arrows: new Set(), sessionWindow: new Set(), flowBoard: new Set(), flowPicked: new Set(), history: new Set() };
+  const conditions: Record<MenuBarCondition, Set<symbol>> = { board: new Set(), selection: new Set(), arrows: new Set(), closedTab: new Set(), sessionWindow: new Set(), flowBoard: new Set(), flowPicked: new Set(), history: new Set() };
   // The last key press the window had from the user, and the last accelerator the menu ran before the window had it.
   let lastPress: { at: number; press: Press } | undefined;
   let menuPress: { at: number; entry: KeyBinding } | undefined;
@@ -70,6 +69,7 @@ export function createMenuBarBridge(window: MenuBarWindow) {
     selection: conditions.selection.size > 0,
     arrows: conditions.arrows.size > 0,
     session: window.inSession(),
+    closedTab: conditions.closedTab.size > 0,
     sessionWindow: conditions.sessionWindow.size > 0,
     flowBoard: conditions.flowBoard.size > 0,
     flowPicked: conditions.flowPicked.size > 0,
@@ -197,7 +197,6 @@ function pressTarget(entry: KeyBinding): EventTarget {
   return active?.closest('.xterm')?.parentElement ?? active ?? document.body;
 }
 
-const isMac = navigator.platform.startsWith('Mac');
 /** A session window, on the board or as a window of its own. */
 const SESSION_WINDOW = '.session-window';
 const OWN_SESSION_WINDOW = '.session-window-own-window';
@@ -216,7 +215,7 @@ export function startMenuBar(handles: WindowKeys): void {
   bridge = createMenuBarBridge({
     isMac,
     handles,
-    keys: (where, runnable) => menuBarKeys(isMac, extendedShortcuts(), isSimplified(), where, runnable),
+    keys: (where, runnable) => menuBarKeys(isMac, extendedShortcuts(), where, runnable),
     inSession: () => document.activeElement?.closest(SESSION_WINDOW) != null || document.querySelector(OWN_SESSION_WINDOW) !== null,
     typing: () => {
       const active = document.activeElement;
@@ -253,7 +252,6 @@ export function startMenuBar(handles: WindowKeys): void {
   document.addEventListener('focusin', started.changed);
   document.addEventListener('focusout', started.changed);
   onExtendedShortcuts(started.changed);
-  observeRoot('data-design')(started.changed);
   started.report(true);
 }
 
@@ -296,7 +294,7 @@ export function setMenuBarWhen(condition: MenuBarCondition, owner: symbol, on: b
 
 /**
  * Gives the key-registry item `id` the action its click runs, while the component is shown, rather than its key being
- * pressed: for a key another item shares (⌘D, ⌘[ ⌘]), whose press could reach another handler first.
+ * pressed: for a key another item shares (⌘D), whose press could reach another handler first, or an item with no key.
  */
 export function useMenuBarKey(id: string, run: () => void): void {
   const owner = useRef(Symbol(id)).current;

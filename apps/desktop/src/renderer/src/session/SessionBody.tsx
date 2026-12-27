@@ -3,9 +3,10 @@ import { ClipboardList, FileCheck, FileText, GitPullRequest, Globe, SquareCheckB
 import type { PaneLayout } from '@agent-board/daemon/pane-layout';
 import { OWN_SURFACE } from '@agent-board/daemon/window-layout';
 import type { Agent, PullRequest, Shell, ShellOwner } from '@agent-board/daemon/protocol';
-import { STATE_LABELS } from '../states';
+import { stateLabel } from '../states';
 import { Button, Dialog, ErrorText, Segmented, Tag, type SegmentedOption } from '../ui';
 import { useAction } from '../use-action';
+import type { WebTabKey } from '../../../preload/api';
 import { errorMessage } from '../../../shared/errors';
 import { SessionDetails } from './SessionDetails';
 import { DetailsHandle } from './DetailsHandle';
@@ -14,14 +15,10 @@ import type { ShelfViews } from './AgentShelves';
 import { showsShelves } from './agent-sidebar';
 import { KeptChatView } from './KeptChatView';
 import { useChatJump } from './chat-jump';
-import { useConversationAs, useOpeningView } from './conversation-as';
-import { hearsTerminalToggle, terminalToggleTarget, viewSeen } from './terminal-toggle';
 import { Composer } from './Composer';
 import { watchPastePane } from './paste-pane';
-import { PaneDecisions } from './PaneDecision';
 import { StepsWaitBody } from '../inbox/StepsWaitBody';
 import { stepsWaitKey } from '../../../shared/needs-you';
-import { paneAsksFirst, showsStepsStrip, useDeferredDecisions } from './pane-decision';
 import type { RunsChoice } from './chat';
 import { useChatStyle } from './chat-style';
 import { useChatTheme, type ChatTheme } from './chat-theme';
@@ -30,19 +27,24 @@ import type { WidthPlace } from './chat-width';
 import { viewKeyOf } from '../board/agent-popup';
 import { rowCarriesPanes, rowDropPlacement, rowPaneTabs } from '../board/popup-tab-row';
 import { ShellPanes } from './ShellPanes';
+import { ShelfShells, ShellTray } from './ShellTray';
+import type { ShelfId } from './shelves';
+import { useShellTray } from './use-shell-tray';
 import { ownPaneShown, stripPane, stripShown } from './strip-shown';
 import { windowPaneKey } from './window-keys';
 import { TerminalPane, type AttachState, type PaneStatus } from './TerminalPane';
 import { askInTerminal, composerBlock } from './composer-block';
 import { showPromptIn, type PromptSeen } from './prompt-seen';
 import { canRestart, endedShellLabel, exitText, RestartAgent } from './RestartAgent';
-import { HARNESS_COMMANDS, isBesideOwn, wordedTabLabel, planSurfaceOf, pullRequestSurfaceOf, shellOwner, tabLiveShells, windowShells, worstState, type TabOwner, type WindowSurface } from './tabs';
+import { HARNESS_COMMANDS, isBesideOwn, planSurfaceOf, pullRequestSurfaceOf, shellOwner, tabLiveShells, windowShells, worstState, type TabOwner, type WindowSurface } from './tabs';
 import { agentWorktrees, dropKey, dropOver as dropOverValue, foreignFolder, tabMover, type TabDrag } from './shell-moves';
+import { NOTHING_TO_ADD } from './NewTabMenu';
+import { tabName } from './tab-name';
 import type { StripTab, TabAdds } from './TabStrip';
 import { useWindowPanes, type WindowPanesControl } from './use-window-panes';
+import type { ClosedIn, Reopen } from './use-reopening';
 import { PaneStrip, paneAdds, WindowPanes } from './WindowPanes';
 import { bodyViewKey, chosenView, paneShows, useSessionView, type SessionView } from './session-view';
-import { pressed } from '../keys/registry';
 import { PullRequestTab } from './PullRequestTab';
 import { WebTab } from './WebTab';
 import { GateTab } from '../gate/GateTab';
@@ -50,6 +52,7 @@ import { waits } from '../review/open-review-page';
 import { ReviewPageTab } from '../review/ReviewPageTab';
 import { ReviewTab } from '../review/ReviewTab';
 import { requestDiffJump } from './diff-jump';
+import { folderActions } from './folder-actions';
 import { PlanTab } from '../plan/PlanTab';
 import { SimulatorTab, simulatorStripTab } from './SimulatorTab';
 import { TodoTab } from './TodoTab';
@@ -59,7 +62,6 @@ import { gateDot } from '../gate/gate-view';
 import { useGateRuns } from '../gate/GatesProvider';
 import { WebLinkContext } from './web-links';
 import { useSeenWhileShown } from './mark-seen';
-import { useSimplified } from '../design';
 import { UNSAVED_BOARD } from '../board/items/items';
 
 /**
@@ -92,13 +94,13 @@ interface SessionBodyProps {
   shown?: boolean;
   /**
    * Whether an agent's details are its shelves, on the left and collapsed to their rail, rather than the details
-   * strip: in an agent's session window and its expanded tile, under either design. Left out, it follows `showsShelves`.
+   * strip: in an agent's session window and its expanded tile. Left out, it follows `showsShelves`.
    */
   shelves?: boolean;
   /**
-   * The one view an agent's own pane shows, with no switch to another: its live terminal, its chat, or its Timeline
-   * where `timeline` has it. A huddle opened in place names one, and shows no details beside it; a split's
-   * second pane, its first's; anywhere else the view is the one picked for the session.
+   * The one view an agent's own pane shows, with no switch to another: its live terminal or its chat. A huddle
+   * opened in place names one, and shows no details beside it; a split's second pane, its first's; anywhere else the
+   * view is the one picked for the session.
    */
   view?: SessionView;
   /**
@@ -114,15 +116,10 @@ interface SessionBodyProps {
    * for a huddle's chat, else its session's own.
    */
   viewKey?: string;
-  /** Whether the switch over it, in its view's header, has the Timeline, as the Simplified design's has: the chat drawn as its rail. */
-  timeline?: boolean;
-  /**
-   * Whether it is an agent's own window under the Simplified design, its switch in its view's header: it opens on the
-   * view Settings names, and ⌥⌘T goes to its terminal and back.
-   */
-  agentWindow?: boolean;
   /** Hears its shell tabs and what they do, for a pop-up's row to draw them, as they change. */
   onRow?(row: PaneRow): void;
+  /** Hears that a tab the user opened is in its panes (from +, a key or the sidebar), for a view covering them to give way. */
+  onOpened?(): void;
   /** Hears the chat it shows, for its view's header to hold the chat's controls; undefined while it shows none. One function, kept. */
   onChat?(chat: ChatHead | undefined): void;
   /** A pop-up's views, listed first in its sidebar, each opening as a tab of the pop-up's row. */
@@ -132,6 +129,10 @@ interface SessionBodyProps {
    * attached under it, out of view, to come back as it was.
    */
   cover?: ReactNode;
+  /** Closes the view on, for ⌘W; undefined for one whose tab has no ×. */
+  onCloseCover?: (() => void) | undefined;
+  /** The pop-up it is in, whose closed tabs are one list. */
+  closedIn?: ClosedIn | undefined;
 }
 
 /**
@@ -153,18 +154,18 @@ export function SessionBody({
   ownStrip = true,
   row,
   viewKey,
-  timeline = false,
-  agentWindow = false,
   onRow,
+  onOpened,
   onChat,
   views,
   cover,
+  onCloseCover,
+  closedIn,
 }: SessionBodyProps) {
   const agent = content.kind === 'session' ? content.agent : undefined;
   const shell = content.kind === 'shell' ? content.shell : undefined;
   const coverRef = useRef<HTMLDivElement>(null);
   const mainRef = useRef<HTMLDivElement>(null);
-  useCoverFocus(cover !== undefined, coverRef, mainRef);
   const [single, setSingle] = useState<PaneStatus>({ state: 'attaching' });
   const [problem, setProblem] = useState<string>();
   const [paneStatuses, setPaneStatuses] = useState<Record<string, PaneStatus>>({});
@@ -176,7 +177,8 @@ export function SessionBody({
   // Tabs and panes drag between windows and onto the board, and between OS windows, where the
   // board can move them: a pop-out asks it to.
   const moves = tabMover.use();
-  const panes = useWindowPanes(owner, { onProblem: setProblem, moves, inRow: !ownStrip, waiting: agent !== undefined && waits(agent) });
+  const panes = useWindowPanes(owner, { onProblem: setProblem, moves, inRow: !ownStrip, waiting: agent !== undefined && waits(agent), onOpened, view: cover === undefined ? undefined : { close: onCloseCover }, closedIn });
+  useCoverFocus(cover !== undefined, panes === undefined || panes.focusedPane.active.key === OWN_SURFACE, coverRef, mainRef);
   const gateRuns = useGateRuns();
   const dropOver = dropOverValue.use();
   const worktrees = agentWorktrees.use();
@@ -221,19 +223,10 @@ export function SessionBody({
   // The agent the shelves are of, when its details are its shelves.
   const shelvesAgent = shelves ? agent : undefined;
   // The chat is picked for the agent's own pane: a shell tab stays a terminal, with no message box or chat actions under it.
-  // The Timeline is the chat drawn as its rail, where its view's header has it (`timeline`): anywhere else a Timeline
-  // pick shows as the chat, in the chat's own style. An agent's own window under Simplified opens on the view its settings
-  // name; anywhere else the terminal shows until a view is picked.
-  const simplified = useSimplified();
-  const deferredIds = useDeferredDecisions();
-  const conversationAs = useConversationAs();
-  const windowOpensOn = useOpeningView(agentWindow);
   // A huddle's chat, in its pop-out or expanded, follows its huddle's pop-up's switch.
   const viewOf = bodyViewKey(viewKey ?? (agent && viewKeyOf(agent, [agent])), agent?.sessionId);
-  const [savedView, pickView] = useSessionView(viewOf, windowOpensOn);
+  const [savedView, pickView] = useSessionView(viewOf);
   const pickedView = view ?? savedView;
-  // The Simplified design's Timeline: the chat drawn as its rail.
-  const rail = timeline && pickedView === 'timeline';
   const chatPicked = pickedView !== 'terminal' && agent !== undefined;
   const onShowTerminal = () => switchView('terminal');
   const chat = paneShows(pickedView, { own: ownShown, agent: agent !== undefined }) !== 'terminal';
@@ -241,6 +234,9 @@ export function SessionBody({
   const chatTheme = useChatTheme();
   const look = useChatStyle();
   const [promptSeen, setPromptSeen] = useState<PromptSeen>();
+  const [shelf, setShelf] = useState<ShelfId>('page');
+  // The Background card, in the sidebar's Now or above the message box: its chat may be in a root of its own, so it is held here.
+  const shellTray = useShellTray(agent?.sessionId ?? '', shelvesAgent && { beside: chat && !detailsCollapsed && cover === undefined, shelf, onShelf: setShelf });
   useEffect(watchPastePane, []);
   // Expand all and Collapse all, kept while the window is open, through switches to the terminal and back.
   const [runs, setRuns] = useState<RunsChoice>({ mode: 'auto', at: 0 });
@@ -257,39 +253,21 @@ export function SessionBody({
   }, [chatPicked]);
   const switchView = (next: SessionView) => {
     // A pick that changes nothing sets no flag: the next change heard from elsewhere is still not this body's.
-    pickedHere.current = chosenView(viewOf, windowOpensOn) !== next;
+    pickedHere.current = chosenView(viewOf) !== next;
     pickView(next);
     // Chat picked while a shell tab shows brings the agent's own tab forward. Only on a pick: a tab asked for as the
     // window opens (a row of the shells chip) still shows.
     if (next !== 'terminal' && ownStrip) select?.(OWN_SURFACE);
   };
-  // ⌥⌘T, in an agent's own window under Simplified: the terminal, and from it back to the chat or timeline last shown.
-  const lastConversation = useRef<SessionView | undefined>(undefined);
-  if (pickedView !== 'terminal') lastConversation.current = pickedView;
-  const toggleTerminal = useRef(() => {});
-  toggleTerminal.current = () => switchView(terminalToggleTarget(chat, lastConversation.current, conversationAs));
   // ⌘↵ on a message ⌘K found in this agent's conversation: the chat shows, for it to scroll to the message.
   const jumpAsked = useChatJump(shown && agent !== undefined ? agent.sessionId : undefined) !== undefined;
   const showChat = useRef(() => {});
   showChat.current = () => {
-    if (!chatPicked) switchView(terminalToggleTarget(false, lastConversation.current, conversationAs));
+    if (!chatPicked) switchView('chat');
   };
   useEffect(() => {
     if (jumpAsked) showChat.current();
   }, [jumpAsked]);
-  const listening = hearsTerminalToggle({ agentWindow, hasAgent: agent !== undefined, seen: viewSeen({ shown, covered: cover !== undefined }) });
-  useEffect(() => {
-    if (!listening) return;
-    // Before the terminal, which would otherwise take the key, and wherever the focus is in the window.
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!pressed('window.terminalView', event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      toggleTerminal.current();
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [listening]);
 
   // An agent's terminal, with its chat view over it when that is picked: in its own tab, or the whole window.
   const sessionView = content.kind === 'session' && (
@@ -320,9 +298,8 @@ export function SessionBody({
             runs={runs}
             onOpenLink={openLink}
             onOpenPlan={panes && (() => panes.open(planSurfaceOf(agent.sessionId)))}
-            rail={rail}
             onPromptSeen={setPromptSeen}
-            asksBelow={simplified}
+            shellTray={shellTray.chat}
           />
         </div>
       )}
@@ -337,31 +314,29 @@ export function SessionBody({
   // Before the paint, so the header never draws without them first.
   useLayoutEffect(() => {
     if (onChat === undefined || headChat === undefined) return;
-    onChat({ sessionId: headChat, widthPlace, runs: runs.mode, rail, onRuns: (mode) => setRuns((current) => ({ mode, at: current.at + 1 })) });
+    onChat({ sessionId: headChat, widthPlace, runs: runs.mode, onRuns: (mode) => setRuns((current) => ({ mode, at: current.at + 1 })) });
     return () => onChat(undefined);
-  }, [onChat, headChat, widthPlace, runs.mode, rail]);
+  }, [onChat, headChat, widthPlace, runs.mode]);
   // A split window's panes have strips of their own; the switch ends the one holding the agent's own tab.
   const split = panes !== undefined && panes.panes.length > 1;
   const strip = stripShown(split, Boolean(astray), problem !== undefined, pane, agent !== undefined && !tabShellFocused && !otherFocused, !ownStrip);
   const showsStatus = strip.paneStatus && (content.kind !== 'tabs' || otherFocused);
-  const here = agent ? 'in this worktree' : 'in this folder';
+  const here = agent ? 'this worktree' : 'this folder';
   /** A surface's tab: an agent's own dot is its attachment unless a shell split beside it failed; a shell's, its shells'. */
   const stripTabOf = (surface: WindowSurface): StripTab => {
     const closable = panes?.closable(surface) ?? false;
-    // Under the Simplified design a tab is named in words: Chat, not the command the agent runs (`wordedTabLabel`).
-    const label = simplified ? wordedTabLabel(surface, agent) : surface.label;
-    const base = { id: surface.key, label, closable };
+    const base = { id: surface.key, label: surface.label, closable, rename: tabName(surface, agent) };
     if (surface.kind === 'agent') return { ...base, dot: paneStatuses[surface.agent.sessionId]?.state ?? 'attaching', closeHint: 'Close the tab; the session keeps running' };
-    if (surface.kind === 'pr') return { ...base, icon: <GitPullRequest />, title: `${surface.pr.repo}#${surface.pr.number}`, closeHint: 'Close the tab' };
-    if (surface.kind === 'web') return { ...base, icon: <Globe />, title: surface.web.url || 'New tab', closeHint: 'Close the tab and forget its cookies' };
+    if (surface.kind === 'pr') return { ...base, icon: <GitPullRequest />, title: `${surface.surface.repo}#${surface.surface.number}`, closeHint: 'Close the tab' };
+    if (surface.kind === 'web') return { ...base, icon: <Globe />, title: surface.surface.url || 'New tab', closeHint: 'Close the tab and forget its cookies' };
     if (surface.kind === 'plan') return { ...base, icon: <ClipboardList />, title: `${surface.agent.name}'s plans`, closeHint: 'Close the tab; its plans stay in its history' };
     if (surface.kind === 'todo') return { ...base, icon: <SquareCheckBig />, title: `${surface.agent.name}'s to-do list`, closeHint: 'Close the tab; the list stays on the board' };
     if (surface.kind === 'review') return { ...base, icon: <FileCheck />, title: `${surface.agent.name}'s review rounds`, closeHint: 'Close the tab; the rounds stay in its Review tab' };
-    if (surface.kind === 'review-page') return { ...base, icon: <FileCheck />, title: `${surface.agent.name}'s review of ${surface.page.repo}#${surface.page.number}`, closeHint: 'Close the tab; the review stays with its agent' };
-    if (surface.kind === 'doc') return { ...base, icon: <FileText />, title: surface.doc.path, closeHint: 'Close the tab; the doc stays in its sidebar' };
+    if (surface.kind === 'review-page') return { ...base, icon: <FileCheck />, title: `${surface.agent.name}'s review of ${surface.surface.repo}#${surface.surface.number}`, closeHint: 'Close the tab; the review stays with its agent' };
+    if (surface.kind === 'doc') return { ...base, icon: <FileText />, title: surface.surface.path, closeHint: 'Close the tab; the doc stays in its sidebar' };
     if (surface.kind === 'document') return { ...base, icon: <FileText />, title: surface.document.path, closeHint: 'Close the tab; the document stays on its agent' };
     if (surface.kind === 'simulator') return simulatorStripTab(surface.key, surface.label, surface.device, surface.away);
-    if (surface.kind === 'gate') return { ...base, dot: gateDot(gateRuns.get(surface.gate.sessionId)), title: `${surface.agent.name}'s merge gate`, closeHint: 'Close the tab; the gate keeps its last run' };
+    if (surface.kind === 'gate') return { ...base, dot: gateDot(gateRuns.get(surface.surface.sessionId)), title: `${surface.agent.name}'s merge gate`, closeHint: 'Close the tab; the gate keeps its last run' };
     if (surface.kind === 'tile') return { ...base, dot: worstState(windowShells({ kind: 'shell', shell: surface.shell }, [surface.shell]).map((each) => each.state)) ?? 'idle', closeHint: 'Close the tab; its shells keep running' };
     const dots = panes?.dots.get(surface.key);
     const dot = agent && surface.key === OWN_SURFACE ? (dots === 'failed' ? 'failed' : single.state) : (dots ?? 'idle');
@@ -381,7 +356,9 @@ export function SessionBody({
         autoFocus={autoFocus}
         onPaneStatus={onPaneStatus}
         onProblem={setProblem}
-        agentPane={surface.key === OWN_SURFACE && agent ? { sessionId: agent.sessionId, label: simplified ? 'Chat' : HARNESS_COMMANDS[agent.harness], content: sessionView } : undefined}
+        openLink={openLink}
+        openPullRequest={openPullRequest}
+        agentPane={surface.key === OWN_SURFACE && agent ? { sessionId: agent.sessionId, label: HARNESS_COMMANDS[agent.harness], content: sessionView } : undefined}
         dragFrom={dragFrom}
         ownAgent={agent?.sessionId}
       />
@@ -416,6 +393,9 @@ export function SessionBody({
             agent={shelvesAgent}
             collapsed={detailsCollapsed}
             onCollapsed={onDetailsCollapsed}
+            shelf={shelf}
+            onShelf={setShelf}
+            shells={chat && <ShelfShells {...shellTray.tray} />}
             onProblem={setProblem}
             onOpenLink={openLink}
             onOpenPullRequest={openPullRequest}
@@ -463,7 +443,7 @@ export function SessionBody({
           </div>
         )}
         {notice}
-        {agent && !(simplified && chat && paneAsksFirst(agent, deferredIds)) && <BlockedBanner agent={agent} chat={chat} chatTheme={chatTheme} promptSeen={promptSeen} onShowTerminal={onShowTerminal} />}
+        {agent && <BlockedBanner agent={agent} chat={chat} chatTheme={chatTheme} promptSeen={promptSeen} onShowTerminal={onShowTerminal} />}
         {agent && canRestart(agent) && (
           <div className="agent-exit-banner" data-chat-theme={chat ? chatTheme : undefined} role="status" data-testid="agent-exit-banner">
             {exitText(agent)}
@@ -484,15 +464,14 @@ export function SessionBody({
             <p className="session-window-pending">Loading panes…</p>
           )}
         </div>
-        {agent && chat && simplified && <PaneDecisions key={agent.sessionId} agent={agent} onReadPlan={panes && (() => panes.open(planSurfaceOf(agent.sessionId)))} onShowTerminal={onShowTerminal} chatTheme={chatTheme} />}
-        {/* A steps card it waits on: its questions or its to-do, above the composer (or the terminal's foot); under the
-            Simplified pane, after any decision it shows. */}
-        {agent && agent.stepsWait !== null && showsStepsStrip(agent, { simplified, chat }, deferredIds) && (
+        {/* A steps card it waits on: its questions or its to-do, above the composer (or the terminal's foot). */}
+        {agent && agent.stepsWait !== null && (
           <div className="steps-strip" data-testid="steps-strip">
             <StepsWaitBody key={stepsWaitKey(agent.stepsWait)} wait={agent.stepsWait} agents={[agent]} open />
           </div>
         )}
-        {agent && chat && <Composer agent={agent} chatTheme={chatTheme} look={simplified && rail ? undefined : look} acrossPanes={split} />}
+        {agent && chat && <ShellTray {...shellTray.tray} chatTheme={chatTheme} />}
+        {agent && chat && <Composer agent={agent} chatTheme={chatTheme} look={look} acrossPanes={split} />}
       </div>
       </div>
       {panes?.closing && <CloseTabDialog surface={panes.closing} onAnswer={panes.confirmClose} />}
@@ -511,6 +490,10 @@ export interface PaneRow {
   showing: readonly string[] | undefined;
   select(key: string): void;
   close(key: string): void;
+  /** The closed tabs of the pop-up, its row's and those of every session it shows. */
+  reopen: Reopen;
+  /** Names web tab `id`; a blank name goes back to its page's. */
+  nameWeb(id: string, name: string): void;
   /** What its + offers, as Today's strip did, acting on the agent's own pane: read as the + is drawn. */
   adds(): TabAdds;
   /** Splits the pane, a new shell beside it. */
@@ -526,7 +509,7 @@ export interface PaneRow {
 }
 
 /** A + with nothing to act on: a body not drawn yet. */
-const NO_ADDS: TabAdds = { here: '', onNewShell: () => {}, onNewShellAt: () => {}, onRunScript: () => {}, scripts: () => Promise.reject(new Error('no panes')), sessions: [], named: false, shells: false, onSplit: () => {} };
+const NO_ADDS: TabAdds = { ...NOTHING_TO_ADD, named: false, onSplit: () => {} };
 
 /**
  * Tells `onRow` of the body's tabs as they change: only when what they say does, so the pop-up redraws once per change
@@ -543,7 +526,8 @@ function usePaneRow(onRow: ((row: PaneRow) => void) | undefined, panes: WindowPa
       : [focusedPane, ...panes.panes.filter((pane) => pane.id !== focusedPane.id)].map((pane) => pane.active.key);
   const latest = useRef({ panes, tabs, onRow, here });
   latest.current = { panes, tabs, onRow, here };
-  const said = JSON.stringify([active, showing, tabs.map((tab) => [tab.id, tab.label, tab.dot, tab.closable, tab.title, tab.live, tab.away])]);
+  const canReopen = panes?.reopen.can === true;
+  const said = JSON.stringify([active, showing, canReopen, tabs.map((tab) => [tab.id, tab.label, tab.dot, tab.closable, tab.title, tab.live, tab.away, tab.rename])]);
   useEffect(() => {
     const { onRow: tell, tabs: drawn } = latest.current;
     if (tell === undefined) return;
@@ -553,6 +537,8 @@ function usePaneRow(onRow: ((row: PaneRow) => void) | undefined, panes: WindowPa
       showing,
       select: (key) => latest.current.panes?.select(key),
       close: (key) => latest.current.panes?.close(key),
+      reopen: { can: canReopen, reopen: () => latest.current.panes?.reopen.reopen() },
+      nameWeb: (id, name) => latest.current.panes?.nameWeb(id, name),
       adds: () => {
         const { panes: now, here: where } = latest.current;
         if (now === undefined) return NO_ADDS;
@@ -584,16 +570,23 @@ function usePaneRow(onRow: ((row: PaneRow) => void) | undefined, panes: WindowPa
 
 /**
  * Keeps the keyboard in the window as a view covers the terminal's column and leaves it: hidden, the column lets the
- * focus go, so it goes to the view, and back to the terminal (or the composer) as the view goes.
+ * focus go, so it goes to the view, and back to the terminal (or the composer) as the view goes; with another tab in the
+ * focused pane (`own` false), a shell just opened beside the terminal say, to that tab's terminal, and to no other pane's.
+ * A tab with none, a pull request or a web page, takes it itself, so the window's keys still reach the window; one that
+ * has it already, a new web page's address, keeps it.
  */
-function useCoverFocus(covered: boolean, coverRef: RefObject<HTMLElement | null>, mainRef: RefObject<HTMLElement | null>): void {
+function useCoverFocus(covered: boolean, own: boolean, coverRef: RefObject<HTMLElement | null>, mainRef: RefObject<HTMLElement | null>): void {
   const was = useRef(covered);
   useLayoutEffect(() => {
     if (was.current === covered) return;
     was.current = covered;
     if (covered) coverRef.current?.focus({ preventScroll: true });
-    else mainRef.current?.querySelector<HTMLElement>('.xterm-helper-textarea, textarea')?.focus({ preventScroll: true });
-  }, [covered, coverRef, mainRef]);
+    else {
+      const within = own ? mainRef.current : mainRef.current?.querySelector<HTMLElement>('[data-testid="session-tab-view"][data-focused]');
+      if (!own && within?.contains(document.activeElement) === true) return;
+      (within?.querySelector<HTMLElement>('.xterm-helper-textarea, textarea') ?? within)?.focus({ preventScroll: true });
+    }
+  }, [covered, own, coverRef, mainRef]);
 }
 
 const VIEW_OPTIONS: SegmentedOption<SessionView>[] = [
@@ -694,6 +687,8 @@ function SurfaceView({
   autoFocus,
   onPaneStatus,
   onProblem,
+  openLink,
+  openPullRequest,
   agentPane,
   dragFrom,
   ownAgent,
@@ -706,6 +701,8 @@ function SurfaceView({
   autoFocus: boolean;
   onPaneStatus(sessionId: string, status: PaneStatus): void;
   onProblem(problem: string): void;
+  openLink(url: string): void;
+  openPullRequest(pr: Pick<PullRequest, 'url'>): void;
   agentPane?: { sessionId: string; label: string; content: ReactNode };
   dragFrom: ShellOwner | undefined;
   /** The agent whose window it is, by its session id, if it is one's. */
@@ -734,13 +731,12 @@ function SurfaceView({
       />
     );
   }
-  if (surface.kind === 'pr') return <PullRequestTab pr={surface.pr} visible={shown && visible} />;
+  if (surface.kind === 'pr') return <PullRequestTab pr={surface.surface} visible={shown && visible} />;
   if (surface.kind === 'todo') return <TodoTab agent={surface.agent} />;
   if (surface.kind === 'review') return <ReviewTab implementer={surface.agent} />;
   if (surface.kind === 'review-page') {
-    const { page, agent } = surface;
+    const { surface: page, agent } = surface;
     const failed = (what: string) => (error: unknown) => onProblem(`could not ${what}: ${errorMessage(error)}`);
-    const openLink = (url: string) => void window.agentBoard.trackers.openLink(url).catch(failed('open the link'));
     return (
       <ReviewPageTab
         surface={page}
@@ -752,75 +748,63 @@ function SurfaceView({
         }}
         actions={{
           openLink,
-          openPullRequest: (pr) => {
-            const own = pullRequestSurfaceOf(pr);
-            if (own === undefined) openLink(pr.url);
-            else panes.open(own);
-          },
+          openPullRequest,
           openSurface: (other) => panes.open(other),
           openWeb: (url) => panes.openWeb(url),
-          revealFile: (path) => void window.agentBoard.sessions.revealFile(path).catch(failed('show the file')),
-          copyFolder: (path) => void navigator.clipboard.writeText(path).catch(failed('copy')),
-          revealFolder: (path) => void window.agentBoard.sessions.revealFolder(path).catch(failed('reveal the folder')),
+          ...folderActions(failed),
         }}
       />
     );
   }
-  if (surface.kind === 'gate') return <GateTab sessionId={surface.gate.sessionId} agent={surface.agent} visible={shown && visible} />;
+  if (surface.kind === 'gate') return <GateTab sessionId={surface.surface.sessionId} agent={surface.agent} visible={shown && visible} />;
+  const paneId = panes.panes.find((pane) => pane.surfaces.includes(surface))?.id;
+  const paneProps = {
+    visible: shown && visible,
+    onFocus: () => paneId !== undefined && panes.focusPane(paneId),
+    onPaneKey: (key: WebTabKey) => paneId !== undefined && panes.paneKey(paneId, key),
+  };
   if (surface.kind === 'doc') {
-    const paneId = panes.panes.find((pane) => pane.surfaces.includes(surface))?.id;
     return (
       <DocTab
-        doc={surface.doc}
+        doc={surface.surface}
         agent={surface.agent}
-        visible={shown && visible}
-        onFocus={() => paneId !== undefined && panes.focusPane(paneId)}
-        onPaneKey={(key) => paneId !== undefined && panes.paneKey(paneId, key)}
+        {...paneProps}
       />
     );
   }
   if (surface.kind === 'plan') {
-    const paneId = panes.panes.find((pane) => pane.surfaces.includes(surface))?.id;
     return (
       <PlanTab
         agent={surface.agent}
-        visible={shown && visible}
-        onFocus={() => paneId !== undefined && panes.focusPane(paneId)}
-        onPaneKey={(key) => paneId !== undefined && panes.paneKey(paneId, key)}
+        {...paneProps}
       />
     );
   }
   if (surface.kind === 'document') {
-    const paneId = panes.panes.find((pane) => pane.surfaces.includes(surface))?.id;
     return (
       <DocumentTab
         agent={surface.agent}
         document={surface.document}
-        visible={shown && visible}
-        onFocus={() => paneId !== undefined && panes.focusPane(paneId)}
-        onPaneKey={(key) => paneId !== undefined && panes.paneKey(paneId, key)}
+        {...paneProps}
       />
     );
   }
   if (surface.kind === 'web') {
-    const paneId = panes.panes.find((pane) => pane.surfaces.includes(surface))?.id;
     return (
       <WebTab
-        web={surface.web}
-        visible={shown && visible}
+        web={surface.surface}
+        {...paneProps}
         servers={panes.localServers}
         keyboard={keyboard}
         autoFocus={autoFocus}
-        onNavigate={(url) => panes.navigated({ ...surface.web, url })}
-        onFocus={() => paneId !== undefined && panes.focusPane(paneId)}
-        onPaneKey={(key) => paneId !== undefined && panes.paneKey(paneId, key)}
+        onNavigate={(url) => panes.navigated(surface.surface.id, url)}
       />
     );
   }
   if (surface.kind === 'simulator') {
     return (
       <SimulatorTab
-        udid={surface.simulator.udid}
+        udid={surface.surface.udid}
         owner={ownAgent}
         label={surface.label}
         driver={surface.device?.lastDriver?.name}
@@ -881,7 +865,7 @@ function statusText({ state, ended, problem }: PaneStatus, agent: Agent | undefi
       return 'attaching…';
     case 'attached':
       if (agent?.shellSessionId != null) return endedShellLabel(agent);
-      return agent ? STATE_LABELS[agent.state] : 'running';
+      return agent ? stateLabel(agent) : 'running';
     case 'exited':
       // An agent's own state says how it went: a stop and a clean exit are both just ended.
       if (agent?.state === 'hibernated') return 'paused';

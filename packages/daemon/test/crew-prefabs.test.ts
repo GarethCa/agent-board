@@ -52,6 +52,14 @@ const pairGraph = () => ({
   ] as object[],
 });
 
+const named = (name: string) => BUILT_IN_PREFABS.find((prefab) => prefab.name === name)!;
+/** The version 2 pair with `change` made to it. */
+const edit = (change: (file: ReturnType<typeof pairGraph>) => void) => {
+  const file = pairGraph();
+  change(file);
+  return file;
+};
+
 describe('a crew prefab file', () => {
   it('reads a hand-written file, filling in what it leaves out', () => {
     expect(parsePrefab(JSON.stringify(pairFile()))).toMatchObject({
@@ -112,6 +120,7 @@ describe('a crew prefab file', () => {
   it('keeps the round limit between 1 and 10', () => {
     expect(parsePrefab(JSON.stringify({ ...pairFile(), roundLimit: 10 })).roundLimit).toBe(10);
     expect(refusal({ ...pairFile(), roundLimit: 0 })).toMatch(/round limit is a whole number from 1 to 10/);
+    expect(refusal({ ...pairFile(), roundLimit: 11 })).toMatch(/round limit is a whole number from 1 to 10/);
     expect(refusal({ ...pairFile(), roundLimit: 2.5 })).toMatch(/round limit/);
   });
 
@@ -173,7 +182,6 @@ describe('a crew prefab file', () => {
 });
 
 describe("a huddle prefab's chat", () => {
-  const named = (name: string) => BUILT_IN_PREFABS.find((prefab) => prefab.name === name)!;
   const shape = (prefab: ReturnType<typeof named>) => prefab.members.map((member) => [member.id, member.role, member.starts]);
 
   it('is written in its file, the implementer when unset, and only a huddle prefab has one', () => {
@@ -292,8 +300,7 @@ describe('a version 1 file, converted on read', () => {
     expect(clash.gates.map((gate) => gate.id)).toEqual(['loop-2']);
   });
 
-  it('keeps the round limit between 1 and 10, and saves a crew with no huddle as version 2', () => {
-    expect(refusal({ ...pairFile(), roundLimit: 11 })).toMatch(/round limit is a whole number from 1 to 10/);
+  it('saves a crew with no huddle as version 2, its round limit on the loop gate', () => {
     const saved = JSON.parse(prefabFile(parsePrefab(JSON.stringify({ ...pairFile(), roundLimit: 4 }))));
     expect(saved.agentBoardCrewPrefab).toBe(2);
     expect(saved.gates[0].cap).toBe(4);
@@ -331,11 +338,6 @@ describe('the built-in prefabs', () => {
 
 describe('a version 2 file', () => {
   type File = ReturnType<typeof pairGraph>;
-  const edit = (change: (file: File) => void) => {
-    const file = pairGraph();
-    change(file);
-    return file;
-  };
   /** A member's fields in a pair whose builder is `fields`. */
   const builder = (fields: object) => edit((file) => (file.members[0] = { ...file.members[0], ...fields }));
 
@@ -654,11 +656,7 @@ describe('a version 2 file', () => {
 
 describe('what the board runs of a graph today', () => {
   const read = (file: object) => parsePrefab(JSON.stringify(file));
-  const edited = (change: (file: ReturnType<typeof pairGraph>) => void) => {
-    const file = pairGraph();
-    change(file);
-    return read(file);
-  };
+  const edited = (change: (file: ReturnType<typeof pairGraph>) => void) => read(edit(change));
 
   it('starts every built-in, and a version 2 file of the same shape with ids of its own', () => {
     for (const prefab of BUILT_IN_PREFABS) expect(unrunnable(prefab)).toBeNull();
@@ -778,7 +776,6 @@ describe("a prefab's graph as it is saved", () => {
 });
 
 describe("a lead's round limit, on its lead", () => {
-  const named = (name: string) => BUILT_IN_PREFABS.find((prefab) => prefab.name === name)!;
   const file = (name: string, roundLimit = 3) => JSON.parse(prefabFile({ ...named(name), name: 'Mine', roundLimit })) as { members: Record<string, unknown>[]; gates: object[] };
   const led = (fields: object) => ({
     ...pairFile(),

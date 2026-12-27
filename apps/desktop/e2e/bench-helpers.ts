@@ -3,6 +3,7 @@ import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { test } from './launch.ts';
+import { viewport } from './board-helpers.ts';
 
 /**
  * What the benchmarks (`render-bench.spec.ts`, `agents-bench.spec.ts`) record and how they move the
@@ -351,16 +352,6 @@ export function tracer(session: CDPSession): Tracer {
       writeFileSync(test.info().outputPath(`trace-${name}.json`), JSON.stringify({ traceEvents: events }));
     },
   };
-}
-
-/** The board's viewport: React Flow's transform on its viewport element. */
-async function viewport(window: Page): Promise<{ x: number; y: number; zoom: number }> {
-  const style = (await window.locator('.react-flow__viewport').getAttribute('style')) ?? '';
-  // A number as CSS writes it, exponent too: a pan that eases to a stop can leave `-1.3635e-06px`.
-  const number = String.raw`(-?[\d.]+(?:e[-+]?\d+)?)`;
-  const match = new RegExp(String.raw`translate\(${number}px,\s*${number}px\)\s*scale\(${number}\)`).exec(style);
-  if (!match) throw new Error(`unexpected viewport transform: ${style}`);
-  return { x: Number(match[1]), y: Number(match[2]), zoom: Number(match[3]) };
 }
 
 /**

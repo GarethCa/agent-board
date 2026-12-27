@@ -1,9 +1,10 @@
 import { spawnSync } from 'node:child_process';
-import { existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, mkdirSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { createConnection } from 'node:net';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { DaemonRpcError } from '../src/client.ts';
+import { CONFIG_COPIES_DIR } from '../src/config-copy.ts';
 import { DaemonAlreadyRunningError } from '../src/lock.ts';
 import { DatabaseSync } from 'node:sqlite';
 import { MIGRATIONS, migrate, type Migration } from '../src/migrate.ts';
@@ -37,7 +38,8 @@ async function rawExchange(socketPath: string, lines: string[], replies: number)
 
 describe('daemon API over the socket', () => {
   it('reports health: version, protocol, pid, schema version and hook port', async () => {
-    const daemon = await startTestDaemon();
+    const dataDir = tempDataDir();
+    const daemon = await startTestDaemon({ dataDir });
     const client = await connectTestClient(daemon);
 
     const health = await client.call('daemon.health');
@@ -53,11 +55,6 @@ describe('daemon API over the socket', () => {
       homeDir: expect.any(String),
     });
     expect(daemon.hookPort).toBeGreaterThan(0);
-  });
-
-  it('opens the database in the data dir and applies the migrations', async () => {
-    const dataDir = tempDataDir();
-    await startTestDaemon({ dataDir });
     expect(existsSync(daemonPaths(dataDir).database)).toBe(true);
   });
 
@@ -181,6 +178,17 @@ describe('daemon API over the socket', () => {
     expect(Buffer.byteLength(daemon.socketPath)).toBeLessThanOrEqual(100);
     const client = await connectTestClient(daemon);
     await expect(client.call('daemon.health')).resolves.toMatchObject({ pid: process.pid });
+  });
+
+  it('lets go of its lock when the folder for its config copies cannot be emptied', async () => {
+    const dataDir = tempDataDir();
+    const left = join(dataDir, CONFIG_COPIES_DIR, 'left');
+    mkdirSync(left, { recursive: true });
+    writeFileSync(join(left, 'config'), '');
+    chmodSync(left, 0o500);
+    onTestFinished(() => chmodSync(left, 0o700));
+    await expect(startTestDaemon({ dataDir })).rejects.toThrow(/git-config-copies/);
+    expect(existsSync(daemonPaths(dataDir).lock)).toBe(false);
   });
 
   it('removes its socket and lock when stopped', async () => {

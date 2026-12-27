@@ -18,10 +18,10 @@ import { tmpdir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { scrubBoardEnv } from '../../packages/fake-harness/src/board-guard.ts';
 import { flakyTests } from '../e2e-flaky/flaky.ts';
+import { countsNote } from '../e2e-progress/progress.ts';
 import { acquireLock } from '../e2e-lock/lock.ts';
 import { reapWorktree } from '../e2e-lock/reap.ts';
 import { keepAwake, readBatteryNote, readSleeps, sleepNote } from '../machine-sleep/sleeps.ts';
-import { readGrowthNote, startPortWatch } from '../mach-ports/ports.ts';
 import { releaseRulePaths, selectChecks } from './select.ts';
 import { leakCheckStep, runStages, stepsFor, type Step } from './steps.ts';
 import { filesNamingTickets } from './ticket-ids.ts';
@@ -71,11 +71,13 @@ function changedFiles(): { files: string[]; base: string } {
 /**
  * Each step's wall-clock limit in minutes, as in check-local.sh: about three times a usual run on a loaded machine, and
  * more for the unit tests, which may run on one worker per project. Past it, scripts/deadline kills the step and
- * everything it started.
+ * everything it started. The Playwright steps' limits leave room for a slow run of every test, as a stuck run is
+ * stopped once no test has finished for STALL_MIN, which is longer than any one test's timeout.
  */
-const LIMIT_MIN: Record<string, number> = { unit: 45, processes: 45, server: 15, visual: 10, e2e: 30 };
+const LIMIT_MIN: Record<string, number> = { unit: 45, processes: 45, server: 15, visual: 40, e2e: 75 };
+const STALL_MIN = 10;
 const limitOf = (step: Step): number => LIMIT_MIN[step.name] ?? 10;
-/** scripts/deadline's exit status, and the start of the line it prints, for a step that ran past its limit. */
+/** scripts/deadline's exit status, and the start of the line it prints, for a step it stopped. */
 const TIMED_OUT = 124;
 const DEADLINE_MARK = 'deadline: stage';
 
@@ -110,6 +112,14 @@ process.once('SIGTERM', () => void stop('SIGTERM'));
 process.once('SIGHUP', () => void stop('SIGHUP'));
 
 const reportOf = (step: Step, logDir: string): string => join(logDir, `${step.name}.json`);
+const progressOf = (step: Step, logDir: string): string => join(logDir, `${step.name}.progress`);
+
+/** The outcome of a step the deadline stopped, from the line it printed, with how far a Playwright run got. */
+function cutOff(step: Step, logDir: string, stopLine: string): string {
+  const why = stopLine.includes('made no progress') ? `no test finished for ${STALL_MIN} min` : `over its ${limitOf(step)} min limit`;
+  const counts = step.playwright ? countsNote(progressOf(step, logDir)) : undefined;
+  return `FAIL: ${why}${counts === undefined ? '' : ` (${counts})`}`;
+}
 
 /** The flaky tests of a Playwright step's run, none if it wrote no report. */
 function flakyOf(step: Step, logDir: string): string[] {
@@ -125,21 +135,24 @@ function run(step: Step, logDir: string): Promise<{ name: string; outcome: strin
   const started = Date.now();
   const log = createWriteStream(join(logDir, `${step.name}.log`));
   return new Promise((resolve) => {
-    const argv = [join(root, 'scripts', 'deadline', 'main.ts'), step.name, String(limitOf(step)), '--', ...step.argv];
-    // A report left in a reused log dir by an earlier run would name its flaky tests as this run's.
-    if (step.playwright) rmSync(reportOf(step, logDir), { force: true });
-    const env = step.playwright ? { ...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: reportOf(step, logDir) } : process.env;
+    const stall = step.playwright ? ['--stall', String(STALL_MIN), progressOf(step, logDir)] : [];
+    const argv = [join(root, 'scripts', 'deadline', 'main.ts'), step.name, String(limitOf(step)), ...stall, '--', ...step.argv];
+    // A report left in a reused log dir by an earlier run would name its flaky tests as this run's, and its progress too.
+    if (step.playwright) for (const old of [reportOf(step, logDir), progressOf(step, logDir)]) rmSync(old, { force: true });
+    const env = step.playwright ? { ...process.env, PLAYWRIGHT_JSON_OUTPUT_FILE: reportOf(step, logDir), CHECK_PROGRESS_FILE: progressOf(step, logDir) } : process.env;
     const child = spawn(process.execPath, argv, { cwd: root, env, stdio: ['ignore', 'pipe', 'pipe'], detached: true });
     running.add(child);
     child.stdout.pipe(log, { end: false });
     child.stderr.pipe(log, { end: false });
+    // The pre-flight's warnings fail nothing, so no one would open its log for them.
+    if (step.name === 'preflight') child.stderr.on('data', (chunk: Buffer) => { for (const line of lines(chunk.toString())) if (line.startsWith('preflight: WARN: ')) console.log(line); });
     // A command can exit 124 on its own; only the deadline's own line means it ran over.
-    let overLimit = false;
-    child.stderr.on('data', (chunk: Buffer) => { overLimit ||= chunk.toString().includes(DEADLINE_MARK); });
+    let stopLine = '';
+    child.stderr.on('data', (chunk: Buffer) => { if (chunk.includes(DEADLINE_MARK)) stopLine = chunk.toString(); });
     child.on('close', (code) => {
       running.delete(child);
       log.end();
-      const outcome = code === 0 ? 'pass' : code === TIMED_OUT && overLimit ? `FAIL: over its ${limitOf(step)} min limit` : 'FAIL';
+      const outcome = code === 0 ? 'pass' : code === TIMED_OUT && stopLine !== '' ? cutOff(step, logDir, stopLine) : 'FAIL';
       if (!quick) console.log(`${step.name}: ${outcome} (log: ${join(logDir, `${step.name}.log`)})`);
       resolve({ name: step.name, outcome, seconds: Math.round((Date.now() - started) / 1000) });
     });
@@ -212,10 +225,6 @@ if (plan.full) {
   const started = Date.now();
   const batteryAtStart = await readBatteryNote();
   if (!quick && batteryAtStart !== undefined) console.log(batteryAtStart);
-  // Programs started under Rosetta leave ports in its daemon, and enough of them panic the machine: log the growth and
-  // say it beside the table (scripts/mach-ports).
-  const portsLog = join(logDir, 'ports.log');
-  if (!quick) startPortWatch(process.pid, portsLog);
   const results = new Map<string, { outcome: string; seconds: number }>();
   const settle = async (step: Step): Promise<void> => {
     const r = await run(step, logDir);
@@ -285,8 +294,6 @@ if (plan.full) {
   }
   const slept = sleepNote(await readSleeps(new Date(started)), new Date(started), new Date());
   if (slept !== undefined) console.log(`\n${slept}`);
-  const ports = quick ? undefined : await readGrowthNote(portsLog, process.pid);
-  if (ports !== undefined) console.log(`\n${ports}`);
   // Read again: plugged in or unplugged since the start, the end is what the next run inherits.
   const batteryNow = await readBatteryNote();
   if (batteryNow !== undefined) console.log(`\n${batteryNow}`);

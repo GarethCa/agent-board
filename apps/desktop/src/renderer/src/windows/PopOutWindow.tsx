@@ -14,7 +14,7 @@ import { NO_TILE_ACTIONS, TileActionsContext } from '../board/tile';
 import { tileNodeId } from '../board/tiles';
 import { frostedClasses } from '../board/paused';
 import { useNeedsYouShows } from '../needs-you-setting';
-import { requestReviewPage, reviewPageOfKey } from '../review/open-review-page';
+import { requestReviewPage } from '../review/open-review-page';
 import { requestPopUpReview } from '../review/review-tab';
 import { useWrittenReviewPages } from '../review/ReviewPagesProvider';
 import { SessionWindow } from '../session/SessionWindow';
@@ -22,7 +22,7 @@ import { dropKey } from '../session/shell-moves';
 import { requestTab } from '../session/tab-request';
 import type { AttachState } from '../session/TerminalPane';
 import { Button, useToast } from '../ui';
-import { POP_OUT_DROPS, popOutActions } from './pop-out-actions';
+import { POP_OUT_DROPS, popOutActions, showAsked } from './pop-out-actions';
 import { withChange } from './live-agents';
 import { keptLayout } from '../session/use-window-panes';
 import { PopOutSpotlight } from './PopOutSpotlight';
@@ -41,9 +41,7 @@ const sheetContextOf = (kind: WindowTarget['kind']) => () => (kind === 'session'
 export function PopOutWindow({ target: opened }: { target: WindowTarget }) {
   // Its ⌘K switcher may show another session in it.
   const [target, setTarget] = useState(opened);
-  useEffect(() => {
-    document.title = target.title;
-  }, [target.title]);
+  useWindowTitle(target.title);
   const [moveProblem, setMoveProblem] = useState<string>();
   usePopOutMoves(setMoveProblem);
   const notice = <Notice problem={moveProblem} />;
@@ -109,28 +107,18 @@ function PoppedSession({ target, notice }: PoppedProps) {
   useWindowTitle(agent?.name);
   useEffect(
     () =>
-      window.agentBoard.windows.onReviewAsked((tab) => {
-        // A review page's chip on the board asks for its tab; anything else is one of the header's views.
-        const page = tab === undefined ? undefined : reviewPageOfKey(tab);
-        if (page !== undefined) requestTab(id, page);
-        else requestPopUpReview(tab ?? id);
-      }),
+      window.agentBoard.windows.onReviewAsked((tab, start) => showAsked({ sessionId: id, requestTab, requestReviewTab: requestPopUpReview }, tab, start)),
     [id],
   );
   if (agent !== undefined) return <PoppedAgent agent={agent} agents={agents} target={target} notice={notice} />;
   return (
     <SessionWindow
-      content={{ kind: 'session', sessionId: id, agent }}
+      content={{ kind: 'session', sessionId: id }}
       title={title}
       placement="own-window"
       onClose={() => window.close()}
       onPopIn={popIn(target)}
-      notice={
-        <>
-          {notice}
-          {agent && <HeldPromptsNotice agent={agent} />}
-        </>
-      }
+      notice={notice}
     />
   );
 }

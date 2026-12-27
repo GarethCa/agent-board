@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { launch, screen, showTerminalView, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
+import { launch, screen, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { serveWebPages } from './web-server.ts';
@@ -15,7 +15,6 @@ test('an address after a line of emoji is drawn where the terminal holds it: a �
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', server.url);
     await tile(window).dblclick();
-    await showTerminalView(window);
     const rows = screen(window);
     await expect(rows).toContainText('⚠️', { timeout: TURN_MS });
 

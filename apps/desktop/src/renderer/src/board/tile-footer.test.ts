@@ -10,6 +10,10 @@ const schedule = { cron: '0 9 * * 2', prompt: 'Go', enabled: true, nextRunAt: nu
 const agent = (fields: Partial<Agent> = {}) =>
   ({ model: null, effort: null, effortPending: null, role: null, roleName: null, issue: null, pullRequests: [], pushedPullRequests: [], schedule: null, muted: false, seen: false, notice: null, workFinishedAt: null, startup: null, ...fields }) as Agent;
 
+const badge = (width: number, rank: number): FooterItem => ({ kind: 'badge', width, rank });
+const fixed = (width: number): FooterItem => ({ kind: 'fixed', width });
+const plus = (width: number): FooterItem => ({ kind: 'plus', width });
+
 describe('a tile’s footer', () => {
   it('is empty for an agent with nothing to show', () => {
     expect(tileFooter(agent())).toEqual({ shown: [], folded: [], overflow: { jobs: [], pullRequests: [] } });
@@ -75,7 +79,6 @@ describe('a tile’s footer', () => {
     expect(badgeLine({ kind: 'effort', effort: 'xhigh', pending: null }, 0)).toBe('Reasoning: Extra high');
     expect(badgeLine({ kind: 'effort', effort: 'max', pending: 'after-turn' }, 0)).toBe('Reasoning: Max, after this turn');
     expect(foldRanking(shown).map((index) => shown[index]!.kind)).toEqual(['role', 'effort', 'model']);
-    expect(tileFooter(agent()).shown).toEqual([]);
   });
 
   it('shows a level still to be taken, the harness’s own included, as pending', () => {
@@ -96,12 +99,10 @@ describe('a tile’s footer', () => {
     expect(footer.shown).toEqual([{ kind: 'issue', issue }, { kind: 'finished', at: workFinishedAt }, { kind: 'pr', pr: pr(214) }]);
     expect(foldRanking(footer.shown)).not.toContain(1);
     expect(badgeLine({ kind: 'finished', at: workFinishedAt }, 0)).toBe('Says its work is finished');
-    expect(tileFooter(agent({ workFinishedAt: null })).shown).toEqual([]);
   });
 
   it('shows one shells chip after the rest when the agent has shells, however many, and none without', () => {
     expect(tileFooter(agent({ issue, muted: true }), 3).shown).toEqual([{ kind: 'issue', issue }, { kind: 'muted' }, { kind: 'shells' }]);
-    expect(tileFooter(agent(), 0).shown).toEqual([]);
   });
 
   it('shows only the model, role and issue while the agent starts: no pull request, schedule, mute, shells or finished yet', () => {
@@ -134,9 +135,7 @@ describe('which badges fold first', () => {
     const { shown } = tileFooter(agent({ model: 'opus', role: 'reviewer', issue, schedule, muted: true, pullRequests: [pr(1), pr(2)] }), 2);
     const order = foldRanking(shown).map((index) => shown[index]!.kind);
 
-    expect(order.indexOf('role')).toBeLessThan(order.indexOf('model'));
     expect(order).toEqual(['shells', 'schedule', 'role', 'model', 'muted', 'pr', 'pr']);
-    expect(order).not.toContain('issue');
   });
 
   it('folds the later pull request first', () => {
@@ -162,10 +161,6 @@ describe('which badges fold first', () => {
 });
 
 describe('how many badges fold to keep the footer to two lines', () => {
-  const badge = (width: number, rank: number): FooterItem => ({ kind: 'badge', width, rank });
-  const fixed = (width: number): FooterItem => ({ kind: 'fixed', width });
-  const plus = (width: number): FooterItem => ({ kind: 'plus', width });
-
   it('folds nothing when it all fits in two lines', () => {
     const items = [badge(60, 0), badge(60, 1), badge(60, 2), plus(20), fixed(50)];
 
@@ -235,9 +230,6 @@ describe('the quiet tile’s footer', () => {
 });
 
 describe('a button shown only on hover, in the footer', () => {
-  const badge = (width: number, rank: number): FooterItem => ({ kind: 'badge', width, rank });
-  const fixed = (width: number): FooterItem => ({ kind: 'fixed', width });
-  const plus = (width: number): FooterItem => ({ kind: 'plus', width });
   const hover = (width: number): FooterItem => ({ kind: 'hover', width });
   // A scheduled agent's footer: its setup, its clock (the first badge to fold), the "+N", its state and Wake now.
   const scheduled = (wake: number) => [badge(90, 1), badge(100, 0), plus(25), fixed(90), hover(wake)];
@@ -262,10 +254,6 @@ describe('a button shown only on hover, in the footer', () => {
 });
 
 describe('a huddle’s band, in the footer', () => {
-  const badge = (width: number, rank: number): FooterItem => ({ kind: 'badge', width, rank });
-  const fixed = (width: number): FooterItem => ({ kind: 'fixed', width });
-  const plus = (width: number): FooterItem => ({ kind: 'plus', width });
-
   it("folds a huddle band's issue chip, then its pull request, and never its age", () => {
     // A Porthole or Shelf band: its state word, its issue and pull request chips, the "+N", then its age, which never
     // folds (285 wide with nothing folded).

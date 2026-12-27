@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { appendFileSync, writeFileSync } from 'node:fs';
 import { test, connectedDaemonPid, launchApp, removeDataDir, tempDataDir } from './launch.ts';
+import { viewport } from './board-helpers.ts';
 
 /**
  * What the board is filled with. The gate is 200 tiles; a second scenario adds 300 sticky notes beside 30 tiles, under the
@@ -79,14 +80,6 @@ function summarise(gaps: number[]): PhaseResult {
   const sorted = [...gaps].sort((a, b) => a - b);
   const at = (p: number) => Number(sorted[Math.min(sorted.length - 1, Math.floor(sorted.length * p))]!.toFixed(1));
   return { frames: sorted.length, p50Ms: at(0.5), p95Ms: at(0.95), p99Ms: at(0.99), maxMs: at(1) };
-}
-
-/** The board's viewport transform: pan offset in screen px, and zoom. */
-async function viewport(window: Page): Promise<{ x: number; y: number; zoom: number }> {
-  const style = (await window.locator('.react-flow__viewport').getAttribute('style')) ?? '';
-  const match = /translate\(([-\d.]+)px,\s*([-\d.]+)px\)\s*scale\(([-\d.]+)\)/.exec(style);
-  if (!match) throw new Error(`unexpected viewport transform: ${style}`);
-  return { x: Number(match[1]), y: Number(match[2]), zoom: Number(match[3]) };
 }
 
 /** Adds the numbers to the GitHub Actions job summary, so p99 is visible on CI even though it can't fail there. */

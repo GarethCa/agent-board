@@ -14,9 +14,8 @@ import {
   type WorkCategorySet,
 } from './protocol.ts';
 
-/** The four groups the seven fall in, in their order: each sets its categories' place, and what the user reads first. */
-export const WORK_GROUPS = ['on-you', 'stuck', 'on-others', 'on-its-own'] as const;
-export type WorkGroup = (typeof WORK_GROUPS)[number];
+/** The four groups the seven fall in. WORK_CATEGORIES has the order the user reads them in. */
+export type WorkGroup = 'on-you' | 'stuck' | 'on-others' | 'on-its-own';
 
 export const WORK_CATEGORY_GROUP: Record<WorkCategory, WorkGroup> = {
   'needs-help': 'on-you',

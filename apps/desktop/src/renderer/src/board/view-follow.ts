@@ -1,4 +1,5 @@
 import { getViewportForBounds, type Rect, type Viewport } from '@xyflow/react';
+import { boundsOf } from '../geometry';
 
 /** How much room a tile brought into view keeps round it, as a share of the view. */
 export const FIT_MARGIN = 0.15;
@@ -159,11 +160,7 @@ export function fitBelowChrome<Done>(flow: { fitView(options: { maxZoom: number;
 }
 
 /** The box round all the rooms: the width between the side panels, the view's whole height. */
-function span(rooms: [Rect, ...Rect[]]): Rect {
-  const x = Math.min(...rooms.map((room) => room.x));
-  const y = Math.min(...rooms.map((room) => room.y));
-  return { x, y, width: Math.max(...rooms.map((room) => room.x + room.width)) - x, height: Math.max(...rooms.map((room) => room.y + room.height)) - y };
-}
+const span = (rooms: [Rect, ...Rect[]]): Rect => boundsOf(rooms)!;
 
 /** Where a part of the board is drawn in the view at `at`. */
 const drawnAt = (rect: Rect, at: Viewport): Rect => ({ x: rect.x * at.zoom + at.x, y: rect.y * at.zoom + at.y, width: rect.width * at.zoom, height: rect.height * at.zoom });

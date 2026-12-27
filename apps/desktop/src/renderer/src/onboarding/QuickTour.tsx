@@ -34,8 +34,8 @@ const STOPS: TourStop[] = [
     target: '[data-tour="add-zone"]',
     icon: <SquareDashedMousePointer />,
     eyebrow: 'Add zone',
-    title: 'Add a zone: a group, or one for a repo',
-    body: `Press ${keyText('make.zone')} and drag out where it goes. It starts as a group; bind it to a GitHub repo, a Linear team or a recent folder now or later, and it can follow its GitHub or Linear issues.`,
+    title: 'Add a zone, with a repo or without',
+    body: `Press ${keyText('make.zone')} and drag out where it goes. It starts with no repo; bind it to a GitHub repo, a Linear team or a recent folder now or later, and it can follow its GitHub or Linear issues.`,
   },
   {
     target: '[data-tour="needs-you"]',

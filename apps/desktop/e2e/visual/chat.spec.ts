@@ -1,12 +1,12 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { appendFileSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, CHAT_LOOKS, closeChatView, ENVELOPE, launch, listFinishedTurns, openChatView, pickChatLook, sessionWindow, spawnAgent, tile, tileAction, transcriptIn, TURN_MS } from '../agent-helpers.ts';
+import { agents, CHAT_LOOKS, closeChatView, ENVELOPE, launch, listFinishedTurns, minimiseWindow, openChatView, pickChatLook, sessionWindow, spawnAgent, tile, tileAction, transcriptIn, TURN_MS } from '../agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from '../launch.ts';
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinRandomText, settle } from '../render.ts';
 import { scratch } from '../scratch.ts';
 import { crowdedPanel, LONG } from '../master-helpers.ts';
-import { SHOT, needsBaselines, PACK_SHOTS, pinChatTimes, scrolledToEnd } from './shared.ts';
+import { SHOT, needsBaselines, PACK_SHOTS, pinChatTimes, scrolledToEnd, shootAtRest } from './shared.ts';
 import { showTileParts } from '../settings-helpers.ts';
 
 test.use({ viewport: null });
@@ -84,9 +84,7 @@ for (const { theme, scheme } of [{ theme: 'light', scheme: 'light' }, { theme: '
       await pinChatTimes(window);
       // Off the header, which shows the chat's Expand all while the pointer is on it.
       await window.mouse.move(2, 2);
-      await ignorePointer(window);
-      await settle(window);
-      await expect.soft(sessionWindow(window)).toHaveScreenshot(`${shot}.png`, SHOT);
+      await shootAtRest(window, sessionWindow(window), `${shot}.png`);
     } finally {
       await app.close();
       await removeDataDir(dataDir);
@@ -133,10 +131,7 @@ for (const look of CHAT_LOOKS) {
         await window.mouse.move(VIEWPORT.width - 4, VIEWPORT.height / 2);
         await pinRandomText(window);
         await pinChatTimes(window);
-        let restorePointer = await ignorePointer(window);
-        await settle(window);
-        await expect.soft(sessionWindow(window)).toHaveScreenshot(`${shots[0]}.png`, SHOT);
-        await restorePointer();
+        await shootAtRest(window, sessionWindow(window), `${shots[0]}.png`);
         if (look === 'Hover') {
           // The pointer is the point here, so it is not ignored: on the run, the shot shows what it opens.
           const run = chat.getByTestId('chat-ruled').last();
@@ -149,7 +144,7 @@ for (const look of CHAT_LOOKS) {
         // Denied from the chat, so nothing waits in the Captain's For you.
         await chat.getByTestId('chat-live').getByRole('button', { name: 'Deny Bash' }).click();
         await expect(chat.getByTestId('chat-live')).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
-        await window.getByRole('button', { name: 'Close session window' }).click();
+        await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
 
         // The Captain, its usage limit hit, in its panel.
         await window.getByTestId('master-button').click();
@@ -163,7 +158,7 @@ for (const look of CHAT_LOOKS) {
         await window.addStyleTag({ content: '.master-panel * { scrollbar-width: none; }' });
         await pinRandomText(window);
         await pinChatTimes(window);
-        restorePointer = await ignorePointer(window);
+        const restorePointer = await ignorePointer(window);
         // Its chat at its end, where it follows the conversation to, the usage limit's row in view.
         const log = panel.getByTestId('chat-view');
         await expect.poll(() => log.evaluate((element) => element.scrollHeight - element.scrollTop - element.clientHeight)).toBeLessThanOrEqual(1);
@@ -208,10 +203,7 @@ test("a failed call opened in Thread, the bar over a chat scrolled away from its
       await window.mouse.move(VIEWPORT.width - 4, VIEWPORT.height / 2);
       await pinRandomText(window);
       await pinChatTimes(window);
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(session).toHaveScreenshot(`${name}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, session, `${name}.png`);
     };
 
     // A turn whose one call failed, written into the transcript: the fake agent's own calls all work.
@@ -347,10 +339,7 @@ for (const theme of ['light', 'dark'] as const) {
         await pinChatTimes(window);
         // Off the header, which shows the chat's Expand all while the pointer is on it.
         await window.mouse.move(2, 2);
-        const restorePointer = await ignorePointer(window);
-        await settle(window);
-        await expect.soft(sessionWindow(window)).toHaveScreenshot(`${shotOf(look, narrow)}.png`, SHOT);
-        await restorePointer();
+        await shootAtRest(window, sessionWindow(window), `${shotOf(look, narrow)}.png`);
       }
     } finally {
       await app.close();
@@ -411,10 +400,7 @@ for (const theme of ['light', 'dark'] as const) {
         await pinChatTimes(window);
         // Off the header, which shows the chat's Expand all while the pointer is on it.
         await window.mouse.move(2, 2);
-        const restorePointer = await ignorePointer(window);
-        await settle(window);
-        await expect.soft(sessionWindow(window)).toHaveScreenshot(`${shotOf(look)}.png`, SHOT);
-        await restorePointer();
+        await shootAtRest(window, sessionWindow(window), `${shotOf(look)}.png`);
       }
     } finally {
       await app.close();
@@ -471,10 +457,7 @@ for (const theme of ['light', 'dark'] as const) {
       });
       // Off the header, which shows the chat's Expand all while the pointer is on it.
       await window.mouse.move(2, 2);
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(sessionWindow(window)).toHaveScreenshot(`${shot}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, sessionWindow(window), `${shot}.png`);
     } finally {
       await app.close();
       await removeDataDir(dataDir);
@@ -504,7 +487,7 @@ test("the dark theme: a review doc in its implementer's session window, then its
     await spawnAgent(window, 'monorepo', 'Write the code');
     const coder = tile(window).filter({ hasText: 'Write the code' });
     await expect(coder).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
-    await tileAction(coder, 'Review its work', 'Review & gate');
+    await tileAction(coder, 'Review its work', 'Agent');
     // The fake reviewer types its doc a word at a time.
     await expect(window.locator('[data-testid="agent-tile"][data-reviewer]')).toHaveAttribute('data-state', 'done', { timeout: 30_000 });
     // The review chip can fold into +N on a crowded tile: open it from there.
@@ -624,23 +607,17 @@ for (const theme of ['light', 'dark'] as const) {
       const forYou = panel.locator('.master-panel-for-you');
       await forYou.evaluate((list) => (list.scrollTop = list.scrollHeight));
       await expect(panel.locator('.master-digest .chat-md-code')).toBeInViewport({ ratio: 1 });
-      let restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('.board')).toHaveScreenshot(`${prefix}master-panel.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('.board'), `${prefix}master-panel.png`);
       await forYou.evaluate((list) => (list.scrollTop = 0));
       // The dock is shot once, in the light theme.
       if (theme === 'dark') return;
 
       // A window minimised to the dock: the panel ends above it, the zoom bar beside it.
       await tile(window).first().dblclick();
-      await window.getByRole('button', { name: 'Minimise session window' }).click();
+      await minimiseWindow(window);
       await expect(window.getByTestId('dock-item')).toHaveCount(1);
       await pinRandomText(window);
-      restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('.board')).toHaveScreenshot('master-panel-dock.png', SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('.board'), 'master-panel-dock.png');
     } finally {
       await app.close();
       await removeDataDir(dataDir);
@@ -668,10 +645,7 @@ test('first-run onboarding: each step, with nothing installed, and the last in d
     const step = async (shot: string, ready: () => Promise<void>, next: () => Promise<void>) => {
       await ready();
       await pinRandomText(window);
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('body')).toHaveScreenshot(`${shot}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('body'), `${shot}.png`);
       await next();
     };
     await step('onboarding-welcome', () => expect(window.getByRole('dialog', { name: 'Welcome to agent-board' })).toBeVisible(), () =>

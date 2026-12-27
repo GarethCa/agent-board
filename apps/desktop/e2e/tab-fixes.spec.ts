@@ -1,17 +1,15 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { launch, sessionWindow, showTerminalView, spawnAgent, tile, TURN_MS, windowKey } from './agent-helpers.ts';
+import { launch, liveSessions, sessionWindow, spawnAgent, tabNamed, tile, TURN_MS, windowKey } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 const tabs = (page: Page) => sessionWindow(page).getByTestId('session-tab');
-const tabNamed = (page: Page, name: string) => tabs(page).filter({ has: page.getByRole('tab', { name, exact: true }) });
 /** The tab showing: its panes, and the terminal of its focused pane. */
 const shown = (page: Page) => sessionWindow(page).locator('[data-testid="session-tab-view"]:not([hidden])');
 const shownScreen = (page: Page) => shown(page).locator('.shell-pane[data-focused="true"] .xterm-rows');
 /** The focused pane's terminal input, in the tab showing. */
 const paneInput = (page: Page) => shown(page).locator('.shell-pane[data-focused="true"] .xterm-helper-textarea');
-const liveSessions = (page: Page) => page.evaluate(() => window.agentBoard.sessions.list());
 
 /** An agent waiting at its prompt, its session window open on its own tab. */
 async function openAgent(page: Page, app: Parameters<typeof pickFolderNext>[0], repo: string): Promise<void> {
@@ -20,7 +18,6 @@ async function openAgent(page: Page, app: Parameters<typeof pickFolderNext>[0], 
   await spawnAgent(page, 'monorepo', 'Pick a database');
   await expect(tile(page)).toHaveCount(1);
   await tile(page).dblclick();
-  await showTerminalView(page);
   await expect(shownScreen(page)).toContainText('Which database should I use', { timeout: TURN_MS });
 }
 

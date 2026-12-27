@@ -8,7 +8,7 @@ The needs-you inbox listed every live agent `waiting` or needing permission. Hoo
 ## Only explicit requests, by default
 
 - **The rule is one function** (`needsYouKind` in the protocol): a permission prompt pending (or `needs-permission`), a question (`ask`), a plan waiting on a decision, or a flag that reaches the user, in that order; with `DaemonSettings.needsYouShows: 'turns'`, also an agent `waiting` at its prompt. The inbox, the pill, the dock badge, each tile's needs-you look and pill, the switcher, the daemon's start banner and notifications all read it with the one setting, so they agree. The daemon keeps the setting and tells every client when it changes (`settings.updated`).
-- **The default is explicit requests only.** A turn ending is no request: the agent's tile looks idle, and the inbox, pill and notifications say nothing. The old behaviour stays one switch away, in Settings › Alerts › Notifications.
+- **The default is explicit requests only.** A turn ending is no request: the agent's tile looks idle, and the inbox, pill and notifications say nothing. The old behaviour stays one switch away, in Settings › Alerts › Needs you list.
 - **A permission prompt always counts**, whoever started the agent: only the user can allow or deny a tool. A question and a plan count when an agent the user started (or an orchestrator) puts them; a crew member's go to its orchestrator, below. A first version listed a crew member's questions and plans for the user too, as only the user answers a held question (ADR-0014); that went against the decision that only orchestrators, top-level agents and permission prompts reach Needs you, so they became flags.
 
 ## A flag: "please look", with nothing held
@@ -50,11 +50,11 @@ The daemon works this out from the cards it keeps, and gives each live agent the
 
 ## Notifications follow the list
 
-`createAgentAlerts` raises one OS notification per new request in the inbox, with its reason. It keeps, per agent, every request standing as it was last heard (its permission prompts as one, each question id, plan version and flag id), not only the most pressing: a request is told of once while it stands, so a flag that outlasts a permission prompt isn't told of again, and one raised behind a question still is. One that goes is forgotten, so its return is news. A turn ending, a failure and an end raise none. `notifications` turns them off, and `notifyInFront` (off by default) whether they come while one of the app's windows is in front and drawn. A muted agent still raises none.
+The daemon decides what to notify about, and the app draws the banners (ADR-0040): one notification per new request in the inbox, with its reason. It keeps, per agent, every request standing as it was last heard (its permission prompts as one, each question id, plan version and flag id), not only the most pressing: a request is told of once while it stands, so a flag that outlasts a permission prompt isn't told of again, and one raised behind a question still is. One that goes is forgotten, so its return is news. A turn ending, a failure and an end raise none. `notifications` turns them off, and `notifyInFront` (off by default) whether they come while one of the app's windows is in front and drawn. A muted agent still raises none.
 
-## The Simplified design's list adds what isn't a request
+## The list adds what isn't a request
 
-Under the Simplified design the list has two sections after the requests: changes ready to accept and problems (ADR-0022). They are what the agent's tile already says needs a look, not requests, so `needsYouKind` doesn't count them. The pill, the dock badge and notifications don't count them either, and they aren't listed in Classic's popover.
+The list also has changes ready to accept and problems. They are what the agent's tile already says needs a look, not requests, so `needsYouKind` doesn't count them. The pill, the dock badge and notifications don't count them either.
 
 ## What a request takes, a command to run, and Dismiss
 

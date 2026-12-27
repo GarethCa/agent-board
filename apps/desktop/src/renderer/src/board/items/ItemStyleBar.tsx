@@ -1,6 +1,6 @@
 import { createContext, useRef, useState, type ReactNode } from 'react';
-import { TEXT_FONT_SIZES, type ColorSlot, type FillSlot } from '@agent-board/daemon/protocol';
-import { ChevronDown, Minus, Plus } from 'lucide-react';
+import { TEXT_ALIGNS, TEXT_FONT_SIZES, type ColorSlot, type FillSlot, type TextAlign } from '@agent-board/daemon/protocol';
+import { AlignCenter, AlignLeft, AlignRight, ChevronDown, Minus, Plus } from 'lucide-react';
 import { stepFontSize } from './text-style';
 import { NodeToolbar, Position } from '@xyflow/react';
 import { Button, Input, Popover, Swatch } from '../../ui';
@@ -241,6 +241,16 @@ export function BarButton({
     </Button>
   );
 }
+
+const ALIGN_ICONS = { left: <AlignLeft />, center: <AlignCenter />, right: <AlignRight /> } as const;
+
+/** How the text sits: left, in the middle or right. */
+export const AlignButtons = ({ align, onPick }: { align: TextAlign; onPick(align: TextAlign): void }) =>
+  TEXT_ALIGNS.map((each) => (
+    <BarButton key={each} name={`Align ${each}`} pressed={align === each} onClick={() => onPick(each)}>
+      {ALIGN_ICONS[each]}
+    </BarButton>
+  ));
 
 /**
  * A sample of the item's own style, drawn from SVG path data, such as a stroke's weight or a shape's outline: not an

@@ -1,8 +1,8 @@
 import { useState, type FormEvent } from 'react';
 import { X } from 'lucide-react';
 import { isMidTurn, launchSettingNames, type Agent, type LaunchSettings } from '@agent-board/daemon/protocol';
-import { ipcErrorMessage } from '../../../shared/errors';
 import { Button, Dialog, ErrorText, Field, Hint, IconButton, Tag, Textarea } from '../ui';
+import { useAction } from '../use-action';
 import { parseEnvLines } from './launch-env';
 
 /**
@@ -22,8 +22,7 @@ export function RestartWithDialog({
 }) {
   const [text, setText] = useState('');
   const [removed, setRemoved] = useState<ReadonlySet<string>>(new Set());
-  const [error, setError] = useState<string>();
-  const [restarting, setRestarting] = useState(false);
+  const { busy: restarting, error, setError, run } = useAction();
   const keepEnv = (agent.launchSettings?.env ?? []).filter((name) => !removed.has(name));
   const settings = launchSettingNames(agent.launchSettings === null ? null : { env: [], settings: agent.launchSettings.settings });
   const midTurn = agent.endedAt === null && isMidTurn(agent);
@@ -31,12 +30,7 @@ export function RestartWithDialog({
     event.preventDefault();
     const parsed = parseEnvLines(text);
     if ('error' in parsed) return setError(parsed.error);
-    setRestarting(true);
-    setError(undefined);
-    onRestart({ env: parsed.env }, keepEnv).then(onClose, (failure: unknown) => {
-      setRestarting(false);
-      setError(ipcErrorMessage(failure));
-    });
+    run(() => onRestart({ env: parsed.env }, keepEnv), onClose);
   };
   return (
     <Dialog

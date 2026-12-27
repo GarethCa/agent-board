@@ -8,7 +8,7 @@ import { clockTime } from './items/agent-note';
 import { whenLabel } from './schedule';
 
 /** What Pause does, as its hint while it can. */
-export const PAUSE_HINT = 'Hibernate it to free its memory: Wake, or a message, starts it again in its conversation';
+export const PAUSE_HINT = 'Frees its memory; Wake starts it where it left off';
 
 /** What Wake does, as its hint. */
 export const WAKE_HINT = 'Start it again, carrying on its conversation';
@@ -118,7 +118,7 @@ export function wakeLabel(act: WakeAct): { label: string; hint: string } {
  * it is mid-turn or waiting on you. Neither for an ended agent, whose Wake restarts it (`wakeAct`).
  */
 export function pauseControl(
-  agent: Pick<Agent, 'endedAt' | 'state' | 'ask' | 'removeAsk' | 'plan' | 'permissions' | 'commands'>,
+  agent: Pick<Agent, 'endedAt' | 'state' | 'ask' | 'removeAsk' | 'plan' | 'permissions' | 'commands' | 'workflows'>,
 ): { action: 'pause' | 'wake'; enabled: boolean; hint: string } | undefined {
   if (asleep(agent)) return { action: 'wake', enabled: true, hint: WAKE_HINT };
   if (agent.endedAt !== null) return undefined;

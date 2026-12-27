@@ -9,3 +9,9 @@ export function iconPress(clicks: number, hasFull: boolean): 'peek' | 'full' {
 export function focusBack(opener: HTMLElement | null, object: () => HTMLElement | null | undefined): HTMLElement | null | undefined {
   return opener?.isConnected === true ? opener : object();
 }
+
+/** The focus has gone nowhere a user put it: to the page, out of the document, or to the dialog itself. */
+export function focusLost(): boolean {
+  const active = document.activeElement;
+  return !(active instanceof HTMLElement) || active === document.body || !active.isConnected || active.getAttribute('role') === 'dialog';
+}

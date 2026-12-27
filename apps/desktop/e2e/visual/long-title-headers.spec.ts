@@ -2,9 +2,9 @@ import { expect, type Locator } from '@playwright/test';
 import { rmSync } from 'node:fs';
 import { launch, openSubmenu, spawnAgent, tile, TURN_MS } from '../agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from '../launch.ts';
-import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinRandomText, settle } from '../render.ts';
+import { RENDER_ARGS, RENDER_ENV, VIEWPORT, pinFonts, pinRandomText, settle } from '../render.ts';
 import { scratch } from '../scratch.ts';
-import { SHOT, THEMES, needsBaselines } from './shared.ts';
+import { SHOT, THEMES, needsBaselines, shootAtRest } from './shared.ts';
 
 /** Where the pop-up's frost level is kept, as Settings › Appearance's slider sets it. */
 const FROST_KEY = 'agent-board.popup-frost';
@@ -25,13 +25,12 @@ async function outside(head: Locator, frame: Locator): Promise<string[]> {
   return found;
 }
 
-// An agent with a very long name, pinned expanded and then in its pop-up, in both designs, light and dark: the name
+// An agent with a very long name, pinned expanded and then in its pop-up, light and dark: the name
 // ellipsises, with its whole text on hover, and every button keeps to the header at its size. The pop-up is as wide
 // as the board less its small margin, no taller than 16:10, over the board frosted, dimmed, or dimmed deeper with reduced
 // transparency. Dragged smaller by a corner it keeps its new size for the next pop-up, and a double-click fits it again.
-for (const design of ['classic', 'simplified'] as const) for (const { theme, suffix: dark } of THEMES) {
-  const suffix = `${design === 'simplified' ? '-simplified' : ''}${dark}`;
-  test(`a long name keeps the expanded tile's and the pop-up's buttons inside them, ${design}, ${theme}`, async () => {
+for (const { theme, suffix } of THEMES) {
+  test(`a long name keeps the expanded tile's and the pop-up's buttons inside them, ${theme}`, async () => {
     test.setTimeout(150_000);
     needsBaselines(`long-title-expanded-header${suffix}`, `long-title-popup-header${suffix}`, `popup-frost${suffix}`, `popup-dim${suffix}`, `popup-frost-reduced-transparency${suffix}`);
     const { dir, repo, env } = scratch('waiting');
@@ -40,7 +39,6 @@ for (const design of ['classic', 'simplified'] as const) for (const { theme, suf
       dataDir,
       { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, AGENT_BOARD_CLICK_OPENS: '', SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' },
       RENDER_ARGS,
-      design === 'simplified' ? { design } : {},
     );
     try {
       await window.setViewportSize(VIEWPORT);
@@ -53,7 +51,7 @@ for (const design of ['classic', 'simplified'] as const) for (const { theme, suf
 
       await tile(window).hover();
       await tile(window).getByRole('button', { name: 'More', exact: true }).click();
-      const group = await openSubmenu(window, design === 'simplified' ? 'Arrange' : 'Board');
+      const group = await openSubmenu(window, 'Board');
       await group.getByRole('menuitem', { name: /^Keep open/ }).click();
       const expanded = window.getByTestId('expanded-tile');
       await expect(expanded).toHaveAttribute('data-pinned', 'true');
@@ -63,10 +61,7 @@ for (const design of ['classic', 'simplified'] as const) for (const { theme, suf
       expect(await outside(expandedHead, expanded)).toEqual([]);
       await window.mouse.move(4, 4);
       await pinRandomText(window);
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(expandedHead).toHaveScreenshot(`long-title-expanded-header${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, expandedHead, `long-title-expanded-header${suffix}.png`);
 
       await expandedHead.locator('.session-window-head-fill').dblclick({ force: true });
       const popup = window.getByTestId('agent-popup');
@@ -90,7 +85,6 @@ for (const design of ['classic', 'simplified'] as const) for (const { theme, suf
       const box = (await popup.boundingBox())!;
       const fit = { width: board.width - 32, height: Math.min(board.height - pad.top - pad.bottom, (board.width - 32) / 1.6) };
       const seen = JSON.stringify({ board, client, pad, box, fit });
-      console.log(`pop-up fit ${suffix || '-classic'}: ${seen}`);
       const centred = (at: { x: number; y: number; width: number; height: number }) => {
         expect(Math.abs(at.x + at.width / 2 - (board.x + board.width / 2)), seen).toBeLessThanOrEqual(1);
         expect(Math.abs(at.y + at.height / 2 - (board.y + pad.top + (board.height - pad.top - pad.bottom) / 2)), seen).toBeLessThanOrEqual(1);

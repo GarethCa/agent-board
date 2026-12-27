@@ -8,10 +8,12 @@ import { ReviewViewer } from '../../review/ReviewViewer';
 import { ActivityLog, useActivity } from '../../orchestrators/ActivityLog';
 import type { ShelfViews } from '../../session/AgentShelves';
 import type { PaneRow } from '../../session/SessionBody';
+import { noteClosedTab } from '../../session/closed-tabs';
+import { dropKey } from '../../session/shell-moves';
 import { requestTab } from '../../session/tab-request';
 import { tabAtDigit } from '../../session/tabs';
 import { stepsSections } from '../../whiteboard/section-keys';
-import { ACTIVITY_TAB, BOARD_TAB, helpersKeptKey, helpersOpenAtFirst, isViewKey, sidebarViews, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpViews, REVIEW_TAB, whiteboardOfTab, type PopUpRowTab, type PopUpView } from '../agent-popup';
+import { ACTIVITY_TAB, BOARD_TAB, helpersKeptKey, helpersOpenAtFirst, isViewKey, leaveView, sidebarViews, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpViews, REVIEW_TAB, whiteboardOfTab, type PopUpRowTab, type PopUpView } from '../agent-popup';
 import { afterClose, closedView, keptBeside, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, steppedTab, viewRow, withKeptOrder, SIMULATOR_KEY, type KeptOrders, type RowKey } from '../popup-tab-row';
 import { besideCandidates, canDropInSplit, dropAtEdge, dropInSplit, openSplit, selectInSplit, tabOnInSplit, type PopupSplit, type SplitSide } from '../popup-split';
 import type { BesideChoice } from '../menu-model';
@@ -23,6 +25,7 @@ import { viewIcon } from './view-icon';
  * A pop-up's row as its tabs act on it: the agents' and views' tabs from `row`, the shown agent's shell tabs from its
  * body. A shell tab on covers the agent's own pane; a view on covers both. Picking an agent brings its own pane forward.
  * A simulator's tab is of the row's own agent, `ownId`: picked while another agent's body shows, that agent's comes back on it.
+ * A tab of the row's closed here is kept, to reopen; the body keeps its own.
  */
 export function usePaneTabs(row: ReturnType<typeof usePopUpRow>, paneRow: PaneRow | undefined, ownId: string) {
   const shell = row.view === undefined ? paneRow?.active : undefined;
@@ -30,7 +33,7 @@ export function usePaneTabs(row: ReturnType<typeof usePopUpRow>, paneRow: PaneRo
   const select = (key: string) => {
     if (isShell(key)) {
       // Off a view, back to the agent the shell is of, and on to its shell.
-      if (row.view !== undefined) row.pick(row.shown.sessionId);
+      leaveView(row);
       paneRow?.select(key);
       return;
     }
@@ -43,7 +46,11 @@ export function usePaneTabs(row: ReturnType<typeof usePopUpRow>, paneRow: PaneRo
     if (key === row.shown.sessionId && row.view === undefined) paneRow?.select(OWN_SURFACE);
     row.pick(key);
   };
-  const close = (key: string) => (isShell(key) ? paneRow?.close(key) : row.close(key));
+  const close = (key: string) => {
+    if (isShell(key)) return paneRow?.close(key);
+    const window = dropKey({ kind: 'agent', id: ownId });
+    if (row.close(key)) noteClosedTab(window, { owner: window, at: undefined, tab: { kind: 'row', key } });
+  };
   return { active: row.view ?? shell ?? row.active, agentOn: row.view === undefined && shell === undefined, select, close };
 }
 
@@ -270,12 +277,12 @@ export function usePopUpRow({
   };
   const back = () => pick(from !== undefined && order.includes(from) && from !== active ? from : own.sessionId);
   // Closing the tab that is on goes back to the one it came from, or its own; that one is on now, so nothing is
-  // marked as come from, and a closed tab is never the one ⌘[ goes back to.
-  const close = (key: string) => {
+  // marked as come from, and a closed tab is never the one ⌘[ goes back to. Returns whether the tab closed.
+  const close = (key: string): boolean => {
     // In a huddle's full view a live helper's tab stays; an ended one's closes, and only its tab goes.
     const helper = helpers.find((each) => each.sessionId === key);
     if (everyHelper && helper !== undefined) {
-      if (endedAs(helper) === undefined) return;
+      if (endedAs(helper) === undefined) return false;
       setClosedEnded((before) => [...before, key]);
     }
     if (key === active) {
@@ -290,6 +297,7 @@ export function usePopUpRow({
     if (key !== active && key === agentTab) setAgentTab(own.sessionId);
     setOpened((before) => closedView(before, key));
     if (keptHelpers.includes(key)) keepHelpers(keptHelpers.filter((each) => each !== key));
+    return order.includes(key);
   };
   // A split routes the keys as it routes a click (`usePopUpSplit`): its row, its tab on and its pick, while it is open.
   const keysRef = useRef<RowKeysTarget>(undefined);

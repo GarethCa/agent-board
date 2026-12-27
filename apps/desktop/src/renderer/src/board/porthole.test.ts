@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { galleryAgent } from './TileGallery';
-import { GLANCE_LEVELS, GLANCE_STATES, glanceFace, type GlanceState } from './glance-tile';
+import { GLANCE_LEVELS, glanceFace, type GlanceState } from './glance-tile';
 import { portholeRing as ringOf, portholeWordTone as toneOf } from './porthole';
 
 // A state at its own level, as every live agent's face is.
@@ -21,9 +21,6 @@ describe("a porthole's ring", () => {
     for (const state of ['idle', 'paused', 'limit', 'review', 'scheduled'] as const) expect(portholeRing(state), state).toBe('plain');
   });
 
-  it('has a ring for every glance state', () => {
-    for (const state of GLANCE_STATES) expect(portholeRing(state), state).toBeDefined();
-  });
 });
 
 describe("a porthole's state word", () => {

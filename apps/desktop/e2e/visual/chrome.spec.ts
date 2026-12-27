@@ -5,14 +5,14 @@ import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import { agents, launch, listFinishedTurns, LONG_MODEL, narrowBy, pickInChip, screen, sessionWindow, setClickOpens, spawnAgent, startBadgedAgent, startCrowdedAgent, tile, TURN_MS, windowKey, zoneNamed } from '../agent-helpers.ts';
+import { agents, launch, listFinishedTurns, LONG_MODEL, minimiseWindow, narrowBy, pickInChip, runRow, screen, sessionWindow, setClickOpens, spawnAgent, startBadgedAgent, startCrowdedAgent, tile, TURN_MS, windowKey, zoneNamed } from '../agent-helpers.ts';
 import { test, connectedDaemonPid, killHard, pickFolderNext, removeDataDir, tempDataDir, browseForZone, newShell } from '../launch.ts';
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinRandomText, settle } from '../render.ts';
 import { scratch } from '../scratch.ts';
 import { settingsSection, showTileParts } from '../settings-helpers.ts';
 import { SETTINGS_GROUPS } from '../../src/renderer/src/chrome/settings-ia.ts';
 import { withDaemon } from '../board-helpers.ts';
-import { CUT_SETTINGS_GROUPS, SHOT, THEMES, gallerySection, launchGallery, needsBaselines, openSettingsForShot, viewSettled } from './shared.ts';
+import { CUT_SETTINGS_GROUPS, SHOT, THEMES, gallerySection, launchGallery, needsBaselines, openSettingsForShot, viewSettled, shootAtRest } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -26,10 +26,7 @@ test('the Workbench theme: the empty board, a busy board, its menu and inbox, a 
     await window.setViewportSize(VIEWPORT);
     await pinFonts(window);
     // The chrome on a first launch: the islands over an empty board, and its welcome.
-    let restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('.board')).toHaveScreenshot('empty-board.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('.board'), 'empty-board.png');
 
     await pickFolderNext(app, repo);
     await browseForZone(window);
@@ -42,7 +39,7 @@ test('the Workbench theme: the empty board, a busy board, its menu and inbox, a 
     // Branch names end in a random suffix, and the worktrees' folders and the daemon's pid differ run to run: pinned.
     await pinRandomText(window);
     // Soft, so one run reports (and writes an actual for) every shot that changed.
-    restorePointer = await ignorePointer(window);
+    const restorePointer = await ignorePointer(window);
     await settle(window);
     await expect.soft(tile(window).first()).toHaveScreenshot('tile-waiting.png', SHOT);
     await expect.soft(window.locator('.board')).toHaveScreenshot('board.png', SHOT);
@@ -52,20 +49,14 @@ test('the Workbench theme: the empty board, a busy board, its menu and inbox, a 
     await window.getByRole('button', { name: 'Board menu' }).click();
     await expect(window.getByRole('dialog', { name: 'Board menu' })).toBeVisible();
     await pinRandomText(window);
-    restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('body')).toHaveScreenshot('board-menu.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('body'), 'board-menu.png');
     await window.keyboard.press('Escape');
     await expect(window.getByRole('dialog', { name: 'Board menu' })).toBeHidden();
 
     // The inbox, open from the Needs-you pill.
     await window.getByTestId('inbox-count').click();
     await expect(window.getByTestId('needs-you-inbox')).toBeVisible();
-    restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('body')).toHaveScreenshot('inbox.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('body'), 'inbox.png');
     await window.keyboard.press('Escape');
     // Gone before the board menu is opened again, or the inbox, still leaving, covers the button.
     await expect(window.getByTestId('needs-you-inbox')).toBeHidden();
@@ -90,11 +81,8 @@ test('the Workbench theme: the empty board, a busy board, its menu and inbox, a 
       })
       .toBe(true);
     await pinRandomText(window);
-    restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('.board')).toHaveScreenshot('expanded-tile.png', { ...SHOT, mask: [screen(window)] });
-    await restorePointer();
-    await expandedTile.getByRole('button', { name: 'Collapse', exact: true }).click();
+    await shootAtRest(window, window.locator('.board'), 'expanded-tile.png', { mask: [screen(window)] });
+    await expandedTile.getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile).toHaveCount(0);
 
     await setClickOpens(window, 'Session window');
@@ -102,9 +90,7 @@ test('the Workbench theme: the empty board, a busy board, its menu and inbox, a 
     await expect(screen(window)).toContainText('Which database should I use');
     await pinRandomText(window);
     // The terminal's text and cursor are masked, not its background.
-    await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('body')).toHaveScreenshot('session-window.png', { ...SHOT, mask: [screen(window)] });
+    await shootAtRest(window, window.locator('body'), 'session-window.png', { mask: [screen(window)] });
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -128,7 +114,7 @@ test('a crowded tile at its narrowest, and New agent with a long model id: nothi
     for (let step = 0; step < 4; step++) await narrowBy(window, tile(window), -60);
     await expect(tile(window).getByTestId('tile-folded')).toBeVisible();
     await pinRandomText(window);
-    let restorePointer = await ignorePointer(window);
+    const restorePointer = await ignorePointer(window);
     await settle(window);
     // A follow-up reviewer's branch line names the commit it reviews, which differs run to run.
     await expect.soft(tile(window)).toHaveScreenshot('tile-crowded-narrow.png', { ...SHOT, mask: [tile(window).locator('.hybrid-tile-branch')] });
@@ -140,10 +126,7 @@ test('a crowded tile at its narrowest, and New agent with a long model id: nothi
     await pickInChip(form, 'Model', 'Other…');
     await form.getByRole('textbox', { name: 'Model id' }).fill(LONG_MODEL);
     await pickInChip(form, 'Role', 'Follow-up reviewer');
-    restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(form).toHaveScreenshot('new-agent-long-model.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, form, 'new-agent-long-model.png');
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -187,10 +170,7 @@ test('a tile with model and role badges gains two PR chips, which stay while the
     await expect(tile(window).getByTestId('tile-pr')).toHaveCount(2, { timeout: 20_000 });
     await expect(tile(window).getByTestId('tile-folded')).toBeVisible();
     await pinRandomText(window);
-    const restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(tile(window)).toHaveScreenshot('tile-crowded-pr.png', { ...SHOT, mask: [tile(window).locator('.hybrid-tile-branch')] });
-    await restorePointer();
+    await shootAtRest(window, tile(window), 'tile-crowded-pr.png', { mask: [tile(window).locator('.hybrid-tile-branch')] });
 
   } finally {
     await app.close();
@@ -217,19 +197,16 @@ test('a finished agent says it finished, with what it is for under its name', as
     await tile(window).getByRole('button', { name: 'Expand' }).click();
     const expanded = window.getByTestId('expanded-tile');
     await expanded.locator('.expanded-tile-head').getByRole('button', { name: 'More', exact: true }).click();
-    await window.getByRole('menuitem', { name: /^Stop/ }).click();
-    await window.getByRole('alertdialog', { name: 'Stop agent?' }).getByRole('button', { name: 'Stop agent' }).click();
-    await expanded.getByRole('button', { name: 'Collapse', exact: true }).click();
+    await (await runRow(window, 'End session')).click();
+    await window.getByRole('alertdialog', { name: 'End session?' }).getByRole('button', { name: 'End session' }).click();
+    await expanded.getByRole('button', { name: 'Back to its tile' }).click();
     // What it is for stays under its name; its line says it finished.
     await expect(tile(window).getByTestId('tile-about')).toHaveText('Look around');
     await expect(tile(window).getByTestId('tile-description')).toHaveText(/^Finished \d\d:\d\d$/);
     // When it finished is the clock's: a fixed time keeps the shot the same from run to run.
     await tile(window).getByTestId('tile-description').evaluate((line) => (line.textContent = 'Finished 18:02'));
     await pinRandomText(window);
-    const restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(tile(window)).toHaveScreenshot('tile-finished-status.png', { ...SHOT, mask: [tile(window).locator('.hybrid-tile-branch')] });
-    await restorePointer();
+    await shootAtRest(window, tile(window), 'tile-finished-status.png', { mask: [tile(window).locator('.hybrid-tile-branch')] });
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -257,10 +234,7 @@ async function shootInThemes(page: Page, shot: string, target: Locator) {
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await pinRandomText(page);
-    const restorePointer = await ignorePointer(page);
-    await settle(page);
-    await expect.soft(target).toHaveScreenshot(`${shot}${suffix}.png`, SHOT);
-    await restorePointer();
+    await shootAtRest(page, target, `${shot}${suffix}.png`);
   }
 }
 
@@ -297,7 +271,7 @@ test("a header with a gate, light and dark: an expanded tile's, paused with Run 
     await shootInThemes(window, 'expanded-tile-gate-failed', head);
 
     // A narrow window's: the status is its dot and the gate its shield, and the name still says whose it is.
-    await window.getByTestId('expanded-tile').getByRole('button', { name: 'Collapse', exact: true }).click();
+    await window.getByTestId('expanded-tile').getByRole('button', { name: 'Back to its tile' }).click();
     await tile(window).dblclick();
     await window.setViewportSize({ width: 640, height: VIEWPORT.height });
     const narrow = sessionWindow(window).locator('.session-window-head');
@@ -311,109 +285,104 @@ test("a header with a gate, light and dark: an expanded tile's, paused with Run 
   }
 });
 
-for (const design of ['classic', 'simplified'] as const) {
-  test(`a ${design} header with a failed gate keeps its buttons in view, its name findable and no word cut, however narrow`, async () => {
-    const { dir, repo, env } = scratch('waiting');
-    const dataDir = tempDataDir();
-    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, TMPDIR: dir, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS, { design, technical: true });
-    try {
-      await window.setViewportSize(VIEWPORT);
-      await pinFonts(window);
-      await pickFolderNext(app, repo);
-      await browseForZone(window);
-      // As long as a name may be, near enough: the field stops at 60 characters.
-      await spawnAgent(window, 'monorepo', 'Validate the cart', { name: 'Make the checkout retry wait for the payment provider first' });
-      await expect(tile(window)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
-      const [agent] = await agents(window);
-      const gate = fileURLToPath(new URL('../../../../fixtures/gate/fake-gate.sh', import.meta.url));
-      await window.evaluate(([zoneId, gateCommand]) => globalThis.window.agentBoard.zones.configure(zoneId, { gateCommand }), [agent!.zoneId!, `sh '${gate}' fail`] as const);
-      await tile(window).dblclick();
-      const head = sessionWindow(window).locator('.session-window-head');
-      await head.getByTestId('header-run-gate').click();
-      await expect(head.getByTestId('header-gate')).toHaveAttribute('data-status', 'failed', { timeout: TURN_MS });
+test('a header with a failed gate keeps its buttons in view, its name findable and no word cut, however narrow', async () => {
+  const { dir, repo, env } = scratch('waiting');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, TMPDIR: dir, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+  try {
+    await window.setViewportSize(VIEWPORT);
+    await pinFonts(window);
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    // As long as a name may be, near enough: the field stops at 60 characters.
+    await spawnAgent(window, 'monorepo', 'Validate the cart', { name: 'Make the checkout retry wait for the payment provider first' });
+    await expect(tile(window)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
+    const [agent] = await agents(window);
+    const gate = fileURLToPath(new URL('../../../../fixtures/gate/fake-gate.sh', import.meta.url));
+    await window.evaluate(([zoneId, gateCommand]) => globalThis.window.agentBoard.zones.configure(zoneId, { gateCommand }), [agent!.zoneId!, `sh '${gate}' fail`] as const);
+    await tile(window).dblclick();
+    const head = sessionWindow(window).locator('.session-window-head');
+    await head.getByTestId('header-run-gate').click();
+    await expect(head.getByTestId('header-gate')).toHaveAttribute('data-status', 'failed', { timeout: TURN_MS });
 
-      /** What is wrong at this width: buttons past the header's end, words cut, or a name too short to tell whose it is. */
-      const wrong = () =>
-        head.evaluate((el) => {
-          const right = el.getBoundingClientRect().right;
-          const past = [...el.querySelectorAll('button')].filter((button) => button.getBoundingClientRect().width > 0 && button.getBoundingClientRect().right > right);
-          // Folded words are 1 px wide, for a screen reader.
-          const cut = [...el.querySelectorAll('.ui-pill-label, .session-nav-count, .session-window-zone-name')].filter((word) => word.clientWidth > 1 && word.scrollWidth > word.clientWidth + 1);
-          const name = el.querySelector('.session-window-name')!.getBoundingClientRect().width;
-          return [...past.map((button) => `past: ${button.getAttribute('aria-label') ?? button.textContent}`), ...cut.map((word) => `cut: ${word.textContent}`), ...(name < 80 ? [`name: ${name}px`] : [])];
-        });
-      // It opens filling the board, inside its 24 px gutters.
-      for (const width of [1000, 860, 700, 660, 592]) {
-        await window.setViewportSize({ width: width + 48, height: VIEWPORT.height });
-        await expect.poll(() => sessionWindow(window).evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(width);
-        await expect.poll(wrong, { message: `a ${width}px window` }).toEqual([]);
-      }
-    } finally {
-      await app.close();
-      await removeDataDir(dataDir);
-      rmSync(dir, { recursive: true, force: true });
+    /** What is wrong at this width: buttons past the header's end, words cut, or a name too short to tell whose it is. */
+    const wrong = () =>
+      head.evaluate((el) => {
+        const right = el.getBoundingClientRect().right;
+        const past = [...el.querySelectorAll('button')].filter((button) => button.getBoundingClientRect().width > 0 && button.getBoundingClientRect().right > right);
+        // Folded words are 1 px wide, for a screen reader.
+        const cut = [...el.querySelectorAll('.ui-pill-label, .session-nav-count, .session-window-zone-name')].filter((word) => word.clientWidth > 1 && word.scrollWidth > word.clientWidth + 1);
+        const name = el.querySelector('.session-window-name')!.getBoundingClientRect().width;
+        return [...past.map((button) => `past: ${button.getAttribute('aria-label') ?? button.textContent}`), ...cut.map((word) => `cut: ${word.textContent}`), ...(name < 80 ? [`name: ${name}px`] : [])];
+      });
+    // It opens filling the board, inside its 24 px gutters.
+    for (const width of [1000, 860, 700, 660, 592]) {
+      await window.setViewportSize({ width: width + 48, height: VIEWPORT.height });
+      await expect.poll(() => sessionWindow(window).evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(width);
+      await expect.poll(wrong, { message: `a ${width}px window` }).toEqual([]);
     }
-  });
-}
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
-for (const design of ['classic', 'simplified'] as const) {
-  test(`a ${design} session window with a gate, light and dark: its open ⋯, its zone's rows above Delete agent, and its header at 870 px once a restart stopped it`, async () => {
-    const of = design === 'simplified' ? '-simplified' : '';
-    const [menuShot, stoppedShot] = [`session-window-menu${of}`, `narrow-header-stopped${of}`];
-    needsBaselines(...THEMES.flatMap(({ suffix }) => [`${menuShot}${suffix}`, `${stoppedShot}${suffix}`]));
-    const { dir, repo, env } = scratch('waiting');
-    const dataDir = tempDataDir();
-    const start = () => launch(dataDir, { ...env, ...RENDER_ENV, TMPDIR: dir, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS, { design, technical: true });
-    const first = await start();
-    const apps = [first.app];
-    const { window } = first;
-    try {
-      // Tall enough for the whole menu, which scrolls in a shorter window.
-      await window.setViewportSize({ width: VIEWPORT.width, height: 1000 });
-      await pinFonts(window);
-      await pickFolderNext(first.app, repo);
-      await browseForZone(window);
-      // Two, so there is another to step to.
-      for (const [index, name] of ['Validate the cart', 'Tidy the tokens'].entries()) {
-        await spawnAgent(window, 'monorepo', name, { name });
-        await expect(tile(window)).toHaveCount(index + 1);
-        await expect(tile(window).nth(index)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
-      }
-      const [agent] = await agents(window);
-      await window.evaluate((zoneId) => globalThis.window.agentBoard.zones.configure(zoneId, { gateCommand: 'true' }), agent!.zoneId!);
-      await tile(window).first().dblclick();
-      const head = sessionWindow(window).locator('.session-window-head');
-      await expect(head.getByTestId('header-run-gate')).toBeVisible();
-      await head.getByRole('button', { name: 'More', exact: true }).click();
-      const menu = window.getByRole('menu').filter({ has: window.getByRole('menuitem', { name: 'Delete agent' }) });
-      await expect(menu.getByRole('menuitem').last()).toContainText('Delete agent');
-      await expect(menu.getByRole('menuitem').last()).toBeInViewport({ ratio: 1 });
-      await expect(menu.getByRole('menuitem', { name: /^Next/ })).toBeEnabled();
-      await expect(menu.getByRole('menuitem', { name: 'Go to another in monorepo' })).toHaveCount(design === 'simplified' ? 1 : 0);
-      await shootInThemes(window, menuShot, menu);
-      await window.keyboard.press('Escape');
-
-      // Long enough for its window to be saved, then a restart of the computer: its chip is down to "Stopped".
-      await sleep(4_000);
-      await killHard(first.app, await connectedDaemonPid(window));
-      const second = await start();
-      apps.push(second.app);
-      const again = second.window;
-      await again.setViewportSize({ width: 870 + 48, height: VIEWPORT.height });
-      await pinFonts(again);
-      await expect.poll(() => sessionWindow(again).evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(870);
-      const stopped = sessionWindow(again).locator('.session-window-head');
-      await expect(stopped.getByTestId('frozen-chip')).toContainText('Stopped');
-      await expect(stopped.getByTestId('header-run-gate')).toBeVisible();
-      expect(await stopped.locator('.session-window-name').evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(80);
-      await shootInThemes(again, stoppedShot, stopped);
-    } finally {
-      for (const app of apps) await app.close().catch(() => {});
-      await removeDataDir(dataDir);
-      rmSync(dir, { recursive: true, force: true });
+test(`a session window with a gate, light and dark: its open ⋯, its zone's rows above Delete agent, and its header at 870 px once a restart stopped it`, async () => {
+  const [menuShot, stoppedShot] = ['session-window-menu', 'narrow-header-stopped'];
+  needsBaselines(...THEMES.flatMap(({ suffix }) => [`${menuShot}${suffix}`, `${stoppedShot}${suffix}`]));
+  const { dir, repo, env } = scratch('waiting');
+  const dataDir = tempDataDir();
+  const start = () => launch(dataDir, { ...env, ...RENDER_ENV, TMPDIR: dir, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+  const first = await start();
+  const apps = [first.app];
+  const { window } = first;
+  try {
+    // Tall enough for the whole menu, which scrolls in a shorter window.
+    await window.setViewportSize({ width: VIEWPORT.width, height: 1000 });
+    await pinFonts(window);
+    await pickFolderNext(first.app, repo);
+    await browseForZone(window);
+    // Two, so there is another to step to.
+    for (const [index, name] of ['Validate the cart', 'Tidy the tokens'].entries()) {
+      await spawnAgent(window, 'monorepo', name, { name });
+      await expect(tile(window)).toHaveCount(index + 1);
+      await expect(tile(window).nth(index)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
     }
-  });
-}
+    const [agent] = await agents(window);
+    await window.evaluate((zoneId) => globalThis.window.agentBoard.zones.configure(zoneId, { gateCommand: 'true' }), agent!.zoneId!);
+    await tile(window).first().dblclick();
+    const head = sessionWindow(window).locator('.session-window-head');
+    await expect(head.getByTestId('header-run-gate')).toBeVisible();
+    await head.getByRole('button', { name: 'More', exact: true }).click();
+    const menu = window.getByRole('menu').filter({ has: window.getByRole('menuitem', { name: 'Delete agent' }) });
+    await expect(menu.getByRole('menuitem').last()).toContainText('Delete agent');
+    await expect(menu.getByRole('menuitem').last()).toBeInViewport({ ratio: 1 });
+    await expect(menu.getByRole('menuitem', { name: /^Next/ })).toBeEnabled();
+    await expect(menu.getByRole('menuitem', { name: 'Go to another in monorepo' })).toHaveCount(0);
+    await shootInThemes(window, menuShot, menu);
+    await window.keyboard.press('Escape');
+
+    // Long enough for its window to be saved, then a restart of the computer: its chip is down to "Stopped".
+    await sleep(4_000);
+    await killHard(first.app, await connectedDaemonPid(window));
+    const second = await start();
+    apps.push(second.app);
+    const again = second.window;
+    await again.setViewportSize({ width: 870 + 48, height: VIEWPORT.height });
+    await pinFonts(again);
+    await expect.poll(() => sessionWindow(again).evaluate((el) => Math.round(el.getBoundingClientRect().width))).toBe(870);
+    const stopped = sessionWindow(again).locator('.session-window-head');
+    await expect(stopped.getByTestId('frozen-chip')).toContainText('Stopped');
+    await expect(stopped.getByTestId('header-run-gate')).toBeVisible();
+    expect(await stopped.locator('.session-window-name').evaluate((el) => el.getBoundingClientRect().width)).toBeGreaterThanOrEqual(80);
+    await shootInThemes(again, stoppedShot, stopped);
+  } finally {
+    for (const app of apps) await app.close().catch(() => {});
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
 
 test('a dock of fifteen sessions scrolls with a fade at its edge', async () => {
   needsBaselines('session-dock-overflow');
@@ -426,15 +395,12 @@ test('a dock of fifteen sessions scrolls with a fade at its edge', async () => {
     for (let count = 0; count < 15; count++) {
       await newShell(window);
       await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-      await window.getByRole('button', { name: 'Minimise session window' }).click();
+      await minimiseWindow(window);
       await expect(window.getByTestId('dock-item')).toHaveCount(count + 1);
     }
     const dock = window.getByTestId('session-dock');
     await expect(dock).toHaveAttribute('data-more', 'start');
-    const restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(dock).toHaveScreenshot('session-dock-overflow.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, dock, 'session-dock-overflow.png');
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -499,10 +465,7 @@ test('a session window resized up to the board\'s top edge clears the macOS traf
     };
     // The terminal is masked; the lights themselves are the OS's, so the shot shows the room kept for them.
     const shoot = async (name: string) => {
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('body')).toHaveScreenshot(name, { ...SHOT, mask: [screen(window), sessionWindow(window).locator('.session-window-where')] });
-      await restorePointer();
+      await shootAtRest(window, window.locator('body'), name, { mask: [screen(window), sessionWindow(window).locator('.session-window-where')] });
     };
     await dragTopEdgeUp();
     await shoot('session-window-top-edge.png');
@@ -526,18 +489,14 @@ test('a session window resized up to the board\'s top edge clears the macOS traf
 
 /**
  * Zones in four colours with every fill opacity from none to the most, a zone's menu with its 16 colours and slider
- *, and the ▾ beside its Clean up: Clean up now and its spacing.
+ *, and the ▾ beside its Tidy: the same settings its menu's Tidy settings has.
  */
-for (const { theme, suffix } of [
-  { theme: 'light', suffix: '' },
-  { theme: 'dark', suffix: '-dark' },
-] as const) {
+for (const { theme, suffix } of THEMES) {
   test(`zone colours and fill opacity: four zones and the zone menu, ${theme}`, async () => {
     needsBaselines(`zone-looks${suffix}`, `zone-menu${suffix}`, `zone-spacing-menu${suffix}`);
     const { dir, env } = scratch('waiting');
     const dataDir = tempDataDir();
-    const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
-    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, ...appearance, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
     await listFinishedTurns(window);
     try {
       await window.setViewportSize(VIEWPORT);
@@ -561,30 +520,21 @@ for (const { theme, suffix } of [
       await window.getByRole('button', { name: /^Fit view/ }).click();
       await viewSettled(window);
       await pinRandomText(window);
-      let restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('.board')).toHaveScreenshot(`zone-looks${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('.board'), `zone-looks${suffix}.png`);
 
       await window.getByTestId('zone').first().getByRole('button', { name: 'Zone options' }).click();
-      await expect(window.getByRole('slider', { name: 'Fill opacity' })).toBeVisible();
-      restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('body')).toHaveScreenshot(`zone-menu${suffix}.png`, SHOT);
-      await restorePointer();
+      await expect(window.getByRole('menuitem', { name: /^Tidy this zone/ })).toBeVisible();
+      await shootAtRest(window, window.locator('body'), `zone-menu${suffix}.png`);
       await window.keyboard.press('Escape');
       await expect(window.getByRole('menu')).toBeHidden();
 
-      // A zone wide enough for Clean up and its ▾ to stay on its tab.
+      // A zone wide enough for Tidy and its ▾ to stay on its tab.
       await window.evaluate(() => globalThis.window.agentBoard.zones.addUnbound({ name: 'Spacing', x: 0, y: 460, width: 720, height: 200 }));
       const spacious = zoneNamed(window, 'Spacing');
-      await spacious.getByRole('button', { name: 'Clean up and spacing' }).click();
+      await spacious.getByRole('button', { name: 'Tidy settings' }).click();
       await expect(window.getByRole('menuitemradio', { name: /Roomy/ })).toHaveAttribute('aria-checked', 'true');
       await expect(window.getByRole('menuitem', { name: /Roomy · Settings/ })).toBeVisible();
-      restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('body')).toHaveScreenshot(`zone-spacing-menu${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('body'), `zone-spacing-menu${suffix}.png`);
     } finally {
       await app.close().catch(() => {});
       await removeDataDir(dataDir);
@@ -620,10 +570,7 @@ for (const { theme, suffix } of THEMES) {
       await window.locator('.react-flow__pane').click({ position: { x: 20, y: 300 } });
       await expect(window.locator('.react-flow__node.selected')).toHaveCount(0);
       await pinRandomText(window);
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('.board')).toHaveScreenshot(`zone-tab-rest${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('.board'), `zone-tab-rest${suffix}.png`);
 
       const tab = zoneNamed(window, 'monorepo').getByTestId('zone-tab');
       await tab.locator('.zone-tab-name').click();
@@ -640,16 +587,12 @@ for (const { theme, suffix } of THEMES) {
   });
 }
 
-for (const { theme, suffix } of [
-  { theme: 'light', suffix: '' },
-  { theme: 'dark', suffix: '-dark' },
-] as const) {
+for (const { theme, suffix } of THEMES) {
   test(`the ⌘K switcher over the board, before and after typing, ${theme}`, async () => {
     needsBaselines(`spotlight-empty${suffix}`, `spotlight-typed${suffix}`, `spotlight-chat${suffix}`);
     const { dir, repo, env } = scratch('waiting');
     const dataDir = tempDataDir();
-    const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
-    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, ...appearance, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
     await listFinishedTurns(window);
     try {
       await window.setViewportSize(VIEWPORT);
@@ -666,26 +609,20 @@ for (const { theme, suffix } of [
       await expect(tile(window).nth(1)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
       // Seen, so it moves from Needs you to Recent.
       await tile(window).filter({ hasText: 'Tidy the tokens' }).dblclick();
-      await window.getByRole('button', { name: 'Close session window' }).click();
+      await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
       await expect(sessionWindow(window)).toHaveCount(0);
 
       await window.keyboard.press(windowKey('k'));
       const switcher = window.getByRole('dialog', { name: 'Jump to a session, zone or setting' });
       await expect(switcher.getByTestId('spotlight-row')).toHaveCount(3);
       await pinRandomText(window);
-      let restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('body')).toHaveScreenshot(`spotlight-empty${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('body'), `spotlight-empty${suffix}.png`);
 
-      // The agent, and under it the settings its letters find too: Tidying, and Arrange spacing in it.
+      // The agent, and under it the settings its letters find too: Tidying, and Tidy spacing in it.
       await window.keyboard.type('tid');
       await expect(switcher.getByTestId('spotlight-row')).toHaveCount(3);
       await pinRandomText(window);
-      restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('body')).toHaveScreenshot(`spotlight-typed${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('body'), `spotlight-typed${suffix}.png`);
 
       // The agent whose name has the word, and under it the one whose chat said it, with the words around it.
       await window.keyboard.press(windowKey('a'));
@@ -694,10 +631,7 @@ for (const { theme, suffix } of [
       await expect(switcher.getByTestId('spotlight-row').nth(1)).toContainText('Tidy the tokens');
       await expect(switcher.getByTestId('spotlight-row').nth(1).locator('[data-field="chat"]')).toHaveText(/^chat · you · /);
       await pinRandomText(window);
-      restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('body')).toHaveScreenshot(`spotlight-chat${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('body'), `spotlight-chat${suffix}.png`);
     } finally {
       await app.close().catch(() => {});
       await removeDataDir(dataDir);
@@ -707,15 +641,11 @@ for (const { theme, suffix } of [
 }
 
 /** Settings › General › Appearance's Mode switch and Theme control, and the Theme popover open over the Settings window. */
-for (const { theme, suffix } of [
-  { theme: 'light', suffix: '' },
-  { theme: 'dark', suffix: '-dark' },
-] as const) {
+for (const { theme, suffix } of THEMES) {
   test(`the Theme control and its popover, ${theme}`, async () => {
     needsBaselines(`theme-control${suffix}`, `theme-popover${suffix}`);
     const dataDir = tempDataDir();
-    const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
-    const { app, window } = await launch(dataDir, { ...RENDER_ENV, ...appearance }, RENDER_ARGS);
+    const { app, window } = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme }, RENDER_ARGS);
     await listFinishedTurns(window);
     try {
       await window.setViewportSize(VIEWPORT);
@@ -728,7 +658,7 @@ for (const { theme, suffix } of [
       const mode = settings.getByRole('group', { name: 'Mode' });
       const control = settings.getByRole('button', { name: 'Theme: Agent Board' });
       await expect(mode.getByRole('button', { name: theme === 'dark' ? 'Dark' : 'Light' })).toHaveAttribute('aria-pressed', 'true');
-      let restorePointer = await ignorePointer(settings);
+      const restorePointer = await ignorePointer(settings);
       await settle(settings);
       // The fieldsets, the outer of each name (the Mode switch inside its fieldset is a group named Mode too).
       const top = (await mode.first().boundingBox())!;
@@ -740,10 +670,7 @@ for (const { theme, suffix } of [
       await control.click();
       const popover = settings.getByRole('dialog', { name: 'Themes' });
       await expect(popover.getByRole('option', { name: 'Agent Board' })).toHaveAttribute('aria-selected', 'true');
-      restorePointer = await ignorePointer(settings);
-      await settle(settings);
-      await expect.soft(popover).toHaveScreenshot(`theme-popover${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(settings, popover, `theme-popover${suffix}.png`);
     } finally {
       await app.close().catch(() => {});
       await removeDataDir(dataDir);
@@ -751,16 +678,12 @@ for (const { theme, suffix } of [
   });
 }
 
-for (const { theme, suffix } of [
-  { theme: 'light', suffix: '' },
-  { theme: 'dark', suffix: '-dark' },
-] as const) {
+for (const { theme, suffix } of THEMES) {
   test(`the keyboard cheat sheet over the board, opened with ? on a selected tile, ${theme}`, async () => {
     needsBaselines(`cheat-sheet${suffix}`);
     const { dir, repo, env } = scratch('waiting');
     const dataDir = tempDataDir();
-    const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
-    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, ...appearance, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
     await listFinishedTurns(window);
     try {
       await window.setViewportSize(VIEWPORT);
@@ -779,10 +702,7 @@ for (const { theme, suffix } of [
       await window.keyboard.press('?');
       await expect(window.getByRole('dialog', { name: 'Keyboard' })).toBeVisible();
       await pinRandomText(window);
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('body')).toHaveScreenshot(`cheat-sheet${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('body'), `cheat-sheet${suffix}.png`);
     } finally {
       await app.close().catch(() => {});
       await removeDataDir(dataDir);
@@ -791,8 +711,8 @@ for (const { theme, suffix } of [
   });
 }
 
-/** The board menu with more zones than fit a short window: it stays inside the window, scrolls, and its Settings… row can be reached. */
-test('the board menu with a dozen zones in a short window stays inside it and scrolls to its Settings… row', async () => {
+/** The board menu with more zones than fit a short window: it stays inside the window, and scrolls above its Crew library and Settings… rows, which stay in view. */
+test('the board menu with a dozen zones in a short window stays inside it and scrolls above its Crew library and Settings… rows', async () => {
   needsBaselines('board-menu-overflow');
   const { dir, env } = scratch('waiting');
   const dataDir = tempDataDir();
@@ -818,17 +738,21 @@ test('the board menu with a dozen zones in a short window stays inside it and sc
     expect(bottom).toBeLessThanOrEqual(700);
     const sections = menu.locator('.board-menu-sections');
     expect(await sections.evaluate((element) => element.scrollHeight > element.clientHeight)).toBe(true);
+    // Their edge fades where there is more past it.
+    await expect(sections).toHaveAttribute('data-fade', 'bottom');
 
-    const restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('body')).toHaveScreenshot('board-menu-overflow.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('body'), 'board-menu-overflow.png');
 
-    // The Settings… row scrolls into view and is clickable.
-    const row = menu.getByRole('button', { name: /^Settings…/ });
-    await row.scrollIntoViewIfNeeded();
-    await expect(row).toBeInViewport();
-    await row.click({ trial: true });
+    // The last two rows are in view whole and clickable with nothing scrolled, and once the sections are.
+    for (const top of [0, 10_000]) {
+      await sections.evaluate((element, to) => element.scrollTo(0, to), top);
+      for (const name of [/^Crew library/, /^Settings…/]) {
+        const row = menu.getByRole('button', { name });
+        await expect(row).toBeInViewport({ ratio: 1 });
+        await row.click({ trial: true });
+      }
+    }
+    await expect(sections).toHaveAttribute('data-fade', 'top');
   } finally {
     await app.close().catch(() => {});
     await removeDataDir(dataDir);
@@ -838,22 +762,19 @@ test('the board menu with a dozen zones in a short window stays inside it and sc
 
 /**
  * The top-left island names the board shown, with nothing needing you: an amber board with a default repo (its dot's
- * letter dark, the repo as a chip), then a long name, cut short. At 1280 px, where Classic keeps the mark but gives up
+ * letter dark, the repo as a chip), then a long name, cut short. At 1280 px, where it keeps the mark but gives up
  * the chip and Find's hint, and in a 1440 px window, where it has room for both. Shot as the top row alone, so the
  * toolbar's place beside the island is in the picture.
  */
-for (const { label, theme, design, width, suffix } of [
-  { label: 'Classic, light', theme: 'light', design: 'classic', width: VIEWPORT.width, suffix: '' },
-  { label: 'Classic, dark', theme: 'dark', design: 'classic', width: VIEWPORT.width, suffix: '-dark' },
-  { label: 'Classic, light, 1440 px', theme: 'light', design: 'classic', width: 1440, suffix: '-1440' },
-  { label: 'Simplified, light', theme: 'light', design: 'simplified', width: VIEWPORT.width, suffix: '-simplified' },
-  { label: 'Simplified, dark', theme: 'dark', design: 'simplified', width: VIEWPORT.width, suffix: '-simplified-dark' },
+for (const { label, theme, width, suffix } of [
+  { label: 'light', theme: 'light', width: VIEWPORT.width, suffix: '' },
+  { label: 'dark', theme: 'dark', width: VIEWPORT.width, suffix: '-dark' },
+  { label: 'light, 1440 px', theme: 'light', width: 1440, suffix: '-1440' },
 ] as const) {
   test(`the board's name in the top-left island: an amber board with a default repo, and a long name, ${label}`, async () => {
     needsBaselines(`board-island-repo${suffix}`, `board-island-long${suffix}`);
     const dataDir = tempDataDir();
-    const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
-    const { app, window } = await launch(dataDir, { ...RENDER_ENV, ...appearance, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS, { design });
+    const { app, window } = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
     try {
       await window.setViewportSize({ ...VIEWPORT, width });
       await window.emulateMedia({ colorScheme: theme });
@@ -890,14 +811,14 @@ for (const { label, theme, design, width, suffix } of [
 /**
  * The board menu's Boards section, drawn open in the gallery: the board shown ticked, counts of the agents that need
  * you, a muted board's count grey with its bell off, a paused board, a long name cut short, a flow board with what waits at its Your approval,
- * then New board, New flow board and All boards. Then the same searched, with only the board it finds and no grip. Beside them a board's settings sheet with a
+ * then New board and New flow board. Then the same searched, with only the board it finds and no grip. Beside them a board's settings sheet with a
  * default repo and folder, each with its ×.
  */
 for (const { theme, suffix } of THEMES) {
   test(`the Boards section in the board menu, and a board's settings sheet, ${theme}`, async () => {
     needsBaselines(`board-menu-boards${suffix}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('boards-gallery'));
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('boards-gallery'));
     try {
       const gallery = window.getByTestId('boards-gallery');
       await gallery.scrollIntoViewIfNeeded();
@@ -916,9 +837,7 @@ for (const { theme, suffix } of THEMES) {
       await expect(people).toHaveCount(2);
       for (const heading of await people.all()) await expect(heading).toBeHidden();
       await pinFonts(window);
-      await ignorePointer(window);
-      await settle(window);
-      await expect.soft(gallery).toHaveScreenshot(`board-menu-boards${suffix}.png`, SHOT);
+      await shootAtRest(window, gallery, `board-menu-boards${suffix}.png`);
     } finally {
       await app.close().catch(() => {});
       await removeDataDir(dataDir);
@@ -934,7 +853,7 @@ for (const { theme, suffix } of THEMES) {
   test(`a board's delete confirm, ${theme}`, async () => {
     needsBaselines(`delete-board${suffix}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('delete-board-gallery'));
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('delete-board-gallery'));
     try {
       const gallery = window.getByTestId('delete-board-gallery');
       await gallery.scrollIntoViewIfNeeded();
@@ -946,9 +865,7 @@ for (const { theme, suffix } of THEMES) {
       await expect(plain.getByTestId('delete-board-contents')).toHaveText('No live agents. Its 4 notes go too.');
       await expect(plain.getByRole('button', { name: 'Delete board' })).toBeVisible();
       await pinFonts(window);
-      await ignorePointer(window);
-      await settle(window);
-      await expect.soft(gallery).toHaveScreenshot(`delete-board${suffix}.png`, SHOT);
+      await shootAtRest(window, gallery, `delete-board${suffix}.png`);
     } finally {
       await app.close().catch(() => {});
       await removeDataDir(dataDir);
@@ -964,7 +881,7 @@ for (const { theme, suffix } of THEMES) {
   test(`the New board dialog, ${theme}`, async () => {
     needsBaselines(`new-board${suffix}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('new-board-gallery'));
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('new-board-gallery'));
     try {
       const gallery = window.getByTestId('new-board-gallery');
       await gallery.scrollIntoViewIfNeeded();
@@ -975,9 +892,7 @@ for (const { theme, suffix } of THEMES) {
       await expect(filled.getByTestId('new-board-prefab')).toHaveValue('Implementer + reviewer');
       await expect(filled.getByRole('button', { name: 'Make board' })).toBeEnabled();
       await pinFonts(window);
-      await ignorePointer(window);
-      await settle(window);
-      await expect.soft(gallery).toHaveScreenshot(`new-board${suffix}.png`, SHOT);
+      await shootAtRest(window, gallery, `new-board${suffix}.png`);
     } finally {
       await app.close().catch(() => {});
       await removeDataDir(dataDir);
@@ -987,50 +902,42 @@ for (const { theme, suffix } of THEMES) {
 
 /**
  * Pause board, drawn in the gallery: its confirm for a busy board (agents that pause now, mid-turn and waiting on you,
- * clocks that hold) and for a quiet one, then the paused board's bar and the top bar's Paused pill. Under Classic and
- * Simplified, in both themes.
+ * clocks that hold) and for a quiet one, then the paused board's bar and the top bar's Paused pill. In both
+ * themes.
  */
-for (const { theme, suffix: themed } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    const suffix = `${design === 'simplified' ? '-simplified' : ''}${themed}`;
-    test(`Pause board's confirm, the paused bar and the Paused pill, ${design}, ${theme}`, async () => {
-      needsBaselines(`pause-board${suffix}`);
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, { design }, gallerySection('pause-board-gallery'));
-      try {
-        const gallery = window.getByTestId('pause-board-gallery');
-        await gallery.scrollIntoViewIfNeeded();
-        const [busy, quiet] = [gallery.getByTestId('pause-board').first(), gallery.getByTestId('pause-board').last()];
-        await expect(busy.getByTestId('pause-board-agents')).toContainText('3 agents pause now.');
-        await expect(busy.getByTestId('pause-board-clocks')).toContainText('2 clocks hold.');
-        await expect(quiet.getByTestId('pause-board-agents')).toHaveText('No agent is awake on it.');
-        await expect(gallery.getByTestId('paused-bar')).toContainText('Board paused · 4 resting · 2 clocks held');
-        await expect(gallery.getByTestId('board-paused-pill')).toHaveText('Paused');
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        await expect.soft(gallery).toHaveScreenshot(`pause-board${suffix}.png`, SHOT);
-      } finally {
-        await app.close().catch(() => {});
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+for (const { theme, suffix } of THEMES) {
+  test(`Pause board's confirm, the paused bar and the Paused pill, ${theme}`, async () => {
+    needsBaselines(`pause-board${suffix}`);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('pause-board-gallery'));
+    try {
+      const gallery = window.getByTestId('pause-board-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      const [busy, quiet] = [gallery.getByTestId('pause-board').first(), gallery.getByTestId('pause-board').last()];
+      await expect(busy.getByTestId('pause-board-agents')).toContainText('3 agents pause now.');
+      await expect(busy.getByTestId('pause-board-clocks')).toContainText('2 clocks hold.');
+      await expect(quiet.getByTestId('pause-board-agents')).toHaveText('No agent is awake on it.');
+      await expect(gallery.getByTestId('paused-bar')).toContainText('Board paused · 4 resting · 2 clocks held');
+      await expect(gallery.getByTestId('board-paused-pill')).toHaveText('Paused');
+      await pinFonts(window);
+      await shootAtRest(window, gallery, `pause-board${suffix}.png`);
+    } finally {
+      await app.close().catch(() => {});
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
 /**
  * The Boards home, drawn open in the gallery: a card per board with its map, the board shown ringed, a count of the
  * agents that need you, a muted board's count grey with its bell off, a paused board veiled, an empty board, a flow board with what waits at
- * its Your approval, and the line in the head with how many need you on how many boards. Under Classic in both themes, and under Simplified.
+ * its Your approval, and the line in the head with how many need you on how many boards. In both themes.
  */
-for (const { label, theme, design, suffix } of [
-  ...THEMES.map((each) => ({ ...each, label: each.theme, design: 'classic' as const })),
-  { label: 'Simplified', theme: 'light', design: 'simplified' as const, suffix: '-simplified' },
-]) {
-  test(`the Boards home, ${label}`, async () => {
+for (const { theme, suffix } of THEMES) {
+  test(`the Boards home, ${theme}`, async () => {
     needsBaselines(`boards-home${suffix}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, { design }, gallerySection('boards-home-gallery'));
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('boards-home-gallery'));
     try {
       const gallery = window.getByTestId('boards-home-gallery');
       await gallery.scrollIntoViewIfNeeded();
@@ -1040,9 +947,7 @@ for (const { label, theme, design, suffix } of [
       await expect(gallery.locator('[data-testid="boards-home-card"][data-paused="true"]')).toContainText('Paused');
       await expect(gallery.getByTestId('boards-home-asking')).toBeVisible();
       await pinFonts(window);
-      await ignorePointer(window);
-      await settle(window);
-      await expect.soft(gallery).toHaveScreenshot(`boards-home${suffix}.png`, SHOT);
+      await shootAtRest(window, gallery, `boards-home${suffix}.png`);
     } finally {
       await app.close().catch(() => {});
       await removeDataDir(dataDir);
@@ -1059,7 +964,7 @@ for (const { theme, suffix } of THEMES) {
   test(`needs you on other boards: +N elsewhere, its list, and the inbox's Other boards, ${theme}`, async () => {
     needsBaselines(`needs-you-elsewhere${suffix}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('elsewhere-gallery'));
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('elsewhere-gallery'));
     try {
       const gallery = window.getByTestId('elsewhere-gallery');
       await gallery.scrollIntoViewIfNeeded();
@@ -1070,9 +975,7 @@ for (const { theme, suffix } of THEMES) {
       await expect(gallery.getByTestId('inbox-other-board')).toHaveCount(3);
       await expect(gallery.getByRole('heading', { name: 'Needs you · Payments' })).toBeVisible();
       await pinFonts(window);
-      await ignorePointer(window);
-      await settle(window);
-      await expect.soft(gallery).toHaveScreenshot(`needs-you-elsewhere${suffix}.png`, SHOT);
+      await shootAtRest(window, gallery, `needs-you-elsewhere${suffix}.png`);
     } finally {
       await app.close().catch(() => {});
       await removeDataDir(dataDir);
@@ -1153,10 +1056,7 @@ test('the compact window setting: Off by default, then a custom window with its 
 const SHOT_GROUPS = SETTINGS_GROUPS.filter((group) => !CUT_SETTINGS_GROUPS.includes(group.id));
 
 /** The Settings window on each of its groups' pages, the Background service row with its Restart, and searching, light and dark. */
-for (const { theme, suffix } of [
-  { theme: 'light', suffix: '' },
-  { theme: 'dark', suffix: '-dark' },
-] as const) {
+for (const { theme, suffix } of THEMES) {
   test(`the Settings window on each group, ${theme}`, async () => {
     const shots = [
       ...SHOT_GROUPS.map((group) => `settings-window-${group.id}${suffix}`),
@@ -1166,8 +1066,7 @@ for (const { theme, suffix } of [
     ];
     needsBaselines(...shots);
     const dataDir = tempDataDir();
-    const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
-    const { app, window } = await launch(dataDir, { ...RENDER_ENV, ...appearance }, RENDER_ARGS);
+    const { app, window } = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme }, RENDER_ARGS);
     try {
       const settings = await openSettingsForShot(window);
       await settings.emulateMedia({ colorScheme: theme });
@@ -1176,10 +1075,7 @@ for (const { theme, suffix } of [
       for (const group of SHOT_GROUPS) {
         await openSettingsForShot(window, group.id);
         await pinRandomText(settings);
-        const restorePointer = await ignorePointer(settings);
-        await settle(settings);
-        await expect.soft(settings.locator('body')).toHaveScreenshot(`settings-window-${group.id}${suffix}.png`, SHOT);
-        await restorePointer();
+        await shootAtRest(settings, settings.locator('body'), `settings-window-${group.id}${suffix}.png`);
       }
 
       // Advanced › Background service, below the fold on its group's page: its reading, Restart and hint.
@@ -1187,29 +1083,20 @@ for (const { theme, suffix } of [
       const service = settings.locator('#settings-section-advanced-service');
       await expect(service.getByRole('button', { name: 'Restart' })).toBeVisible();
       await pinRandomText(settings);
-      const restoreServicePointer = await ignorePointer(settings);
-      await settle(settings);
-      await expect.soft(service).toHaveScreenshot(`settings-window-advanced-service${suffix}.png`, SHOT);
-      await restoreServicePointer();
+      await shootAtRest(settings, service, `settings-window-advanced-service${suffix}.png`);
 
       // Board › Tidying, below the fold on its group's page: the cluster layout's two choices and its hint.
       await openSettingsForShot(window, 'board.tidying');
       const tidying = settings.locator('#settings-section-board-tidying');
       await expect(tidying.getByText('Grid rows and pins', { exact: true })).toBeVisible();
       await pinRandomText(settings);
-      const restoreTidyingPointer = await ignorePointer(settings);
-      await settle(settings);
-      await expect.soft(tidying).toHaveScreenshot(`settings-window-board-tidying${suffix}.png`, SHOT);
-      await restoreTidyingPointer();
+      await shootAtRest(settings, tidying, `settings-window-board-tidying${suffix}.png`);
 
       // Searching: the sidebar filtered to what holds "path", the page those sections with the matches highlighted.
       await settings.getByRole('searchbox', { name: 'Search settings' }).fill('path');
       await expect(settings.getByRole('main', { name: 'Search' })).toBeVisible();
       await pinRandomText(settings);
-      const restorePointer = await ignorePointer(settings);
-      await settle(settings);
-      await expect.soft(settings.locator('body')).toHaveScreenshot(`settings-window-search${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(settings, settings.locator('body'), `settings-window-search${suffix}.png`);
     } finally {
       await app.close().catch(() => {});
       await removeDataDir(dataDir);
@@ -1218,15 +1105,11 @@ for (const { theme, suffix } of [
 }
 
 /** Settings › Board › Agent tiles: its switches, two of them on, light and dark. */
-for (const { theme, suffix } of [
-  { theme: 'light', suffix: '' },
-  { theme: 'dark', suffix: '-dark' },
-] as const) {
+for (const { theme, suffix } of THEMES) {
   test(`the Agent tiles section with two parts turned back on, ${theme}`, async () => {
     needsBaselines(`settings-agent-tiles${suffix}`);
     const dataDir = tempDataDir();
-    const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
-    const { app, window } = await launch(dataDir, { ...RENDER_ENV, ...appearance }, RENDER_ARGS);
+    const { app, window } = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme }, RENDER_ARGS);
     try {
       const settings = await openSettingsForShot(window, 'board.tiles');
       await settings.emulateMedia({ colorScheme: theme });
@@ -1240,10 +1123,7 @@ for (const { theme, suffix } of [
       }
       const box = section.locator('.settings-box');
       await box.scrollIntoViewIfNeeded();
-      const restorePointer = await ignorePointer(settings);
-      await settle(settings);
-      await expect.soft(box).toHaveScreenshot(`settings-agent-tiles${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(settings, box, `settings-agent-tiles${suffix}.png`);
     } finally {
       await app.close().catch(() => {});
       await removeDataDir(dataDir);

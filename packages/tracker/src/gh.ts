@@ -9,6 +9,12 @@ export interface GhOptions {
   env?: NodeJS.ProcessEnv;
 }
 
+/** What gh says when there is no such repo, issue or pull request; not a network failure's "could not resolve host". */
+export const NOT_FOUND = /Could not resolve to (a Repository|a PullRequest|an issue or pull request)/;
+
+/** A deleted account's login, as GitHub shows it. */
+export const GHOST = 'ghost';
+
 /** How long one `gh` call may take. */
 const GH_TIMEOUT_MS = 30_000;
 

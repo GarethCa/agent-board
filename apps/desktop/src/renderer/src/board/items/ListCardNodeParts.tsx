@@ -2,12 +2,13 @@
 // write, the add box focused once, the toolbar, and the peek's popover rules.
 import { useEffect, useRef, useState, type ComponentProps, type ReactNode } from 'react';
 import { NodeToolbar, Position, useReactFlow, useStore } from '@xyflow/react';
-import { ChevronsLeftRight, ChevronsRightLeft, Trash2, UserRoundCheck, UserRoundX } from 'lucide-react';
-import { AnchoredPopover, IconButton, Kbd } from '../../ui';
-import { keyText, pressed } from '../../keys/registry';
+import { ChevronsLeftRight, ChevronsRightLeft, UserRoundCheck, UserRoundX } from 'lucide-react';
+import { AnchoredPopover, IconButton } from '../../ui';
+import { pressed } from '../../keys/registry';
 import { isTyping } from '../../keys/typing';
 import { isZone } from '../tiles';
 import { pressClosesPeek } from './peek-press';
+import { DeleteButton } from './DeleteButton';
 
 /** ⌘↵ on the selected card opens it full screen: not while typing, nor over a dialog, nor once it is open. */
 export function useFullKey(selected: boolean, full: boolean, openFull: () => void): void {
@@ -99,8 +100,6 @@ export function useFresh<Row>(rows: Row[] | undefined, freshOf: (rows: Row[], se
   return fresh;
 }
 
-export const why = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 interface ListCardToolbarProps {
   visible: boolean;
   folded: boolean;
@@ -135,18 +134,7 @@ export function ListCardToolbar({ visible, folded, onFold, agents, noun, onDelet
         />
       )}
       {children}
-      <IconButton
-        icon={<Trash2 />}
-        size="sm"
-        aria-label={`Delete ${noun}`}
-        tooltip={
-          <>
-            Delete {noun}
-            <Kbd>{keyText('edit.delete')}</Kbd>
-          </>
-        }
-        onClick={onDelete}
-      />
+      <DeleteButton label={`Delete ${noun}`} onClick={onDelete} />
     </NodeToolbar>
   );
 }

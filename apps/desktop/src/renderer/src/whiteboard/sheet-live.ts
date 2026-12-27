@@ -5,7 +5,7 @@ import type { WhiteboardItem, WhiteboardOp } from '@agent-board/daemon/protocol'
 import { ITEM_NODE_PREFIX } from '../board/items/items';
 import type { Rect } from '../geometry';
 import { inSection } from './sections';
-import type { SheetNode } from './sheet-nodes';
+import { nodeIdOf, type SheetNode } from './sheet-nodes';
 
 interface LiveNode {
   selected?: boolean;
@@ -18,7 +18,6 @@ export type Live = ReadonlyMap<string, LiveNode>;
 export const NOTHING_LIVE: Live = new Map();
 
 export const itemIdOf = (nodeId: string): string => nodeId.slice(ITEM_NODE_PREFIX.length);
-export const nodeIdOf = (itemId: string): string => `${ITEM_NODE_PREFIX}${itemId}`;
 
 const under = (live: LiveNode): boolean => live.selected === true || live.editing === true || live.box !== undefined;
 

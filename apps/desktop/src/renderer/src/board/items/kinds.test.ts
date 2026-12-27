@@ -11,21 +11,20 @@ describe('the item kind registry', () => {
 
   it("colours a sticky note on the minimap with the note's colour, as the theme draws it", () => {
     const note = { data: { text: '', color: '#a5d8ff' } };
-    expect(ITEM_KINDS.sticky.minimapColor(note.data)).toBe('var(--sticky-blue)');
-    expect(ITEM_KINDS.sticky.minimapColor({})).toBe('var(--sticky-yellow)');
-    expect(ITEM_KINDS.sticky.minimapColor({ color: '#123456' })).toBe('#123456');
+    expect(ITEM_KINDS.sticky.minimapColor?.(note.data)).toBe('var(--sticky-blue)');
+    expect(ITEM_KINDS.sticky.minimapColor?.({})).toBe('var(--sticky-yellow)');
+    expect(ITEM_KINDS.sticky.minimapColor?.({ color: '#123456' })).toBe('#123456');
   });
 });
 
 describe('a kind this app does not know', () => {
-  it('falls back to a placeholder that names the kind, has no colours, and is not typed into', () => {
+  it('falls back to a placeholder that has no colours and is not typed into', () => {
     const kind = itemKind('mod');
-    expect(kind.label).toBe('mod item');
     expect(kind.node).toBe(UnknownItemNode);
     expect(kind.colors).toBeUndefined();
     expect(kind.newData).toBeUndefined();
-    expect(kind.editOnCreate).toBe(false);
-    expect(kind.minimapColor({ anything: 1 })).toBe('var(--raised)');
+    expect(kind.editOnCreate).toBeUndefined();
+    expect(kind.minimapColor).toBeUndefined();
   });
 
   it('keeps each known kind as it is', () => {

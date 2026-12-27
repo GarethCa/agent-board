@@ -1,5 +1,5 @@
 import { randomUUID } from 'node:crypto';
-import { mkdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { constants, homedir } from 'node:os';
 import { delimiter, isAbsolute, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -8,6 +8,7 @@ import xtermGraphemes from '@xterm/addon-unicode-graphemes';
 import { eraseAboveSafely } from './erase-above.ts';
 import { BOARD_SESSION_ENV, BOARD_SOCKET_ENV, BOARD_TOKEN_ENV, BOARD_ZONE_ENV } from './board-env.ts';
 import { HOOK_TOKEN_ENV, HOOK_URL_ENV } from './hook-forwarder.ts';
+import { isDirectory } from './quiet-files.ts';
 import { hashToken, newToken } from './tokens.ts';
 import { createCwdLookup } from './cwd-lookup.ts';
 import { foregroundOf, harnessOfProgram, type Foreground } from './foreground.ts';
@@ -28,6 +29,8 @@ import {
 import { RpcMethodError } from './rpc.ts';
 import type { TerminalBackend, TerminalExit } from './terminal-backend.ts';
 import { createSizeVotes, type SizeVotes } from './terminal-sizing.ts';
+import { oneLine } from './text-words.ts';
+import { utf8Locale, withUtf8Language } from './utf8-language.ts';
 
 /**
  * Longest piece of a snapshot sent in one event, in UTF-16 code units. JSON escapes each control character in six
@@ -231,6 +234,8 @@ export interface SessionHost {
   killAll(options: { stoppedByRestart: boolean }): Promise<void>;
   /** Deletes the session's saved screen, once nothing will show it again. */
   forget(sessionId: string): void;
+  /** What the session's terminal is running now, read fresh; null for one that has ended. */
+  foregroundNow(sessionId: string): Promise<Foreground | null>;
   /** The harness in the shell's foreground now, read fresh rather than as of the last quiet save. */
   shellHarnessNow(sessionId: string): Promise<Harness | null>;
   /**
@@ -736,6 +741,11 @@ export function createSessionHost(options: SessionHostOptions): SessionHost {
       };
     },
 
+    async foregroundNow(sessionId) {
+      const session = sessions.get(sessionId);
+      return session === undefined ? null : findForeground(session.info.pid);
+    },
+
     async shellHarnessNow(sessionId) {
       const session = sessions.get(sessionId);
       if (session === undefined) return null;
@@ -776,14 +786,15 @@ export function chunk(text: string, length: number): string[] {
 
 /**
  * The environment of anything the daemon starts, a session or an edge's gate: `base` minus what only made sense for
- * the daemon itself.
+ * the daemon itself, and with text in UTF-8 when `base` names no language. The daemon's own commands (`git`, `ps`,
+ * `lsof`) don't come through here, so what it reads of them stays the same.
  */
 export function childEnv(base: NodeJS.ProcessEnv = process.env): Record<string, string> {
   const env: Record<string, string> = {};
   for (const [key, value] of Object.entries(base)) if (value !== undefined) env[key] = value;
   // The daemon runs on Electron as Node (ADR-0001); an Electron app started from the shell, or a gate's e2e, must not.
   delete env.ELECTRON_RUN_AS_NODE;
-  return env;
+  return withUtf8Language(env, utf8Locale());
 }
 
 /**
@@ -838,20 +849,12 @@ function exitHow(exit: TerminalExit): string {
   return `on ${name ?? `signal ${exit.signal}`}`;
 }
 
-function isDirectory(path: string): boolean {
-  try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
-  }
-}
-
 /** Box drawing, which frames a TUI's prompt and panels: no part of what a line says. */
 const BOX_DRAWING = /[\u2500-\u257f]/g;
 
 /** Line `y` of `model`'s buffer as text, box drawing taken out and its runs of spaces joined. */
 const lineText = (model: xtermHeadless.Terminal, y: number) =>
-  model.buffer.active.getLine(y)?.translateToString(true).replace(BOX_DRAWING, ' ').replace(/\s+/g, ' ').trim() ?? '';
+  oneLine(model.buffer.active.getLine(y)?.translateToString(true).replace(BOX_DRAWING, ' ') ?? '');
 
 /** The last line of `model`'s screen with text on it once box drawing is taken out, or null for none. */
 function lastScreenLine(model: xtermHeadless.Terminal): string | null {

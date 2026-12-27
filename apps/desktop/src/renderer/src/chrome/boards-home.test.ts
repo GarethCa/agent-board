@@ -1,23 +1,9 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, Board, Shell, Zone } from '@agent-board/daemon/protocol';
 import { boardPreview, boardsMatching, boardTally, homeKey, isRunning, keepUnchanged, listsByBoard, needsYouLine, PREVIEW_MAX_TILES, PREVIEW_MIN_SPAN, type BoardLists } from './boards-home';
+import { boardFixture } from '../../../shared/board-fixture';
 
-const board = (id: string, extra: Partial<Board> = {}): Board => ({
-  kind: 'board',
-  id,
-  name: id,
-  icon: null,
-  color: '#4f7cff',
-  defaultRepo: null,
-  defaultFolder: null,
-  position: 0,
-  pausedAt: null,
-  createdAt: '2026-12-01T00:00:00.000Z',
-  lastOpenedAt: null,
-  owner: 'install-1',
-  muted: false,
-  ...extra,
-});
+const board = (id: string, fields: Partial<Board> = {}): Board => boardFixture(id, 0, fields);
 
 const zone = (id: string, boardId: string, x: number, y: number): Zone => ({ id, boardId, color: '#2f9e44', x, y, width: 600, height: 400 }) as unknown as Zone;
 
@@ -172,7 +158,7 @@ describe('each board’s own lists', () => {
 
 describe('the Boards home’s keys', () => {
   const boards = [board('first', { position: 0 }), board('second', { position: 1 }), board('third', { position: 2 })];
-  const keys = { isMac: true, extended: true, simplified: false };
+  const keys = { isMac: true, extended: true };
   const press = (key: string, extra: Partial<KeyboardEvent> = {}) => ({ key, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...extra });
   const digit = (n: number) => press(String(n), { code: `Digit${n}`, metaKey: true });
   const search = (text: string) => ({ in: 'search', text }) as const;

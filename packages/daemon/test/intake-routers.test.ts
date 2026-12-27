@@ -4,11 +4,10 @@ import { createIntakeEngine } from '../src/intake-engine.ts';
 import { createIntakeStore, intakeHandlers, parseIntakeGraph, type IntakeStore } from '../src/intake-flows.ts';
 import { createIntakeDeciders } from '../src/intake-nodes.ts';
 import { createIntakeOutcomes } from '../src/intake-outcomes.ts';
-import { migrate } from '../src/migrate.ts';
 import type { DaemonCall, IntakeFlow, IntakeGraph, IntakeItemInput } from '../src/protocol.ts';
 import { readSender } from '../src/sender-marker.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
-import { insertFlowBoard } from './helpers.ts';
+import { flowDb } from './helpers.ts';
 
 /**
  * A router sends each item on by its label: bugs to a huddle in the Desktop zone (on another board), questions to
@@ -51,6 +50,15 @@ const input = (labels: string[], over: Partial<IntakeItemInput> = {}): IntakeIte
 
 const USER = { kind: 'user' } as const;
 
+/** `from` with no triage step, its bugs going to a huddle in the zone `web`. */
+function bugsInWeb(from: typeof GRAPH) {
+  const graph = structuredClone(from);
+  graph.nodes = graph.nodes.filter((node) => node.id !== 'triage');
+  (graph.nodes[0] as { next: Record<string, string> }).next.question = 'ok';
+  graph.nodes[1] = { id: 'bugs', kind: 'outcome', name: 'Bug huddle', outcome: 'huddle', config: { zoneId: 'web' } };
+  return graph;
+}
+
 describe('a router step', () => {
   let db: DatabaseSync;
   let clock: FakeClock;
@@ -84,18 +92,16 @@ describe('a router step', () => {
   };
 
   beforeEach(() => {
-    db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    migrate(db);
-    // The Desktop zone is on a board of its own, not the flow's, nor the first.
-    db.exec(
-      `INSERT INTO boards (id, name, color, position, created_at, owner, kind) VALUES ('apps', 'Apps', '#fff', 5, '2026-12-01T09:00:00.000Z', (SELECT id FROM install), 'board');
+    db = flowDb((db) => {
+      // The Desktop zone is on a board of its own, not the flow's, nor the first.
+      db.exec(
+        `INSERT INTO boards (id, name, color, position, created_at, owner, kind) VALUES ('apps', 'Apps', '#fff', 5, '2026-12-01T09:00:00.000Z', (SELECT id FROM install), 'board');
        INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('desk', '/repo', 'Desktop', '#fff', 0, 0, 1, 1, 'apps');
        INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data, board_id) VALUES ('item:triage', 'queue', 'desk', 0, 0, 1, 1, 0, '{"title":"Triage"}', 'apps');
        INSERT INTO sessions (id, harness, hook_token_sha256) VALUES ('writer-session', 'claude', 'x');
        INSERT INTO agents (session_id, name, description, branch, worktree, state, repo_root, codex_bypass_hook_trust, board_id) VALUES ('writer-session', 'Writer', '', 'main', '/repo', 'idle', '/repo', 0, 'apps');`,
-    );
-    insertFlowBoard(db);
+      );
+    });
     clock = createFakeClock(new Date('2026-12-01T09:00:00Z'));
     store = createIntakeStore(db, clock);
     flow = store.create('fb', 'Issues', GRAPH, USER);
@@ -183,11 +189,7 @@ describe('a router step', () => {
     expect(() => store.save(flow.id, flow.version, flow.name, GRAPH, USER)).toThrow('Bug huddle (step bugs) lands in a zone that is gone: pick another');
 
     db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('web', '/repo', 'Web', '#fff', 0, 0, 1, 1, 'apps')");
-    const graph = structuredClone(GRAPH);
-    graph.nodes = graph.nodes.filter((node) => node.id !== 'triage');
-    (graph.nodes[0] as { next: Record<string, string> }).next.question = 'ok';
-    graph.nodes[1] = { id: 'bugs', kind: 'outcome', name: 'Bug huddle', outcome: 'huddle', config: { zoneId: 'web' } };
-    await save(graph);
+    await save(bugsInWeb(GRAPH));
     expect(store.item(item.id)).toMatchObject({ status: 'routed', outcome: 'huddle', version: flow.version });
     expect(made('orchestrator.startPrefab').map((each) => each.zoneId)).toEqual(['web']);
     expect(store.steps(item.id).map((step) => [step.kind, step.answer])).toEqual([
@@ -292,11 +294,7 @@ describe('a router step', () => {
     expect(await put(['bug'])).toMatchObject({ status: 'stuck' });
 
     db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('web', '/repo', 'Web', '#fff', 0, 0, 1, 1, 'apps')");
-    const fixed = structuredClone(graph);
-    fixed.nodes = fixed.nodes.filter((node) => node.id !== 'triage');
-    (fixed.nodes[0] as { next: Record<string, string> }).next.question = 'ok';
-    fixed.nodes[1] = { id: 'bugs', kind: 'outcome', name: 'Bug huddle', outcome: 'huddle', config: { zoneId: 'web' } };
-    await save(fixed);
+    await save(bugsInWeb(graph));
     // The first goes on through the limit and holds its slot through its huddle; the second waits for it.
     expect(store.item(item.id)).toMatchObject({ status: 'routed', outcome: 'huddle' });
     expect(store.steps(item.id).map((step) => step.kind)).toEqual(['source', 'router', 'limit', 'outcome', 'router', 'limit', 'outcome']);

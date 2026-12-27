@@ -1,6 +1,7 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync } from 'node:fs';
-import { join, resolve } from 'node:path';
+import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { basename, dirname, join, resolve, sep } from 'node:path';
 
 /**
  * The variables that point git at a repository, set when a run starts inside a git hook, a merge or a worktree command.
@@ -18,9 +19,44 @@ export const REPO_GIT_VARS = [
   'GIT_NAMESPACE',
 ] as const;
 
-/** The repo-locating variables set in `env`. */
+/** The run's temp folder, read once: a test may point `TMPDIR` elsewhere, and the repos and copies made before stay here. */
+const TEMP_DIR = tmpdir();
+
+/**
+ * Whether `dir` is a stand-in the daemon made for a test repo's shared folder (`copyConfig`), and so no leak: a config of
+ * its own, which is all git would write there, and objects linked from a repo in the temp folder, never this checkout's.
+ */
+function isConfigCopy(dir: string): boolean {
+  try {
+    const objects = join(dir, 'objects');
+    return lstatSync(join(dir, 'config')).isFile() && lstatSync(objects).isSymbolicLink() && realpathSync(objects).startsWith(realpathSync(TEMP_DIR) + sep);
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Whether `file` is where the daemon keeps a copy of a worktree's index for git to write (`withHeldIndex`), and so no leak:
+ * in a folder it made for that in the temp folder, where no repo's own index is.
+ */
+function isIndexCopy(file: string): boolean {
+  try {
+    const folder = dirname(file);
+    return basename(file) === 'index' && basename(folder).startsWith('git-index-') && lstatSync(folder).isDirectory() && realpathSync(folder).startsWith(realpathSync(TEMP_DIR) + sep);
+  } catch {
+    return false;
+  }
+}
+
+/** The variables of `REPO_GIT_VARS` the daemon sets itself, each with whether a value is one it means git to have. */
+const MEANT: Partial<Record<string, (value: string) => boolean>> = { GIT_COMMON_DIR: isConfigCopy, GIT_INDEX_FILE: isIndexCopy };
+
+/** The repo-locating variables set in `env`, but for those the daemon means git to have (`MEANT`). */
 export function leakedGitVars(env: NodeJS.ProcessEnv): string[] {
-  return REPO_GIT_VARS.filter((name) => env[name] !== undefined);
+  return REPO_GIT_VARS.filter((name) => {
+    const value = env[name];
+    return value !== undefined && MEANT[name]?.(value) !== true;
+  });
 }
 
 /** Removes the repo-locating variables from `env` (the process's own by default), so git in a test finds only the repo it is told to. */

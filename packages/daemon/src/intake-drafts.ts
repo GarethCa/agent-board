@@ -27,21 +27,24 @@ import {
   type DaemonEvent,
   type DaemonMethods,
   type FlowDrafterModel,
-  type IntakeAssumption,
+  type Assumption,
   type IntakeDryEnd,
   type IntakeDryStep,
   type IntakeFlow,
   type IntakeGraph,
   type IntakeItem,
+  type IntakeItemInput,
   type IntakeProposal,
   type IntakeReplay,
   type IntakeTestFire,
   type IntakeTrailStep,
-  type IntakeWho,
+  type Who,
   type OrchestratorSpawned,
   type OrchestratorSpawnParams,
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
+import { USER } from './who.ts';
+import { isObject } from './json.ts';
 
 type DraftMethods = Pick<
   DaemonMethods,
@@ -60,19 +63,17 @@ type DraftMethods = Pick<
 
 /** A new drafter: Claude, on the model Settings name (Sonnet by default), named for what it does. */
 const NEW_DRAFTER = { harness: 'claude', name: 'Flow drafter', description: 'Drafts an intake flow from your description' } as const;
-const USER: IntakeWho = { kind: 'user' };
 const MAX_FLOW_NAME = 80;
 /** How long a dry run's step may take: a replay of 50 items must not keep the caller long. */
 const DRY_STEP_TIMEOUT_MS = 10_000;
 
-const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /** The ids an assumption may be about: the flow's sources and steps. */
 const graphIds = (graph: IntakeGraph): Set<string> => new Set([...graph.sources, ...graph.nodes].map((node) => node.id));
 
 /** One line of a drafter's assumptions, as it gave it: a line, or `{ text, about }`. */
-function assumption(raw: unknown, ids: ReadonlySet<string>): IntakeAssumption {
+function assumption(raw: unknown, ids: ReadonlySet<string>): Assumption {
   const fields = typeof raw === 'string' ? { text: raw } : isObject(raw) ? raw : undefined;
   if (fields === undefined || typeof fields.text !== 'string') throw invalidParams('an assumption is a line of text, or an object of text and about');
   const text = fields.text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
@@ -85,7 +86,7 @@ function assumption(raw: unknown, ids: ReadonlySet<string>): IntakeAssumption {
   return { text, about };
 }
 
-function assumptionsParam(raw: unknown, graph: IntakeGraph): IntakeAssumption[] {
+function assumptionsParam(raw: unknown, graph: IntakeGraph): Assumption[] {
   const given = raw ?? [];
   if (!Array.isArray(given)) throw invalidParams('assumptions must be a list');
   if (given.length > MAX_DRAFT_ASSUMPTIONS) throw invalidParams(`a draft carries at most ${MAX_DRAFT_ASSUMPTIONS} assumptions`);
@@ -97,7 +98,7 @@ function assumptionsParam(raw: unknown, graph: IntakeGraph): IntakeAssumption[] 
  * A draft's assumptions with its next `graph`: the ones given, or those it has, less any about a step or source the
  * graph no longer has. A live flow's change has none.
  */
-function draftAssumptions(flow: IntakeFlow, graph: IntakeGraph, given: unknown): IntakeAssumption[] | undefined {
+function draftAssumptions(flow: IntakeFlow, graph: IntakeGraph, given: unknown): Assumption[] | undefined {
   if (flow.draft === null) return undefined;
   if (given !== undefined) return assumptionsParam(given, graph);
   const ids = graphIds(graph);
@@ -245,6 +246,29 @@ export function createIntakeDryRunner(deciders: IntakeDeciders, clock: Clock, st
   };
 }
 
+/** The item a sample stands for, as if it had just come in by the flow's source. */
+export const sampleItem = (flow: IntakeFlow, sourceId: string, input: IntakeItemInput, clock: Clock): IntakeItem => ({
+  ...input,
+  id: `intake-sample:${randomUUID()}`,
+  flowId: flow.id,
+  sourceId,
+  status: 'waiting',
+  version: null,
+  outcome: null,
+  reason: null,
+  receivedAt: iso(clock.now()),
+  endedAt: null,
+  waitingAt: null,
+});
+
+/** Runs `item` through `flow`, nothing done, and says how it went. */
+export const testFire = async (dry: IntakeDryRunner, flow: IntakeFlow, item: IntakeItem): Promise<IntakeTestFire> => ({
+  flowId: flow.id,
+  version: flow.version,
+  item: { title: item.title, from: item.from, sourceId: item.sourceId },
+  ...(await dry.run(flow, item)),
+});
+
 const ENDED = ['routed', 'held', 'dropped'] as const;
 
 /**
@@ -357,7 +381,7 @@ const proposalOf = (row: ProposalRow): IntakeProposal => ({
   name: row.name,
   graph: JSON.parse(row.graph) as IntakeGraph,
   why: row.why,
-  by: JSON.parse(row.by) as IntakeWho,
+  by: JSON.parse(row.by) as Who,
   replay: JSON.parse(row.replay) as IntakeReplay,
   createdAt: iso(row.created_at),
 });
@@ -428,9 +452,9 @@ export function createIntakeDrafts(db: DatabaseSync) {
         flow: IntakeFlow,
         name: string,
         graph: IntakeGraph,
-        by: IntakeWho,
+        by: Who,
         why: string,
-        assumptions: IntakeAssumption[] | undefined,
+        assumptions: Assumption[] | undefined,
         newAssumptions: boolean,
       ): Promise<{ flow: IntakeFlow; proposal: IntakeProposal | null }> => {
         // Only the user takes the instruction check out: an agent's graph that goes around it gets it back, first.
@@ -465,7 +489,7 @@ export function createIntakeDrafts(db: DatabaseSync) {
         throw invalidParams(`flow ${flow.name} went from version ${flow.version} to ${version} before your change was replayed: read it again and make your change to that`);
       };
       /** Replays a change to `flow` and saves it as a proposal, unless the flow was saved or deleted as it waited or ran. */
-      const propose = async (flow: IntakeFlow, name: string, graph: IntakeGraph, by: IntakeWho, why: string): Promise<{ flow: IntakeFlow; proposal: IntakeProposal }> => {
+      const propose = async (flow: IntakeFlow, name: string, graph: IntakeGraph, by: Who, why: string): Promise<{ flow: IntakeFlow; proposal: IntakeProposal }> => {
         mustBeAsRead(flow);
         const replay = await replayChange(store, dry, flow, graph);
         mustBeAsRead(flow);
@@ -487,7 +511,7 @@ export function createIntakeDrafts(db: DatabaseSync) {
       };
       const agentWho = (fields: Record<string, unknown>, connection: Context) => {
         const caller = boardCaller(options, stringParam(fields, 'token'), connection);
-        const who: IntakeWho = { kind: 'agent', sessionId: caller.sessionId, name: caller.name };
+        const who: Who = { kind: 'agent', sessionId: caller.sessionId, name: caller.name };
         return { caller, who };
       };
 
@@ -553,12 +577,9 @@ export function createIntakeDrafts(db: DatabaseSync) {
             }
             const sourceId = optionalStringParam(fields, 'sourceId') ?? flow.graph.sources[0]?.id;
             if (sourceId === undefined) throw invalidParams('the flow has no source for the sample to come in by');
-            const now = iso(options.clock.now());
-            item = { ...input, id: `intake-sample:${randomUUID()}`, flowId: flow.id, sourceId, status: 'waiting', version: null, outcome: null, reason: null, receivedAt: now, endedAt: null, waitingAt: null };
+            item = sampleItem(flow, sourceId, input, options.clock);
           }
-          const run = await dry.run(flow, item);
-          const result: IntakeTestFire = { flowId: flow.id, version: flow.version, item: { title: item.title, from: item.from, sourceId: item.sourceId }, ...run };
-          return result;
+          return testFire(dry, flow, item);
         },
         'intake.keep': async (params, connection) => {
           const flow = mustDraft(stringParam(paramsObject(params), 'id'));

@@ -28,7 +28,7 @@ async function dragCentreTo(window: Page, what: Locator, to: { x: number; y: num
 }
 
 async function closeWindow(window: Page): Promise<void> {
-  if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+  if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
 }
 
 test("a zone's stage board: added from its menu, it draws its workers on Doing, leaves the user's own agents out, and a closed worker as a Done card", async () => {
@@ -68,7 +68,6 @@ test("a zone's stage board: added from its menu, it draws its workers on Doing, 
     await expect
       .poll(async () => (await window.evaluate(() => globalThis.window.agentBoard.items.list())).find((item) => item.kind === 'stages')?.width ?? 0)
       .toBeGreaterThan(1000);
-    await window.screenshot({ path: test.info().outputPath('stage-board.png') });
 
     // Dragged by its header, the block moves with its tiles on it.
     const head = board(window).getByTestId('stage-board-head');
@@ -130,14 +129,12 @@ test("a zone's stage board: added from its menu, it draws its workers on Doing, 
     await expect(board(window).getByTestId('stage-band')).toHaveCount(1);
     await expect(board(window).getByTestId('stage-heading').last()).toHaveText(/^Done\s*1/);
     expect((await board(window).boundingBox())!.width).toBeLessThanOrEqual(box.width + 1);
-    await window.screenshot({ path: test.info().outputPath('stage-board-done.png') });
     await doneLine.click();
     await expect(card).toHaveCount(1);
     await expect(card).toHaveAttribute('data-stage', 'done');
     await expect(doneLine).toHaveText(/^1 done\s*Hide$/);
     await expect.poll(async () => ((await savedBlock(window))?.data as { showDone?: boolean } | undefined)?.showDone).toBe(true);
     await expect(workers[0]!).toBeHidden();
-    await window.screenshot({ path: test.info().outputPath('stage-board-done-shown.png') });
 
     // A job on the zone's queue put off for later is drawn at the foot of To do, counted apart on its heading; shown
     // again, it goes.
@@ -155,7 +152,6 @@ test("a zone's stage board: added from its menu, it draws its workers on Doing, 
     const later = board(window).getByTestId('stage-later');
     await expect(later).toHaveText(/^Later\s*Write the release notes$/);
     await expect(board(window).getByTestId('stage-heading').first()).toHaveText(/^To do\s*0\s*\+ 1 later$/);
-    await window.screenshot({ path: test.info().outputPath('stage-board-later.png') });
     await window.evaluate(({ queue, job }) => globalThis.window.agentBoard.items.changeQueue(queue, { action: 'later', job, until: null }), putOff);
     await expect(later).toHaveCount(0);
     await expect(board(window).getByTestId('stage-heading').first()).toHaveText(/^To do\s*0$/);

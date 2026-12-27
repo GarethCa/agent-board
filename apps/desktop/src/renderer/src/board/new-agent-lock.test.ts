@@ -12,7 +12,6 @@ vi.mock('react', async (original) => {
   const useSyncExternalStore = <T,>(subscribe: (changed: () => void) => () => void, read: () => T) => react.useSyncExternalStore(subscribe, read, read);
   return { ...react, useSyncExternalStore };
 });
-vi.mock('../technical', () => ({ useTechnicalDetails: () => true }));
 // A dialog is drawn in a portal, which markup alone leaves out: here it is its body, in place.
 vi.mock('../ui', async (original) => ({ ...(await original<typeof import('../ui')>()), Dialog: ({ children }: { children: ReactNode }) => children }));
 
@@ -62,6 +61,11 @@ describe('the chips while a start is under way', () => {
     expect(usable(crewBox())).toEqual(['Zone: Payments', 'Queue: Ledger work', 'Repo: ledger', 'New branch from HEAD']);
     action.busy = true;
     expect(usable(crewBox())).toEqual([]);
+  });
+
+  it('shows the zone in the crew box with the icon Zone has in the toolbar', () => {
+    const chip = /<button[^>]*aria-label="Zone: Payments"[^>]*>.*?<\/button>/.exec(crewBox())![0];
+    expect(chip).toContain('lucide-square-dashed-mouse-pointer');
   });
 
   it.each([[false, 'open'], [true, 'closed']])('with a start under way %s, a card left open is %s', (locked, state) => {

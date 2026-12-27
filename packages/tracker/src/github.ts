@@ -1,4 +1,4 @@
-import { GhError, runGh, type GhOptions } from './gh.ts';
+import { GhError, NOT_FOUND, runGh, type GhOptions } from './gh.ts';
 import { listOf, nodesOf, objectOf, parseJson, stringOf } from './shape.ts';
 import { shortIssueId } from './providers.ts';
 import { ghAuthor, ghTrusted } from './pull-request-watch.ts';
@@ -30,8 +30,6 @@ const REPO = /^[\w.-]+\/[\w.-]+$/;
 export const isRepoName = (repo: string) => REPO.test(repo) && !repo.startsWith('.') && repo.split('/').every((part) => !/^\.+$/.test(part));
 /** An issue's ID: `owner/repo#34`, GitHub's own way to name an issue in any repo. */
 const ISSUE_ID = /^([\w.-]+\/[\w.-]+)#(\d+)$/;
-/** What gh says when there is no such repo, issue or pull request. */
-const NOT_FOUND = /Could not resolve to (a Repository|a PullRequest|an issue or pull request)/;
 
 /** What gh says when its login lacks the `read:project` scope that GitHub Projects need. */
 const NO_PROJECT_SCOPE = /required scopes[\s\S]*read:project/;
@@ -139,7 +137,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions = {}): Tracker
       .map(toIssue);
   };
   /** Undefined when gh says the repo or issue does not exist. */
-  const unlessMissing = <T>(error: unknown): T | undefined => {
+  const unlessMissing = (error: unknown): undefined => {
     if (error instanceof GhError && NOT_FOUND.test(error.stderr)) return undefined;
     throw error;
   };
@@ -173,7 +171,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions = {}): Tracker
         'nameWithOwner,name,description',
       ]).then(
         (repo) => ({ key: repo.nameWithOwner, name: repo.name, ...(repo.description ? { description: repo.description } : {}) }),
-        unlessMissing<TrackerScope>,
+        unlessMissing,
       );
     },
     async issueFilters(scope): Promise<IssueFilters> {
@@ -203,20 +201,14 @@ export function createGitHubTracker(options: GitHubTrackerOptions = {}): Tracker
     async getIssue(id) {
       const ref = parseIssueId(id);
       if (ref === undefined) return undefined;
-      const issue = await gh<GhIssue>(['issue', 'view', ref.number, '--repo', ref.repo, '--json', ISSUE_FIELDS]).then(
-        toIssue,
-        unlessMissing<TrackerIssue>,
-      );
+      const issue = await gh<GhIssue>(['issue', 'view', ref.number, '--repo', ref.repo, '--json', ISSUE_FIELDS]).then(toIssue, unlessMissing);
       // Pull requests share issues' numbers, and `gh issue view` shows them too.
       return issue?.url.includes('/pull/') ? undefined : issue;
     },
     async issueLabels(id) {
       const ref = parseIssueId(id);
       if (ref === undefined) return undefined;
-      const issue = await gh<{ labels: unknown }>(['issue', 'view', ref.number, '--repo', ref.repo, '--json', 'labels']).then(
-        (found) => found,
-        unlessMissing<{ labels: unknown }>,
-      );
+      const issue = await gh<{ labels: unknown }>(['issue', 'view', ref.number, '--repo', ref.repo, '--json', 'labels']).catch(unlessMissing);
       if (issue === undefined) return undefined;
       return listOf(objectOf(issue, 'the issue', 'GitHub').labels, 'labels', 'GitHub').map((label) =>
         stringOf(objectOf(label, 'a label', 'GitHub'), 'name', 'a label name', 'GitHub'),
@@ -225,10 +217,7 @@ export function createGitHubTracker(options: GitHubTrackerOptions = {}): Tracker
     async getPullRequest(id) {
       const ref = parseIssueId(id);
       if (ref === undefined) return undefined;
-      const pr = await gh<GhPullRequest>(['pr', 'view', ref.number, '--repo', ref.repo, '--json', 'title,url,state,isDraft']).then(
-        (found) => found,
-        unlessMissing<GhPullRequest>,
-      );
+      const pr = await gh<GhPullRequest>(['pr', 'view', ref.number, '--repo', ref.repo, '--json', 'title,url,state,isDraft']).catch(unlessMissing);
       if (pr === undefined) return undefined;
       const fields = objectOf(pr, 'the pull request', 'GitHub');
       for (const key of ['title', 'url', 'state']) stringOf(fields, key, `the pull request ${key}`, 'GitHub');

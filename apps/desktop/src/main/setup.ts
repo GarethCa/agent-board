@@ -4,13 +4,11 @@ import { join } from 'node:path';
 import type { DaemonLink } from '@agent-board/daemon/client';
 import { installCli } from '@agent-board/daemon/cli-install';
 import type { SetupTool } from '@agent-board/daemon/protocol';
-import { MENU_BAR_IPC, MINIMISED_IPC, SETUP_IPC, type MinimisedWindow, type WindowTarget } from '../preload/api';
+import { MENU_BAR_IPC, MINIMISED_IPC, SETUP_IPC, type WindowTarget } from '../preload/api';
 import { revealWindow } from './background';
 import { isFake, type Notifier } from './notifications';
 import { honoursTestOverrides } from './test-overrides';
 import { menuTemplate, RELEASES_URL, undoneInPage } from './app-menu';
-import type { FileSetting } from './file-setting';
-import type { Design } from '../shared/design';
 import type { PageKeys } from './page-keys';
 import { NO_MENU_BAR_STATE, type MenuBarCommand, type MenuBarState } from '../shared/menu-bar';
 import { openWebLink } from './links';
@@ -43,21 +41,19 @@ export function registerSetupIpc(daemon: DaemonLink, notify: Notifier): void {
  * it (`MENU_BAR_IPC.run`); with none focused, the live board's. Help › Getting started which reopens onboarding on the board
  * (`window`, opening it if need be), Window › Overview (`overview`, the Overview window), and on macOS an app menu
  * with About, Settings… (`settings`, the Settings window) and Check for Updates…. A request made while the board loads is kept until it asks (`takeGettingStarted`), as opening
- * an agent is. Under the Simplified design, View › Show Technical Details turns `technical` on or off; the menu bar is
- * built again whenever it or the `design` changes, so the item follows a pick made in any window.
+ * an agent is.
  */
 export function setAppMenu(
   window: () => BrowserWindow,
   { settings, overview }: { settings: () => void; overview: () => void },
-  { design, technical }: { design: FileSetting<Design>; technical: FileSetting<boolean> },
   { liveBoard, openBoard }: { liveBoard: () => BrowserWindow | undefined; openBoard: (showing: WindowTarget) => BrowserWindow },
   pageKept?: PageKeys,
 ): void {
   // The board's minimised windows, which the Window menu lists; the board reports them whenever they change.
-  let minimised: readonly MinimisedWindow[] = [];
+  let minimised: readonly WindowTarget[] = [];
   ipcMain.on(MINIMISED_IPC.report, (_event, windows: unknown) => {
     minimised = Array.isArray(windows)
-      ? windows.filter((entry): entry is MinimisedWindow => typeof entry?.id === 'string' && typeof entry?.title === 'string' && (entry.kind === 'session' || entry.kind === 'shell'))
+      ? windows.filter((entry): entry is WindowTarget => typeof entry?.id === 'string' && typeof entry?.title === 'string' && (entry.kind === 'session' || entry.kind === 'shell'))
       : [];
     build();
   });
@@ -109,20 +105,7 @@ export function setAppMenu(
       held = true;
       return;
     }
-    const template = menuTemplate({ mac: process.platform === 'darwin', packaged: app.isPackaged, name: app.name }, actions, {
-      simplified: design.current() === 'simplified',
-      on: technical.current(),
-      // A pick that can't be saved leaves the setting as it was; the menu is built again to untick it. (A menu that
-      // can't be built after a kept pick is the setting's listener's failure, logged there.)
-      set: (on) => {
-        try {
-          technical.set(on);
-        } catch (error) {
-          console.error('agent-board: could not keep Show technical details:', error);
-          build();
-        }
-      },
-    }, minimised.map((entry) => ({
+    const template = menuTemplate({ mac: process.platform === 'darwin', packaged: app.isPackaged, name: app.name }, actions, minimised.map((entry) => ({
       title: entry.title,
       restore: () => {
         // With no board open it opens showing the window: a message would reach it before it listened.
@@ -151,6 +134,4 @@ export function setAppMenu(
     Menu.setApplicationMenu(menu);
   };
   build();
-  design.onChanged(build);
-  technical.onChanged(build);
 }

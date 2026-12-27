@@ -64,9 +64,57 @@
   margin: 0;
 }
 
-/* A short title stays on one line; one longer than the line still wraps. */
-.whiteboard-says-title {
-  display: inline-block;
+/* The ways to start a blank one. */
+.whiteboard-starts {
+  gap: var(--space-2);
+}
+
+.whiteboard-starts-row {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: center;
+  gap: var(--space-1-5);
+  pointer-events: auto;
+}
+
+/* A tool in hand draws over them. */
+.whiteboard-starts[data-busy] .whiteboard-starts-row {
+  pointer-events: none;
+}
+
+/* Something is drawn by now, but a request is being written: the box still needs its button to point at. */
+.whiteboard-starts[data-drawn] {
+  visibility: hidden;
+}
+
+.whiteboard-frame .whiteboard-starts {
+  padding: var(--space-2);
+}
+
+.whiteboard-ask {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-5);
+  width: 280px;
+}
+
+.whiteboard-ask > button {
+  align-self: flex-end;
+}
+
+/* In a huddle's header, while a whiteboard that is on the board too is the tab shown. */
+.huddle-on-board {
+  display: inline-flex;
+  flex: none;
+  gap: var(--space-1);
+  align-items: center;
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+
+.huddle-on-board svg {
+  width: var(--icon-xs);
+  height: var(--icon-xs);
 }
 
 .whiteboard-pen {
@@ -1161,6 +1209,11 @@ button.whiteboard-agent:focus-visible {
   flex: 1;
   min-height: 0;
   background: var(--whiteboard-paper);
+}
+
+.whiteboard-frame-picture {
+  position: absolute;
+  inset: 0;
 }
 
 /* From further out, its header is too small to read: the canvas goes faint and the name is said at the foot. */

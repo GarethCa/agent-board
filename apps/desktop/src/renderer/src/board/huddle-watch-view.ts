@@ -36,11 +36,10 @@ export const LABELLED_WATCHES = 2;
 
 /**
  * The tile's watch icons: one for each watch that is on. While the tile shows its news to read (`fresh`: its line, with
- * Read), a quiet one with news its chat was not told turns blue; orange and green stay, as they say more. With `quiet`
- * off (Simplified), the grey ones are left out. Past two watches shown, or with no `room` for words beside the rest of
+ * Read), a quiet one with news its chat was not told turns blue; orange and green stay, as they say more. Past two watches shown, or with no `room` for words beside the rest of
  * its row (`midRowFits`), none has a word, and its tooltip says it all.
  */
-export function watchIcons(watch: HuddleWatch | undefined, fresh: boolean, { room = true, quiet = true }: { room?: boolean; quiet?: boolean } = {}): WatchIcon[] {
+export function watchIcons(watch: HuddleWatch | undefined, fresh: boolean, { room = true }: { room?: boolean } = {}): WatchIcon[] {
   if (watch === undefined) return [];
   const unread = new Set(fresh ? untoldNews(watch).map((each) => each.kind) : []);
   const icons = watchesOn(watch).map((kind): WatchIcon => {
@@ -48,9 +47,8 @@ export function watchIcons(watch: HuddleWatch | undefined, fresh: boolean, { roo
     if (!unread.has(kind)) return icon;
     return { ...icon, tone: icon.tone === 'quiet' ? 'new' : icon.tone, title: `${icon.title} · news to read` };
   });
-  const shown = quiet ? icons : icons.filter((icon) => icon.tone !== 'quiet');
-  const crowded = !room || shown.length > LABELLED_WATCHES;
-  return crowded ? shown.map((icon) => ({ ...icon, label: undefined })) : shown;
+  const crowded = !room || icons.length > LABELLED_WATCHES;
+  return crowded ? icons.map((icon) => ({ ...icon, label: undefined })) : icons;
 }
 
 /** How a review round stands, in words. */

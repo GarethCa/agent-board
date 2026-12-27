@@ -2,7 +2,7 @@
 // Their own module, so the zone and the parts of it drawn in their own files (its folded form, its project well) can
 // all read them without importing one another.
 import { createContext } from 'react';
-import type { Zone, ZoneBinding, ZoneLayout } from '@agent-board/daemon/protocol';
+import type { Zone, ZoneLayout } from '@agent-board/daemon/protocol';
 import type { ZoneBindingActions } from './menu-model';
 
 /** Persists a zone's layout once the user has finished moving or resizing it. */
@@ -40,28 +40,16 @@ export function whyNoAgents(zone: Pick<Zone, 'clone' | 'repoRoot' | 'defaultRepo
   return zone.repoRoot === null && zone.defaultRepo === null ? BIND_FIRST : undefined;
 }
 
-/** Stops a zone's clone; the zone goes with it. */
-export const CancelCloneContext = createContext<(zone: Zone) => void>(() => {});
-
-/** Asks the user for an issue from the zone's tracker, to put its card in the zone or start an agent from it. */
-export const AddIssueContext = createContext<(zone: Zone) => void>(() => {});
-
-/** Asks the user for a new agent's task, to start it in the zone. */
-export const NewAgentContext = createContext<(zone: Zone) => void>(() => {});
-
-/** Starts a shell tile in the zone: in its folder, or at home if it is unbound. */
-export const NewShellContext = createContext<(zone: Zone) => void>(() => {});
-
-/** Asks the user which tracker team or repo the zone's issues come from. */
-export const ZoneTrackerContext = createContext<(zone: Zone) => void>(() => {});
-
 /** The zone a dragged tile or note would move into if dropped now, which shows it is the drop target. */
 export const DropTargetContext = createContext<string | undefined>(undefined);
 
-/** Asks the user for a folder to bind an unbound zone to, as a repo or as a new project. */
-export const BindZoneContext = createContext<(zone: Zone, as: ZoneBinding) => void>(() => {});
-
 export const ZoneBindingContext = createContext<ZoneBindingActions>({
+  newAgent: () => {},
+  newShell: () => {},
+  pickTracker: () => {},
+  bind: () => {},
+  cancelClone: () => {},
+  addIssue: () => {},
   unbind: () => {},
   initRepo: () => {},
   pickDefaultRepo: () => {},

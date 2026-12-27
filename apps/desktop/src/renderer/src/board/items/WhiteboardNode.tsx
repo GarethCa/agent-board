@@ -4,6 +4,8 @@ import { Expand, MessagesSquare, Presentation, SquareMinus } from 'lucide-react'
 import type { WhiteboardObjectData } from '@agent-board/daemon/protocol';
 import { keyText } from '../../keys/registry';
 import { Chip, IconButton, Kbd } from '../../ui';
+import { askStart, type StartKind } from '../../whiteboard/sheet-starts';
+import { SheetStarts } from '../../whiteboard/SheetStarts';
 import { WhiteboardSheet } from '../../whiteboard/WhiteboardSheet';
 import { HuddleTabMenu } from '../../whiteboard/WhiteboardMoves';
 import { huddleOf } from '../../whiteboard/whiteboard-moves';
@@ -21,12 +23,15 @@ import { frameLook, itemsText, onceStill, WHITEBOARD_MIN_SIZE, type FrameLook } 
 
 interface WhiteboardFrameProps {
   id: string;
+  /** The board it is on. */
+  boardId?: string;
   look: FrameLook;
   /** Whether what is on it is drawn: not while it is off the screen, or too far out to make out. */
   drawn: boolean;
   /** Whether it says who drew what. */
   marks: boolean;
-  onOpen(): void;
+  /** Opens it, with a card of kind `start` put on it if given. */
+  onOpen(start?: StartKind): void;
 }
 
 /** Its name at the foot, the same size however far out the board is. The one part drawn again at every step of a zoom. */
@@ -41,7 +46,7 @@ function NameBar({ title }: { title: string }) {
 }
 
 /** A whiteboard framed on the board: its name, how much is on it, and a live picture of it. */
-export const WhiteboardFrame = memo(function WhiteboardFrame({ id, look, drawn, marks, onOpen }: WhiteboardFrameProps) {
+export const WhiteboardFrame = memo(function WhiteboardFrame({ id, boardId, look, drawn, marks, onOpen }: WhiteboardFrameProps) {
   const store = useContext(WhiteboardStoreContext);
   const { agents, openAgent } = useContext(QueueBoardContext);
   const { openWhiteboard: openInHuddle } = useContext(TileActionsContext);
@@ -49,6 +54,7 @@ export const WhiteboardFrame = memo(function WhiteboardFrame({ id, look, drawn, 
   const whiteboard = useSyncExternalStore(store.subscribe, read, read);
   const title = whiteboard?.title ?? 'Whiteboard';
   const chat = huddleOf(whiteboard, agents);
+  const [blank, setBlank] = useState(false);
   return (
     <div className="whiteboard-frame" data-testid="whiteboard-frame" data-look={look} role="group" aria-label={`Whiteboard: ${title}`} title={look === 'icon' ? title : undefined}>
       <div className="whiteboard-frame-head">
@@ -69,11 +75,14 @@ export const WhiteboardFrame = memo(function WhiteboardFrame({ id, look, drawn, 
             <span>in {chat.name}’s huddle</span>
           </Chip>
         )}
-        <TileButton className="whiteboard-frame-open" icon={<Expand />} aria-label="Open full-size" title="Open full-size" onClick={onOpen} />
+        <TileButton className="whiteboard-frame-open" icon={<Expand />} aria-label="Open full-size" title="Open full-size" onClick={() => onOpen()} />
       </div>
-      {/* Inert, so a drag, a double-click and the menu are the object's, not the picture's. */}
-      <div className="whiteboard-frame-body" inert>
-        {drawn && <WhiteboardSheet id={id} agents={agents} onOpenAgent={openAgent} onOpen={onOpen} marks={marks} blank="Double-click to draw on it." />}
+      <div className="whiteboard-frame-body">
+        {/* Inert, so a drag, a double-click and the menu are the object's, not the picture's. */}
+        <div className="whiteboard-frame-picture" inert>
+          {drawn && <WhiteboardSheet id={id} agents={agents} onOpenAgent={openAgent} onOpen={() => onOpen()} marks={marks} blank={look === 'full' ? null : 'Double-click to draw on it.'} onBlank={setBlank} />}
+        </div>
+        {drawn && look === 'full' && whiteboard !== undefined && <SheetStarts whiteboard={whiteboard} agents={agents} boardId={boardId} drawn={!blank} onStart={onOpen} />}
       </div>
       {look === 'named' && <NameBar title={title} />}
       {look === 'icon' && (
@@ -110,14 +119,18 @@ export const WhiteboardNode = memo(function WhiteboardNode({ id: nodeId, data, s
   }, [wanted, camera]);
   const store = useContext(WhiteboardStoreContext);
   const { openWhiteboard: openInHuddle } = useContext(TileActionsContext);
-  const open = useCallback(() => {
-    const chat = huddleOf(store.all().get(id), agents);
-    if (chat === undefined) openWhiteboard({ id, nodeId });
-    else openInHuddle(chat, id);
-  }, [store, agents, openInHuddle, id, nodeId]);
+  const open = useCallback(
+    (start?: StartKind) => {
+      const chat = huddleOf(store.all().get(id), agents);
+      if (chat !== undefined) return openInHuddle(chat, id, start);
+      if (start !== undefined) askStart(id, start);
+      openWhiteboard({ id, nodeId });
+    },
+    [store, agents, openInHuddle, id, nodeId],
+  );
   useFullKey(selected, false, open);
   return (
-    <div ref={element} className="whiteboard-node" onDoubleClick={open}>
+    <div ref={element} className="whiteboard-node" onDoubleClick={() => open()}>
       <CardResizer visible={selected} least={WHITEBOARD_MIN_SIZE} onResized={(frame) => update({ id: item.id, ...frame })} />
       {/* Not there while hidden: it would be drawn again at every step of a pan. */}
       {selected && !dragging && (
@@ -137,7 +150,7 @@ export const WhiteboardNode = memo(function WhiteboardNode({ id: nodeId, data, s
           />
         </NodeToolbar>
       )}
-      <WhiteboardFrame id={id} look={look} drawn={drawn} marks={whiteboardMarks} onOpen={open} />
+      <WhiteboardFrame id={id} boardId={item.boardId} look={look} drawn={drawn} marks={whiteboardMarks} onOpen={open} />
     </div>
   );
 });

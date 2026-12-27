@@ -51,6 +51,10 @@ describe('what the minimap draws', () => {
     expect(look.fill(note)).toBe('var(--sticky-yellow)');
   });
 
+  it('draws an item of a kind it does not know as a raised mark', () => {
+    expect(look.fill(itemNode({ id: 'mod', kind: 'mod', data: {}, x: 0, y: 0, width: 100, height: 100 } as unknown as BoardItem))).toBe('var(--raised)');
+  });
+
   it('marks a huddle, and no other tile, as having a board of its own', () => {
     expect(look.marked(tile({ agent: agent('running', { huddleChat: true }) }))).toBe(true);
     expect(look.marked(tile({ agent: agent('running') }))).toBe(false);

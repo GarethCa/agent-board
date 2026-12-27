@@ -1,15 +1,15 @@
 // The app's crew prefabs: the crew library from the board menu, a prefab's own board (a built-in copied under a name
-// of your own, changed, its problems listed at Save), Settings › Prefabs (open, import, delete), Save as prefab… from
+// of your own, changed, its problems listed at Save), Settings › Crew library (open, import, delete), Save as prefab… from
 // an agent's tile, a board with changes not saved never swapped for another, and each way a crew starts:
 // New agent's Crew, a zone's ⋯, and ⌘K, through the one prompt box. A started crew's card is on the board, and its
 // crew stops from it on the user's yes.
 import { expect, type Page } from '@playwright/test';
-import { execFileSync } from 'node:child_process';
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
+import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { LibraryPrefab } from '@agent-board/daemon/protocol';
 import { run, tokenOf, withDaemon } from './board-helpers.ts';
 import { agents, launch, pickZone, screen, sessionWindow, SHELL_ENV, spawnAgent, tile, tileAction, TURN_MS, windowKey, zoneNamed, zones } from './agent-helpers.ts';
+import { makeRepo } from './demo-board.ts';
 import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { openSettings } from './settings-helpers.ts';
 import { scratch } from './scratch.ts';
@@ -29,7 +29,7 @@ async function openLibrary(page: Page) {
   await expect(library(page)).toBeVisible();
 }
 
-test('a prefab changes on its own board, problems listed at Save; Settings › Prefabs opens, imports and deletes one; Save as prefab… from a tile', async () => {
+test('a prefab changes on its own board, problems listed at Save; Settings › Crew library opens, imports and deletes one; Save as prefab… from a tile', async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -72,7 +72,7 @@ test('a prefab changes on its own board, problems listed at Save; Settings › P
     await board.getByTestId('prefab-board-back').click();
     await expect(board).toBeHidden();
 
-    // Settings › Prefabs: yours, marked new, with the built-ins folded under them.
+    // Settings › Crew library: yours, marked new, with the built-ins folded under them.
     const settings = await openSettings(window, 'prefabs.library');
     const row = settings.getByTestId('prefabs-row').filter({ hasText: 'Pair and design' });
     await expect(row).toContainText('new');
@@ -118,7 +118,7 @@ test('a prefab changes on its own board, problems listed at Save; Settings › P
     // Save as prefab… from an agent's tile keeps its role and AI, never its chat: saved at once, then open on its
     // board with the agent picked, where Save saves over it.
     await spawnAgent(window, 'monorepo', 'Tidy the docs', { name: 'Docs tidier' });
-    await tileAction(tile(window).first(), 'Save as prefab…', 'Copy');
+    await tileAction(tile(window).first(), 'Save as prefab…', 'Agent');
     const saving = window.getByTestId('save-as-prefab');
     await expect(saving).toContainText('this chat and your first message');
     await saving.getByRole('textbox', { name: 'Prefab name' }).fill('Tidier');
@@ -166,17 +166,18 @@ const saveCodexPair = (page: Page) =>
     }),
   );
 
-/** A second repo beside the scratch one, to be a second zone. */
-function secondRepo(dir: string): string {
-  const repo = join(dir, 'api');
-  mkdirSync(repo);
-  const git = (...args: string[]) => execFileSync('git', ['-C', repo, ...args]);
-  git('init', '--quiet');
-  writeFileSync(join(repo, 'index.ts'), 'export {};\n');
-  git('add', '.');
-  git('-c', 'user.name=t', '-c', 'user.email=t@t', 'commit', '--quiet', '-m', 'init');
-  return repo;
-}
+/** A prefab of the user's own that starts one agent: the menus list it, as they don't a built-in of one. */
+const saveSoloHelper = (page: Page) =>
+  page.evaluate(() =>
+    window.agentBoard.orchestrators.savePrefab({
+      name: 'Tidier',
+      icon: 'crew',
+      purpose: 'One agent that tidies up',
+      roundLimit: 1,
+      onBoard: 'card',
+      members: [{ id: 'tidier', role: null, name: null, harness: 'claude', model: null, effort: null, template: null, starts: 'prompt', subagents: [] }],
+    }),
+  );
 
 test('a crew starts in the right zone from every entry point, through one prompt box, its round limit for this crew alone', async () => {
   const { dir, repo, env } = scratch('waiting');
@@ -185,7 +186,7 @@ test('a crew starts in the right zone from every entry point, through one prompt
   try {
     await pickFolderNext(app, repo);
     await browseForZone(window);
-    await pickFolderNext(app, secondRepo(dir));
+    await pickFolderNext(app, makeRepo(dir, 'api'));
     await browseForZone(window);
     const zoneList = await zones(window);
     const idOf = (name: string) => zoneList.find((zone) => zone.name === name)!.id;
@@ -228,7 +229,7 @@ test('a crew starts in the right zone from every entry point, through one prompt
     await window.getByRole('button', { name: /^Fit view/ }).click();
     await api.getByRole('button', { name: 'New agent' }).click();
     await expect(sheet.getByRole('group', { name: 'Start' }).getByRole('button', { name: 'Crew' })).toHaveAttribute('aria-pressed', 'true');
-    await sheet.getByRole('button', { name: 'All prefabs…' }).click();
+    await sheet.getByRole('button', { name: 'Crew library…' }).click();
     await card(window, 'Spike + reviewer').getByRole('button', { name: 'Start' }).click();
     await expect(box.getByRole('heading')).toHaveText('Spike + reviewer in api');
     await box.getByRole('button', { name: 'Cancel' }).click();
@@ -252,12 +253,17 @@ test('a crew starts in the right zone from every entry point, through one prompt
     expect(await agents(window)).toHaveLength(before);
     await box.getByRole('button', { name: 'Cancel' }).click();
 
-    // The board's right-click: its Zone starts on the zone nearest the click, and a crew starts there.
+    // The board's right-click: its Zone starts on the zone nearest the click, and a crew starts there. One agent is a
+    // start, not a crew. The built-ins of one agent aren't listed; the user's own is.
+    await saveSoloHelper(window);
     const apiBox = (await api.boundingBox())!;
     const nearest = 'api';
     await window.locator('.react-flow__pane').click({ button: 'right', position: { x: apiBox.x + apiBox.width / 2, y: apiBox.y + apiBox.height + 24 } });
+    await window.getByRole('menuitem', { name: 'More', exact: true }).press('ArrowRight');
     await window.getByRole('menuitem', { name: 'New crew' }).press('ArrowRight');
-    await window.getByRole('menuitem', { name: /^Plain agent/ }).press('Enter');
+    await expect(window.getByRole('menuitem', { name: /^Tidier/ })).toBeVisible();
+    await expect(window.getByRole('menuitem', { name: /^(Plain agent|Just the chat)/ })).toHaveCount(0);
+    await window.getByRole('menuitem', { name: /^Tidier/ }).press('Enter');
     await expect(box.getByRole('button', { name: `Zone: ${nearest}`, exact: true })).toBeVisible();
     await expect(box.getByRole('button', { name: /^Start/ })).toHaveText(/^Start(?! crew)/);
     await box.getByRole('textbox', { name: 'Prompt' }).fill('Tidy up');
@@ -284,7 +290,7 @@ test('a crew starts in the right zone from every entry point, through one prompt
     await expect(screen(window)).toContainText(/Implementer \+ reviewer +round \d of 5/, { timeout: TURN_MS });
 
     // A crew stops from its card, on the user's yes: the card then says so, and can be taken off the board.
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toBeHidden();
     await footer.locator('.crew-card-title').click();
     await window.getByRole('button', { name: 'Stop crew', exact: true }).click();
@@ -354,7 +360,7 @@ test('a crew starts in the right zone from every entry point, through one prompt
   }
 });
 
-test('a zone’s ▾ beside + agent offers a blank agent first, then the library, and a crew picked there starts in the zone', async () => {
+test('a zone’s ▾ beside + agent offers New agent first, then the library, and a crew picked there starts in the zone', async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, { ...env, ...SHELL_ENV });
@@ -365,17 +371,17 @@ test('a zone’s ▾ beside + agent offers a blank agent first, then the library
     const web = zoneNamed(window, 'monorepo');
     const box = promptBox(window);
 
-    // A blank huddle first: it opens the New agent sheet, as + agent does.
-    await web.getByRole('button', { name: 'Blank huddle or prefab' }).click();
-    await expect(window.getByRole('menuitem').first()).toHaveText(/^Blank huddle/);
-    await window.getByRole('menuitem', { name: 'Blank huddle' }).click();
+    // New agent first: it opens the New agent sheet, as + agent does.
+    await web.getByRole('button', { name: 'More ways to start' }).click();
+    await expect(window.getByRole('menuitem').first()).toHaveText(/^New agent/);
+    await window.getByRole('menuitem', { name: 'New agent' }).click();
     const sheet = window.getByRole('dialog', { name: 'New agent' });
     await expect(sheet.getByLabel('Task')).toBeVisible();
     await window.keyboard.press('Escape');
     await expect(sheet).toBeHidden();
 
     // A prefab from the library opens its prompt box for this zone, and its crew starts there.
-    await web.getByRole('button', { name: 'Blank huddle or prefab' }).click();
+    await web.getByRole('button', { name: 'More ways to start' }).click();
     await window.getByRole('menuitem', { name: /^Implementer \+ reviewer/ }).click();
     await expect(box.getByRole('heading')).toHaveText('Implementer + reviewer in monorepo');
     await box.getByRole('textbox', { name: 'Prompt' }).fill('Add a header');
@@ -390,7 +396,17 @@ test('a zone’s ▾ beside + agent offers a blank agent first, then the library
   }
 });
 
-test('a draft an agent made opens from Settings › Prefabs › Drafts on its board: kept for later, saved to the library, or discarded', async () => {
+/** Drafts a crew prefab of one builder named `name`, as the agent whose token is `token` does, assuming `assumptions`. */
+const draftPrefab = (dataDir: string, token: string, name: string, assumptions: { text: string; about: string }[] = []) =>
+  withDaemon(dataDir, (client) =>
+    client.call('board.draftPrefab', {
+      token,
+      text: JSON.stringify({ agentBoardCrewPrefab: 1, name, members: [{ id: 'writer', role: 'implementer', starts: 'prompt' }] }),
+      assumptions,
+    }),
+  );
+
+test('a draft an agent made opens from Settings › Crew library › Drafts on its board: kept for later, saved to the library, or discarded', async () => {
   const { dir, repo, env } = scratch('orchestrate');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -400,16 +416,9 @@ test('a draft an agent made opens from Settings › Prefabs › Drafts on its bo
     await spawnAgent(window, 'monorepo', 'Print your board identity');
     const [drafter] = await agents(window);
     const token = await withDaemon(dataDir, (client) => tokenOf(client, drafter!.sessionId));
-    const draft = (name: string) =>
-      withDaemon(dataDir, (client) =>
-        client.call('board.draftPrefab', {
-          token,
-          text: JSON.stringify({ agentBoardCrewPrefab: 1, name, members: [{ id: 'writer', role: 'implementer', starts: 'prompt' }] }),
-          assumptions: [{ text: 'One writer is enough', about: 'writer' }],
-        }),
-      );
-    await draft('Drafted docs');
-    await draft('Drafted spike');
+    const assumptions = [{ text: 'One writer is enough', about: 'writer' }];
+    await draftPrefab(dataDir, token, 'Drafted docs', assumptions);
+    await draftPrefab(dataDir, token, 'Drafted spike', assumptions);
 
     const settings = await openSettings(window, 'prefabs.library');
     const drafts = settings.getByTestId('prefabs-drafts');
@@ -461,11 +470,7 @@ test('a draft an agent made is a click away from Needs you, the crew library and
     await spawnAgent(window, 'monorepo', 'Print your board identity');
     const [drafter] = await agents(window);
     const token = await withDaemon(dataDir, (client) => tokenOf(client, drafter!.sessionId));
-    const draft = (name: string) =>
-      withDaemon(dataDir, (client) =>
-        client.call('board.draftPrefab', { token, text: JSON.stringify({ agentBoardCrewPrefab: 1, name, members: [{ id: 'writer', role: 'implementer', starts: 'prompt' }] }), assumptions: [] }),
-      );
-    await draft('Drafted review');
+    await draftPrefab(dataDir, token, 'Drafted review');
     const board = window.getByTestId('prefab-board');
     const name = board.getByRole('textbox', { name: 'Prefab name' });
     const note = board.getByTestId('prefab-draft');
@@ -500,7 +505,7 @@ test('a draft an agent made is a click away from Needs you, the crew library and
     await expect(promptBox(window)).toBeHidden();
 
     // The crew library lists a draft first, to review; Discard asks, then deletes it.
-    await draft('Drafted spare');
+    await draftPrefab(dataDir, token, 'Drafted spare');
     await openLibrary(window);
     const drafts = library(window).getByTestId('crew-library-drafts');
     await expect(drafts.getByTestId('prefab-draft-card')).toContainText('Drafted by');

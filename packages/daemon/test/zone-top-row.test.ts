@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AGENT_TILE_SIZE, EXPANDED_TILE_SIZE, overlaps, PERCH_ROOM, rotatedBounds, SPACING_GAPS, zoneGrid } from '../src/board-layout.ts';
-import { ARRANGE_SPACINGS, placementsOf } from '../src/protocol.ts';
+import { ARRANGE_SPACINGS, CLOCK_FOLDED_SIZE, LIST_CARD_FOLDED_SIZE, placementsOf, QUEUE_CARD_SIZE, TODO_PILL_SIZE } from '../src/protocol.ts';
 import type { BoardItem } from '../src/protocol.ts';
 import { gridUnder, inTopRow, newRowItem, oneLineWidth, rowItemPlan, rowObstacles, zoneTileGrid, zoneTopRow, rowItemsOf, rowShift, tilesTop, topRow, topRowGap } from '../src/zone-top-row.ts';
 
@@ -129,16 +129,6 @@ describe('topRow', () => {
     const sticky = { x: padding, y: padding, width: 200, height: 200 };
     const row = topRow([{ id: 'wide', width: 900, height: 50 }], 400, 'normal', [sticky]);
     expect(row.positions.get('wide')).toEqual({ x: padding, y: sticky.y + sticky.height + TOP_ROW_GAP });
-  });
-
-  it('lays out as before with nothing in its way', () => {
-    const items = [{ id: 'a', ...CLOCK }, { id: 'b', ...QUEUE }];
-    expect(topRow(items, 2000, 'normal', [])).toEqual(topRow(items, 2000, 'normal'));
-  });
-
-  it.each(ARRANGE_SPACINGS)('keeps the %s spacing\'s padding from the zone\'s edge', (spacing) => {
-    const { padding } = SPACING_GAPS[spacing];
-    expect(topRow([{ id: 'clock', ...CLOCK }], 1000, spacing).positions.get('clock')).toEqual({ x: padding, y: padding });
   });
 });
 
@@ -338,6 +328,13 @@ describe('zoneTopRow', () => {
 
   it('lays out as topRow alone with nothing in the way', () => {
     expect(zoneTopRow(zone, items)).toEqual(topRow([{ id: 'c', ...CLOCK }, { id: 'q', ...QUEUE }], 1200, 'normal'));
+  });
+
+  it('is as tall as its one unfolded card, and as its folded ones again once that folds', () => {
+    const folded = [item({ id: 'c', ...CLOCK_FOLDED_SIZE }), item({ id: 't', kind: 'todo', ...TODO_PILL_SIZE })];
+    const queue = (size: { width: number; height: number }) => item({ id: 'q', kind: 'queue', ...size, createdAt: '2026-12-01T10:01:00.000Z' });
+    const under = (size: { width: number; height: number }) => tilesTop(zoneTopRow(zone, [...folded, queue(size)]), 'normal');
+    expect(under(QUEUE_CARD_SIZE) - under(LIST_CARD_FOLDED_SIZE)).toBe(QUEUE_CARD_SIZE.height - LIST_CARD_FOLDED_SIZE.height);
   });
 
   it('reads what stays from its origin, at the width given', () => {

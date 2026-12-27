@@ -1,5 +1,5 @@
 import './app-only-ipc';
-import { app, BrowserWindow, ipcMain, nativeTheme, session } from 'electron';
+import { app, BrowserWindow, ipcMain, nativeTheme, session, type Size } from 'electron';
 import { dirname, join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import { createDaemonLink, ensureDaemon, type EnsureDaemonOptions } from '@agent-board/daemon/client';
@@ -17,17 +17,17 @@ import { markAppWindow } from './app-windows';
 import { traceNotificationClick } from './click-trace';
 import { EXPANDED_TRACE_FILE, registerExpandedTrace } from './expanded-trace';
 import { registerAppearance } from './appearance';
-import { registerDesign } from './design';
-import { registerTechnical } from './technical';
 import { registerDock } from './dock';
+import { interfaceScale, keepAtInterfaceSize, registerInterfaceSize } from './interface-size';
 import { enterBackgroundMode, inBackgroundMode, isHeadless, revealWindow } from './background';
 import { BUILD } from './build';
 import { chromeOptions } from './chrome';
-import { chromeFor } from '../shared/traffic-lights';
+import { chromeFor, type ChromeFor } from '../shared/traffic-lights';
 import { registerExternalIpc } from './external';
 import { registerBoardIpc } from './boards';
 import { registerConnectorIpc } from './connectors';
 import { registerFlowEdgeIpc } from './flow-edges';
+import { registerNoticeIpc } from './notices';
 import { registerWhiteboardIpc } from './whiteboards';
 import { registerMermaidIpc } from './mermaid';
 import { createMermaidDrawer } from './mermaid-drawer';
@@ -110,14 +110,20 @@ const daemonConnection: EnsureDaemonOptions = {
 };
 const daemon = createDaemonLink(daemonConnection);
 
-/** The narrowest the board's window gets: the bottom bar's zones pill, dock and zoom bar fit side by side down to here. */
-const BOARD_MIN_SIZE = { minWidth: 640, minHeight: 480 };
+/** The board's window's size as it opens, at 100%. */
+const BOARD_SIZE = { width: 1280, height: 800 };
+
+/** The narrowest each window gets, at 100%. The board's: the bottom bar's zones pill, dock and zoom bar fit side by side down to here. */
+const BOARD_MIN_SIZE = { width: 640, height: 480 };
 
 /** The narrowest the Settings window gets: its sidebar and a page of rows still fit side by side. */
-const SETTINGS_MIN_SIZE = { minWidth: 620, minHeight: 400 };
+const SETTINGS_MIN_SIZE = { width: 620, height: 400 };
 
 /** The narrowest the Overview window gets: its toolbar on two rows and two columns of threads side by side. */
-const OVERVIEW_MIN_SIZE = { minWidth: 720, minHeight: 420 };
+const OVERVIEW_MIN_SIZE = { width: 720, height: 420 };
+
+/** Each window's narrowest: a popped-out session's has none. */
+const MIN_SIZES: Record<ChromeFor, Size | undefined> = { board: BOARD_MIN_SIZE, settings: SETTINGS_MIN_SIZE, overview: OVERVIEW_MIN_SIZE, 'pop-out': undefined };
 
 /** The app's own windows that a person sees (board, Settings, Overview, pop-outs): not the hidden ones that take pictures. */
 const shownWindows = new WeakSet<BrowserWindow>();
@@ -146,8 +152,8 @@ function openWindow(
   query: Record<string, string> = {},
   {
     title = APP_NAME,
-    width = 1280,
-    height = 800,
+    width,
+    height,
     x,
     y,
     hidden = false,
@@ -156,9 +162,14 @@ function openWindow(
   }: { title?: string; width?: number; height?: number; x?: number; y?: number; hidden?: boolean; offscreenScale?: number; parent?: BrowserWindow } = {},
 ): BrowserWindow {
   const kind = chromeFor(query);
+  const minimum = hidden ? undefined : MIN_SIZES[kind];
+  const near = x === undefined || y === undefined ? undefined : { x, y };
+  // A size asked for is in the window's own pixels: whoever asks has followed the Interface size setting.
+  const size = width === undefined || height === undefined ? (hidden ? BOARD_SIZE : scale.openingSize(BOARD_SIZE)) : { width, height };
+  const least = minimum && scale.openingSize(minimum, near);
+  const zoom = hidden ? 1 : scale.zoom();
   const window = new BrowserWindow({
-    width,
-    height,
+    ...size,
     x,
     y,
     title,
@@ -168,16 +179,17 @@ function openWindow(
     ...(hidden ? { useContentSize: true, enableLargerThanScreen: true } : {}),
     // A recorded window may be bigger than the screen: it is never shown.
     ...(offscreenScale === undefined ? {} : { enableLargerThanScreen: true }),
-    // The desk of the theme it opens in (the same under either design), so it never flashes another before the page paints.
+    // The desk of the theme it opens in, so it never flashes another before the page paints.
     backgroundColor: themeFor(appearance.current(), nativeTheme.shouldUseDarkColors).desk,
-    ...chromeOptions(process.platform, kind),
-    ...(kind === 'settings' ? SETTINGS_MIN_SIZE : kind === 'overview' ? OVERVIEW_MIN_SIZE : kind === 'pop-out' || hidden ? {} : BOARD_MIN_SIZE),
+    ...chromeOptions(process.platform, kind, zoom),
+    ...(least === undefined ? {} : { minWidth: least.width, minHeight: least.height }),
     // Background mode shows the window without focus once it has loaded; headless mode never shows it.
     show: !inBackgroundMode() && !hidden,
     webPreferences: {
       // Headless, the page paints into a bitmap rather than the window, so it renders (and Playwright screenshots it) unshown.
       // A scale paints that many device pixels per CSS pixel, which an offscreen page otherwise paints at one.
       offscreen: isHeadless() && offscreenScale !== undefined ? { deviceScaleFactor: offscreenScale } : isHeadless() || hidden,
+      zoomFactor: zoom,
       sandbox: true,
       contextIsolation: true,
       preload: join(import.meta.dirname, '../preload/index.cjs'),
@@ -188,7 +200,10 @@ function openWindow(
   // Its page may call main while it shows the app, and hears main's broadcasts; a web tab's or a plan's never does
   // (app-windows.ts).
   markAppWindow(window.webContents, isAppUrl);
-  if (!hidden) shownWindows.add(window);
+  if (!hidden) {
+    shownWindows.add(window);
+    keepAtInterfaceSize(window, interfaceSize, { kind, minimum, drawn: () => webTabs.placeAgain(window.webContents) });
+  }
   if (inBackgroundMode() && !isHeadless() && !hidden) window.once('ready-to-show', () => window.showInactive());
   // macOS hides the traffic lights in full screen, and the page moves into the room they leave.
   const sendFullScreen = (fullScreen: boolean) => {
@@ -200,13 +215,10 @@ function openWindow(
   const devServerUrl = rendererDevServer();
   const rendererFile = rendererPath();
   guardWindow(window, isAppUrl);
-  // The Appearance, design and technical details settings it opens in, for its first paint (renderer/src/themes.ts,
-  // design.ts, technical.ts); later picks reach it as they happen.
+  // The Appearance setting it opens in, for its first paint (renderer/src/themes.ts); later picks reach it as they happen.
   const withAppearance = {
     ...query,
     [WINDOW_QUERY.appearance]: appearanceQuery(appearance.current()),
-    [WINDOW_QUERY.design]: design.current(),
-    [WINDOW_QUERY.technical]: String(technical.current()),
     [WINDOW_QUERY.dock]: dock.current(),
     // Tests read a terminal's text from the DOM renderer's rows, so their windows keep to it unless a test asks for
     // the GPU (session/terminal-gpu.ts). Never in a packaged build.
@@ -301,6 +313,7 @@ registerSchemes();
 registerItemIpc(daemon, dataDir);
 registerConnectorIpc(daemon);
 registerFlowEdgeIpc(daemon);
+registerNoticeIpc(daemon);
 registerWhiteboardIpc(daemon);
 const mermaidDrawer = createMermaidDrawer({ openPage: () => openMermaidPage(dirname(rendererPath())) });
 registerMermaidIpc(mermaidDrawer);
@@ -319,7 +332,10 @@ let keptWebLogins: boolean | undefined;
 // A headless test can't use a real full screen, which shows the window and takes a Space (background.ts), so it sets
 // this variable in the main process to have the board count as full screen. Never in a packaged build.
 const boardFullScreen = (window: BrowserWindow) => window.isFullScreen() || (!app.isPackaged && process.env.AGENT_BOARD_TEST_FULL_SCREEN === '1');
-const settingsWindow = registerSettingsWindow({ open: openWindow, board: liveBoard, isFullScreen: boardFullScreen });
+// Before any window opens, as the Appearance setting is.
+const interfaceSize = registerInterfaceSize(dataDir);
+const scale = interfaceScale(interfaceSize);
+const settingsWindow = registerSettingsWindow({ open: openWindow, board: liveBoard, scale, isFullScreen: boardFullScreen });
 /** "Extended keyboard shortcuts", as the windows last saved it: read once the view state is up, then followed. */
 let extendedShortcuts = true;
 /** The presses web pages kept, which the menu bar's accelerators drop. */
@@ -328,8 +344,6 @@ const webTabs = registerWebTabIpc({
   isBoard: (contents) => board !== undefined && !board.isDestroyed() && board.webContents === contents,
   isSettings: settingsWindow.isSettings,
   keepLogins: async () => (await daemon.call('settings.get')).keepWebLogins,
-  // Read as a key is pressed, after `design` is registered below.
-  simplified: () => design.current() === 'simplified',
   extended: () => extendedShortcuts,
   pageKept: (owner, input) => pageKept.kept(owner.id, input),
 });
@@ -354,19 +368,17 @@ registerAgentIpc(daemon, dataDir);
 registerShellIpc(daemon);
 registerExternalIpc(daemon);
 registerTrackerIpc(daemon);
-const isSimplified = () => design.current() === 'simplified';
-const notify = createNotifier(isSimplified, testOverrides);
+const notify = createNotifier(testOverrides);
 registerSetupIpc(daemon, notify);
 // Before any window opens. Tests pin the theme with AGENT_BOARD_APPEARANCE, the default when nothing was picked, so a
 // machine in dark mode doesn't change their screenshots.
 const appearance = registerAppearance(dataDir, appearanceFrom(testOverrides ? process.env.AGENT_BOARD_APPEARANCE : undefined));
-const design = registerDesign(dataDir);
-const technical = registerTechnical(dataDir);
 const dock = registerDock(dataDir);
 const view = daemonViewState(daemon);
 const overviewWindow = registerOverviewWindow({
   open: openWindow,
   board: liveBoard,
+  scale,
   view,
   isFullScreen: boardFullScreen,
 });
@@ -385,6 +397,7 @@ view.get(VIEW_KEYS.extendedShortcuts).then(
 const poppedWindows = registerWindowIpc({
   open: openWindow,
   view,
+  scale,
   board: liveBoard,
   openBoard,
 });
@@ -411,8 +424,8 @@ void app.whenReady().then(() => {
     traceNotificationClick(daemonPaths(dataDir).log, sessionId, liveBoard(), BrowserWindow.getAllWindows().length);
     openAgent(sessionId);
   };
-  stopNotifications = registerNotifications(daemon, notify, openFromNotification, showBoard, isSimplified);
-  setAppMenu(() => openBoard(), { settings: () => settingsWindow.show(), overview: () => overviewWindow.show() }, { design, technical }, { liveBoard, openBoard }, pageKept);
+  stopNotifications = registerNotifications(daemon, notify, openFromNotification, showBoard, (channelId) => settingsWindow.show(channelId === undefined ? 'alerts.channels' : `alerts.channels.${channelId}`), dataDir);
+  setAppMenu(() => openBoard(), { settings: () => settingsWindow.show(), overview: () => overviewWindow.show() }, { liveBoard, openBoard }, pageKept);
   // Start (or find) the daemon at launch, not when the window first asks.
   daemon.call('daemon.health').catch((error: unknown) => console.error('agent-board: could not reach the daemon:', error));
   openBoard();

@@ -5,7 +5,7 @@ import { request } from 'node:http';
 import { pathToFileURL } from 'node:url';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { createSimulatorHost, FAILURE_WINDOW_MS, HOST_SOURCE, HOST_TOKEN_ENV, type SimulatorHost } from '../src/simulator-host.ts';
-import { createFakeServeSim, IPHONE, type FakeServeSim } from './simulator-fakes.ts';
+import { createFakeServeSim, IPHONE, type FakeServeSim, gone, isRunning } from './simulator-fakes.ts';
 
 function host(fake: FakeServeSim, options: { now?: () => number; startTimeoutMs?: number; middlewareUrl?: string } = {}): SimulatorHost {
   const started = createSimulatorHost({ middlewareUrl: fake.middlewareUrl, env: fake.env, ...options });
@@ -28,15 +28,6 @@ function until(host: SimulatorHost, state: SimulatorHost['state']): Promise<void
   });
 }
 
-function isRunning(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-}
-
 /** Whether the host upgrades a WebSocket request to `path` with these headers. */
 function upgrades(port: number, path: string, headers: Record<string, string>): Promise<boolean> {
   return new Promise((resolve) => {
@@ -54,10 +45,6 @@ function upgrades(port: number, path: string, headers: Record<string, string>): 
     asked.on('error', () => resolve(false));
     asked.end();
   });
-}
-
-async function exited(pid: number): Promise<void> {
-  for (let i = 0; i < 100 && isRunning(pid); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
 }
 
 describe('the simulator host', () => {
@@ -216,7 +203,7 @@ describe('the simulator host', () => {
     const pid = simulators.pid ?? 0;
     expect(await started).toBeNull();
     expect(simulators.state).toBe('broken');
-    await exited(pid);
+    await gone(pid);
     expect(isRunning(pid)).toBe(false);
   });
 

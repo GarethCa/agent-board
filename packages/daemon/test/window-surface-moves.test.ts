@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { DaemonRpcError } from '../src/client.ts';
 import type { DaemonEvent, WindowLayoutEvent, WindowOwner } from '../src/protocol.ts';
 import { paneOfSurface, singlePane, surfaceKey, windowPanes, type Surface, type WindowLayout } from '../src/window-layout.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, rejects } from './helpers.ts';
 
 async function setup(dataDir = tempDataDir()) {
   const daemon = await startTestDaemon({ dataDir, worktreesDir: tempDataDir(), agentEnv: fakeHarnessEnv({ scenario: 'waiting', home: tempDataDir(), idleNotifyMs: 200 }) });
@@ -17,15 +16,6 @@ async function twoAgents(client: Awaited<ReturnType<typeof setup>>['client']) {
   const [one, two] = [await spawn('Wire it'), await spawn('Review it')];
   return { zone, one: { kind: 'agent', id: one.sessionId } as const, two: { kind: 'agent', id: two.sessionId } as const };
 }
-
-const rejects = async (call: Promise<unknown>, message: RegExp) => {
-  const error = await call.then(
-    () => undefined,
-    (thrown: unknown) => thrown,
-  );
-  expect(error).toBeInstanceOf(DaemonRpcError);
-  expect((error as Error).message).toMatch(message);
-};
 
 const pr: Surface = { kind: 'pr', repo: 'acme/app', number: 7 };
 const web: Surface = { kind: 'web', id: 'w1', url: 'http://localhost:5173/' };

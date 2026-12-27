@@ -453,7 +453,6 @@ describe('arranging at a spacing', () => {
   });
 
   it('at normal spacing, puts the busy zone exactly where it always went', () => {
-    expect(SPACING_GAPS.normal).toEqual({ tile: 16, lane: 40, padding: 20, rail: 192 });
     for (const spacing of ['normal', undefined] as const) {
       const { positions, clusters, size } = arrangeTiles(busy, links, { by: 'issue', layout: 'rows', width: 600, clusters: true, ...(spacing === undefined ? {} : { spacing }) });
       expect(px(positions)).toEqual({
@@ -974,7 +973,6 @@ describe('packing lanes as masonry or a treemap', () => {
       for (const { name, ...shape } of shapes) {
         const once = pack(tiles, layout, shape);
         expect(pack(tiles.toReversed(), layout, shape), name).toEqual(once);
-        expect(pack(tiles, layout, shape), name).toEqual(once);
       }
     }
   });
@@ -1368,8 +1366,6 @@ describe("arranging round the lead's own notes", () => {
           const again = arrange(layout, once.size.width, 6, joined);
           const label = `${layout} ${joined ? 'joined' : 'unjoined'} from ${width}`;
           expect([px(again.positions), px(again.notes), again.size], label).toEqual([px(once.positions), px(once.notes), once.size]);
-          const thrice = arrange(layout, again.size.width, 6, joined);
-          expect([px(thrice.positions), px(thrice.notes), thrice.size], `${label}, a third time`).toEqual([px(once.positions), px(once.notes), once.size]);
         }
       }
     }

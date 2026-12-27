@@ -1,6 +1,6 @@
 import { useEffect, useId, useState } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { ipcErrorMessage } from '../../../shared/errors';
+import { errorMessage } from '../../../shared/errors';
 import { keyText } from '../keys/registry';
 import { canRestartLive, WakeBusyConfirm } from '../session/RestartAgent';
 import { Button, ErrorText, Hint, Switch } from '../ui';
@@ -60,7 +60,7 @@ export function ClickableLinksSetting({ onError }: { onError: OnError }) {
     setBusy(true);
     setProblems([]);
     setBusyShells([]);
-    const { failed, asking } = await restartForLinks(restartable, window.agentBoard.agents, ipcErrorMessage);
+    const { failed, asking } = await restartForLinks(restartable, window.agentBoard.agents, errorMessage);
     setProblems(failed);
     setBusyShells(asking);
     setBusy(false);
@@ -72,7 +72,7 @@ export function ClickableLinksSetting({ onError }: { onError: OnError }) {
   };
   const wake = async (shell: BusyShell) => {
     setBusy(true);
-    const woke = await wakeAnyway(shell, window.agentBoard.agents, ipcErrorMessage);
+    const woke = await wakeAnyway(shell, window.agentBoard.agents, errorMessage);
     if (!woke.asking) settle(shell, woke.problem);
     setBusy(false);
   };

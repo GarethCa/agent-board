@@ -5,9 +5,6 @@ import { DRAW_FOLD } from './chrome-folds';
 import { ShapeTool, useShapePicker } from './ShapeTool';
 import { PointerTools, type PointerMode } from './toolbar-parts';
 import { GHOST_LABELS, TOOL_DRAG_MIN, ToolGhost, type ArmedTool } from '../board/ToolOverlay';
-import { crewMenu } from '../board/menu-model';
-import { usePrefabs } from '../crews/prefab-store';
-import { useSimplified } from '../design';
 import { keyText } from '../keys/registry';
 import { AnchoredPopover, Button, Island, IslandSeparator, Kbd, Menu, ToolButton, type MenuEntry } from '../ui';
 
@@ -26,10 +23,6 @@ export interface CreateToolbarProps {
   onTodo(): void;
   /** Puts a simulator tile showing the booted device (or the first) in the middle of the board, or flies to the one already showing it. */
   onSimulator(): void;
-  /** Opens the New huddle sheet: one huddle, from a huddle prefab. */
-  onHuddle?(): void;
-  /** Opens the prompt box of a crew from the prefab named, or the crew library for null. */
-  onCrew?(prefab: string | null): void;
   /** The size on screen of the ghost tile the Agent and Shell tools carry, at the board's zoom. */
   ghostSize: { width: number; height: number };
   /** The Agent or Shell tool dragged straight off the toolbar and let go at `at`, on the screen. */
@@ -39,41 +32,19 @@ export interface CreateToolbarProps {
 /** The tools that can be dragged off the toolbar onto the board. */
 export type DraggedTool = 'agent' | 'shell';
 
-/** Simplified's ▾ beside New agent: New agent, a crew from the library (kept current), a terminal, and a huddle. */
-function StartMenu({ tool, onTool, onHuddle, onCrew }: Pick<CreateToolbarProps, 'tool' | 'onTool' | 'onHuddle' | 'onCrew'>) {
-  const prefabs = usePrefabs();
-  return (
-    <Menu
-      entries={[
-        { label: 'New agent', icon: <Plus />, shortcut: keyText('make.agent'), onSelect: () => onTool('agent') },
-        ...(onCrew === undefined ? [] : [crewMenu(prefabs, onCrew)]),
-        { label: 'New terminal', icon: <SquareTerminal />, shortcut: keyText('make.shell'), onSelect: () => onTool('shell') },
-        ...(onHuddle === undefined ? [] : [{ label: 'New huddle…', icon: <Ticket />, onSelect: onHuddle }]),
-      ]}
-      align="end"
-    >
-      <Button variant="primary" className="create-toolbar-agent-more" icon={<ChevronDown />} aria-label="More to start" aria-pressed={tool === 'shell'} />
-    </Menu>
-  );
-}
-
 /**
  * The creation toolbar, the top-centre island (chrome C, WbTools): how a drag acts, then what to put on the board, then
  * the sessions to start. The Zone tool (Z) drags out where a new zone goes, then asks what it is for (P1). The
  * Agent (A) and Shell (`) tools carry a ghost tile to where the new session goes, in a zone or loose.
  *
- * Where the top row is too narrow for Classic's toolbar to clear the islands either side, its drawing tools (Sticky
+ * Where the top row is too narrow for the toolbar to clear the islands either side, its drawing tools (Sticky
  * note, Text, Shape, Zone and More to add) fold into the Draw menu, so each is still a click or a Tab away. Both are
  * drawn and the stylesheet shows one, by the board's `data-folds`, so the fold's width is measured at once; the shape
  * picker and the tour follow the one shown.
- *
- * Under the Simplified design it holds fewer buttons: Select, Box select and Hand as in Classic, a Draw menu with the
- * drawing tools, and New agent, whose menu adds a crew from the library and the Shell tool as a new terminal. Every tool keeps its key.
  */
-export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, onQueue, onTodo, onSimulator, onHuddle, onCrew, ghostSize, onDropTool }: CreateToolbarProps) {
+export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, onQueue, onTodo, onSimulator, ghostSize, onDropTool }: CreateToolbarProps) {
   const drag = useToolDrag(onDropTool);
-  const simplified = useSimplified();
-  // Where the top row is too narrow, Classic's drawing tools fold into the Draw menu (chrome-folds.ts, chrome.css).
+  // Where the top row is too narrow, the drawing tools fold into the Draw menu (chrome-folds.ts, chrome.css).
   const island = useRef<HTMLDivElement>(null);
   const folded = useBoardFold(island, DRAW_FOLD);
   // A click arms the tool, for a click on the board; a drag off the button puts the tile where it is let go.
@@ -97,21 +68,6 @@ export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, o
     </Button>
   );
   const pointerTools = <PointerTools mode={tool === undefined ? mode : undefined} onMode={onMode} />;
-  if (simplified) {
-    return (
-      <Island className="create-toolbar island-top-centre" role="toolbar" aria-label="Create">
-        {pointerTools}
-        <IslandSeparator />
-        <DrawMenu tool={tool} onTool={onTool} onSticky={onSticky} onSteps={onSteps} onQueue={onQueue} onTodo={onTodo} onSimulator={onSimulator} />
-        <IslandSeparator />
-        <div className="create-toolbar-split">
-          {newAgent}
-          <StartMenu tool={tool} onTool={onTool} onHuddle={onHuddle} onCrew={onCrew} />
-        </div>
-        {ghost}
-      </Island>
-    );
-  }
   return (
     <Island ref={island} className="create-toolbar island-top-centre" role="toolbar" aria-label="Create">
       {pointerTools}
@@ -149,7 +105,7 @@ export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, o
 
 /**
  * The cards that keep things for people and agents (steps, a queue and a to-do list), then a whiteboard, which its
- * tool puts down, and a simulator, each with its key if it has one. In Classic's "More to add" menu and the Simplified design's Draw menu.
+ * tool puts down, and a simulator, each with its key if it has one. In the "More to add" menu and the Draw menu.
  */
 export function keepEntries({ onSteps, onQueue, onTodo, onWhiteboard, onSimulator }: Pick<CreateToolbarProps, 'onSteps' | 'onQueue' | 'onTodo' | 'onSimulator'> & { onWhiteboard(): void }): MenuEntry[] {
   return [
@@ -166,9 +122,9 @@ export function keepEntries({ onSteps, onQueue, onTodo, onWhiteboard, onSimulato
 const DRAW_TOOLS: ReadonlySet<ArmedTool> = new Set(['text', 'shape', 'whiteboard', 'zone']);
 
 /**
- * The Draw menu, the Simplified design's and Classic's where its drawing tools fold: a sticky note, Text, Shape and Zone,
+ * The Draw menu, where the drawing tools fold: a sticky note, Text, Shape and Zone,
  * then Steps, Queue, a to-do list, a whiteboard and a simulator, each with its key if it has one. Picking Shape, or pressing S, opens the
- * shape picker under the button, as the Shape tool's own button does under Classic. A pick arms its tool, even one
+ * shape picker under the button, as the Shape tool's own button does. A pick arms its tool, even one
  * already armed: a menu row is no toggle. Classic draws it hidden until its tools fold (`shown`); till then the picker
  * and the tour stay with the tools.
  */

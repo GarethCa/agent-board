@@ -80,6 +80,6 @@ export async function restartDaemon(dataDir: string, options: RestartDaemonOptio
   }
 }
 
-function run(health: { pid: number; build?: BuildInfo | null }): DaemonRun {
-  return { pid: health.pid, build: health.build ?? null };
+function run({ pid, build }: DaemonRun): DaemonRun {
+  return { pid, build };
 }

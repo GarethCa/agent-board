@@ -1,38 +1,12 @@
-import { expect, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { rmSync } from 'node:fs';
-import { launch, screen, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
-import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
-import { scratch } from './scratch.ts';
+import { screen, sessionWindow, spawnNew, tile, withApp } from './agent-helpers.ts';
+import { test } from './launch.ts';
 
 // A steps card an agent waits on, in Needs you and above its composer: a set to answer (the fake claude's `Steps: …`),
 // stepped through in place and sent; and a to-do of the user's it waits on (`Steps, then wait on <n>: …`), ticked in place.
 
 const inbox = (window: Page) => window.getByTestId('needs-you-inbox');
-
-/** Runs `body` with the app open on a fresh repo zone whose agents run the fake claude's `ask-plan` scenario. */
-async function withApp(body: (window: Page, app: ElectronApplication) => Promise<void>): Promise<void> {
-  const setup = scratch('ask-plan');
-  const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, setup.env);
-  try {
-    await pickFolderNext(app, setup.repo);
-    await browseForZone(window);
-    await body(window, app);
-  } finally {
-    await app.close();
-    await removeDataDir(dataDir);
-    rmSync(setup.dir, { recursive: true, force: true });
-  }
-}
-
-/** Starts an agent in the repo's zone with `prompt`, and returns it. */
-async function spawn(page: Page, prompt: string): Promise<Agent> {
-  const before = await page.evaluate(() => window.agentBoard.agents.list());
-  await spawnAgent(page, 'monorepo', prompt);
-  const after = await page.evaluate(() => window.agentBoard.agents.list());
-  return after.find((agent) => !before.some((known) => known.sessionId === agent.sessionId))!;
-}
 
 const listAgents = (page: Page) => page.evaluate(() => window.agentBoard.agents.list());
 
@@ -43,7 +17,7 @@ const openSession = async (window: Page, agent: Agent) => {
 
 test('a set an agent waits on is answered and sent from Needs you, in its stepper', async () => {
   await withApp(async (window) => {
-    const agent = await spawn(window, 'Steps: # Release 1.4 ;; ? Which store? [Redis | SQLite] ;; ? Ship on Friday? [yes/no] (required)');
+    const agent = await spawnNew(window, 'Steps: # Release 1.4 ;; ? Which store? [Redis | SQLite] ;; ? Ship on Friday? [yes/no] (required)');
     await window.getByTestId('inbox-count').click();
     const row = inbox(window).getByTestId('steps-wait');
     await expect(row).toHaveAttribute('data-kind', 'steps');
@@ -82,7 +56,7 @@ test('a set an agent waits on is answered and sent from Needs you, in its steppe
 
 test('a to-do of yours an agent waits on is ticked from Needs you, and the agent is told', async () => {
   await withApp(async (window) => {
-    const agent = await spawn(window, 'Steps, then wait on 2: # Deploy checklist ;; - [ ] Pull main ;; - [ ] Rotate the deploy key @user');
+    const agent = await spawnNew(window, 'Steps, then wait on 2: # Deploy checklist ;; - [ ] Pull main ;; - [ ] Rotate the deploy key @user');
     await window.getByTestId('inbox-count').click();
     const row = inbox(window).getByTestId('steps-wait');
     await expect(row).toHaveAttribute('data-kind', 'todo');
@@ -99,7 +73,7 @@ test('a to-do of yours an agent waits on is ticked from Needs you, and the agent
 
 test('the asking agent’s window shows its set above the composer, and answers it there', async () => {
   await withApp(async (window) => {
-    const agent = await spawn(window, 'Steps: # Cache plan ;; ? Which store? [Redis | SQLite]');
+    const agent = await spawnNew(window, 'Steps: # Cache plan ;; ? Which store? [Redis | SQLite]');
     await openSession(window, agent);
     const strip = sessionWindow(window).getByTestId('steps-strip');
     // It opens on its questions, as the quick ask does in the window: keys answer it.
@@ -123,7 +97,7 @@ test('a to-do’s link opens from Needs you, the agent’s window and its card, 
     });
     const opened = () => app.evaluate(() => (globalThis as { opened?: string[] }).opened ?? []);
     const url = 'https://example.com/decision-1';
-    const agent = await spawn(window, `Steps, then wait on 1: # Decisions ;; - [ ] Read the decision @user -> ${url}`);
+    const agent = await spawnNew(window, `Steps, then wait on 1: # Decisions ;; - [ ] Read the decision @user -> ${url}`);
 
     // Needs you: the row's link opens, by click and by keyboard, and the to-do stays unticked.
     await window.getByTestId('inbox-count').click();

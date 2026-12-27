@@ -10,9 +10,8 @@ import type {
   AgentStartingEvent,
   AgentUpdatedEvent,
   DaemonEvent,
-  HookEvent,
 } from '../src/protocol.ts';
-import { connectTestClient, git, onCheckout, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, git, isHook, onCheckout, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
 
@@ -103,13 +102,13 @@ describe('starting an agent', () => {
     const first = recorder.events.find(isStarting(sessionId))!;
     expect(first.start.steps).toEqual([]);
 
-    const agent = await recorder.waitFor((event): event is AgentUpdatedEvent => event.type === 'agent.updated' && event.agent.sessionId === sessionId);
+    const updated = await recorder.waitFor(isUpdate(sessionId));
     expect(stepsShown(recorder.events, sessionId)).toEqual(['worktree:now', 'worktree:done', 'launch:now']);
     const done = recorder.events.filter(isStarting(sessionId)).at(-1)!.start.steps.find((step) => step.kind === 'worktree');
-    expect(done).toEqual({ kind: 'worktree', state: 'done', detail: agent.agent.branch });
+    expect(done).toEqual({ kind: 'worktree', state: 'done', detail: updated.agent.branch });
     // The agent is told first, then the start is over: the board never shows neither.
     const ended = recorder.events.findIndex((event) => event.type === 'agent.startEnded' && event.sessionId === sessionId);
-    expect(ended).toBeGreaterThan(recorder.events.indexOf(agent));
+    expect(ended).toBeGreaterThan(recorder.events.indexOf(updated));
     expect(await client.call('agent.starts')).toEqual([]);
   });
 
@@ -119,15 +118,11 @@ describe('starting an agent', () => {
 
     const { sessionId } = await client.call('agent.start', { zoneId: zone.id, prompt: 'Go', ...SIZE });
 
-    const starting = await recorder.waitFor(
-      (event): event is AgentUpdatedEvent => event.type === 'agent.updated' && event.agent.sessionId === sessionId && event.agent.startup?.output != null,
-    );
-    expect(starting.agent).toMatchObject({ state: 'starting', startup: { output: 'claude is starting', failed: false } });
-    const up = await recorder.waitFor(
-      (event): event is AgentUpdatedEvent => event.type === 'agent.updated' && event.agent.sessionId === sessionId && event.agent.state !== 'starting',
-    );
-    expect(up.agent.startup).toBeNull();
-    expect(up.agent.hooksSilent).toBe(false);
+    const starting = await recorder.waitForAgent(sessionId, (a) => a.startup?.output != null);
+    expect(starting).toMatchObject({ state: 'starting', startup: { output: 'claude is starting', failed: false } });
+    const up = await recorder.waitForAgent(sessionId, (a) => a.state !== 'starting');
+    expect(up.startup).toBeNull();
+    expect(up.hooksSilent).toBe(false);
   });
 
   it('keeps a harness that exits before its first hook as a failed start, with what it printed', async () => {
@@ -136,12 +131,9 @@ describe('starting an agent', () => {
 
     const { sessionId } = await client.call('agent.start', { zoneId: zone.id, prompt: 'Go', ...SIZE });
 
-    const failed = await recorder.waitFor(
-      (event): event is AgentUpdatedEvent =>
-        event.type === 'agent.updated' && event.agent.sessionId === sessionId && event.agent.startup?.output === 'ANTHROPIC_API_KEY not set',
-    );
-    expect(failed.agent).toMatchObject({ exitCode: 1, startup: { failed: true } });
-    expect(failed.agent.endedAt).not.toBeNull();
+    const failed = await recorder.waitForAgent(sessionId, (a) => a.startup?.output === 'ANTHROPIC_API_KEY not set');
+    expect(failed).toMatchObject({ exitCode: 1, startup: { failed: true } });
+    expect(failed.endedAt).not.toBeNull();
   });
 
   it('keeps a start that fails with its error, undoing what it made, and starts it again on retry', async () => {
@@ -211,8 +203,8 @@ describe('starting an agent', () => {
     expect(failed.steps.map((step) => `${step.kind}:${step.state}`)).toEqual(['worktree:done', 'launch:failed']);
 
     await client.call('agent.retryStart', { sessionId, allowProjectCodexConfig: true });
-    const agent = await recorder.waitFor((event): event is AgentUpdatedEvent => event.type === 'agent.updated' && event.agent.sessionId === sessionId);
-    expect(agent.agent.harness).toBe('codex');
+    const agent = await recorder.waitForAgent(sessionId, () => true);
+    expect(agent.harness).toBe('codex');
   });
 
   it('dismisses the starts of a zone removed while they run: no harness runs on, and nothing is left behind', async () => {
@@ -296,7 +288,8 @@ describe('starting an agent', () => {
     // Its own echo of the line never reads "running": only the command's output does, as it starts its sleep.
     await client.call('session.attach', { sessionId: failed.agent.shellSessionId! });
     await client.call('session.write', { sessionId: failed.agent.shellSessionId!, data: 'echo run""ning; sleep 30\r' });
-    await recorder.waitForText(failed.agent.shellSessionId!, '\nrunning');
+    // Bash 5.1 and later end a control sequence with a carriage return just before it.
+    await recorder.waitForMatch(failed.agent.shellSessionId!, /[\r\n]running/);
     await expect(client.call('agent.retryStart', { sessionId })).rejects.toThrow(/can't be started again: its shell is running something/);
     expect((await client.call('session.list')).map((session) => session.id)).toContain(failed.agent.shellSessionId);
   });
@@ -312,7 +305,7 @@ describe('starting an agent', () => {
     );
     await client.call('agent.retryStart', { sessionId });
 
-    const submitted = (event: DaemonEvent): event is HookEvent => event.type === 'hook' && event.sessionId === sessionId && event.event === 'UserPromptSubmit';
+    const submitted = isHook(sessionId, 'UserPromptSubmit');
     const first = await recorder.waitFor(submitted);
     // Its role's template first, then its task.
     expect(first.payload.prompt).toMatch(/^You are the implementer[\s\S]*\n\nGo$/);

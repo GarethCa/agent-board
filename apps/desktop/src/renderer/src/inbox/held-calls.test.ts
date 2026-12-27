@@ -33,4 +33,42 @@ describe('calls held for Undo', () => {
     expect(kept).toHaveBeenCalledTimes(1);
     expect(calls.pendingAt('b')).toBeUndefined();
   });
+
+  it("keeps each key's apart, and a second call before the first fires doesn't run twice", () => {
+    const calls = heldCalls(5_000);
+    const first = vi.fn();
+    const again = vi.fn();
+    const other = vi.fn();
+    calls.later('a', first);
+    calls.later('a', again);
+    calls.later('b', other);
+    calls.undo('b');
+    vi.advanceTimersByTime(5_000);
+    expect(first).toHaveBeenCalledTimes(1);
+    expect(again).not.toHaveBeenCalled();
+    expect(other).not.toHaveBeenCalled();
+  });
+
+  it('waits as long as it is told to, where a test shortens the moment', () => {
+    const calls = heldCalls(5_000);
+    const call = vi.fn();
+    calls.later('a', call, 500);
+    expect(calls.pendingAt('a')).toBe(1_500);
+    vi.advanceTimersByTime(500);
+    expect(call).toHaveBeenCalledTimes(1);
+  });
+
+  it('tells its listeners when one starts, is undone and fires', () => {
+    const calls = heldCalls(5_000);
+    const heard = vi.fn();
+    const stop = calls.onChange(heard);
+    calls.later('a', () => {});
+    calls.undo('a');
+    calls.later('a', () => {});
+    vi.advanceTimersByTime(5_000);
+    expect(heard).toHaveBeenCalledTimes(4);
+    stop();
+    calls.later('a', () => {});
+    expect(heard).toHaveBeenCalledTimes(4);
+  });
 });

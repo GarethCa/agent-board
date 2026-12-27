@@ -20,6 +20,28 @@ export function overlaps(a: Rect, b: Rect): boolean {
   return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 }
 
+/** `rect` grown by `by` on every side. */
+export const grown = (rect: Rect, by: number): Rect => ({ x: rect.x - by, y: rect.y - by, width: rect.width + 2 * by, height: rect.height + 2 * by });
+
+/** The box round `a` and `b`. */
+export function union(a: Rect, b: Rect): Rect {
+  const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)];
+  return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
+}
+
+/** The box round `rects`, or undefined for none. */
+export function boundsOf(rects: readonly Rect[]): Rect | undefined {
+  if (rects.length === 0) return undefined;
+  const left = Math.min(...rects.map((rect) => rect.x));
+  const top = Math.min(...rects.map((rect) => rect.y));
+  return {
+    x: left,
+    y: top,
+    width: Math.max(...rects.map((rect) => rect.x + rect.width)) - left,
+    height: Math.max(...rects.map((rect) => rect.y + rect.height)) - top,
+  };
+}
+
 /**
  * The upright box round `rect` turned `degrees` clockwise about its centre: what a rotated item takes up, for laying
  * things out round it.
@@ -46,10 +68,10 @@ export const ZONE_GAP = 40;
  * stepped right past whatever it overlaps until it is clear, so two zones never land on top of each other.
  */
 export function freeZoneSpot(
-  wanted: { x: number; y: number },
-  size: { width: number; height: number },
+  wanted: Point,
+  size: Size,
   existing: readonly ZoneLayout[],
-): { x: number; y: number } {
+): Point {
   let spot = { ...wanted };
   // Each step goes right past a zone it hit, so it hits each at most once.
   for (let step = 0; step <= existing.length; step++) {
@@ -180,7 +202,7 @@ export function gridSpan(size: Size, grid: ZoneGrid = NORMAL_GRID): { columns: n
  * Where the `index`th tile of a zone `zoneWidth` wide goes, relative to the zone: in rows from the top-left, as many
  * to a row as fit, and at least one, each row below room for its characters; on `grid`, a normal zone's without.
  */
-export function tileSlot(index: number, zoneWidth: number, grid: ZoneGrid = NORMAL_GRID): { x: number; y: number } {
+export function tileSlot(index: number, zoneWidth: number, grid: ZoneGrid = NORMAL_GRID): Point {
   const perRow = Math.max(1, Math.floor((zoneWidth - 2 * grid.origin.x + grid.column - AGENT_TILE_SIZE.width) / grid.column));
   return gridPoint(index % perRow, Math.floor(index / perRow), grid);
 }
@@ -200,7 +222,7 @@ export function zoneHeightFor(tileCount: number, zoneWidth: number, grid: ZoneGr
  * tile's room keeps its own gaps, so the slot right under or beside one is still free. A resized tile takes only a slot
  * it fits in the zone's width from, or the first of a row.
  */
-export function freeTileSlot(zoneWidth: number, tiles: readonly ZoneLayout[], size: Size = AGENT_TILE_SIZE, grid: ZoneGrid = NORMAL_GRID, items: readonly Rect[] = []): { x: number; y: number } {
+export function freeTileSlot(zoneWidth: number, tiles: readonly ZoneLayout[], size: Size = AGENT_TILE_SIZE, grid: ZoneGrid = NORMAL_GRID, items: readonly Rect[] = []): Point {
   const { padding, lane, tile: gap } = grid.gaps;
   const taken = [...tiles, ...items];
   // `rect` with the room round it a tile keeps: `gap` either side and below, `above` over it for its characters.
@@ -384,7 +406,7 @@ export const ITEM_GAP = 16;
  * Where a new board item of `size` goes in a zone `zoneWidth` wide: the first spot in rows from the top-left, as many
  * to a row as fit, and at least one, that nothing in `taken` (relative to the zone) covers, even partly.
  */
-export function freeItemSpot(zoneWidth: number, size: { width: number; height: number }, taken: readonly ZoneLayout[]): { x: number; y: number } {
+export function freeItemSpot(zoneWidth: number, size: Size, taken: readonly ZoneLayout[]): Point {
   const perRow = Math.max(1, Math.floor((zoneWidth - 2 * ITEM_INSET + ITEM_GAP) / (size.width + ITEM_GAP)));
   const slot = (index: number) => ({ x: ITEM_INSET + (index % perRow) * (size.width + ITEM_GAP), y: ITEM_INSET + Math.floor(index / perRow) * (size.height + ITEM_GAP) });
   const [spot] = intoSlots([{ id: '', ...size }], taken, slot, {
@@ -398,7 +420,7 @@ export function freeItemSpot(zoneWidth: number, size: { width: number; height: n
  * The least size a zone needs to hold `tiles` (relative to it) with its padding round them, as `zoneHeightFor` does
  * for tiles laid out by `tileSlot` on its `grid`: at least a row tall.
  */
-export function zoneMinSize(tiles: readonly ZoneLayout[], grid: ZoneGrid = NORMAL_GRID): { width: number; height: number } {
+export function zoneMinSize(tiles: readonly ZoneLayout[], grid: ZoneGrid = NORMAL_GRID): Size {
   const { tile: gap, padding } = grid.gaps;
   const right = Math.max(0, ...tiles.map((tile) => tile.x + tile.width));
   const bottom = Math.max(...tiles.map((tile) => tile.y + tile.height + gap + padding));
@@ -430,11 +452,11 @@ const EPSILON = 1e-6;
  * can shrink no further.
  */
 export function packTiles(
-  size: { width: number; height: number },
+  size: Size,
   tiles: readonly ZoneTile[],
   obstacles: readonly Rect[] = [],
   grid: ZoneGrid = NORMAL_GRID,
-): Map<string, { x: number; y: number }> | undefined {
+): Map<string, Point> | undefined {
   const { width, height } = AGENT_TILE_SIZE;
   const { tile: gap, padding } = grid.gaps;
   const region = {
@@ -443,7 +465,7 @@ export function packTiles(
     right: size.width - padding - width,
     bottom: size.height - gap - padding - height,
   };
-  const inside = (spot: { x: number; y: number }) =>
+  const inside = (spot: Point) =>
     spot.x >= region.left - EPSILON &&
     spot.x <= region.right + EPSILON &&
     spot.y >= region.top - EPSILON &&
@@ -460,7 +482,7 @@ export function packTiles(
     );
   };
   if (tiles.some((tile) => resized(tile) && !holds(tile))) return undefined;
-  const kept = tiles.filter((tile) => (resized(tile) ? true : inside(tile)));
+  const kept = tiles.filter((tile) => resized(tile) || inside(tile));
   const cut = tiles.filter((tile) => !resized(tile) && !inside(tile));
   const packed = new Map(kept.map((tile) => [tile.id, { x: tile.x, y: tile.y }]));
   if (cut.length === 0) return packed;
@@ -489,10 +511,10 @@ export function packTiles(
 function placeEach(
   tiles: readonly ZoneTile[],
   taken: readonly Rect[],
-  spotFor: (tile: ZoneTile, blocking: readonly Rect[]) => { x: number; y: number } | undefined,
-): Map<string, { x: number; y: number }> | undefined {
+  spotFor: (tile: ZoneTile, blocking: readonly Rect[]) => Point | undefined,
+): Map<string, Point> | undefined {
   const blocking = [...taken];
-  const placed = new Map<string, { x: number; y: number }>();
+  const placed = new Map<string, Point>();
   for (const tile of tiles) {
     const spot = spotFor(tile, blocking);
     if (spot === undefined) return undefined;
@@ -512,7 +534,7 @@ export function nearestFreeSpot(
   blocking: readonly Rect[],
   region: { left: number; top: number; right: number; bottom: number },
   size: Size = AGENT_TILE_SIZE,
-): { x: number; y: number } | undefined {
+): Point | undefined {
   const { width, height } = size;
   const xs = [tile.x, region.left, region.right, ...blocking.flatMap((rect) => [rect.x - TILE_GAP - width, rect.x + rect.width + TILE_GAP])];
   const ys = [
@@ -521,7 +543,7 @@ export function nearestFreeSpot(
     region.bottom,
     ...blocking.flatMap((rect) => [rect.y - TILE_GAP - height, rect.y + rect.height + TILE_GAP + PERCH_ROOM]),
   ];
-  let best: { x: number; y: number; distance: number } | undefined;
+  let best: (Point & { distance: number }) | undefined;
   for (const x of new Set(xs.map((x) => clamp(x, region.left, region.right)))) {
     for (const y of new Set(ys.map((y) => clamp(y, region.top, region.bottom)))) {
       const distance = Math.hypot(x - tile.x, y - tile.y);
@@ -541,7 +563,7 @@ export const CREW_PER_ROW = 3;
 export const CREW_ROWS = 20;
 
 /** The spot `col` along and `row` down of the crew of the orchestrator at `at`, `width` wide as drawn. */
-const crewSlot = (at: { x: number; y: number }, width: number, col: number, row: number) => ({
+const crewSlot = (at: Point, width: number, col: number, row: number) => ({
   x: at.x + width + CREW_GAP + col * (AGENT_TILE_SIZE.width + TILE_GAP),
   y: at.y + row * ROW_STEP,
 });
@@ -550,7 +572,7 @@ const crewSlot = (at: { x: number; y: number }, width: number, col: number, row:
  * Where the next of a crew goes beside its orchestrator at `at`, `width` wide as drawn (wider expanded), the first spot
  * in its rows clear of `taken`: right of it, so never under it.
  */
-export function crewSpot(at: { x: number; y: number }, taken: readonly Rect[], width: number = AGENT_TILE_SIZE.width): { x: number; y: number } | undefined {
+export function crewSpot(at: Point, taken: readonly Rect[], width: number = AGENT_TILE_SIZE.width): Point | undefined {
   for (let row = 0; row < CREW_ROWS; row++) {
     for (let col = 0; col < CREW_PER_ROW; col++) {
       const spot = crewSlot(at, width, col, row);
@@ -607,10 +629,10 @@ export function slotUnplaced<T>(tiles: readonly T[], slotting: Slotting<T>): voi
 }
 
 /** The part of a zone a tile at `spot` takes: itself and the room above it for its subagents. */
-export const footprint = (spot: { x: number; y: number }): Rect => sizedFootprint(spot, AGENT_TILE_SIZE);
+export const footprint = (spot: Point): Rect => sizedFootprint(spot, AGENT_TILE_SIZE);
 
 /** The part of a zone a tile of `size` at `spot` takes. */
-export function sizedFootprint(spot: { x: number; y: number }, size: { width: number; height: number }): Rect {
+export function sizedFootprint(spot: Point, size: Size): Rect {
   return { x: spot.x, y: spot.y - PERCH_ROOM, width: size.width, height: size.height + PERCH_ROOM };
 }
 
@@ -626,8 +648,8 @@ export function clearOf(rect: Rect, others: readonly Rect[], gap = TILE_GAP): bo
 }
 
 /** The `tileSlot` slots of `grid` of a zone `size` that are inside it, a tile's top-left no lower than `bottom`. */
-function freeSlots(size: { width: number; height: number }, bottom: number, grid: ZoneGrid): { x: number; y: number }[] {
-  const slots: { x: number; y: number }[] = [];
+function freeSlots(size: Size, bottom: number, grid: ZoneGrid): Point[] {
+  const slots: Point[] = [];
   for (let index = 0; index < MAX_SEARCH_STEPS; index++) {
     const slot = tileSlot(index, size.width, grid);
     if (slot.y > bottom + EPSILON) return slots;
@@ -640,7 +662,7 @@ function freeSlots(size: { width: number; height: number }, bottom: number, grid
  * The least a zone `size` can shrink to and still hold `tileCount` tiles laid out by `tileSlot` on its `grid`: its least
  * width at its height, and its least height at its width. `packTiles` can always pack them into that.
  */
-export function leastZoneSize(tileCount: number, size: { width: number; height: number }, grid: ZoneGrid = NORMAL_GRID): { width: number; height: number } {
+export function leastZoneSize(tileCount: number, size: Size, grid: ZoneGrid = NORMAL_GRID): Size {
   if (tileCount === 0) return { width: 0, height: 0 };
   const { width, height } = AGENT_TILE_SIZE;
   const { tile: gap, padding } = grid.gaps;
@@ -663,3 +685,6 @@ export function inFreeArea(zone: { lanes?: ZoneLayout | null; free?: readonly st
   // Undefined from a daemon from before zones had lanes areas of their own.
   return zone.lanes !== null && zone.lanes !== undefined && zone.free?.includes(key) === true;
 }
+
+/** Where something of a tile's goes when no spot beside the tile is known: its zone's corner, or its board's. */
+export const zoneCorner = (tile: { zoneId: string | null; boardId: string }) => ({ zoneId: tile.zoneId, x: 0, y: 0, boardId: tile.boardId });

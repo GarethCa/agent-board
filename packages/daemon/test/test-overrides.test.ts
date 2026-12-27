@@ -11,6 +11,7 @@ const ENV = {
   AGENT_BOARD_GH: '/tmp/fake-gh',
   AGENT_BOARD_KEYCHAIN: '/tmp/test.keychain',
   AGENT_BOARD_LINK_FETCH_HTML: '/tmp/page.html',
+  AGENT_BOARD_NOTICES_TO_THIS_MAC: '1',
 };
 
 describe("the daemon's test overrides", () => {
@@ -20,6 +21,7 @@ describe("the daemon's test overrides", () => {
       gh: '/tmp/fake-gh',
       keychain: '/tmp/test.keychain',
       linkFetchHtml: '/tmp/page.html',
+      noticesToThisMac: true,
       hookShim: '/tmp/shim',
       pullRequestPollMs: 1,
     });

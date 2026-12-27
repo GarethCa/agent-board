@@ -190,6 +190,19 @@ describe('restoredData', () => {
     expect(restoredData(item({ kind: 'todo', data: { owner: { kind: 'user' }, lines: [] } }))).toEqual({ folded: false });
   });
 
+  it('always says whether a queue is folded, as one never folded has nothing saved of it', () => {
+    expect(restoredData(item({ kind: 'queue', data: { title: 'Jobs' } }))).toEqual({ title: 'Jobs', folded: false });
+    expect(restoredData(item({ kind: 'queue', data: { title: 'Jobs', folded: true } }))).toEqual({ title: 'Jobs', folded: true });
+  });
+
+  it('opens a queue folded since the step it undoes, so its size and its fold agree', () => {
+    const before = item({ kind: 'queue', width: 340, height: 244, data: { title: 'Jobs' } });
+    const { data, ...place } = restoredUpdate(before);
+    const since = { ...before, width: 128, height: 132, data: { title: 'API jobs', folded: true, openSize: { width: 340, height: 244 } } };
+    // As the daemon applies an update: the data it names, over what is there.
+    expect({ ...since, ...place, data: { ...since.data, ...data } }).toMatchObject({ width: 340, height: 244, data: { title: 'Jobs', folded: false } });
+  });
+
   it('names a crew card’s crew and puts back its tiles alone: what it shows is the daemon’s, from the crew', () => {
     const card = item({ kind: 'crew', data: { crewId: 'c1', title: 'Add a footer', tiles: true, crew: { stopped: 'stopped' } } });
     expect(restoredData(card)).toEqual({ crewId: 'c1', tiles: true });

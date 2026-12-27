@@ -1,9 +1,9 @@
 import type { ReactNode } from 'react';
 import { Repeat } from 'lucide-react';
+import { plural } from '@agent-board/daemon/text-words';
 import { Button, ErrorText, StatusPill } from '../../ui';
 import { PrefabIcon, RoleIcon } from '../../crews/icons';
 import { PullRequestChip } from '../PullRequestChip';
-import { StatusMark } from '../StatusMark';
 import type { CrewAction, CrewCardModel, CrewRow } from './crew-card';
 
 export interface CrewCardViewProps {
@@ -25,8 +25,6 @@ export interface CrewCardViewProps {
   children?: ReactNode;
 }
 
-const plural = (count: number, one: string) => `${count} ${count === 1 ? one : `${one}s`}`;
-
 function Row({ row, onOpen }: { row: CrewRow; onOpen(sessionId: string): void }) {
   const said = `${row.name}${row.detail === '' ? '' : ` · ${row.detail}`}`;
   const body = (
@@ -34,7 +32,7 @@ function Row({ row, onOpen }: { row: CrewRow; onOpen(sessionId: string): void })
       <span className="crew-face" aria-hidden>
         <RoleIcon member={row.member} />
       </span>
-      {row.status === undefined ? <StatusPill state={row.pill.state} label={row.pill.label} data-mark={row.mark} /> : <StatusMark status={row.status} />}
+      <StatusPill state={row.pill.state} label={row.pill.label} data-mark={row.mark} />
       <span className="crew-card-row-text" title={said}>
         <span className="crew-card-row-name">{row.name}</span>
         {row.detail !== '' && <span className="crew-card-row-detail"> · {row.detail}</span>}

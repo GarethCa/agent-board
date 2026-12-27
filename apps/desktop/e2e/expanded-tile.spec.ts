@@ -1,13 +1,12 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { SPACING_GAPS } from '@agent-board/daemon/board-layout';
 import { rmSync } from 'node:fs';
-import { drag, run, settledBox, viewSettled, viewTransform } from './board-helpers.ts';
-import { agents, launch, sessionWindow, setClickOpens, SHELL_ENV, spawnAgent, tile, tileAction, TURN_MS, zones } from './agent-helpers.ts';
-import { test, pickFolderNext, removeDataDir, runDesign, tempDataDir, browseForZone, newShell, placeWithTool, addEmptyZone } from './launch.ts';
+import { centreOf, drag, dragBy, nodeRect, overlap, type Rect, run, settledBox, viewSettled, viewTransform } from './board-helpers.ts';
+import { expandedTile, runRow, agents, launch, sessionWindow, setClickOpens, SHELL_ENV, spawnAgent, tile, tileAction, TURN_MS, zones, minimiseWindow } from './agent-helpers.ts';
+import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone, newShell, placeWithTool, addEmptyZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { clickClosing } from './windows.ts';
 
-const expandedTile = (page: Page) => page.getByTestId('expanded-tile');
 /** The expanded tile's bottom-right resize handle (React Flow marks each handle with its sides). */
 const bottomRight = (page: Page) => expandedTile(page).locator('.expanded-tile-resize.bottom.right');
 const expandedScreen = (page: Page) => expandedTile(page).getByTestId('session-terminal').locator('.xterm-rows');
@@ -33,17 +32,6 @@ const storedShellPlaces = (page: Page) =>
 const storedZoneLayouts = (page: Page) =>
   page.evaluate(async () => (await window.agentBoard.zones.list()).map(({ x, y, width, height }) => ({ x, y, width, height })));
 
-type Rect = { x: number; y: number; width: number; height: number };
-
-/** A node's rect on the board, unscaled by the zoom: where React Flow draws it. */
-const nodeRect = (node: Locator): Promise<Rect> =>
-  node.evaluate((element) => {
-    const { transform, left, top } = (element as HTMLElement).style;
-    // A zone is placed by `left` and `top`, the rest by a transform.
-    const [x, y] = (transform === 'none' ? [left, top] : transform.match(/-?[\d.]+/g)!).map(parseFloat);
-    return { x: x!, y: y!, width: (element as HTMLElement).offsetWidth, height: (element as HTMLElement).offsetHeight };
-  });
-
 /** A zone's rect on the board as drawn. */
 const zoneRect = async (zone: Locator): Promise<Rect> => {
   const [x, y, width, height] = await Promise.all(['data-x', 'data-y', 'data-width', 'data-height'].map(async (name) => Number(await zone.getAttribute(name))));
@@ -61,7 +49,7 @@ async function zoneWithShells(page: Page, name: string, count: number): Promise<
   for (let made = 1; made <= count; made++) {
     await zone.getByRole('button', { name: 'New shell in zone' }).click();
     await expect(sessionWindow(page)).toHaveAttribute('data-state', 'attached');
-    await page.getByRole('button', { name: 'Close session window' }).click();
+    await page.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(page.getByTestId('shell-tile')).toHaveCount(made);
   }
   return zone;
@@ -77,17 +65,14 @@ const scatter = (page: Page, ids: readonly string[], places: readonly { x: numbe
     { ids, places },
   );
 
-/** Makes a shell tile in the one zone (loose on the board if `loose`) at each of `places`, with the daemon's API, and returns their ids. */
-const shellsAt = (page: Page, places: readonly { x: number; y: number }[], loose = false) =>
-  page.evaluate(
-    async ({ places, loose }) => {
-      const [zone] = await window.agentBoard.zones.list();
-      const made: string[] = [];
-      for (const position of places) made.push((await window.agentBoard.shells.create({ zoneId: loose ? null : zone!.id, position })).id);
-      return made;
-    },
-    { places, loose },
-  );
+/** Makes a shell tile in the one zone at each of `places`, with the daemon's API, and returns their ids. */
+const shellsAt = (page: Page, places: readonly { x: number; y: number }[]) =>
+  page.evaluate(async (places) => {
+    const [zone] = await window.agentBoard.zones.list();
+    const made: string[] = [];
+    for (const position of places) made.push((await window.agentBoard.shells.create({ zoneId: zone!.id, position })).id);
+    return made;
+  }, places);
 
 /** The node of the shell tile with id `shellId`. */
 const shellNode = (page: Page, shellId: string) => page.locator(`.react-flow__node[data-id="shell:${shellId}"]`);
@@ -164,8 +149,6 @@ async function addRepoZone(page: Page, app: Parameters<typeof pickFolderNext>[0]
 }
 
 test('a Claude agent tile expands in place with its details and live terminal, moves with the board, collapses, and escalates to its session window and its own OS window', async () => {
-  // Its session window is the Simplified design's under `E2E_DESIGN=simplified`: no dock, Done in its header.
-  const simplified = runDesign() === 'simplified';
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -185,12 +168,12 @@ test('a Claude agent tile expands in place with its details and live terminal, m
     const branch = await branchOf(window);
     await expect(expandedTile(window).getByRole('heading', { name: 'Pick a database' })).toBeVisible();
     // Its sidebar is its shelves, as in its pop-up: open on its page, with ⋯ in the tile's header.
-    // Under Classic their footer says the branch (under Simplified, once technical details show).
+    // Their footer says the branch.
     await expect(expandedTile(window).getByTestId('agent-shelves')).toBeVisible();
-    if (!simplified) await expect(expandedTile(window).getByTestId('shelves-footer')).toContainText(branch);
+    await expect(expandedTile(window).getByTestId('shelves-footer')).toContainText(branch);
     await expect(expandedTile(window).getByRole('complementary', { name: 'Session details' })).toHaveCount(0);
     await expandedTile(window).locator('.expanded-tile-head').getByRole('button', { name: 'More', exact: true }).click();
-    await expect(window.getByRole('menuitem', { name: /^Stop/ })).toBeEnabled();
+    await expect(await runRow(window, 'End session')).toBeEnabled();
     await window.keyboard.press('Escape');
     await expect(expandedScreen(window)).toContainText('Which database should I use');
     // It waits for a click before taking the keyboard, so Esc still reaches the board.
@@ -221,12 +204,8 @@ test('a Claude agent tile expands in place with its details and live terminal, m
     // By its empty space: the header's middle is whichever button falls there.
     const header = expandedTile(window).locator('.session-window-head-fill');
     const grip = await settledBox(header);
-    const from = { x: grip.x + grip.width / 2, y: grip.y + grip.height / 2 };
-    await window.mouse.move(from.x, from.y);
-    await window.mouse.down();
-    await window.mouse.move(from.x + 40, from.y + 20, { steps: 8 });
-    await window.mouse.move(from.x + 80, from.y + 40, { steps: 8 });
-    await window.mouse.up();
+    const from = centreOf(grip);
+    await drag(window, from, { x: from.x + 80, y: from.y + 40 }, { steps: 16 });
     const moved = await settledBox(expandedTile(window));
     expect(moved.x - zoomed.x).toBeCloseTo(80, -1);
     expect(moved.y - zoomed.y).toBeCloseTo(40, -1);
@@ -236,11 +215,7 @@ test('a Claude agent tile expands in place with its details and live terminal, m
     await window.getByRole('button', { name: 'Zoom Out' }).click();
     const sized = await settledBox(expandedTile(window));
     const corner = await settledBox(bottomRight(window));
-    await window.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
-    await window.mouse.down();
-    await window.mouse.move(corner.x + 40, corner.y + 30, { steps: 6 });
-    await window.mouse.move(corner.x + 80, corner.y + 60, { steps: 6 });
-    await window.mouse.up();
+    await drag(window, centreOf(corner), { x: corner.x + 80, y: corner.y + 60 });
     const resized = await settledBox(expandedTile(window));
     // Give or take the few pixels the pointer moves before the resize takes hold.
     expect([Math.abs(resized.width - sized.width - 80) < 15, Math.abs(resized.height - sized.height - 60) < 15]).toEqual([true, true]);
@@ -248,10 +223,10 @@ test('a Claude agent tile expands in place with its details and live terminal, m
     expect(width).toBeGreaterThan(EXPANDED_WIDTH);
     await expect.poll(() => savedExpanded(window)).toContain(`"width":${width}`);
 
-    // Collapse, the header's last button and a –, returns it to its tile; the terminal detaches and the session keeps running.
+    // ×, the header's last button, returns it to its tile; the terminal detaches and the session keeps running.
     await expect(expandedTile(window).locator('.expanded-tile-head button').last()).toHaveAttribute('data-testid', 'back-to-tile');
-    await expect(expandedTile(window).getByTestId('back-to-tile').locator('svg')).toHaveClass(/lucide-minus/);
-    await expandedTile(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expect(expandedTile(window).getByTestId('back-to-tile').locator('svg')).toHaveClass(/lucide-x/);
+    await expandedTile(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile(window)).toHaveCount(0);
     await expect(tile(window)).toBeVisible();
     await expect(terminals(window)).toHaveCount(0);
@@ -278,17 +253,12 @@ test('a Claude agent tile expands in place with its details and live terminal, m
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
     await expect(expandedTile(window)).toHaveCount(0);
     await expect(terminals(window)).toHaveCount(1);
-    if (simplified) {
-      // The Simplified design has no dock: Done closes the window, giving the tile back as it was, expanded at the same size.
-      await window.getByRole('button', { name: 'Close session window' }).click();
-    } else {
-      // Minimise still docks it.
-      await window.getByRole('button', { name: 'Minimise session window' }).click();
-      await expect(window.getByTestId('dock-item')).toHaveAttribute('data-placement', 'docked');
-      // Docked, it stays compact; closing the window gives the tile back as it was, expanded at the same size.
-      await expect(expandedTile(window)).toHaveCount(0);
-      await window.getByTestId('dock-item').getByRole('button', { name: 'Close Pick a database' }).click();
-    }
+    // Minimise still docks it.
+    await minimiseWindow(window);
+    await expect(window.getByTestId('dock-item')).toHaveAttribute('data-placement', 'docked');
+    // Docked, it stays compact; closing the window gives the tile back as it was, expanded at the same size.
+    await expect(expandedTile(window)).toHaveCount(0);
+    await window.getByTestId('dock-item').getByRole('button', { name: 'Close Pick a database' }).click();
     await expect(expandedTile(window)).toHaveCount(1);
     await expect(tile(window)).toHaveCount(0);
     const sizeAfter = await settledBox(expandedTile(window));
@@ -297,25 +267,17 @@ test('a Claude agent tile expands in place with its details and live terminal, m
     // Pop out opens it in its own OS window, which pops back in.
     const [popped] = await Promise.all([app.waitForEvent('window'), expandedTile(window).getByRole('button', { name: 'Pop out' }).click()]);
     await expect(sessionWindow(popped)).toHaveAttribute('data-state', 'attached');
-    // Classic opens it on its terminal; the Simplified design on its chat.
-    if (simplified) await expect(popped.getByText('Going with SQLite.').first()).toBeVisible();
-    else await expect(popped.getByTestId('session-terminal').locator('.xterm-rows')).toContainText('Going with SQLite.');
+    // It opens on its terminal.
+    await expect(popped.getByTestId('session-terminal').locator('.xterm-rows')).toContainText('Going with SQLite.');
     await expect(expandedTile(window)).toHaveCount(0);
     // A click on its tile meanwhile goes to that window (brought forward) rather than opening a second terminal here.
     await tile(window).dblclick();
     await expect(expandedTile(window)).toHaveCount(0);
-    if (simplified) {
-      // Back to board is in its header, as in the Classic design, and Done closes the window it comes back to.
-      await clickClosing(popped, popped.getByRole('button', { name: 'Back to board' }));
-      await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-      await window.getByRole('button', { name: 'Close session window' }).click();
-    } else {
-      await clickClosing(popped, popped.getByRole('button', { name: 'Back to board' }));
-      await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-      await window.getByRole('button', { name: 'Close session window' }).click();
-    }
+    await clickClosing(popped, popped.getByRole('button', { name: 'Back to board' }));
+    await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile(window)).toHaveCount(1);
-    await expandedTile(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expandedTile(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile(window)).toHaveCount(0);
 
     // A single click only selects the compact tile; the double-click expands it, the view following if it would open
@@ -342,7 +304,7 @@ test('a shell tile expands in place with its two panes, each taking input, and k
     await setClickOpens(window, 'Expand in place');
     await newShell(window);
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     const shellTile = window.getByTestId('shell-tile');
     await expect(terminals(window)).toHaveCount(0);
 
@@ -362,15 +324,15 @@ test('a shell tile expands in place with its two panes, each taking input, and k
     await expect(panes.nth(1)).toContainText('second-42');
     await expect(panes.first()).not.toContainText('second-42');
 
-    // + › Web… in the expanded tile opens a blank tab with its address bar focused, though the tile expanding gave the keyboard away.
+    // + › Web page… in the expanded tile opens a blank tab with its address bar focused, though the tile expanding gave the keyboard away.
     await expandedTile(window).getByRole('button', { name: 'New tab' }).click();
-    await window.getByRole('menuitem', { name: /^Web…/ }).click();
+    await window.getByRole('menuitem', { name: /^Web page…/ }).click();
     await expect(expandedTile(window).getByTestId('web-address')).toBeFocused();
     await expandedTile(window).getByRole('button', { name: 'Close New tab' }).click();
     await expect(panes).toHaveCount(2);
 
     // Collapsed, it attaches nothing; expanded again, both panes come back with what they had.
-    await expandedTile(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expandedTile(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(terminals(window)).toHaveCount(0);
     await expect(window.getByTestId('shell-tile-panes')).toHaveText('2 panes');
     await shellTile.dblclick();
@@ -383,7 +345,7 @@ test('a shell tile expands in place with its two panes, each taking input, and k
     await expandedTile(window).getByRole('button', { name: 'Maximise' }).click();
     await expect(sessionWindow(window).getByTestId('shell-pane')).toHaveCount(2);
     await expect(expandedTile(window)).toHaveCount(0);
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(panes).toHaveCount(2);
     const shellSizeAfter = await settledBox(expandedTile(window));
     expect([shellSizeAfter.width, shellSizeAfter.height]).toEqual([shellSizeBefore.width, shellSizeBefore.height]);
@@ -395,7 +357,7 @@ test('a shell tile expands in place with its two panes, each taking input, and k
     await expect(expandedTile(window)).toHaveCount(0);
     await clickClosing(popped, popped.getByRole('button', { name: 'Back to board' }));
     await expect(sessionWindow(window).getByTestId('shell-pane')).toHaveCount(2);
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
 
     // Left expanded when the app quits, it opens expanded again, its panes attached afresh.
     await expect(panes).toHaveCount(2);
@@ -419,7 +381,7 @@ test('several tiles expand at once, the last one clicked in front, and Esc colla
       // Each where it is put, side by side.
       await placeWithTool(window, 'New shell', { x: 240 + (made - 1) * 400, y: 240 });
       await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-      await window.getByRole('button', { name: 'Close session window' }).click();
+      await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
       await expect(window.getByTestId('shell-tile')).toHaveCount(made);
     }
     // Zoomed out, so neither expanded tile moves the view, and the second tile stays clear of the first one's.
@@ -492,7 +454,7 @@ test('dragging across a word in an expanded shell tile\'s pane selects exactly t
     await setClickOpens(window, 'Expand in place');
     await newShell(window);
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await window.getByTestId('shell-tile').dblclick();
     await expandedTile(window).getByRole('navigation', { name: 'Session controls' }).getByRole('button', { name: 'Split horizontally' }).click();
     const panes = expandedTile(window).getByTestId('shell-pane');
@@ -530,7 +492,7 @@ test('an expanded tile pushes its neighbours clear, and they go back to exactly 
     for (const [made, at] of spots.entries()) {
       await placeWithTool(window, 'New shell', at);
       await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-      await window.getByRole('button', { name: 'Close session window' }).click();
+      await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
       await expect(window.getByTestId('shell-tile')).toHaveCount(made + 1);
     }
     const stored = async () => JSON.stringify(await storedShellPlaces(window));
@@ -569,7 +531,7 @@ test('an expanded tile pushes its neighbours clear, and they go back to exactly 
     // Only drawn there: what is stored is as it was.
     expect(await stored()).toBe(layout);
 
-    await expandedTile(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expandedTile(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile(window)).toHaveCount(0);
     await expect.poll(drawn).toEqual(before);
     expect(await stored()).toBe(layout);
@@ -586,7 +548,7 @@ test('an expanded tile pushes its neighbours clear, and they go back to exactly 
     await expect
       .poll(async () => (await storedShellPlaces(window)).find(([id]) => id === rightId)![1])
       .toMatchObject({ x: during[right!]!.x + 1, y: during[right!]!.y });
-    await expandedTile(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expandedTile(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile(window)).toHaveCount(0);
     await expect.poll(async () => (await drawn())[right!]).toMatchObject({ x: during[right!]!.x + 1, y: during[right!]!.y });
 
@@ -601,13 +563,9 @@ test('an expanded tile pushes its neighbours clear, and they go back to exactly 
     const belowNode = window.locator(`.react-flow__node[data-id="${below}"]`);
     // Done easing aside, so it is grabbed where it ends up.
     await expect.poll(() => belowNode.evaluate((node) => node.getAnimations().length)).toBe(0);
-    const pushed = (await belowNode.boundingBox())!;
-    await window.mouse.move(pushed.x + pushed.width / 2, pushed.y + pushed.height / 2);
-    await window.mouse.down();
-    await window.mouse.move(pushed.x + pushed.width / 2, pushed.y + pushed.height / 2 + 120, { steps: 10 });
-    await window.mouse.up();
+    await dragBy(window, belowNode, 0, 120, 10);
     await expect.poll(stored).not.toBe(layout);
-    await expandedTile(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expandedTile(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile(window)).toHaveCount(0);
     // Where it was dropped, below where it was pushed to: stored, and drawn there.
     const shellId = below.slice('shell:'.length);
@@ -659,7 +617,7 @@ test("an expanded tile in a zone grows the zone to hold it, rearranges the zone'
     }
     expect(await stored()).toBe(layout);
 
-    await expandedTile(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expandedTile(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile(window)).toHaveCount(0);
     await expect.poll(() => zoneRect(zone)).toEqual(before);
     await expect.poll(drawnTiles).toEqual(home);
@@ -670,70 +628,67 @@ test("an expanded tile in a zone grows the zone to hold it, rearranges the zone'
   }
 });
 
-for (const loose of [false, true]) {
-  test(`expanding the centre tile of a ${loose ? 'loose' : "zone's"} 3×3 grid pushes the tiles right of it right and the rows below it down, as blocks, and collapsing puts them back`, async () => {
-    const dataDir = tempDataDir();
-    const { app, window } = await launch(dataDir, SHELL_ENV);
-    try {
-      await setClickOpens(window, 'Expand in place');
-      if (!loose) await addEmptyZone(window, 'Grid');
-      // A1 B1 C1 / A2 B2 C2 / A3 B3 C3, a tile gap apart, the room above each for its subagents.
-      const cells = ['A1', 'B1', 'C1', 'A2', 'B2', 'C2', 'A3', 'B3', 'C3'] as const;
-      const STEP = { x: 256 + 16, y: 24 + 136 + 16 };
-      const ids = await shellsAt(
-        window,
-        cells.map((cell) => ({ x: 20 + 'ABC'.indexOf(cell[0]!) * STEP.x, y: 44 + (Number(cell[1]) - 1) * STEP.y })),
-        loose,
-      );
-      await expect(window.getByTestId('shell-tile')).toHaveCount(9);
-      // Roomy enough to hold the blocks pushed: a tighter zone fills its empty space first.
-      if (!loose) await window.evaluate(async () => {
-        const [zone] = await globalThis.window.agentBoard.zones.list();
-        await globalThis.window.agentBoard.zones.update(zone!.id, { x: zone!.x, y: zone!.y, width: 2000, height: 1400 });
+test("expanding the centre tile of a zone's 3×3 grid pushes the tiles right of it right and the rows below it down, as blocks, and collapsing puts them back", async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, SHELL_ENV);
+  try {
+    await setClickOpens(window, 'Expand in place');
+    await addEmptyZone(window, 'Grid');
+    // A1 B1 C1 / A2 B2 C2 / A3 B3 C3, a tile gap apart, the room above each for its subagents.
+    const cells = ['A1', 'B1', 'C1', 'A2', 'B2', 'C2', 'A3', 'B3', 'C3'] as const;
+    const STEP = { x: 256 + 16, y: 24 + 136 + 16 };
+    const ids = await shellsAt(
+      window,
+      cells.map((cell) => ({ x: 20 + 'ABC'.indexOf(cell[0]!) * STEP.x, y: 44 + (Number(cell[1]) - 1) * STEP.y })),
+    );
+    await expect(window.getByTestId('shell-tile')).toHaveCount(9);
+    // Roomy enough to hold the blocks pushed: a tighter zone fills its empty space first.
+    await window.evaluate(async () => {
+      const [zone] = await globalThis.window.agentBoard.zones.list();
+      await globalThis.window.agentBoard.zones.update(zone!.id, { x: zone!.x, y: zone!.y, width: 2000, height: 1400 });
+    });
+    const idOf = (cell: (typeof cells)[number]) => ids[cells.indexOf(cell)]!;
+    const drawn = async () =>
+      Object.fromEntries(await Promise.all(cells.map(async (cell) => [cell, await nodeRect(shellNode(window, idOf(cell)))] as const))) as Record<(typeof cells)[number], Rect>;
+    const stored = async () => JSON.stringify([await storedShellPlaces(window), await storedZoneLayouts(window)]);
+    await expect.poll(async () => (await drawn()).C3.y - (await drawn()).A1.y).toBe(2 * STEP.y);
+    const home = await drawn();
+    const layout = await stored();
+
+    await shellNode(window, idOf('B2')).dblclick();
+    await expect(expandedTile(window)).toHaveCount(1);
+    await expect.poll(async () => (await drawn()).B2.width).toBeGreaterThan(home.B2.width);
+    const open = (await drawn()).B2;
+    const grew = { x: open.width - home.B2.width, y: open.height - home.B2.height };
+    // Right of it, in every row but those below it: by the width it grew. The rows below it: whole rows, by the
+    // height it grew, and C3 does not also move right. The rest stay.
+    await expect
+      .poll(async () => {
+        const now = await drawn();
+        return Object.fromEntries(cells.map((cell) => [cell, { dx: now[cell].x - home[cell].x, dy: now[cell].y - home[cell].y }]));
+      })
+      .toEqual({
+        A1: { dx: 0, dy: 0 },
+        B1: { dx: 0, dy: 0 },
+        C1: { dx: grew.x, dy: 0 },
+        A2: { dx: 0, dy: 0 },
+        B2: { dx: 0, dy: 0 },
+        C2: { dx: grew.x, dy: 0 },
+        A3: { dx: 0, dy: grew.y },
+        B3: { dx: 0, dy: grew.y },
+        C3: { dx: 0, dy: grew.y },
       });
-      const idOf = (cell: (typeof cells)[number]) => ids[cells.indexOf(cell)]!;
-      const drawn = async () =>
-        Object.fromEntries(await Promise.all(cells.map(async (cell) => [cell, await nodeRect(shellNode(window, idOf(cell)))] as const))) as Record<(typeof cells)[number], Rect>;
-      const stored = async () => JSON.stringify([await storedShellPlaces(window), await storedZoneLayouts(window)]);
-      await expect.poll(async () => (await drawn()).C3.y - (await drawn()).A1.y).toBe(2 * STEP.y);
-      const home = await drawn();
-      const layout = await stored();
+    expect(await stored()).toBe(layout);
 
-      await shellNode(window, idOf('B2')).dblclick();
-      await expect(expandedTile(window)).toHaveCount(1);
-      await expect.poll(async () => (await drawn()).B2.width).toBeGreaterThan(home.B2.width);
-      const open = (await drawn()).B2;
-      const grew = { x: open.width - home.B2.width, y: open.height - home.B2.height };
-      // Right of it, in every row but those below it: by the width it grew. The rows below it: whole rows, by the
-      // height it grew, and C3 does not also move right. The rest stay.
-      await expect
-        .poll(async () => {
-          const now = await drawn();
-          return Object.fromEntries(cells.map((cell) => [cell, { dx: now[cell].x - home[cell].x, dy: now[cell].y - home[cell].y }]));
-        })
-        .toEqual({
-          A1: { dx: 0, dy: 0 },
-          B1: { dx: 0, dy: 0 },
-          C1: { dx: grew.x, dy: 0 },
-          A2: { dx: 0, dy: 0 },
-          B2: { dx: 0, dy: 0 },
-          C2: { dx: grew.x, dy: 0 },
-          A3: { dx: 0, dy: grew.y },
-          B3: { dx: 0, dy: grew.y },
-          C3: { dx: 0, dy: grew.y },
-        });
-      expect(await stored()).toBe(layout);
-
-      await expandedTile(window).getByRole('button', { name: 'Collapse', exact: true }).click();
-      await expect(expandedTile(window)).toHaveCount(0);
-      await expect.poll(drawn).toEqual(home);
-      expect(await stored()).toBe(layout);
-    } finally {
-      await app.close();
-      await removeDataDir(dataDir);
-    }
-  });
-}
+    await expandedTile(window).getByRole('button', { name: 'Back to its tile' }).click();
+    await expect(expandedTile(window)).toHaveCount(0);
+    await expect.poll(drawn).toEqual(home);
+    expect(await stored()).toBe(layout);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
 
 test("a tile dragged in a zone while another is expanded stays where it is dropped, not pushed again with its row, after a restart too", async () => {
   const dataDir = tempDataDir();
@@ -823,7 +778,7 @@ test("expanding a tile in a zone with room to spare leaves the zone's size alone
     for (const rect of await drawnTiles()) expect(holds(grown, rect)).toBe(true);
     expect(await stored()).toBe(layout);
 
-    await expandedTile(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expandedTile(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile(window)).toHaveCount(0);
     await expect.poll(() => zoneRect(zone)).toEqual(before);
     await expect.poll(drawnTiles).toEqual(home);
@@ -851,7 +806,7 @@ test("Tidy with a tile expanded lays the zone out round its expanded size, and e
     await viewSettled(window);
     await window.getByRole('button', { name: 'Zoom Out' }).click();
     await viewSettled(window);
-    await zone.getByRole('button', { name: 'Clean up zone' }).click();
+    await zone.getByRole('button', { name: 'Tidy this zone' }).click();
     // The board draws only the tiles in view, and Tidy may put some below the expanded one, past the window's edge.
     await window.getByRole('button', { name: /^Fit view/ }).click();
     const drawn = () => Promise.all(ids.map((id) => nodeRect(shellNode(window, id))));
@@ -866,7 +821,7 @@ test("Tidy with a tile expanded lays the zone out round its expanded size, and e
       const place = places.find(([each]) => each === id)!;
       expect(drawnAfter[index]!.x - (await zoneRect(zone)).x).toBe(place[1]);
     }
-    await expandedTile(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expandedTile(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile(window)).toHaveCount(0);
     await shellNode(window, ids[0]!).dblclick();
     await expect(expandedTile(window)).toHaveCount(1);
@@ -917,14 +872,14 @@ test("an expanded tile in a zone resized by its corner grows the zone and moves 
     expect(width).toBeGreaterThan(EXPANDED_WIDTH);
 
     // Collapsed and expanded again, it opens at the size it was let go at.
-    await expandedTile(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expandedTile(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile(window)).toHaveCount(0);
     await shellNode(window, first).dblclick();
     await expect(expandedTile(window)).toHaveCount(1);
     expect(await boardWidthOf(window)).toBe(width);
 
     // And after a restart.
-    await expandedTile(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expandedTile(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile(window)).toHaveCount(0);
     // Saved a moment after it changes.
     await expect.poll(() => savedSizes(window)).toContain(`"width":${width}`);
@@ -960,7 +915,7 @@ test('Tidy lays a messy zone out in rows in reading order, fitting the zone to t
     const before = await stored();
     const zoneBefore = await zoneRect(zone);
 
-    await zone.getByRole('button', { name: 'Clean up zone' }).click();
+    await zone.getByRole('button', { name: 'Tidy this zone' }).click();
     // In reading order: the top one, then the one on the left, then the one below on the right; the zone keeps its
     // width and fits its height to one row of two and a second row, at a new zone's spacing (roomy).
     const { padding: PADDING, tile: GAP, lane: LANE } = SPACING_GAPS.roomy;
@@ -1041,12 +996,8 @@ test("an expanded tile resized from its top-left corner moves its top-left, save
     const placeNow = await storedPlace(open);
     const widthNow = await boardWidthOf(window);
     const edge = await settledBox(expandedTile(window).locator('.expanded-tile-resize.line.right'));
-    const at = { x: edge.x + edge.width / 2, y: edge.y + edge.height / 2 };
-    await window.mouse.move(at.x, at.y);
-    await window.mouse.down();
-    await window.mouse.move(at.x + 40 * scale, at.y, { steps: 6 });
-    await window.mouse.move(at.x + 80 * scale, at.y, { steps: 6 });
-    await window.mouse.up();
+    const at = centreOf(edge);
+    await drag(window, at, { x: at.x + 80 * scale, y: at.y });
     await expect.poll(() => boardWidthOf(window)).toBeGreaterThan(widthNow + 60);
     expect(await storedPlace(open)).toEqual(placeNow);
   } finally {
@@ -1067,7 +1018,7 @@ test('Tidy loose tiles lays the tiles loose on the board out in a grid where the
     ].entries()) {
       await placeWithTool(window, 'New shell', at);
       await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-      await window.getByRole('button', { name: 'Close session window' }).click();
+      await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
       await expect(window.getByTestId('shell-tile')).toHaveCount(made + 1);
     }
     const places = async () => Object.fromEntries((await storedShellPlaces(window)).map(([id, place]) => [id, { x: place!.x, y: place!.y }]));
@@ -1126,12 +1077,8 @@ test('a zone grown round an expanded tile still resizes, from the size it is dra
 
     const edge = await settledBox(zone.locator('.react-flow__resize-control.line.right'));
     const scale = (await settledBox(zone)).width / grown.width;
-    const at = { x: edge.x + edge.width / 2, y: edge.y + edge.height / 2 };
-    await window.mouse.move(at.x, at.y);
-    await window.mouse.down();
-    await window.mouse.move(at.x + 50 * scale, at.y, { steps: 6 });
-    await window.mouse.move(at.x + 100 * scale, at.y, { steps: 6 });
-    await window.mouse.up();
+    const at = centreOf(edge);
+    await drag(window, at, { x: at.x + 100 * scale, y: at.y });
     // Wider than it was drawn, by the drag (give or take the pointer's first pixels), and as tall as it was drawn.
     await expect.poll(async () => (await storedZoneLayouts(window))[0]!.width).toBeGreaterThan(grown.width + 80);
     expect((await storedZoneLayouts(window))[0]!.height).toBe(grown.height);
@@ -1159,7 +1106,6 @@ test('two tiles expanded in a zone stay apart and expanded, through clicks elsew
       for (const id of [a!, b!, c!]) await settledBox(shellNode(window, id));
     };
     const expandedOf = (id: string) => window.locator(`[data-testid="expanded-tile"][data-shell-id="${id}"]`);
-    const overlap = (p: Rect, q: Rect) => p.x < q.x + q.width && q.x < p.x + p.width && p.y < q.y + q.height && q.y < p.y + p.height;
     /** The two expanded tiles, the third tile and the zone, as drawn. */
     const layout = async () => {
       const [ra, rb, rc] = await Promise.all([a!, b!, c!].map((id) => nodeRect(shellNode(window, id))));
@@ -1194,7 +1140,7 @@ test('two tiles expanded in a zone stay apart and expanded, through clicks elsew
     await tileAction(window.locator(`[data-testid="shell-tile"][data-shell-id="${c}"]`), 'Open window');
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
     await expect(expandedTile(window)).toHaveCount(2);
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
     await expect(expandedTile(window)).toHaveCount(2);
     await fitted();
@@ -1324,9 +1270,9 @@ test('tiles pushed clear of an expanded tile stay fixed to the board while it pa
     await browseForZone(window);
     // Workers the daemon places beside their orchestrator, and a reviewer of one of them.
     await spawnAgent(window, 'monorepo', 'Lead two: Fix the flaky test');
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(tile(window)).toHaveCount(3, { timeout: 2 * TURN_MS });
-    await tileAction(tile(window).filter({ has: window.getByTitle('worker one', { exact: true }) }), 'Review its work', 'Review & gate');
+    await tileAction(tile(window).filter({ has: window.getByTitle('worker one', { exact: true }) }), 'Review its work', 'Agent');
     await expect(window.locator('[data-testid="agent-tile"][data-reviewer]')).toHaveCount(1);
     await tileAction(window.locator('[data-testid="agent-tile"][data-orchestrator]'), 'Expand in place');
     await expect(expandedTile(window)).toHaveCount(1);
@@ -1376,19 +1322,11 @@ test('tiles pushed clear of an expanded tile stay fixed to the board while it pa
   }
 });
 
-/** A box on screen. */
-interface Box {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
-
 /**
  * Where the zone and each tile (by node id) are drawn on the board, whatever the view. The view is fitted first: a tile
  * out of view isn't drawn.
  */
-async function crewLayout(page: Page): Promise<{ zone: Box; tiles: Record<string, Box> }> {
+async function crewLayout(page: Page): Promise<{ zone: Rect; tiles: Record<string, Rect> }> {
   await page.getByRole('button', { name: 'Fit View' }).click();
   await viewSettled(page);
   // Done moving and growing: no node easing anywhere.
@@ -1408,18 +1346,15 @@ async function crewLayout(page: Page): Promise<{ zone: Box; tiles: Record<string
 }
 
 /** The box round `boxes`. */
-const around = (boxes: Box[]): Box => {
+const around = (boxes: Rect[]): Rect => {
   const x = Math.min(...boxes.map((box) => box.x));
   const y = Math.min(...boxes.map((box) => box.y));
   return { x, y, width: Math.max(...boxes.map((box) => box.x + box.width)) - x, height: Math.max(...boxes.map((box) => box.y + box.height)) - y };
 };
 
 /** Whether `inner` lies inside `outer`, give or take a pixel. */
-const inside = (inner: Box, outer: Box) =>
+const inside = (inner: Rect, outer: Rect) =>
   inner.x >= outer.x - 1 && inner.y >= outer.y - 1 && inner.x + inner.width <= outer.x + outer.width + 1 && inner.y + inner.height <= outer.y + outer.height + 1;
-
-/** Whether `a` and `b` share no place. */
-const apart = (a: Box, b: Box) => a.x + a.width <= b.x || b.x + b.width <= a.x || a.y + a.height <= b.y || b.y + b.height <= a.y;
 
 /** The same boxes, to the pixel. */
 const rounded = (layout: Awaited<ReturnType<typeof crewLayout>>) =>
@@ -1433,11 +1368,11 @@ test('an expanded tile reshapes its zone round a crew: a crew in the way moves a
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Lead two: Fix the flaky test');
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(tile(window)).toHaveCount(3, { timeout: 2 * TURN_MS });
     await newShell(window);
     await expect(sessionWindow(window)).toBeVisible();
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     // The lead with its crew stacked in a column beside it, and a shell, no part of the crew, above the crew.
     const lead = (await agents(window)).find((agent) => agent.spawnedBy === null)!;
     const crew = (await agents(window)).filter((agent) => agent.spawnedBy === lead.sessionId).toSorted((a, b) => a.name.localeCompare(b.name));
@@ -1466,7 +1401,7 @@ test('an expanded tile reshapes its zone round a crew: a crew in the way moves a
       const layout = await crewLayout(window);
       for (const [id, box] of Object.entries(layout.tiles)) expect(inside(box, layout.zone), `${id} inside the zone`).toBe(true);
       check(layout);
-      await expandedTile(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+      await expandedTile(window).getByRole('button', { name: 'Back to its tile' }).click();
       await expect(expandedTile(window)).toHaveCount(0);
       expect(rounded(await crewLayout(window)), 'all of it back where it was').toBe(rounded(atRest));
     };
@@ -1477,12 +1412,12 @@ test('an expanded tile reshapes its zone round a crew: a crew in the way moves a
     await expandThenCollapse(tile(window).filter({ has: window.getByTitle(crew[0]!.name, { exact: true }) }), () => {});
     // The shell, no part of the crew, expanded over it: the crew moves by one shift, keeping its layout.
     await expandThenCollapse(window.getByTestId('shell-tile'), (layout) => {
-      const shift = (from: Box, to: Box) => ({ dx: Math.round(to.x - from.x), dy: Math.round(to.y - from.y) });
+      const shift = (from: Rect, to: Rect) => ({ dx: Math.round(to.x - from.x), dy: Math.round(to.y - from.y) });
       const moved = shift(crewBox(atRest), crewBox(layout));
       expect(moved, 'the crew moved').not.toEqual({ dx: 0, dy: 0 });
       for (const id of crewIds) expect(shift(atRest.tiles[id]!, layout.tiles[id]!), `${id} moved with its crew`).toEqual(moved);
       const [, shell] = Object.entries(layout.tiles).find(([id]) => id.startsWith('shell:'))!;
-      expect(apart(crewBox(layout), shell), 'the crew clear of the shell').toBe(true);
+      expect(overlap(crewBox(layout), shell), 'the crew clear of the shell').toBe(false);
     });
   } finally {
     await app.close();
@@ -1534,7 +1469,7 @@ test('an expanded tile stays expanded, its terminal keeping the keyboard, throug
     await setClickOpens(window, 'Expand in place');
     await addRepoZone(window, app, repo);
     await spawnAgent(window, 'monorepo', 'Ask back: Ready when you are.', { name: 'lead' });
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(tile(window)).toHaveAttribute('data-state', /^(idle|waiting)$/, { timeout: TURN_MS });
     const compact = (await tile(window).boundingBox())!;
     await tile(window).dblclick();

@@ -4,7 +4,7 @@ import { execFileSync, spawnSync } from 'node:child_process';
 import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join, resolve } from 'node:path';
 import { daemonLaunchEnv, runsUnderDaemon } from '../../packages/daemon/src/daemon-launch.ts';
-import { APP_NAME, appCli } from '../app-install/app-install.ts';
+import { APP_NAME, appCli, openApp, runAttached } from '../app-install/app-install.ts';
 
 /** In the git dir (`git rev-parse --git-path`, since `.git` is a file in a worktree), so it is never part of the tree: the commit last installed from this checkout. */
 const STAMP = 'agent-board-installed';
@@ -184,11 +184,7 @@ function gitMessage(error: unknown): string {
 }
 
 const realMachine: Machine = {
-  run(command, args, cwd) {
-    const { status, error } = spawnSync(command, args, { cwd, stdio: 'inherit' });
-    if (error) throw new Error(`could not run ${command}: ${error.message}`);
-    if (status !== 0) throw new Error(`${command} ${args.join(' ')} failed (exit ${status})`);
-  },
+  run: runAttached,
   restartDaemon(app, dataDir) {
     // The app's own executable as Node, as the app runs its daemon: so the new daemon is the new build's.
     const cli = appCli(app, ['restart-daemon', '--data-dir', dataDir]);
@@ -196,6 +192,6 @@ const realMachine: Machine = {
     if (error) throw new Error(`could not run agent-board restart-daemon: ${error.message}`);
     if (status !== 0) throw new Error(`agent-board restart-daemon failed (exit ${status})`);
   },
-  open: (app) => void execFileSync('open', [app]),
+  open: openApp,
   runsUnderDaemon,
 };

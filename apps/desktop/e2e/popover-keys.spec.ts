@@ -11,8 +11,8 @@ test("the board's single keys are a popover's own: N, T and S typed with a butto
     const pane = (await window.locator('.react-flow__pane').boundingBox())!;
     await window.mouse.move(pane.x + 300, pane.y + 250);
     const notes = window.getByTestId('sticky');
-    const popover = await openAddZone(window, 'Group');
-    const groupTab = popover.getByRole('tab', { name: 'Group' });
+    const popover = await openAddZone(window, 'Zone');
+    const groupTab = popover.getByRole('tab', { name: 'Zone' });
     await groupTab.focus();
     // Keys go to what has focus: wait until the popover does, not just until the call returned.
     await expect(groupTab).toBeFocused();

@@ -4,6 +4,7 @@
 import { pullRequestKey, pullRequestOfUrl } from '@agent-board/tracker/pull-request-ref';
 import type { Agent, AgentRecord, AgentRecordKind, DocumentSummary, PinTarget, PullRequest, Subagent } from '@agent-board/daemon/protocol';
 import { startedBy } from './crew-agents';
+import { docName } from './tabs';
 
 /**
  * One row of a section: recorded (with its record, which the user may delete) or guessed. A record the user just
@@ -160,7 +161,7 @@ export function pinSection(agent: Pick<Agent, 'records'>, fading = NONE_FADING):
     (record) => {
       if (record.kind !== 'pin') return undefined;
       const { target, label, from } = record;
-      const name = label ?? (target.kind === 'file' ? (target.path.split(/[\\/]/).at(-1) ?? target.path) : target.kind === 'link' ? linkName(target.url) : '');
+      const name = label ?? (target.kind === 'file' ? docName(target.path) : target.kind === 'link' ? linkName(target.url) : '');
       return { target, label, from, name, opens: pinOpens(target) };
     },
     [],

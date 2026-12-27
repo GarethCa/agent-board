@@ -108,26 +108,24 @@ export function buildZoneMap({ lanes, things: drawn, parts, arrange, spacing = '
     // Its line is where its label is, else its first tile.
     const line = whole[0]!;
     for (const thing of [...tiles, note]) if (thing !== undefined && lineOf(thing) !== lineOf(line)) offGrid.add(thing.key);
+    const [at, size, unit] = along === 'row' ? (['x', 'width', columnStep] as const) : (['y', 'height', rowStep] as const);
+    // The gap kept after `thing`, which no gap counts: a row's is a tile gap, a column's a row's spacing.
+    const keptBy = (thing: ZoneMapThing) => Math.max(tileGap, along === 'row' ? tileGap : rowStep - thing[size]);
     // The label's distance to its lane: the space to its nearest neighbour on either side (by the rule `widestGap` keeps), and
     // how far past the lane's first thing it lies, a label dragged to the far end.
     if (label !== undefined && (tiles.length > 0 || note !== undefined)) {
-      const [at, size, unit] = along === 'row' ? (['x', 'width', columnStep] as const) : (['y', 'height', rowStep] as const);
       const others = [...tiles, ...(note === undefined ? [] : [note])];
-      const keptBy = (thing: ZoneMapThing) => Math.max(tileGap, along === 'row' ? tileGap : rowStep - thing[size]);
       const near = Math.min(...others.map((other) => (other[at] >= label[at] ? other[at] - (label[at] + label[size]) - keptBy(label) : label[at] - (other[at] + other[size]) - keptBy(other))));
       const past = label[at] - Math.min(...others.map((other) => other[at]));
       labelGap = Math.max(labelGap, Math.round(near / unit), Math.round(Math.max(0, past) / unit));
     }
     // The gaps along it, in slots: grid columns across a row, grid rows down a column.
     const inLine = [label, ...tiles, note].filter((thing): thing is ZoneMapThing => thing !== undefined && lineOf(thing) === lineOf(line));
-    const [start, length, step] = along === 'row' ? (['x', 'width', columnStep] as const) : (['y', 'height', rowStep] as const);
-    inLine.sort((a, b) => a[start] - b[start]);
+    inLine.sort((a, b) => a[at] - b[at]);
     for (const [index, thing] of inLine.slice(1).entries()) {
       const before = inLine[index]!;
-      // What lies between them past the gap kept between any two: a row's gap is a tile gap, a column's a row's spacing.
-      const kept = along === 'row' ? tileGap : rowStep - before[length];
-      const gap = thing[start] - (before[start] + before[length]) - Math.max(tileGap, kept);
-      widestGap = Math.max(widestGap, Math.round(gap / step));
+      const gap = thing[at] - (before[at] + before[size]) - keptBy(before);
+      widestGap = Math.max(widestGap, Math.round(gap / unit));
     }
   }
   // The space between each lane and the next across, past what an arrange keeps between them: a row's tile perch and gap,

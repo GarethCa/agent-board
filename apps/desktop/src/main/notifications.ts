@@ -1,27 +1,24 @@
 import { BrowserWindow, Notification } from 'electron';
 import type { DaemonLink } from '@agent-board/daemon/client';
+import { withoutDirectionMarks } from '@agent-board/daemon/text-words';
 import { createAgentAlerts } from './alerts';
 import { createAppIcon } from './app-icon';
 import { inBackgroundMode } from './background';
-import { answerBanner, bannerOf } from './banner';
+import { createChannelWatch } from './channel-watch';
 import { followAgents } from './follow-agents';
 import type { AppNotification } from './notifications-types';
 
 export type { AppNotification };
 
 /**
- * Raises a notification and calls `onClick` when the user clicks it, or `onAnswer` with the index of the answer they
- * pick under its Options (only a question's banner under the Simplified design has any).
+ * Raises a notification and calls `onClick` when the user clicks it. `onShown` is called once the OS showed it: never
+ * where it has no notifications, or they are off for the app.
  */
-export type Notifier = (notification: AppNotification, onClick: () => void, onAnswer?: (index: number) => void) => void;
+export type Notifier = (notification: AppNotification, onClick: () => void, onShown?: () => void) => void;
 
 /** A notification the fake notifier raised, as e2e tests read it from the main process. */
 export interface FakeNotification extends AppNotification {
-  /** The banner as drawn: its subtitle, and the answers it lists. */
-  subtitle?: string;
-  answers: string[];
   click(): void;
-  answer(index: number): void;
 }
 
 declare global {
@@ -33,44 +30,40 @@ declare global {
  * Raises OS notifications. Electron drops a notification's click handler if the object is garbage collected while
  * it shows, so each is kept until it is clicked or closed.
  */
-function osNotifier(simplified: () => boolean): Notifier {
+function osNotifier(): Notifier {
   const showing = new Set<Notification>();
-  return (raised, onClick, onAnswer) => {
+  return ({ title, body }, onClick, onShown) => {
     if (!Notification.isSupported()) return;
-    const { title, subtitle, body, answers } = bannerOf(raised, simplified());
-    // macOS lists several actions under Options; where they don't render (no alert style, unsigned app) the banner
-    // still opens the agent on a click.
-    const notification = new Notification({ title, subtitle, body, actions: answers.map((text) => ({ type: 'button', text })) });
+    const notification = new Notification({ title, body });
     showing.add(notification);
     notification.on('click', () => {
       showing.delete(notification);
       onClick();
     });
-    notification.on('action', (_event, index) => {
-      showing.delete(notification);
-      onAnswer?.(index);
-    });
+    notification.on('show', () => onShown?.());
     notification.on('close', () => showing.delete(notification));
     notification.show();
   };
 }
 
 /** Keeps notifications on `globalThis.agentBoardNotifications` instead, for tests: they never reach the OS. */
-function fakeNotifier(simplified: () => boolean): Notifier {
+function fakeNotifier(): Notifier {
   const raised: FakeNotification[] = (globalThis.agentBoardNotifications = []);
-  return (notification, onClick, onAnswer) => {
-    const { title, subtitle, body, answers } = bannerOf(notification, simplified());
-    raised.push({ ...notification, title, subtitle, body, answers, click: onClick, answer: (index) => onAnswer?.(index) });
+  return (notification, onClick, onShown) => {
+    raised.push({ ...notification, click: onClick });
+    onShown?.();
   };
 }
 
 /**
- * The OS's notifications, drawn as the current design draws them (`simplified`), or with `AGENT_BOARD_FAKE_NOTIFICATIONS`
- * set, as tests do, ones that are only recorded. That variable counts only when the run honours test overrides
- * (`testOverrides`, from `honoursTestOverrides`).
+ * The OS's notifications, or with `AGENT_BOARD_FAKE_NOTIFICATIONS` set, as tests do, ones that are only recorded. That
+ * variable counts only when the run honours test overrides (`testOverrides`, from `honoursTestOverrides`). Either way a
+ * notification's words, many of them an agent's, lose their direction marks.
  */
-export function createNotifier(simplified: () => boolean, testOverrides: boolean): Notifier {
-  return isFake(testOverrides) ? fakeNotifier(simplified) : osNotifier(simplified);
+export function createNotifier(testOverrides: boolean): Notifier {
+  const raise = isFake(testOverrides) ? fakeNotifier() : osNotifier();
+  return (notification, onClick, onShown) =>
+    raise({ ...notification, title: withoutDirectionMarks(notification.title), body: withoutDirectionMarks(notification.body) }, onClick, onShown);
 }
 
 /** Whether notifications go to the fake notifier rather than the OS. */
@@ -79,21 +72,30 @@ export function isFake(testOverrides: boolean): boolean {
 }
 
 /**
- * Notifies the user through `notify` of each new request in the needs-you inbox (`createAgentAlerts`), and shows the app's
+ * Notifies the user through `notify` of what the daemon decides to tell them (`createAgentAlerts`), and shows the app's
  * state on the dock icon, its badge and the menu bar (`createAppIcon`). Clicking a notification calls `openAgent`, and
- * clicking the menu-bar icon `openBoard`. Picking an answer under a question's Options answers it. Returns the function that stops it.
+ * clicking the menu-bar icon `openBoard`, as does clicking one about a flow, with its board shown; clicking news of a notification channel calls `openChannel`. Also tells of each
+ * notification channel added or changed (`createChannelWatch`, with its record in `dataDir`). Returns the function that stops it.
  */
 export function registerNotifications(
   daemon: DaemonLink,
   notify: Notifier,
   openAgent: (sessionId: string) => void,
   openBoard: () => void,
-  simplified: () => boolean,
+  openChannel: (channelId: string | undefined) => void,
+  dataDir: string,
 ): () => void {
   // Not in e2e runs (background mode): a test's app would leave an icon in the developer's menu bar.
   const appIcon = createAppIcon({ menuBar: !inBackgroundMode(), onClick: openBoard });
   const alerts = createAgentAlerts({
-    notify: (notification) =>
+    notify: (notification) => {
+      if ('flowId' in notification) {
+        const { boardId } = notification;
+        // A board removed since leaves the one shown.
+        return notify(notification, () => void daemon.call('boards.open', { id: boardId }).catch(() => {}).then(openBoard));
+      }
+      // News of a notification channel is no agent's: a click opens its form in Settings.
+      if (!('sessionId' in notification)) return notify(notification, () => openChannel(notification.channelId));
       notify(
         notification,
         () => {
@@ -101,14 +103,14 @@ export function registerNotifications(
           if (notification.kind === 'done') void daemon.call('agent.markSeen', { sessionId: notification.sessionId, opened: true }).catch(() => {});
           openAgent(notification.sessionId);
         },
-        (index) => answerBanner(notification, index, { answer: (params) => daemon.call('ask.answer', params), openAgent }),
-      ),
+      );
+    },
     showState: (status) => appIcon.show(status),
-    simplified,
     // A focused window that isn't drawn (an e2e run's, headless) is no board in front of the user.
     inFront: () => BrowserWindow.getFocusedWindow()?.isVisible() === true,
   });
-  const stopFollowing = followAgents(daemon, alerts);
+  const channels = createChannelWatch({ dataDir, show: (news, onShown) => notify(news, () => openChannel(news.channelId), onShown) });
+  const stopFollowing = followAgents(daemon, alerts, undefined, channels);
   return () => {
     stopFollowing();
     appIcon.stop();

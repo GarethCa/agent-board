@@ -3,7 +3,7 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createIntakeDryRunner, replayChange } from '../src/intake-drafts.ts';
-import { createIntakeStore, type IntakeStore } from '../src/intake-flows.ts';
+import type { IntakeStore } from '../src/intake-flows.ts';
 import {
   createScriptBudget,
   createScriptTrial,
@@ -18,10 +18,9 @@ import {
   type ScriptItem,
 } from '../src/intake-function.ts';
 import { createIntakeDeciders } from '../src/intake-nodes.ts';
-import { migrate } from '../src/migrate.ts';
 import type { IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeItem } from '../src/protocol.ts';
-import { createFakeClock, type FakeClock } from './fake-clock.ts';
-import { insertFlowBoard } from './helpers.ts';
+import type { FakeClock } from './fake-clock.ts';
+import { intakeStore } from './helpers.ts';
 
 const ITEM: ScriptItem = {
   title: 'TypeError in checkout',
@@ -499,12 +498,7 @@ describe('a change to a script, replayed', () => {
   let store: IntakeStore;
 
   beforeEach(() => {
-    db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    migrate(db);
-    insertFlowBoard(db);
-    clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
-    store = createIntakeStore(db, clock);
+    ({ db, clock, store } = intakeStore('2026-11-29T09:00:00Z'));
   });
 
   afterEach(() => db.close());

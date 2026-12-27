@@ -2,18 +2,20 @@
 // local clone of it, and the folders zones were made for before.
 import { existsSync } from 'node:fs';
 import { mkdir, readdir, realpath, rm, rmdir, stat } from 'node:fs/promises';
-import { basename, dirname, isAbsolute, join, relative } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { CloneOptions, CloneProgress } from '@agent-board/tracker';
 import { runGit } from './git.ts';
 import { keyedQueue } from './keyed-queue.ts';
-import { invalidParams, paramsObject, stringParam } from './params.ts';
+import { absolutePathParam, invalidParams, paramsObject, stringParam } from './params.ts';
 import type { DaemonMethods, GitHubRepoSource, RecentFolder, Zone } from './protocol.ts';
 import { STOP_AT_REPOS, unsavedReposInside } from './repos-inside.ts';
 import type { RpcHandlers } from './rpc.ts';
 import { defaultBranchOf } from './worktrees.ts';
 import { zoneTrackerParam, type TrackerHost } from './trackers.ts';
 import { newZoneParams, zoneFolder, type CloneFolders, type ZoneTable } from './zones.ts';
+import { isInside } from './user-files.ts';
+import { firstLine } from './text-words.ts';
 
 type SourceMethods = Pick<
   DaemonMethods,
@@ -69,7 +71,7 @@ export function isSafeRepo(repo: string): boolean {
 
 /** The first line of a clone's failure, cut to `MAX_FAILURE_LENGTH`. */
 export function shortFailure(message: string): string {
-  const line = message.split('\n').find((each) => each.trim() !== '')?.trim() ?? message;
+  const line = firstLine(message) || message;
   return line.length > MAX_FAILURE_LENGTH ? `${line.slice(0, MAX_FAILURE_LENGTH - 1)}…` : line;
 }
 
@@ -179,8 +181,7 @@ export function createZoneSources(options: ZoneSourceOptions): ZoneSources {
         const tracker = asked === null ? { provider: 'github' as const, scope: repo } : await trackers.checkScope(asked);
         // The folder comes from GitHub's own spelling of the repo; it must still be a folder of the repos dir.
         const path = join(options.reposDir, ...repo.split('/'));
-        const inside = relative(options.reposDir, path);
-        if (!isSafeRepo(repo) || inside.startsWith('..') || isAbsolute(inside)) {
+        if (!isSafeRepo(repo) || !isInside(options.reposDir, path)) {
           throw invalidParams(`${repo} can't be cloned into ${options.reposDir}`);
         }
         return queue(path, async () => {
@@ -254,8 +255,7 @@ export function createZoneSources(options: ZoneSourceOptions): ZoneSources {
       'zone.checkFolder': async (params) => {
         const fields = paramsObject(params);
         const wanted = fields.repo === undefined ? undefined : stringParam(fields, 'repo').trim().toLowerCase();
-        const picked = stringParam(fields, 'path');
-        if (!isAbsolute(picked)) throw invalidParams(`path must be absolute, got ${picked}`);
+        const picked = absolutePathParam(fields, 'path');
         // The folder may be a link or hold `..`: it is judged, and bound, as the folder it really is. A repo git can't
         // read is refused with git's reason; only a folder outside git has no repo.
         const found = await zoneFolder(picked);
@@ -264,8 +264,7 @@ export function createZoneSources(options: ZoneSourceOptions): ZoneSources {
           if (wanted !== undefined) throw invalidParams(`${path} is not a git repo, so not a copy of ${wanted}`);
           return { path, repoRoot: null, gitHubRepo: null, name: basename(path) };
         }
-        const origin = await runGit(path, ['remote', 'get-url', 'origin']);
-        const gitHubRepo = (origin.ok ? gitHubRepoOf(origin.stdout) : undefined) ?? null;
+        const gitHubRepo = (await originRepoOf(path)) ?? null;
         if (wanted !== undefined && gitHubRepo !== wanted) {
           throw invalidParams(
             gitHubRepo === null
@@ -277,8 +276,7 @@ export function createZoneSources(options: ZoneSourceOptions): ZoneSources {
         return { path, repoRoot, gitHubRepo, name: folder === '' ? basename(repoRoot) : `${basename(repoRoot)}/${folder}` };
       },
       'zone.checkoutState': async (params) => {
-        const path = stringParam(paramsObject(params), 'path');
-        if (!isAbsolute(path)) throw invalidParams(`path must be absolute, got ${path}`);
+        const path = absolutePathParam(paramsObject(params), 'path');
         const top = await runGit(path, ['rev-parse', '--show-toplevel'], CHECKOUT_READ_MS);
         if (!top.ok) throw invalidParams(`${path} is not inside a git repository`);
         const [head, status, defaultBranch] = await Promise.all([
@@ -339,8 +337,7 @@ async function knownClones(
   }
   const clones = new Map<string, string>();
   for (const root of roots) {
-    const origin = await runGit(root, ['remote', 'get-url', 'origin']);
-    const repo = origin.ok ? gitHubRepoOf(origin.stdout) : undefined;
+    const repo = await originRepoOf(root);
     if (repo !== undefined && !clones.has(repo)) clones.set(repo, root);
   }
   const foundByScan = new Set<string>();
@@ -398,8 +395,7 @@ export function scanForCopies(
           const index = next++;
           const dir = join(root, entries[index]!);
           if (!(await fs.isDirectory(join(dir, '.git')))) continue;
-          const origin = await runGit(dir, ['remote', 'get-url', 'origin'], SCAN_GIT_TIMEOUT_MS);
-          const repo = origin.ok ? gitHubRepoOf(origin.stdout) : undefined;
+          const repo = await originRepoOf(dir, SCAN_GIT_TIMEOUT_MS);
           const real = repo === undefined ? undefined : await realpath(dir).catch(() => undefined);
           if (repo !== undefined && real !== undefined) hits[index] = { repo, dir: real };
         }
@@ -424,4 +420,10 @@ export function gitHubRepoOf(url: string): string | undefined {
   const match =
     /^(?:https?:\/\/(?:[^@/\s]+@)?|ssh:\/\/(?:[^@/\s]+@)?|git@)github\.com(?::\d+)?[:/]([\w.-]+\/[\w.-]+?)(?:\.git)?\/?$/i.exec(url.trim());
   return match?.[1]?.toLowerCase();
+}
+
+/** The GitHub repo the folder's `origin` is, as `gitHubRepoOf` reads it; undefined for a folder with no such remote. */
+export async function originRepoOf(dir: string, timeoutMs?: number): Promise<string | undefined> {
+  const origin = await runGit(dir, ['remote', 'get-url', 'origin'], timeoutMs);
+  return origin.ok ? gitHubRepoOf(origin.stdout) : undefined;
 }

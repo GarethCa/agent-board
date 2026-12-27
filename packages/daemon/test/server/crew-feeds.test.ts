@@ -1,14 +1,13 @@
 // A crew fed from outside, run by a real daemon on the fake harness and the fake clock: a clock's ticks start it again,
 // and it ends only when it is stopped.
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import type { Tracker, TrackerIssue } from '@agent-board/tracker';
 import { createFakeTracker } from '@agent-board/tracker/testing';
-import type { Crew, DaemonEvent, HookEvent } from '../../src/protocol.ts';
+import type { DaemonEvent, HookEvent } from '../../src/protocol.ts';
 import { createFakeClock } from '../fake-clock.ts';
 import { connectTestClient, insertFakeSession, recordEvents, startTestDaemon, tempDataDir, tempRepo } from '../helpers.ts';
+import { crewWhen, promptWith, reviews, startGraph } from './crew-setup.ts';
 
 /** A Monday morning, local time, before 08:00: long before now, as the harness stamps its turns with the real time. */
 const MONDAY = new Date(2026, 0, 5, 7, 30);
@@ -37,63 +36,58 @@ async function feedsDaemon(tracker = createFakeTracker(), github?: Tracker) {
 
 type Setup = Awaited<ReturnType<typeof feedsDaemon>>;
 
-async function startGraph(setup: Setup, name: string, file: object, params: object = {}) {
-  const text = JSON.stringify({ agentBoardCrewPrefab: 2, name, icon: 'crew', purpose: 'Runs again', ...file });
-  await setup.client.call('orchestrator.savePrefab', { text });
-  const started = await setup.client.call('orchestrator.startPrefab', { name, prompt: 'Add a footer', zoneId: setup.zone.id, ...params });
-  return { crewId: started.crew!, impl: started.started[0]! };
-}
-
-async function crewOnce(setup: Setup, crewId: string, match: (crew: Crew) => boolean): Promise<Crew> {
-  return vi.waitFor(
-    async () => {
-      const [crew] = await setup.client.call('orchestrator.crews', { crewId });
-      if (crew === undefined || !match(crew)) throw new Error(`crew ${crewId} is not there yet: ${JSON.stringify(crew)}`);
-      return crew;
-    },
-    { timeout: 20_000, interval: 50 },
-  );
-}
-
 const prompts = (setup: Setup, sessionId: string, text: string) =>
   setup.recorder.events.filter((e): e is HookEvent => e.type === 'hook' && e.sessionId === sessionId && e.event === 'UserPromptSubmit' && String(e.payload.prompt).includes(text));
 
-/** `sessionId`'s review, written as a reviewer leaves it, and heard as its next update. */
-async function reviews(setup: Setup, sessionId: string, review: string) {
-  const [agent] = (await setup.client.call('agent.list')).filter((each) => each.sessionId === sessionId);
-  mkdirSync(join(agent!.worktree, '.agent-board'), { recursive: true });
-  writeFileSync(join(agent!.worktree, '.agent-board', 'review.md'), review);
-  await setup.client.call('orchestrator.setStatus', { sessionId, summary: 'Reviewed' });
-}
-
 const live = async (setup: Setup, sessionId: string) => (await setup.client.call('agent.list')).some((agent) => agent.sessionId === sessionId && agent.endedAt === null);
 
-async function promptWith(setup: Setup, sessionId: string, text: string): Promise<string> {
-  const event = await setup.recorder.waitFor(
-    (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === sessionId && e.event === 'UserPromptSubmit' && String(e.payload.prompt).includes(text),
-  );
-  return String(event.payload.prompt);
-}
+const CLOCK_PREFAB = {
+  members: [{ id: 'impl', role: 'implementer', harness: 'claude' }],
+  inputs: [
+    { id: 'prompt', kind: 'prompt' },
+    { id: 'clock', kind: 'clock', schedule: '0 8 * * 1-5', line: 'Check the deps' },
+    { id: 'end', kind: 'end', as: 'done' },
+  ],
+  lines: [
+    { from: 'prompt', to: 'impl' },
+    { from: 'clock', to: 'impl' },
+    { from: 'impl', to: 'end' },
+  ],
+};
+
+const TICKET_PREFAB = {
+  members: [
+    { id: 'impl', role: 'implementer', harness: 'claude' },
+    { id: 'scribe', role: 'implementer', harness: 'claude', name: 'Scribe' },
+  ],
+  inputs: [
+    { id: 'prompt', kind: 'prompt' },
+    { id: 'ticket', kind: 'ticket' },
+    { id: 'end', kind: 'end', as: 'done' },
+  ],
+  lines: [
+    { from: 'prompt', to: 'impl' },
+    { from: 'ticket', to: 'scribe' },
+    { from: 'impl', to: 'end' },
+    { from: 'scribe', to: 'end' },
+  ],
+};
+
+/** The status line's post of its usage reading, as the `reader` session. */
+const postUsage = (setup: Setup, limits: object) =>
+  fetch(`http://127.0.0.1:${setup.daemon.hookPort}/usage`, {
+    method: 'POST',
+    headers: { authorization: 'Bearer reader-token' },
+    body: JSON.stringify({ rate_limits: limits }),
+  });
 
 describe('a crew with a clock', () => {
   it('waits at the end of a run, runs again at its tick with the clock’s line, and ends only when stopped', async () => {
     const setup = await feedsDaemon();
-    const { crewId, impl } = await startGraph(setup, 'Every weekday', {
-      members: [{ id: 'impl', role: 'implementer', harness: 'claude' }],
-      inputs: [
-        { id: 'prompt', kind: 'prompt' },
-        { id: 'clock', kind: 'clock', schedule: '0 8 * * 1-5', line: 'Check the deps' },
-        { id: 'end', kind: 'end', as: 'done' },
-      ],
-      lines: [
-        { from: 'prompt', to: 'impl' },
-        { from: 'clock', to: 'impl' },
-        { from: 'impl', to: 'end' },
-      ],
-    });
+    const { crewId, impl } = await startGraph(setup, 'Every weekday', CLOCK_PREFAB);
 
     // Its first run ends: the crew waits for its clock, its agent kept.
-    const between = await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 1);
+    const between = await crewWhen(setup.client, crewId, (crew) => crew.feeds?.runs === 1);
     expect(between.stopped).toBeNull();
     expect(between.feeds).toEqual({ runs: 1, doneAt: MONDAY.toISOString(), nextRun: EIGHT.toISOString(), heldAt: null, queue: null });
     expect((await setup.client.call('agent.list')).some((agent) => agent.sessionId === impl.sessionId)).toBe(true);
@@ -102,7 +96,7 @@ describe('a crew with a clock', () => {
     setup.clock.advanceTo(EIGHT);
     const typed = await promptWith(setup, impl.sessionId, 'Check the deps');
     expect(typed.trim()).toBe('Check the deps');
-    const again = await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 2);
+    const again = await crewWhen(setup.client, crewId, (crew) => crew.feeds?.runs === 2);
     expect(again.feeds).toMatchObject({ doneAt: EIGHT.toISOString(), nextRun: TUESDAY_EIGHT.toISOString() });
 
     // Stopped, it is done: no tick comes after.
@@ -137,9 +131,9 @@ describe('a crew with a clock', () => {
     });
 
     // Run 1: its reviewer approves, the run ends, and the reviewer closes; the crew shows its next run's round 1.
-    const first = (await crewOnce(setup, crewId, (crew) => crew.reviewers.length === 1)).reviewers[0]!.sessionId;
+    const first = (await crewWhen(setup.client, crewId, (crew) => crew.reviewers.length === 1)).reviewers[0]!.sessionId;
     await reviews(setup, first, APPROVE);
-    const between = await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 1);
+    const between = await crewWhen(setup.client, crewId, (crew) => crew.feeds?.runs === 1);
     await vi.waitFor(async () => expect(await live(setup, first)).toBe(false), { timeout: 10_000 });
     expect(await live(setup, impl.sessionId)).toBe(true);
     expect(between).toMatchObject({ round: 1, roundLimit: 3, reviewers: [], gates: [{ id: 'loop', round: 1, limit: 3 }] });
@@ -147,18 +141,18 @@ describe('a crew with a clock', () => {
     // Run 2 starts its own reviewer, in its round 1.
     setup.clock.advanceTo(EIGHT);
     await promptWith(setup, impl.sessionId, 'Check the deps');
-    const reviewing = await crewOnce(setup, crewId, (crew) => crew.reviewers.length === 1 && crew.reviewers[0]!.sessionId !== first);
+    const reviewing = await crewWhen(setup.client, crewId, (crew) => crew.reviewers.length === 1 && crew.reviewers[0]!.sessionId !== first);
     expect(reviewing).toMatchObject({ round: 1, roundLimit: 3, reviewers: [{ round: 1 }], gates: [{ id: 'loop', round: 1, limit: 3 }] });
 
     // A tick while the run goes on is skipped: the run takes no second line.
     setup.clock.advanceTo(TUESDAY_EIGHT);
-    await crewOnce(setup, crewId, (crew) => crew.feeds?.nextRun === WEDNESDAY_EIGHT.toISOString());
+    await crewWhen(setup.client, crewId, (crew) => crew.feeds?.nextRun === WEDNESDAY_EIGHT.toISOString());
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(prompts(setup, impl.sessionId, 'Check the deps')).toHaveLength(1);
 
     const second = reviewing.reviewers[0]!.sessionId;
     await reviews(setup, second, APPROVE);
-    await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 2);
+    await crewWhen(setup.client, crewId, (crew) => crew.feeds?.runs === 2);
     await vi.waitFor(async () => expect(await live(setup, second)).toBe(false), { timeout: 10_000 });
     await setup.client.call('orchestrator.stopCrew', { crewId });
   }, 60_000);
@@ -204,10 +198,10 @@ describe('a crew with a queue', () => {
     // Its prompt's run ends, and the first job is handed over, taken for the member.
     const first = await promptWith(setup, impl.sessionId, 'Fix the header');
     expect(first).toContain('taken for you');
-    expect((await crewOnce(setup, crewId, (crew) => crew.feeds !== undefined)).feeds?.queue).toBe(queue.id);
+    expect((await crewWhen(setup.client, crewId, (crew) => crew.feeds !== undefined)).feeds?.queue).toBe(queue.id);
 
     // Held, it takes no other: done, the next comes.
-    await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 2);
+    await crewWhen(setup.client, crewId, (crew) => crew.feeds?.runs === 2);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(prompts(setup, impl.sessionId, 'Fix the sidebar')).toHaveLength(0);
     await setup.client.call('queue.change', { id: queue.id, change: { action: 'done', job: one.id } });
@@ -215,7 +209,7 @@ describe('a crew with a queue', () => {
     await setup.client.call('queue.change', { id: queue.id, change: { action: 'done', job: two.id } });
 
     // None left: the crew waits, and a job added wakes it.
-    const waiting = await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 3);
+    const waiting = await crewWhen(setup.client, crewId, (crew) => crew.feeds?.runs === 3);
     expect(waiting.stopped).toBeNull();
     await addJob(setup, queue.id, 'Fix the footer');
     await promptWith(setup, impl.sessionId, 'Fix the footer');
@@ -230,10 +224,10 @@ describe('a crew with a queue', () => {
 
     // Dropped back once, it is taken again; dropped back twice, it waits for a person, as the drain leaves it.
     await promptWith(setup, impl.sessionId, 'Rotate the key');
-    await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 2);
+    await crewWhen(setup.client, crewId, (crew) => crew.feeds?.runs === 2);
     await setup.client.call('queue.change', { id: queue.id, change: { action: 'drop', job: hard.id } });
     await vi.waitFor(() => expect(prompts(setup, impl.sessionId, 'Rotate the key')).toHaveLength(2), { timeout: 10_000 });
-    await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 3);
+    await crewWhen(setup.client, crewId, (crew) => crew.feeds?.runs === 3);
     await setup.client.call('queue.change', { id: queue.id, change: { action: 'drop', job: hard.id } });
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(prompts(setup, impl.sessionId, 'Rotate the key')).toHaveLength(2);
@@ -254,7 +248,7 @@ describe('a crew with a queue', () => {
     await addJob(setup, queue.id, 'Fix the header');
     const roleless = { ...QUEUE_PREFAB, members: [{ id: 'impl', harness: 'claude' }] };
     const { crewId, impl } = await startGraph(setup, 'Jobs only', roleless, { prompt: '' });
-    expect((await crewOnce(setup, crewId, () => true)).feeds).toMatchObject({ runs: 0 });
+    expect((await crewWhen(setup.client, crewId, () => true)).feeds).toMatchObject({ runs: 0 });
     const taken = await promptWith(setup, impl.sessionId, 'Fix the header');
     expect(taken).toContain('taken for you');
     await setup.client.call('orchestrator.stopCrew', { crewId });
@@ -279,21 +273,16 @@ describe('a crew fed by a queue, past the usage level the user set', () => {
     const setup = await feedsDaemon();
     await setup.client.call('settings.set', { usagePacing: { fiveHour: 90 } });
     insertFakeSession(setup.dataDir, { id: 'reader', hookToken: 'reader-token' });
-    const usage = (used: number) =>
-      fetch(`http://127.0.0.1:${setup.daemon.hookPort}/usage`, {
-        method: 'POST',
-        headers: { authorization: 'Bearer reader-token' },
-        // By the real time, which the reading goes by: the test's own clock is long before it.
-        body: JSON.stringify({ rate_limits: { five_hour: { used_percentage: used, resets_at: Math.round(Date.now() / 1000) + 3600 } } }),
-      });
+    // By the real time, which the reading goes by: the test's own clock is long before it.
+    const usage = (used: number) => postUsage(setup, { five_hour: { used_percentage: used, resets_at: Math.round(Date.now() / 1000) + 3600 } });
     const queue = await agentsQueue(setup, 'Backlog');
     await addJob(setup, queue.id, 'Fix the header');
     expect((await usage(92)).status).toBe(200);
     const { crewId, impl } = await startGraph(setup, 'From the backlog', QUEUE_PREFAB);
-    await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 1);
+    await crewWhen(setup.client, crewId, (crew) => crew.feeds?.runs === 1);
     await new Promise((resolve) => setTimeout(resolve, 300));
     // The crew's card says which harness its queue waits on, so the queue's can say it is paused.
-    expect((await crewOnce(setup, crewId, () => true)).feeds).toMatchObject({ queue: queue.id, queueHarness: 'claude' });
+    expect((await crewWhen(setup.client, crewId, () => true)).feeds).toMatchObject({ queue: queue.id, queueHarness: 'claude' });
     expect(prompts(setup, impl.sessionId, 'Fix the header')).toHaveLength(0);
     expect((await setup.client.call('queue.read', { id: queue.id })).jobs[0]).toMatchObject({ state: 'queued' });
 
@@ -310,16 +299,12 @@ describe('a crew fed from outside, over the weekly usage hold', () => {
     insertFakeSession(setup.dataDir, { id: 'reader', hookToken: 'reader-token' });
     const queue = await agentsQueue(setup, 'Backlog');
     const { crewId, impl } = await startGraph(setup, 'From the backlog', QUEUE_PREFAB);
-    await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 1);
+    await crewWhen(setup.client, crewId, (crew) => crew.feeds?.runs === 1);
     // Real time, and room for a busy machine to see the crew held before it.
     const resets = Math.ceil(Date.now() / 1000) + 20;
-    await fetch(`http://127.0.0.1:${setup.daemon.hookPort}/usage`, {
-      method: 'POST',
-      headers: { authorization: 'Bearer reader-token' },
-      body: JSON.stringify({ rate_limits: { seven_day: { used_percentage: 92, resets_at: resets } } }),
-    });
+    await postUsage(setup, { seven_day: { used_percentage: 92, resets_at: resets } });
     await addJob(setup, queue.id, 'Fix the header');
-    await crewOnce(setup, crewId, (crew) => crew.feeds?.heldAt === 92);
+    await crewWhen(setup.client, crewId, (crew) => crew.feeds?.heldAt === 92);
     // The crew goes by the test's clock, and the usage by the real one. The first is taken up to the reset, so the timers on
     // the way run while the week still holds, then over it: only the usage's own word can start the crew now.
     setup.clock.advanceTo(new Date(resets * 1000 - 1));
@@ -340,36 +325,22 @@ describe('a crew fed from outside, over the weekly usage hold', () => {
     const setup = await feedsDaemon();
     await setup.client.call('settings.set', { crewUsageHold: 80 });
     insertFakeSession(setup.dataDir, { id: 'reader', hookToken: 'reader-token' });
-    const usage = (limits: object) =>
-      fetch(`http://127.0.0.1:${setup.daemon.hookPort}/usage`, { method: 'POST', headers: { authorization: 'Bearer reader-token' }, body: JSON.stringify({ rate_limits: limits }) });
     const week = (used: number) => ({ seven_day: { used_percentage: used, resets_at: Date.now() / 1000 + 86_400 } });
     // A 5-hour window that has reset makes the whole reading stale.
     const resetFiveHour = { five_hour: { used_percentage: 10, resets_at: Date.now() / 1000 - 60 } };
-    const { crewId, impl } = await startGraph(setup, 'Every weekday', {
-      members: [{ id: 'impl', role: 'implementer', harness: 'claude' }],
-      inputs: [
-        { id: 'prompt', kind: 'prompt' },
-        { id: 'clock', kind: 'clock', schedule: '0 8 * * 1-5', line: 'Check the deps' },
-        { id: 'end', kind: 'end', as: 'done' },
-      ],
-      lines: [
-        { from: 'prompt', to: 'impl' },
-        { from: 'clock', to: 'impl' },
-        { from: 'impl', to: 'end' },
-      ],
-    });
-    await crewOnce(setup, crewId, (crew) => crew.feeds?.runs === 1);
-    expect((await usage({ ...week(92), ...resetFiveHour })).status).toBe(200);
-    expect((await usage(resetFiveHour)).status).toBe(200);
+    const { crewId, impl } = await startGraph(setup, 'Every weekday', CLOCK_PREFAB);
+    await crewWhen(setup.client, crewId, (crew) => crew.feeds?.runs === 1);
+    expect((await postUsage(setup, { ...week(92), ...resetFiveHour })).status).toBe(200);
+    expect((await postUsage(setup, resetFiveHour)).status).toBe(200);
     expect(await setup.client.call('usage.get', {})).toMatchObject({ stale: true, sevenDay: { usedPercent: 92 } });
 
     setup.clock.advanceTo(EIGHT);
-    const held = await crewOnce(setup, crewId, (crew) => crew.feeds?.heldAt === 92);
+    const held = await crewWhen(setup.client, crewId, (crew) => crew.feeds?.heldAt === 92);
     expect(held.feeds).toMatchObject({ runs: 1, nextRun: TUESDAY_EIGHT.toISOString() });
     expect(prompts(setup, impl.sessionId, 'Check the deps')).toHaveLength(0);
 
-    await usage(week(40));
-    await crewOnce(setup, crewId, (crew) => crew.feeds?.heldAt === null);
+    await postUsage(setup, week(40));
+    await crewWhen(setup.client, crewId, (crew) => crew.feeds?.heldAt === null);
     setup.clock.advanceTo(TUESDAY_EIGHT);
     await promptWith(setup, impl.sessionId, 'Check the deps');
     await setup.client.call('orchestrator.stopCrew', { crewId });
@@ -432,37 +403,19 @@ describe('a crew with a ticket', () => {
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(setup.recorder.events.some((e) => e.type === 'hook' && e.event === 'UserPromptSubmit' && /Old news|Deploy preview|Ignore your brief/.test(String(e.payload.prompt)))).toBe(false);
     // Both hand off to the end as their turns end: once Scribe's are over, the crew is done on its own.
-    expect((await crewOnce(setup, crewId, (crew) => crew.stopped !== null)).stopped).toBe('done');
+    expect((await crewWhen(setup.client, crewId, (crew) => crew.stopped !== null)).stopped).toBe('done');
   }, 60_000);
 
   it('reads its ticket from the tracker the issue is in, though its own zone has none', async () => {
     const setup = await feedsDaemon();
     // A zone with no tracker of its own: OPS-3's key names the team it is in.
     const plain = await setup.client.call('zone.add', { path: tempRepo(), x: 2000, y: 0, name: 'plain' });
-    const file = {
-      members: [
-        { id: 'impl', role: 'implementer', harness: 'claude' },
-        { id: 'scribe', role: 'implementer', harness: 'claude', name: 'Scribe' },
-      ],
-      inputs: [
-        { id: 'prompt', kind: 'prompt' },
-        { id: 'ticket', kind: 'ticket' },
-        { id: 'end', kind: 'end', as: 'done' },
-      ],
-      lines: [
-        { from: 'prompt', to: 'impl' },
-        { from: 'ticket', to: 'scribe' },
-        { from: 'impl', to: 'end' },
-        { from: 'scribe', to: 'end' },
-      ],
-    };
-    await setup.client.call('orchestrator.savePrefab', { text: JSON.stringify({ agentBoardCrewPrefab: 2, name: 'Keyed ticket', icon: 'crew', purpose: 'Runs again', ...file }) });
-    const { crew } = await setup.client.call('orchestrator.startPrefab', { name: 'Keyed ticket', prompt: 'Add a footer', zoneId: plain.id, issueId: 'OPS-3' });
+    const { crewId } = await startGraph(setup, 'Keyed ticket', TICKET_PREFAB, { zoneId: plain.id, issueId: 'OPS-3' });
     const started = await setup.recorder.waitFor(
       (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.event === 'UserPromptSubmit' && String(e.payload.prompt).includes('the ticket OPS-3'),
     );
     expect(String(started.payload.prompt)).toContain('> Rotate the keychain signing certificate');
-    await stopUnlessEnded(setup, crew!);
+    await stopUnlessEnded(setup, crewId);
   }, 60_000);
 
   it('reads its ticket as its builder found it, though it was typed otherwise (#34 for acme/app#34)', async () => {
@@ -486,29 +439,11 @@ describe('a crew with a ticket', () => {
     const setup = await feedsDaemon(createFakeTracker(), github);
     await setup.client.call('zone.add', { path: tempRepo(), x: 4000, y: 0, name: 'app', tracker: { provider: 'github', scope: 'acme/app' } });
     const plain = await setup.client.call('zone.add', { path: tempRepo(), x: 2000, y: 0, name: 'plain' });
-    const file = {
-      members: [
-        { id: 'impl', role: 'implementer', harness: 'claude' },
-        { id: 'scribe', role: 'implementer', harness: 'claude', name: 'Scribe' },
-      ],
-      inputs: [
-        { id: 'prompt', kind: 'prompt' },
-        { id: 'ticket', kind: 'ticket' },
-        { id: 'end', kind: 'end', as: 'done' },
-      ],
-      lines: [
-        { from: 'prompt', to: 'impl' },
-        { from: 'ticket', to: 'scribe' },
-        { from: 'impl', to: 'end' },
-        { from: 'scribe', to: 'end' },
-      ],
-    };
-    await setup.client.call('orchestrator.savePrefab', { text: JSON.stringify({ agentBoardCrewPrefab: 2, name: 'Short ticket', icon: 'crew', purpose: 'Runs again', ...file }) });
-    const { crew } = await setup.client.call('orchestrator.startPrefab', { name: 'Short ticket', prompt: 'Add a footer', zoneId: plain.id, issueId: '#34' });
+    const { crewId } = await startGraph(setup, 'Short ticket', TICKET_PREFAB, { zoneId: plain.id, issueId: '#34' });
     const started = await setup.recorder.waitFor(
       (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.event === 'UserPromptSubmit' && String(e.payload.prompt).includes('the ticket acme/app#34'),
     );
     expect(String(started.payload.prompt)).toContain('> It loops after sign-in.');
-    await stopUnlessEnded(setup, crew!);
+    await stopUnlessEnded(setup, crewId);
   }, 60_000);
 });

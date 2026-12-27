@@ -64,6 +64,34 @@ describe('deadline', () => {
     await until(() => !alive(background), 3_000);
   });
 
+  it('stops a stage whose progress file stops growing, well before its limit, and says so', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ab-deadline-'));
+    dirs.push(dir);
+    const file = join(dir, 'progress');
+    const { exited, output } = run([process.execPath, main, 'e2e', '10', '--stall', '0.03', file, '--', 'sh', '-c', `echo one >> ${file}; exec sleep 30`]);
+    expect(await exited).toBe(124);
+    expect(output()).toContain('deadline: stage `e2e` made no progress for 0.03 min; stopping it');
+  });
+
+  it('lets a stage run on past the stall limit while its progress file grows', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ab-deadline-'));
+    dirs.push(dir);
+    const file = join(dir, 'progress');
+    // Four seconds of work under a two-second stall limit.
+    const { exited, output } = run([process.execPath, main, 'e2e', '10', '--stall', '0.03', file, '--', 'sh', '-c', `for i in 1 2 3 4 5 6 7 8; do echo $i >> ${file}; sleep 0.5; done; exit 3`]);
+    expect(await exited).toBe(3);
+    expect(output()).not.toContain('deadline:');
+  });
+
+  it('still stops a stage at its limit while its progress file grows', async () => {
+    const dir = mkdtempSync(join(tmpdir(), 'ab-deadline-'));
+    dirs.push(dir);
+    const file = join(dir, 'progress');
+    const { exited, output } = run([process.execPath, main, 'e2e', '0.04', '--stall', '0.03', file, '--', 'sh', '-c', `while :; do echo x >> ${file}; sleep 0.2; done`]);
+    expect(await exited).toBe(124);
+    expect(output()).toContain('stage `e2e` exceeded its 0.04 min limit');
+  });
+
   it('stops the stage, with everything it started, when the gate that started it is killed', async () => {
     const work = sleeper();
     const gate = run(['sh', '-c', '"$@" & wait', 'sh', process.execPath, main, 'test', '10', '--', ...work.command]);
@@ -74,6 +102,12 @@ describe('deadline', () => {
 
   it('refuses a limit that is not a number of minutes', async () => {
     const { exited, output } = run([process.execPath, main, 'test', 'soon', '--', 'true']);
+    expect(await exited).toBe(2);
+    expect(output()).toContain('usage');
+  });
+
+  it('refuses a stall limit with no progress file', async () => {
+    const { exited, output } = run([process.execPath, main, 'e2e', '10', '--stall', '5', '--', 'true']);
     expect(await exited).toBe(2);
     expect(output()).toContain('usage');
   });

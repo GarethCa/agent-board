@@ -1,5 +1,4 @@
 import { crewCardSize, type Agent, type AgentState, type Crew, type CrewCardData, type CrewCardMember, type CrewReviewer } from '@agent-board/daemon/protocol';
-import { useTechnicalDetails } from '../../technical';
 import { galleryAgent } from '../TileGallery';
 import { CrewCardView } from './CrewCard';
 import { crewCardModel } from './crew-card';
@@ -104,17 +103,16 @@ const noop = () => {};
  * A crew card in each of its looks: just started, its reviewers at work, its builder fixing what they found; a member
  * asking the user, a round that could not start with why, and ready to merge; ready to merge with its pull request's
  * checks failing, at its round limit, and there with another round asked for; merged, stopped and its builder gone; and
- * a crew of ten. Its rows read agents as the window's design does: by status under Simplified, by state under Classic.
+ * a crew of ten.
  */
 export function CrewCardGallery() {
-  const technical = useTechnicalDetails();
   return (
     <section className="listcard-gallery" data-testid="crew-card-gallery" aria-label="Crew card">
       {LOOKS.map((row, index) => (
         <div key={index} className="listcard-gallery-row">
           {row.map(({ id, data, agents, busy }) => (
             <div key={id} style={crewCardSize(data.members.length)} data-testid={`crew-card-gallery-${id}`}>
-              <CrewCardView title={data.title} icon={data.icon} model={crewCardModel(data, agents, 'explicit', !technical)} busy={busy} onAction={noop} onOpenAgent={noop} onOpenPullRequest={noop} />
+              <CrewCardView title={data.title} icon={data.icon} model={crewCardModel(data, agents, 'explicit')} busy={busy} onAction={noop} onOpenAgent={noop} onOpenPullRequest={noop} />
             </div>
           ))}
         </div>

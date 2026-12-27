@@ -26,7 +26,7 @@ Performance rules from day one: memoised node components, `onlyRenderVisibleElem
   board's nodes, so changing an item's `z` changes what is on top.
 - **Items made from what was pasted.** Images and link cards have no empty form to make, so their `ITEM_KINDS`
   entries have no `newData`: the board makes them from a paste or a drop (`items/paste.ts` sorts what arrived), and
-  only a kind with `editsOnCreate` opens ready to type into. Images load through the `agent-board-image://` scheme,
+  only a kind with `editOnCreate` opens ready to type into. Images load through the `agent-board-image://` scheme,
   which the main process serves from the daemon's image store; the renderer's CSP allows that scheme and no remote
   images, so a link card's favicon is fetched and stored by the daemon, never loaded from the web by the renderer.
 - **Fit on load only when there is something to fit.** The board fits its view when it opens only if it opened with
@@ -52,14 +52,8 @@ Performance rules from day one: memoised node components, `onlyRenderVisibleElem
   `nodrag nowheel nopan`, so the terminal takes the pointer, the wheel and the keyboard. Its zone keeps the compact
   tile's footprint: an expanded tile floats over its zone and never grows it. The 200-tile pan/zoom budget is unchanged,
   as compact tiles render as before.
-- **Click expands, double-click maximises** (superseded below: a click now opens the session window unless
-  the click setting says Expand in place). A click on a tile (not on its controls) expands it; a double-click opens its
-  session window. The double-click is read from the second click's `detail`, as the first click has already swapped
-  the compact tile for the expanded one. For `OPENING_DOUBLE_CLICK_MS` after it opens, an expanded tile's body takes no
-  clicks and the view doesn't move to show it, so a second click lands on the expanded tile itself and maximises; a
-  click is told to be that one by when it happened (`timeStamp`), not when a busy page handles it. Esc with the board
-  focused collapses the one in front, then the next. (a click on bare board or a zone no longer collapses every
-  expanded tile; one stays expanded until collapsed, by its button or Esc.)
+- **Esc collapses.** Esc with the board focused collapses the expanded tile in front, then the next. A click on bare
+  board or a zone collapses none: one stays expanded until collapsed, by its button or Esc.
 - **The terminal waits to be clicked.** An expanded tile's terminal doesn't take the keyboard as it opens, so Esc, the
   arrow keys and the board's shortcuts still reach the board. Once clicked, Esc is the session's (Claude's "esc to
   interrupt"), and the board's keys stand aside, as for any field.
@@ -105,10 +99,8 @@ Performance rules from day one: memoised node components, `onlyRenderVisibleElem
 
 - **Flow edges are a second React Flow edge type, `flow`**, drawn from the daemon's flow edges between two agents'
   tiles, from a square out port (`flow-out`) to a square in port (`flow-in`) that only agents' tiles have. A drag from
-  one is told apart from a connector's by its handle, and read by `onConnectEnd` as connectors are. Each is labelled
-  with what it carries (`final message`, `plan.md`) and its trigger's mark, and, while it holds a hand-off for its
-  conditions, says what for under the label. Its rules are edited in the Edge rules panel, outside React Flow, which
-  pans the board clear of itself when it opens.
+  one is told apart from a connector's by its handle, and read by `onConnectEnd` as connectors are. Its rules are
+  edited in the Edge rules panel, outside React Flow, which pans the board clear of itself when it opens.
 - **Making and deleting a flow edge are undoable**, as connectors are: the undo history keeps the edge whole, and
   undoing a delete makes it again under its own id, with its rules but a fresh history.
 
@@ -119,16 +111,15 @@ Performance rules from day one: memoised node components, `onlyRenderVisibleElem
   made first. Its label is a token in the edge label renderer (HTML, so it sizes to its text) at the end of whoever has
   the latest document (`railToken`), which slides between the ends by a CSS transition. A rail picked selects the edge
   its token is from, unless one of its edges is selected already (`withRailSelected`); the Edge rules switch between its
-  edges. Superseded here: each flow edge labelled with its trigger's mark, and the note under its label.
+  edges.
 
 **Update**:
 
-- **A click opens the session window; Expand in place is a setting.** What a click on an agent's or shell tile does is
-  the click setting (`board/click-opens.ts`, pure), kept in the daemon's view state (`clickOpens`): the session window
-  by default, or the tile expanded in place. An external session's tile, having no session window,
-  always expands, and an expanded tile clicked again only comes to the front. A double-click still opens the session
-  window, the first click having already done what the setting says, so `OPENING_DOUBLE_CLICK_MS` still applies to an
-  expanding click.
+- **A double-click opens a tile, and what it opens is a setting.** A click selects the tile; a double-click, or Enter,
+  opens it as the click setting says (`board/click-opens.ts`, pure), kept in the daemon's view state (`clickOpens`): an
+  agent's pop-up over the board by default, its session window, that window maximised, or the tile expanded in place. A
+  shell tile has no pop-up, so it opens its session window instead. An external session's tile, having no session
+  window, always expands.
 - **The session window steps through its group's sessions.** `windows/session-nav.ts` (pure) orders the sessions of the
   shown one's zone, or the loose ones, in board order (rows top to bottom, each left to right, a row taking tiles within
   `ROW_TOLERANCE` of its top), wrapping at the ends; sessions popped out into their own windows are left out. The window
@@ -150,31 +141,14 @@ Performance rules from day one: memoised node components, `onlyRenderVisibleElem
   (`LiveRotations`) the turned items read. A selection of several is turned by its box's handle, each item about its own
   centre.
 
-**Update**:
+**Zones and their tabs**. How each part works is in [zones and their tabs](../reference/zone-tabs.md).
 
-- **A zone drags from anywhere on it but its buttons: its tab and its bare body.** Zone nodes have no `dragHandle`.
-  React Flow draws a zone's tiles and items as nodes of their own beside it, not inside its element, so a press on one
-  still moves only that, and the tab's chips and the resize handles are `nodrag`. A press that moves less than
-  `DRAG_THRESHOLD` (4px) is a click, which selects the zone.
-- **A marquee inside a zone starts with Shift held,** since a plain drag there moves the zone. It is React Flow's
-  selection key: held, a press anywhere, on a node too, starts a marquee, which adds to the selection as on bare board.
-- **A zone's tab fits inside it at any size.** The tab sits in a strip as wide as it may be (`.zone-tab-strip`, which
-  lets presses through to the zone). `ZoneNode` lists the chips on the tab in one table, `zoneTabEntries`
-  (`menu-model.tsx`) what ⋯ offers for each, and `useZoneTabFold` measures the tab when the strip resizes or the chips or their text change (never on a
-  mere drag). The least needed chips fold into ⋯ first (Tidy, Add issue, the tracker, Bind…, the default repo, New
-  shell, New agent, then a clone's Cancel), each still reachable there. Its name, and a clone's progress, are cut short with an ellipsis only once
-  every chip has folded. A folded chip keeps the width it was last drawn at, so one whose text changes while folded may
-  unfold a step early and fold again at once. Zoom is a transform, so the fold doesn't depend on it.
-- **At rest a zone's tab shows only New agent and ⋯** (and a clone's Cancel). The rest are its tools: they show under
-  the pointer, on keyboard focus, while a menu of the tab is open and while the zone is selected, and always with no
-  pointer to hover with. ⋯ always has a row for each, folded or not, and is there while the zone clones too, holding only
-  those rows. The tools hang off the tab's end (`.zone-tab-tools`, out of its flow), so ⋯ sits before them and nothing
-  moves as they show. At rest they are see-through, not gone, so Tab reaches them, and the fold counts their width either way.
-- **A zone's tab draws over the tiles at rest on it**, so a tile at the zone's top left leaves its buttons
-  free. React Flow's transform and z-index would each make a zone a stacking context, with its tab under every tile, so a
-  zone is placed by `left` and `top` instead (`withZoneTabsOver`). A dragged tile and an expanded one still draw over the
-  tab, and so do a selection's label and a suggestion's chip (`--layer-board-label`), whose buttons are pressed there.
-  At rest the see-through tools take the pointer only down to the zone's edge, so a tile's header keeps its presses.
+- **A zone drags from its tab and its bare body**, so a marquee inside one starts with Shift held. React Flow draws a
+  zone's tiles as nodes of their own beside it, so a press on one still moves only that.
+- **A zone's tab fits inside it at any size.** The least needed buttons fold into ⋯ first, and every one stays reachable
+  there. At rest it shows only New agent and ⋯; the rest show on hover, focus and selection, and Tab always reaches them.
+- **A zone's tab draws over the tiles at rest on it.** React Flow's transform and z-index would each make a zone a
+  stacking context, with its tab under every tile, so a zone is placed by `left` and `top` instead.
 
 **Update**:
 

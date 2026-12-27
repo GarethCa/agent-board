@@ -86,7 +86,7 @@ export function looseGrid(tiles: readonly ZoneTile[], obstacles: readonly Rect[]
  * Where the loose `tiles` go when the board is tidied: in the loose grid (`looseGrid`) from the top-left of where they
  * are now, clear of `obstacles` (zones, items), so tidying again moves nothing.
  */
-export function tidyLoose(tiles: readonly ZoneTile[], obstacles: readonly Rect[] = []): Map<string, { x: number; y: number }> {
+export function tidyLoose(tiles: readonly ZoneTile[], obstacles: readonly Rect[] = []): Map<string, Point> {
   if (tiles.length === 0) return new Map();
   return looseGrid(tiles, obstacles, { x: Math.min(...tiles.map((tile) => tile.x)), y: Math.min(...tiles.map((tile) => tile.y)) });
 }

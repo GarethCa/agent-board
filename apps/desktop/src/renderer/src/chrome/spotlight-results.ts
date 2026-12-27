@@ -4,11 +4,11 @@ import { ago, plural } from '@agent-board/daemon/text-words';
 import { needsYouNow, permissionPrompt, planPending, pullRequestKey, pullRequestOfUrl, questionPrompt, REQUEST_WORDS, type Agent, type Board, type BoardItem, type ChatSearchHit, type ChatSearchResult, type LibraryPrefab, type NeedsYouShows, type OpenPullRequest, type PullRequestRef, type Shell, type Zone } from '@agent-board/daemon/protocol';
 import type { Placement, SessionWindows } from '../windows/session-windows';
 import { extendedShortcuts } from '../keys/extended-shortcuts';
-import { binding, isActive, keyText, type KeyId } from '../keys/registry';
+import { binding, isActive, keyText, type KeyedId } from '../keys/registry';
 import { sessionBoard } from '../../../shared/session-board';
 import { needsYouAcrossBoards } from '../../../shared/needs-you-boards';
 import { SETTINGS_GROUPS } from './settings-ia';
-import { controlsIn, drawnSections, searchable } from './settings-search';
+import { controlsIn, searchable } from './settings-search';
 import { itemKindTitle } from '../board/items/kind-labels';
 import { roleText } from '../board/AgentSetup';
 import type { ReviewedPullRequest } from '../review/reviews';
@@ -43,7 +43,7 @@ export interface SpotlightPullRequest extends PullRequestRef {
 }
 
 /** What an action row does: start an agent, open the Settings window, park a thought, make a board, or pause or resume the board shown. */
-export type SpotlightAction = 'newAgent' | 'openSettings' | 'parkThought' | 'newWhiteboard' | 'newBoard' | 'pauseBoard' | 'resumeBoard';
+export type SpotlightAction = 'parkThought' | 'newWhiteboard' | 'newBoard' | 'pauseBoard' | 'resumeBoard';
 
 /** A row's subject that the window ⌘K opened in shows: a session or a zone. */
 export type BoardSubject = Exclude<SpotlightSubject, { kind: 'setting' | 'action' | 'crew' | 'filter' | 'board' }>;
@@ -181,18 +181,16 @@ export interface SpotlightSources {
   board?: string;
   /** What the needs-you inbox lists: the agents in it lead, as there. */
   shows: NeedsYouShows;
-  /** The board's session windows, listed first under the Simplified design (it has no dock); none if unset. */
+  /** The board's session windows the dock leaves out, listed first; none if unset. */
   windows?: SessionWindows;
   /** The id of the session or shell the view in focus shows, if any: its window is listed last, as picking it only closes. */
   current?: string;
-  /** Whether a new agent can start from here, so New agent is offered among the actions; not if unset. */
+  /** Whether a new agent can start from here, so the crews to start are found; not if unset. */
   canStartAgent?: boolean;
   /** The crew prefabs to find, yours first. */
   prefabs?: readonly Pick<LibraryPrefab, 'name' | 'purpose'>[];
   /** The crews agents drafted for the user, found by name wherever ⌘K is, to open on their board; none if unset. */
   drafts?: readonly { id: string; name: string; drafter: string }[];
-  /** Whether the Simplified design is on, so the settings it alone draws are found; Classic's if unset. */
-  simplified?: boolean;
   /** Whether the extended keyboard shortcuts work, so an action's key is shown only while it does; the setting's own by default. */
   extended?: boolean;
   /** The items on huddles' own boards, found once something is typed; none if unset. */
@@ -203,7 +201,7 @@ export interface SpotlightSources {
   pastedPullRequest?: PullRequestRef & { title: string; author: string };
   /** What each reviewer reviews, by its session, which its row says; none if unset. */
   reviewed?: ReadonlyMap<string, ReviewedPullRequest>;
-  /** Whether the Windows group is listed: always under the Simplified design (the default), and under Classic with the windows the dock leaves out. */
+  /** Whether the Windows group is listed, with the windows the dock leaves out; not if unset. */
   windowsListed?: boolean;
   /** The rows picked in ⌘K before, by their key: they rise above others matched as well (`LIFT`). None if unset. */
   picks?: ReadonlyMap<string, SpotlightPick>;
@@ -260,19 +258,14 @@ export const ACTIONS_GROUP = 'Actions';
 /** The heading the boards found are listed under, to switch to, above the sessions and zones. */
 export const BOARDS_GROUP = 'Boards';
 
-/**
- * What ⌘K can do besides jump: the name it is found by, the other words that find it, and whether Classic offers it
- * too (the rest are the Simplified design's).
- */
-const ACTIONS: readonly { action: SpotlightAction; name: string; sub: string; also: string; classic?: true; key?: KeyId }[] = [
-  { action: 'newAgent', name: 'New agent', sub: 'Start an agent in a zone', also: 'start create run' },
-  { action: 'openSettings', name: 'Open Settings', sub: 'Settings window', also: 'preferences options' },
-  { action: 'parkThought', name: 'Park a thought', sub: 'A line at the back of your queue', also: 'note idea later remember jot', classic: true, key: 'move.parkThought' },
-  { action: 'newWhiteboard', name: 'New whiteboard', sub: 'On the board shown, for you and your agents', also: 'draw sketch canvas diagram', classic: true, key: 'make.whiteboard' },
-  { action: 'newBoard', name: 'New board…', sub: 'A board of its own for a repo or project', also: 'create add make space project workspace', classic: true },
+/** What ⌘K can do besides jump: the name it is found by, and the other words that find it. */
+const ACTIONS: readonly { action: SpotlightAction; name: string; sub: string; also: string; key?: KeyedId }[] = [
+  { action: 'parkThought', name: 'Park a thought', sub: 'A line at the back of your queue', also: 'note idea later remember jot', key: 'move.parkThought' },
+  { action: 'newWhiteboard', name: 'New whiteboard', sub: 'On the board shown, for you and your agents', also: 'draw sketch canvas diagram', key: 'make.whiteboard' },
+  { action: 'newBoard', name: 'New board…', sub: 'A board of its own for a repo or project', also: 'create add make space project workspace' },
   // The board shown's: its sub line names it.
-  { action: 'pauseBoard', name: 'Pause board…', sub: 'its agents rest, its clocks hold', also: 'stop hold rest sleep clocks', classic: true },
-  { action: 'resumeBoard', name: 'Resume board', sub: 'wake the agents its pause rested', also: 'unpause wake start continue', classic: true },
+  { action: 'pauseBoard', name: 'Pause board…', sub: 'its agents rest, its clocks hold', also: 'stop hold rest sleep clocks' },
+  { action: 'resumeBoard', name: 'Resume board', sub: 'wake the agents its pause rested', also: 'unpause wake start continue' },
 ];
 
 /**
@@ -285,11 +278,9 @@ const ACTIONS: readonly { action: SpotlightAction; name: string; sub: string; al
  * sections and controls that match best. A `zone:`, `pr:` or `issue:` prefix gives one list, narrowed to it and
  * ranked on the rest of the query; a lone colon, or a colon and the start of a prefix, gives the Filters group.
  *
- * Under the Simplified design (`simplified`) there is more: a Windows group leads, with the session windows that are
- * open, then minimised, then out in their own window (the view's own last), before typing and for those whose name
- * matches once something is typed, and a session with a window is listed there only; and once something is typed an
- * Actions group, with New agent (where one can start) and Open Settings, comes above Settings. Classic has no Windows
- * group, and its Actions group holds Park a thought alone.
+ * With `windowsListed` a Windows group leads, with the session windows that are open, then minimised, then out in their
+ * own window (the view's own last), before typing and for those whose name matches once something is typed, and a
+ * session with a window is listed there only. Once something is typed an Actions group comes above Settings.
  *
  * With the boards (`boards`, and `board`, the one shown), the sessions, zones and items found come from every board:
  * the board shown's first, each part ranked as above, and another board's rows carry its chip (`SpotlightRow.board`).
@@ -298,7 +289,7 @@ const ACTIONS: readonly { action: SpotlightAction; name: string; sub: string; al
  * sessions, and New board… is among the actions; `b:` lists only the boards, the one shown too.
  */
 export function spotlightGroups(query: string, sources: SpotlightSources): SpotlightGroup[] {
-  const { agents, shells, shows, windows = [], current, canStartAgent = false, prefabs = [], drafts = [], simplified = false, windowsListed = simplified, extended = extendedShortcuts(), huddleItems = [], openPullRequests = [], pastedPullRequest, reviewed, boards = [], board, picks, now = Date.now(), chats } = sources;
+  const { agents, shells, shows, windows = [], current, canStartAgent = false, prefabs = [], drafts = [], windowsListed = false, extended = extendedShortcuts(), huddleItems = [], openPullRequests = [], pastedPullRequest, reviewed, boards = [], board, picks, now = Date.now(), chats } = sources;
   const rise: Rise = (key, needs = false) => liftOf(picks?.get(key), now, needs);
   const zones = board === undefined ? sources.zones : sources.zones.filter((zone) => zone.boardId === board);
   const allZones = sources.zones;
@@ -318,7 +309,7 @@ export function spotlightGroups(query: string, sources: SpotlightSources): Spotl
   // A shell that is a tab is its owner's window's, not a tile of its own.
   const tiles = shells.filter((shell) => shell.owner === null);
   const wanted = query.trim();
-  // Under the Simplified design a session with a window on the board is listed once, under Windows, whatever it asks.
+  // With the Windows group a session with a window on the board is listed once, under Windows, whatever it asks.
   const listed = windowsListed ? windowSessions(windows) : new Set<string>();
   const windowRows = (match: (name: string) => readonly number[] | undefined): { id: string; row: SpotlightRow }[] => {
     if (!windowsListed) return [];
@@ -424,9 +415,9 @@ export function spotlightGroups(query: string, sources: SpotlightSources): Spotl
     { label: matchedWindows.length > 0 ? WINDOWS_GROUP : undefined, rows: matchedWindows.map(({ row }) => row) },
     { label: BOARDS_GROUP, rows: boardRows(wanted, { boards, board, agents, zones: allZones, shows, withShown: false }) },
     { rows: [...homeFirst(ranked.map(({ row }) => row)), ...homeFirst(said)] },
-    { label: ACTIONS_GROUP, rows: actionRows(wanted, rise, { canStartAgent, simplified, extended, canMakeBoard: boards.length > 0, shown: boards.find((each) => each.id === board) }) },
+    { label: ACTIONS_GROUP, rows: actionRows(wanted, rise, { extended, canMakeBoard: boards.length > 0, shown: boards.find((each) => each.id === board) }) },
     { label: CREWS_GROUP, rows: [...draftRows(wanted, drafts, rise), ...(canStartAgent ? crewRows(wanted, prefabs, rise) : [])] },
-    { label: SETTINGS_GROUP, rows: settingRows(wanted, simplified, rise) },
+    { label: SETTINGS_GROUP, rows: settingRows(wanted, rise) },
   ];
   return groups.filter((group) => group.rows.length > 0);
 }
@@ -555,13 +546,11 @@ export function boardOfSubject(subject: SpotlightSubject, { zones, board, agents
 }
 
 /**
- * Whether an action is offered here: New agent where one can start, New board with the boards, New whiteboard on the board shown, and Pause or Resume board
+ * Whether an action is offered here: New board with the boards, New whiteboard on the board shown, and Pause or Resume board
  * as that board is (neither on a flow board, which holds no whiteboards and has no agents to pause).
  */
-function offered(action: SpotlightAction, { canStartAgent, canMakeBoard, shown }: ActionsHere): boolean {
+function offered(action: SpotlightAction, { canMakeBoard, shown }: ActionsHere): boolean {
   switch (action) {
-    case 'newAgent':
-      return canStartAgent;
     case 'newWhiteboard':
       return shown !== undefined && shown.kind !== 'flow';
     case 'newBoard':
@@ -576,8 +565,6 @@ function offered(action: SpotlightAction, { canStartAgent, canMakeBoard, shown }
 }
 
 interface ActionsHere {
-  canStartAgent: boolean;
-  simplified: boolean;
   extended: boolean;
   canMakeBoard: boolean;
   /** The board shown, which New whiteboard and Pause or Resume board act on; none in a window without the boards. */
@@ -586,13 +573,13 @@ interface ActionsHere {
 
 /** The actions whose name or other words hold `wanted`, a match in the name first. */
 function actionRows(wanted: string, rise: Rise, here: ActionsHere): SpotlightRow[] {
-  const { simplified, extended, shown } = here;
+  const { extended, shown } = here;
   const found: { score: number; row: SpotlightRow }[] = [];
-  for (const { action, name, sub: what, also, classic, key: id } of ACTIONS) {
-    if (!offered(action, here) || (!simplified && classic !== true)) continue;
+  for (const { action, name, sub: what, also, key: id } of ACTIONS) {
+    if (!offered(action, here)) continue;
     // Its key, while it works: with the extended keys off it is only here. A board's action names the board.
     const said = (action === 'pauseBoard' || action === 'resumeBoard') && shown !== undefined ? `${shown.name}: ${what}` : what;
-    const sub = id !== undefined && isActive(binding(id), extended, simplified) ? `${said} · ${keyText(id)}` : said;
+    const sub = id !== undefined && isActive(binding(id), extended) ? `${said} · ${keyText(id)}` : said;
     const named = fuzzyMatch(wanted, name, true);
     const other = fuzzyMatch(wanted, also, true);
     const score = Math.max(named?.score ?? 0, (other?.score ?? 0) * FIELD_WEIGHTS.also);
@@ -607,7 +594,7 @@ function actionRows(wanted: string, rise: Rise, here: ActionsHere): SpotlightRow
  * aside. Unlike the window, which lists every section found, these are ranked, a match in the name first, and cut to
  * `SETTINGS_LIMIT`. Each opens its section.
  */
-function settingRows(wanted: string, simplified: boolean, rise: Rise): SpotlightRow[] {
+function settingRows(wanted: string, rise: Rise): SpotlightRow[] {
   const needle = searchable(wanted);
   const found: { score: number; row: SpotlightRow }[] = [];
   const consider = (key: string, pane: string, name: string, sub: string, also?: string) => {
@@ -617,10 +604,10 @@ function settingRows(wanted: string, simplified: boolean, rise: Rise): Spotlight
     if (score > 0) found.push({ score: score * rise(`setting:${key}`), row: { key: `setting:${key}`, subject: { kind: 'setting', pane }, name, sub, marks: named?.positions ?? [] } });
   };
   for (const group of SETTINGS_GROUPS) {
-    for (const section of drawnSections(group, simplified)) {
+    for (const section of group.sections) {
       const pane = `${group.id}.${section.id}`;
       consider(pane, pane, section.name, `Settings · ${group.name}`, group.name);
-      for (const control of controlsIn(pane, simplified)) consider(control.id, pane, control.label, `Settings · ${group.name} › ${section.name}`, control.also);
+      for (const control of controlsIn(pane)) consider(control.id, pane, control.label, `Settings · ${group.name} › ${section.name}`, control.also);
     }
   }
   found.sort((a, b) => b.score - a.score || a.row.name.localeCompare(b.row.name));
@@ -954,7 +941,7 @@ function askOf(agent: Agent): string {
   if (agent.ask !== null) return `${REQUEST_WORDS.asks.tag}: ${agent.ask.question}`;
   if (planPending(agent)) return REQUEST_WORDS.plan.tag;
   if (agent.flag !== null) return `${REQUEST_WORDS.flagged.tag}: ${agent.flag.reason}`;
-  return agent.lastMessage?.replace(/\s+/g, ' ').trim() || 'waiting for you';
+  return flat(agent.lastMessage) || 'waiting for you';
 }
 
 const joined = (...parts: string[]) => parts.filter((part) => part !== '').join(' · ');

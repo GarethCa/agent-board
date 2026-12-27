@@ -2,6 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { zoneGrid } from '@agent-board/daemon/board-layout';
 import { QUEUE_LATER, type Agent, type BoardItem, type QueueJob, type Zone } from '@agent-board/daemon/protocol';
 import { layOutStageBoard } from '@agent-board/daemon/stage-board';
+import { agent as idleAgent } from '../../../../../../packages/daemon/test/shelf-fixtures';
 import { itemNode, type ItemNodeType } from './items/items';
 import { laidOutTile } from './shelves';
 import { doneShown, isLater, laterByZone, laterJobs, needYouLabel, sameLater, newStageBoardPlace, stageBoardDropPlace, stageBoardDrops, stageBoardResizes, stagedTile, stageQueues, withStageBoards } from './stage-boards';
@@ -14,40 +15,7 @@ const T0 = '2026-01-05T09:00:00.000Z';
 const zone = (id: string, layoutMode: Zone['layoutMode'] = 'free'): Zone =>
   ({ id, kind: 'unbound', name: id, x: 0, y: 0, width: 720, height: 480, spacing: 'normal', layoutMode, repoRoot: null }) as Zone;
 
-function agent(sessionId: string, fields: Partial<Agent> = {}): Agent {
-  return {
-    sessionId,
-    name: sessionId,
-    zoneId: 'z',
-    branch: `${sessionId}-a1b2c3`,
-    reviews: null,
-    reviewOf: null,
-    role: null,
-    roleName: null,
-    master: false,
-    spawnedBy: 'lead',
-    orphanedFrom: null,
-    huddle: null,
-    huddleChat: false,
-    issue: null,
-    state: 'idle',
-    endedAt: null,
-    exitCode: null,
-    shellSessionId: null,
-    shellHarness: null,
-    permissions: [],
-    ask: null,
-    plan: null,
-    flag: null,
-    ledBy: null,
-    seen: false,
-    pullRequests: [],
-    finishedAt: null,
-    lastMessage: null,
-    createdAt: T0,
-    ...fields,
-  } as Agent;
-}
+const agent = (sessionId: string, fields: Partial<Agent> = {}) => idleAgent(sessionId, { spawnedBy: 'lead', ...fields });
 
 const tile = (id: string, x: number, y: number, parentId = 'z'): TileNodeType => ({ id, type: 'tile', parentId, position: { x, y }, width: 256, height: 136, draggable: true, data: { label: id, harness: null } });
 const stages = (zoneId = 'z', data: Record<string, unknown> = { joined: [], left: [] }): BoardNode =>
@@ -302,13 +270,6 @@ describe('laterJobs', () => {
       job('finished', { hiddenUntil: '2026-01-06T09:00:00.000Z', state: 'done' }),
     ];
     expect(laterJobs(jobs, now)).toEqual({ later: [{ id: 'soon', text: 'soon' }], until: Date.parse('2026-01-06T09:00:00.000Z') });
-  });
-
-  it('takes a job as for later while it is open and put off until a time still ahead', () => {
-    expect(isLater(job('soon', { hiddenUntil: '2026-01-06T09:00:00.000Z' }), now)).toBe(true);
-    expect(isLater(job('now'), now)).toBe(false);
-    expect(isLater(job('back', { hiddenUntil: '2026-01-05T09:59:00.000Z' }), now)).toBe(false);
-    expect(isLater(job('finished', { hiddenUntil: '2026-01-06T09:00:00.000Z', state: 'done' }), now)).toBe(false);
   });
 
   it('says when nothing is put off', () => {

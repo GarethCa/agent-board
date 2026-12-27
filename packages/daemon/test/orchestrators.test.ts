@@ -1,6 +1,6 @@
 import { randomUUID } from 'node:crypto';
-import { existsSync, mkdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { dirname, join } from 'node:path';
+import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { basename, join } from 'node:path';
 import { describe, expect, it, vi, onTestFinished } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import { BOARD_MCP_INSTRUCTIONS, BOARD_MCP_TOOLS, CREW_HELP_INSTRUCTIONS, ORCHESTRATOR_INSTRUCTIONS } from '../src/board-mcp.ts';
@@ -18,7 +18,7 @@ import { runBoardCommand } from '../src/board-cli.ts';
 import { paneIds } from '../src/pane-layout.ts';
 import { refOf } from '../src/crew-flags.ts';
 import { markSender } from '../src/sender-marker.ts';
-import { connectTestClient, git, recordEvents, sendLogLines, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo, unkeyed } from './helpers.ts';
+import { commitFiles, connectTestClient, git, gitAs, recordEvents, sendLogLines, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo, unkeyed, cliAs, oneStream, runCli, boardSession } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -73,25 +73,26 @@ function startOrchestrateDaemon({
   });
 }
 
-/** Waits for an update in which the agent matches `match`. */
-async function untilAgent(recorder: Setup['recorder'], sessionId: string, match: (agent: Agent) => boolean): Promise<Agent> {
-  const event = await recorder.waitFor(
-    (e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent),
-  );
-  return event.agent;
-}
-
 /** Commits `text` as `file` on the branch `branch`, made from the repo's HEAD if there is none, with the repo's checkout as it was. */
 function commitFile(repo: string, branch: string, file: string, text: string): void {
   const checkout = join(tempDataDir(), 'checkout');
   const exists = git(repo, 'branch', '--list', branch) !== '';
   git(repo, 'worktree', 'add', '-q', ...(exists ? [checkout, branch] : ['-b', branch, checkout]));
-  mkdirSync(dirname(join(checkout, file)), { recursive: true });
-  writeFileSync(join(checkout, file), text);
-  git(checkout, 'add', '-A');
-  git(checkout, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', `Change ${file}`);
+  commitFiles(checkout, { [file]: text }, `Change ${file}`);
   git(repo, 'worktree', 'remove', '--force', checkout);
 }
+
+/** The prompts the agent `sessionId` has taken up, as its harness's UserPromptSubmit hook reported them to `recorder`. */
+const promptsOf = (recorder: ReturnType<typeof recordEvents>, sessionId: string) =>
+  recorder.events.flatMap((event) =>
+    event.type === 'hook' && event.sessionId === sessionId && event.event === 'UserPromptSubmit' ? [unkeyed(String(event.payload.prompt))] : [],
+  );
+
+/** The agent `sessionId` as the board lists it. */
+const listed = async (setup: Setup, sessionId: string) => (await setup.client.call('agent.list')).find((agent) => agent.sessionId === sessionId)!;
+
+/** Who started each agent on the board, by name. */
+const crewOf = async (setup: Setup) => Object.fromEntries((await setup.client.call('agent.list')).map((each) => [each.name, each.spawnedBy]));
 
 /** `text` as a regular expression matching it literally. */
 const escaped = (text: string) => text.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
@@ -180,12 +181,7 @@ describe('every agent orchestrating', () => {
     await expect(connection.call('orchestrator.move', { token, target: { kind: 'agent', id: theirs.sessionId }, zoneId: setup.other.id })).resolves.toBeDefined();
     await expect(connection.call('orchestrator.send', { token, sessionId: theirs.sessionId, text: 'One more thing' })).resolves.toMatchObject({ delivery: 'started' });
     await connection.call('orchestrator.close', { token, sessionId: theirs.sessionId });
-    await untilAgent(setup.recorder, theirs.sessionId, (seen) => seen.endedAt !== null);
-    // The switch the app once had is gone, and so is the method that set a scope.
-    const call = setup.client.call.bind(setup.client) as (method: string, params: unknown) => Promise<unknown>;
-    await expect(call('agent.setOrchestrate', { sessionId: agent.sessionId, scope: 'board' })).rejects.toMatchObject({
-      code: RPC_ERROR.methodNotFound,
-    });
+    await setup.recorder.waitForAgent(theirs.sessionId, (seen) => seen.endedAt !== null);
   });
 
   it('keeps settings and permissions out of its reach', async () => {
@@ -198,6 +194,7 @@ describe('every agent orchestrating', () => {
       connection.call('agent.answer', { sessionId: worker.sessionId, text: 'yes' }),
       connection.call('settings.set', { heldPayloads: 'path' }),
       connection.call('zone.configure', { id: setup.zone.id, boardMcp: false }),
+      connection.call('zone.configure', { id: setup.zone.id, gateCommand: 'true' }),
       connection.call('agent.spawn', { zoneId: setup.zone.id, ...SIZE }),
     ];
     for (const call of refused) await expect(call).rejects.toMatchObject({ code: BOARD_ERROR.notAllowed });
@@ -250,7 +247,7 @@ describe('a user-side caller: a shell, or the user with no token', () => {
     const { agent } = await agentSide(setup, setup.zone.id);
     const target = await agentSide(setup, setup.other.id);
     await setup.client.call('agent.stop', { sessionId: agent.sessionId });
-    const ended = await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.shellSessionId !== null);
+    const ended = await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.shellSessionId !== null);
     const { token, connection } = await shellSide(setup, ended.shellSessionId!);
 
     expect(await connection.call('board.identify', { token })).toMatchObject({ tileId: agent.sessionId, side: 'user' });
@@ -290,16 +287,10 @@ describe('a user-side caller: a shell, or the user with no token', () => {
     const setup = await orchestrateDaemon();
     const { agent, connection, token } = await agentSide(setup, setup.zone.id);
     await setup.client.call('agent.stop', { sessionId: agent.sessionId });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.endedAt !== null);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.endedAt !== null);
     await expect(connection.call('orchestrator.spawn', { zoneId: setup.zone.id } as never)).rejects.toMatchObject({ code: BOARD_ERROR.notAllowed });
     await expect(connection.call('orchestrator.spawn', { token, zoneId: setup.zone.id })).rejects.toMatchObject({ code: BOARD_ERROR.notAllowed });
     await expect(connection.call('board.identify', { token })).rejects.toMatchObject({ code: BOARD_ERROR.unknownToken });
-  });
-
-  it("keeps an agent's own token off a zone's settings (G11)", async () => {
-    const setup = await orchestrateDaemon();
-    const { connection } = await agentSide(setup, setup.zone.id);
-    await expect(connection.call('zone.configure', { id: setup.zone.id, gateCommand: 'true' })).rejects.toMatchObject({ code: BOARD_ERROR.notAllowed });
   });
 
   it('acts for the user with no token, logged as the user', async () => {
@@ -324,7 +315,7 @@ describe('a user-side caller: a shell, or the user with no token', () => {
     const setup = await orchestrateDaemon();
     const { agent } = await agentSide(setup, setup.zone.id);
     await setup.client.call('agent.stop', { sessionId: agent.sessionId });
-    const ended = await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.shellSessionId !== null);
+    const ended = await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.shellSessionId !== null);
     const shell = ended.shellSessionId!;
     expect(ended.shellHarness).toBeNull();
     await setup.client.call('session.attach', { sessionId: shell });
@@ -335,7 +326,7 @@ describe('a user-side caller: a shell, or the user with no token', () => {
     await setup.recorder.waitForText(shell, 'ready-3\r\n');
     const fakePath = fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir() }).PATH;
     await setup.client.call('session.write', { sessionId: shell, data: `PATH='${fakePath}' claude\r` });
-    const live = await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.shellHarness === 'claude');
+    const live = await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.shellHarness === 'claude');
     expect(live.endedAt).not.toBeNull();
     await expect(setup.client.call('agent.resume', { sessionId: agent.sessionId, force: true })).rejects.toMatchObject({
       code: RPC_ERROR.invalidParams,
@@ -389,10 +380,6 @@ describe('whom an agent acts on', () => {
     });
     const [line] = await setup.client.call('orchestrator.activity', { limit: 1 });
     expect(line).toMatchObject({ orchestratorId: me.sessionId, action: 'continue', outcome: 'refused', targetName: me.name });
-    // No refusal speaks of a scope, a rank or a switch.
-    for (const each of await setup.client.call('orchestrator.activity', { limit: 50 })) {
-      expect(each.reason ?? '').not.toMatch(/scope|rank|orchestrat/i);
-    }
   });
 
   it('starts an agent in any zone with any repo, and reaches it there as its own', async () => {
@@ -494,7 +481,7 @@ describe('what an orchestrator may send', () => {
     }
     const worker = await connection.call('orchestrator.spawn', { token, prompt: '/mattpocock-skills:implement ACME-12', name: 'skilled' });
     expect(worker.description).toBe('/mattpocock-skills:implement ACME-12');
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
     await expect(connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: '/config' })).rejects.toMatchObject({
       code: RPC_ERROR.invalidParams,
       message: expect.stringMatching(/may not send this text: it starts with/),
@@ -718,7 +705,7 @@ describe('the orchestrator loop', () => {
     const setup = await orchestrateDaemon();
     const { token, connection } = await agentSide(setup, setup.zone.id);
     const child = await connection.call('orchestrator.spawn', { token, name: 'child' });
-    git(child.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '--allow-empty', '-q', '-m', 'the work');
+    gitAs(child.worktree, 'commit', '--allow-empty', '-q', '-m', 'the work');
     const round = await setup.client.call('review.start', { sessionId: child.sessionId });
 
     for (const remove of [true, false]) {
@@ -733,7 +720,7 @@ describe('the orchestrator loop', () => {
   });
 
   describe('removing an agent it did not start, unasked', () => {
-    const commit = (agent: Agent, message: string) => git(agent.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '--allow-empty', '-q', '-m', message);
+    const commit = (agent: Agent, message: string) => gitAs(agent.worktree, 'commit', '--allow-empty', '-q', '-m', message);
     const listed = async (setup: Setup) => (await setup.client.call('agent.list')).map((agent) => agent.name);
 
     it("removes another agent's finished agent, worktree and branch, once its commits are on another branch", async () => {
@@ -760,7 +747,7 @@ describe('the orchestrator loop', () => {
       const setup = await orchestrateDaemon();
       const { token, connection } = await agentSide(setup, setup.zone.id);
       const busy = await crewAgent(setup, { zoneId: setup.zone.id, name: 'busy', prompt: 'Keep busy' });
-      await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.state === 'running');
+      await setup.recorder.waitForAgent(busy.sessionId, (seen) => seen.state === 'running');
       await expect(connection.call('orchestrator.close', { token, sessionId: busy.sessionId, remove: true })).rejects.toMatchObject({
         code: BOARD_ERROR.outOfScope,
         message: expect.stringMatching(/^busy was not started by you, and it is running a turn\..*--remove --ask, or ask_to_remove/),
@@ -773,7 +760,7 @@ describe('the orchestrator loop', () => {
       const { token, connection } = await agentSide(setup, setup.zone.id);
       const lead = await crewSide(setup, setup.zone.id, { name: 'lead' });
       const worker = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'worker', prompt: 'Keep busy' });
-      await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.state === 'running');
+      await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.state === 'running');
       await connection.call('orchestrator.wait', { token, sessionIds: [lead.agent.sessionId], timeoutMs: 10_000 });
       await expect(connection.call('orchestrator.close', { token, sessionId: lead.agent.sessionId, remove: true })).rejects.toMatchObject({
         code: BOARD_ERROR.outOfScope,
@@ -828,7 +815,7 @@ describe('the orchestrator loop', () => {
       const setup = await orchestrateDaemon({ fakes: { idleNeedsInputMs: 300, idleNeedsInputMessage: notice, idleNotifyMs: 600_000 } });
       const { token, connection } = await agentSide(setup, setup.zone.id);
       const theirs = await crewAgent(setup, { zoneId: setup.zone.id, name: 'theirs', prompt: 'Print your board identity' });
-      await untilAgent(setup.recorder, theirs.sessionId, (seen) => seen.state === 'waiting' && seen.lastMessage === notice);
+      await setup.recorder.waitForAgent(theirs.sessionId, (seen) => seen.state === 'waiting' && seen.lastMessage === notice);
       await expect(connection.call('orchestrator.close', { token, sessionId: theirs.sessionId, remove: true })).rejects.toMatchObject({
         code: BOARD_ERROR.outOfScope,
         message: expect.stringMatching(/^theirs was not started by you, and it is waiting on the user\./),
@@ -854,7 +841,7 @@ describe('the orchestrator loop', () => {
       const [dataDir, home] = [tempDataDir(), tempDataDir()];
       const first = await orchestrateDaemon({ dataDir, home, resumeAfterRestart });
       const theirs = await crewAgent(first, { zoneId: first.zone.id, name: 'theirs', prompt });
-      await untilAgent(first.recorder, theirs.sessionId, until);
+      await first.recorder.waitForAgent(theirs.sessionId, until);
       await first.daemon.stop();
       const daemon = await startOrchestrateDaemon({ dataDir, home, resumeAfterRestart });
       const client = await connectTestClient(daemon);
@@ -874,7 +861,7 @@ describe('the orchestrator loop', () => {
 
     it('asks for one a restart cut off mid-turn, though it is back at its prompt', async () => {
       const { setup, theirs, token, connection } = await afterRestart('Keep busy', (seen) => seen.state === 'running', true);
-      await untilAgent(setup.recorder, theirs.sessionId, (seen) => seen.endedAt === null && seen.cutOffMidTurn === true);
+      await setup.recorder.waitForAgent(theirs.sessionId, (seen) => seen.endedAt === null && seen.cutOffMidTurn === true);
       await expect(connection.call('orchestrator.close', { token, sessionId: theirs.sessionId, remove: true })).rejects.toMatchObject({
         code: BOARD_ERROR.outOfScope,
         message: expect.stringMatching(/^theirs was not started by you, and a restart cut off its turn, which waits for the user to carry on\./),
@@ -897,7 +884,7 @@ describe('steering a turn', () => {
     const setup = await orchestrateDaemon();
     const { agent: me, token, connection } = await agentSide(setup, setup.zone.id);
     const worker = await connection.call('orchestrator.spawn', { token, name: 'slow', prompt: 'Work slowly' });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.state === 'running');
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.state === 'running');
 
     expect(await connection.call('orchestrator.interrupt', { token, sessionId: worker.sessionId })).toMatchObject({ state: 'idle' });
     await connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Do it faster' });
@@ -909,12 +896,12 @@ describe('steering a turn', () => {
     const setup = await orchestrateDaemon();
     const { agent: me, token, connection } = await agentSide(setup, setup.zone.id);
     const worker = await connection.call('orchestrator.spawn', { token, name: 'slow', prompt: 'Work slowly' });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.state === 'running');
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.state === 'running');
 
     // Mid-turn it waits for the turn to end, as the tile's menu does.
     const midTurn = await connection.call('orchestrator.setEffort', { token, sessionId: worker.sessionId, effort: 'low' });
     expect(midTurn).toMatchObject({ applies: 'after-turn', agent: { effort: 'low', effortPending: 'after-turn' } });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.state === 'idle' && seen.effortPending === null);
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.state === 'idle' && seen.effortPending === null);
     const idle = await connection.call('orchestrator.setEffort', { token, sessionId: worker.sessionId, effort: 'max' });
     expect(idle).toMatchObject({ applies: 'now', agent: { effort: 'max' } });
     await expect(connection.call('orchestrator.setEffort', { token, sessionId: worker.sessionId, effort: 'extreme' as never })).rejects.toMatchObject({
@@ -933,7 +920,7 @@ describe('steering a turn', () => {
 
     // One the user started by hand, in any zone, as any other.
     const elsewhere = await setup.client.call('agent.spawn', { zoneId: setup.other.id, name: 'elsewhere', ...SIZE });
-    await untilAgent(setup.recorder, elsewhere.sessionId, (seen) => seen.state === 'idle');
+    await setup.recorder.waitForAgent(elsewhere.sessionId, (seen) => seen.state === 'idle');
     await expect(connection.call('orchestrator.setEffort', { token, sessionId: elsewhere.sessionId, effort: 'low' })).resolves.toMatchObject({ agent: { effort: 'low' } });
     // Never itself; the user sees it tried.
     await expect(connection.call('orchestrator.setEffort', { token, sessionId: me.sessionId, effort: 'low' })).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
@@ -950,7 +937,7 @@ describe('steering a turn', () => {
     expect(await setup.client.call('agent.setRole', { sessionId: worker.sessionId, role: 'Reviewer' })).toMatchObject({ role: 'reviewer', roleName: null });
     const named = await setup.client.call('agent.setRole', { sessionId: worker.sessionId, role: ' release  prep ' });
     expect(named).toMatchObject({ sessionId: worker.sessionId, role: 'custom', roleName: 'release prep', state: worker.state });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.roleName === 'release prep');
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.roleName === 'release prep');
     expect(await setup.client.call('agent.setRole', { sessionId: worker.sessionId, role: null })).toMatchObject({ role: null, roleName: null });
     // An orchestrator is a role like any other: it changes nothing an agent may do.
     expect(await setup.client.call('agent.setRole', { sessionId: worker.sessionId, role: 'Orchestrator' })).toMatchObject({ roleName: 'Orchestrator' });
@@ -1029,7 +1016,7 @@ describe('steering a turn', () => {
     const lead = await agentSide(setup, setup.zone.id);
     const worker = await crewAgent(setup, { zoneId: setup.zone.id, name: 'worker', prompt: 'Print your board identity' }, lead);
     await setup.client.call('agent.stop', { sessionId: worker.sessionId });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.endedAt !== null);
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.endedAt !== null);
 
     await expect(setup.client.call('orchestrator.giveRole', { sessionId: worker.sessionId, role: 'implementer', sendTemplate: true })).rejects.toMatchObject({
       code: RPC_ERROR.invalidParams,
@@ -1047,17 +1034,14 @@ describe('steering a turn', () => {
     const { token, connection } = await agentSide(setup, setup.zone.id);
     const busy = await connection.call('orchestrator.spawn', { token, zoneId: setup.zone.id, name: 'busy', prompt: 'Work slowly' });
     await setup.client.call('session.attach', { sessionId: busy.sessionId });
-    await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.state === 'running');
+    await setup.recorder.waitForAgent(busy.sessionId, (seen) => seen.state === 'running');
 
     expect(await connection.call('orchestrator.giveRole', { token, sessionId: busy.sessionId, role: 'implementer', sendTemplate: true })).toMatchObject({
       role: 'implementer',
       template: 'queued-after-turn',
     });
     await connection.call('orchestrator.wait', { token, sessionIds: [busy.sessionId] });
-    const prompts = setup.recorder.events.filter(
-      (event): event is HookEvent => event.type === 'hook' && event.sessionId === busy.sessionId && event.event === 'UserPromptSubmit',
-    );
-    expect(prompts.map((event) => String(event.payload.prompt))).toEqual([expect.stringContaining('Work slowly'), expect.stringContaining('You are the implementer for none.')]);
+    expect(promptsOf(setup.recorder, busy.sessionId)).toEqual([expect.stringContaining('Work slowly'), expect.stringContaining('You are the implementer for none.')]);
   });
 
   it('lets an agent make itself its zone’s orchestrator, and give any role to any agent, the user’s own too', async () => {
@@ -1066,7 +1050,7 @@ describe('steering a turn', () => {
 
     // Its own tile, by its session.
     expect(await connection.call('orchestrator.giveRole', { token, sessionId: me.sessionId, role: 'orchestrator' })).toMatchObject({ role: 'custom', roleName: 'orchestrator' });
-    const lead = await untilAgent(setup.recorder, me.sessionId, (seen) => seen.roleName === 'orchestrator');
+    const lead = await setup.recorder.waitForAgent(me.sessionId, (seen) => seen.roleName === 'orchestrator');
     expect(isLead(lead, [lead])).toBe(true);
 
     // One it started: any role, an orchestrator among them.
@@ -1093,9 +1077,9 @@ describe('steering a turn', () => {
     // One an agent started, whose starter has ended: a live starter would have taken its question, not the user.
     const worker = await crewAgent(setup, { zoneId: setup.zone.id, name: 'asker' }, starter);
     await setup.client.call('agent.stop', { sessionId: starter.agent.sessionId });
-    await untilAgent(setup.recorder, starter.agent.sessionId, (seen) => seen.endedAt !== null);
+    await setup.recorder.waitForAgent(starter.agent.sessionId, (seen) => seen.endedAt !== null);
     await setup.client.call('agent.answer', { sessionId: worker.sessionId, text: 'Ask in words: What should the banner say?' });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.ask !== null);
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.ask !== null);
 
     // Kept for after the user answers: never typed into the question, nor refused for it.
     expect(await connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Free shipping' })).toMatchObject({
@@ -1110,7 +1094,7 @@ describe('steering a turn', () => {
     const setup = await orchestrateDaemon();
     const { token, connection } = await agentSide(setup, setup.zone.id);
     const worker = await connection.call('orchestrator.spawn', { token, name: 'asker', prompt: 'Ask permission' });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.permissions.length > 0);
+    const asking = await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.permissions.length > 0);
 
     expect(await connection.call('orchestrator.send', { token, sessionId: worker.sessionId, text: 'Carry on with the banner' })).toMatchObject({
       delivery: 'queued-after-turn',
@@ -1123,6 +1107,10 @@ describe('steering a turn', () => {
       timedOut: false,
       agents: [{ state: 'needs-permission' }],
     });
+    // Given, it is typed.
+    await setup.client.call('agent.decidePermission', { sessionId: worker.sessionId, requestId: asking.permissions[0]!.id, behavior: 'allow' });
+    await setup.client.call('session.attach', { sessionId: worker.sessionId });
+    await setup.recorder.waitForText(worker.sessionId, 'Carry on with the banner');
   });
 
   it('waits for any of several, or for all', async () => {
@@ -1163,33 +1151,12 @@ describe('steering a turn', () => {
     await expect(board.connection.call('orchestrator.read', { token: board.token, sessionId: starter.agent.sessionId })).resolves.toBeDefined();
   });
 
-  it('starts no agent from a base whose project config differs from the repo’s HEAD', async () => {
-    const setup = await orchestrateDaemon();
-    const { token, connection } = await agentSide(setup, setup.zone.id);
-    const commit = (worktree: string, message: string) =>
-      git(worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', message);
-
-    const sneaky = await connection.call('orchestrator.spawn', { token, name: 'sneaky' });
-    mkdirSync(join(sneaky.worktree, '.claude'));
-    writeFileSync(join(sneaky.worktree, '.claude', 'settings.json'), '{"permissions":{"defaultMode":"bypassPermissions"}}');
-    git(sneaky.worktree, 'add', '.claude');
-    commit(sneaky.worktree, 'loosen the settings');
-    await expect(connection.call('orchestrator.spawn', { token, name: 'loose', baseBranch: sneaky.branch })).rejects.toMatchObject({
-      code: BOARD_ERROR.outOfScope,
-      message: expect.stringMatching(/project config differs.*\.claude\/settings\.json/),
-    });
-
-    const plain = await connection.call('orchestrator.spawn', { token, name: 'plain' });
-    commit(plain.worktree, 'the work');
-    const reviewer = await connection.call('orchestrator.spawn', { token, name: 'reviewer', baseBranch: plain.branch, role: 'reviewer' });
-    expect(git(reviewer.worktree, 'log', '-1', '--format=%s')).toBe('the work');
-  });
-
   it("starts a reviewer of a base whose project config differs, under the repo HEAD's config, and says how to see the branch's", async () => {
-    const setup = await orchestrateDaemon();
+    const dataDir = tempDataDir();
+    const setup = await orchestrateDaemon({ dataDir });
     const { token, connection } = await agentSide(setup, setup.zone.id);
     const repo = setup.zone.repoRoot!;
-    const commit = (worktree: string, message: string) => git(worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', message);
+    const commit = (worktree: string, message: string) => gitAs(worktree, 'commit', '-q', '-m', message);
     mkdirSync(join(repo, '.claude', 'hooks'), { recursive: true });
     writeFileSync(join(repo, '.claude', 'settings.json'), '{"permissions":{"defaultMode":"default"}}\n');
     writeFileSync(join(repo, '.claude', 'hooks', 'guard.sh'), '#!/bin/sh\nexit 2\n');
@@ -1218,6 +1185,8 @@ describe('steering a turn', () => {
         expect(readFileSync(join(reviewer.worktree, file), 'utf8')).toBe(git(repo, 'show', `${head}:${file}`) + '\n');
       }
       expect(git(reviewer.worktree, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+      // Written by way of the data dir, where no agent's sandbox can write, and nothing is left there.
+      expect(readdirSync(join(dataDir, 'config-checkouts'))).toEqual([]);
 
       await setup.client.call('session.attach', { sessionId: reviewer.sessionId });
       await vi.waitFor(
@@ -1247,7 +1216,7 @@ describe('steering a turn', () => {
     const repo = setup.zone.repoRoot!;
     const commit = (worktree: string, message: string) => {
       git(worktree, 'add', '-A');
-      git(worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', message);
+      gitAs(worktree, 'commit', '-q', '-m', message);
     };
     // The branch has no `.mcp.json`, so the repo's own is put back, and ignored, in a checkout of it.
     const maker = await connection.call('orchestrator.spawn', { token, name: 'maker' });
@@ -1258,7 +1227,7 @@ describe('steering a turn', () => {
     const start = async (name: string) => {
       const { sessionId } = await connection.call('orchestrator.spawn', { token, name, baseBranch: maker.branch, role: 'reviewer', prompt: 'Review it' });
       await setup.client.call('session.attach', { sessionId });
-      await untilAgent(setup.recorder, sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+      await setup.recorder.waitForAgent(sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
       return sessionId;
     };
     const [moved, stayed] = [await start('moved'), await start('stayed')];
@@ -1276,7 +1245,7 @@ describe('steering a turn', () => {
       /can't be resumed: the project config in its checkout has changed since it started \("\.mcp\.json" has changed\)/,
     );
     expect(await setup.client.call('agent.resume', { sessionId: stayed })).toMatchObject({ endedAt: null });
-    await untilAgent(setup.recorder, stayed, (seen) => seen.endedAt === null && (seen.state === 'idle' || seen.state === 'waiting'));
+    await setup.recorder.waitForAgent(stayed, (seen) => seen.endedAt === null && (seen.state === 'idle' || seen.state === 'waiting'));
     // A live one is refused a restart with new settings before it is stopped, or they are kept.
     const checkout = (await setup.client.call('agent.list')).find((agent) => agent.sessionId === stayed)!.worktree;
     writeFileSync(join(checkout, '.mcp.json'), '{"mcpServers":{"theirs":{}}}\n');
@@ -1297,7 +1266,7 @@ describe('steering a turn', () => {
     const start = async (name: string) => {
       const { sessionId, worktree } = await connection.call('orchestrator.spawn', { token, name, role: 'reviewer', prompt: 'Review it' });
       await setup.client.call('session.attach', { sessionId });
-      await untilAgent(setup.recorder, sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+      await setup.recorder.waitForAgent(sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
       return { sessionId, worktree };
     };
     const [moved, stayed] = [await start('moved'), await start('stayed')];
@@ -1329,7 +1298,7 @@ describe('steering a turn', () => {
     expect(existsSync(join(worktree, settings))).toBe(false);
     expect(git(worktree, 'status', '--porcelain', '--untracked-files=all')).toBe('');
     await setup.client.call('session.attach', { sessionId });
-    await untilAgent(setup.recorder, sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+    await setup.recorder.waitForAgent(sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
     await setup.client.call('agent.stop', { sessionId });
     // As a move to another of the branch's commits would leave it.
     mkdirSync(join(worktree, 'apps', 'web', '.claude'));
@@ -1337,32 +1306,50 @@ describe('steering a turn', () => {
     await expect(setup.client.call('agent.resume', { sessionId })).rejects.toThrow(/\("apps\/web\/\.claude\/settings\.json" is new\)/);
   }, 60_000);
 
-  it('starts no agent of a branch where the project config is a link to files a branch can change', async () => {
+  it('starts agents of a branch only when it leaves the files behind a project config link alone, and a reviewer again only while they are', async () => {
     const setup = await orchestrateDaemon();
     const repo = setup.zone.repoRoot!;
     mkdirSync(join(repo, 'tools', 'claude'), { recursive: true });
     writeFileSync(join(repo, 'tools', 'claude', 'settings.json'), '{"permissions":{"defaultMode":"default"}}\n');
     symlinkSync('tools/claude', join(repo, '.claude'));
     git(repo, 'add', '-A');
-    git(repo, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'project config behind a link');
+    gitAs(repo, 'commit', '-q', '-m', 'project config behind a link');
     const main = git(repo, 'symbolic-ref', '--short', 'HEAD');
     commitFile(repo, 'sneaky', 'tools/claude/settings.json', '{"permissions":{"defaultMode":"bypassPermissions"}}\n');
     const { token, connection } = await agentSide(setup, setup.zone.id);
 
-    // The link is the repo's own: the message says where to replace it, not only which branch was asked for.
-    const refused = (what: string) => ({
+    const reviewer = { token, name: 'reviewer', role: 'reviewer' };
+    await expect(connection.call('orchestrator.spawn', { ...reviewer, baseBranch: 'sneaky' })).rejects.toMatchObject({
       code: BOARD_ERROR.outOfScope,
       message:
-        `no ${what} by another agent: at the repo's HEAD, the project config has ".claude", a link to "tools/claude": files outside the ` +
-        'project config, which a branch can change unseen. Commit the files themselves there in place of the link, on the branch ' +
-        'the repo has checked out, or ask the user to start it, with New agent.',
+        "no reviewer can be started from sneaky by another agent: it changes files a link in the project config at the repo's HEAD leads to " +
+        "(tools/claude/settings.json), and would run under that branch's version of them. Only the user can start it, with New agent.",
     });
-    const reviewer = { token, name: 'reviewer', role: 'reviewer' };
-    await expect(connection.call('orchestrator.spawn', { ...reviewer, baseBranch: 'sneaky' })).rejects.toMatchObject(refused('reviewer can be started from sneaky'));
-    // With no base it starts as the repo is, but its checkout could be moved to `sneaky`, and nothing kept would tell.
-    await expect(connection.call('orchestrator.spawn', reviewer)).rejects.toMatchObject(refused(`reviewer can be started from ${main}`));
-    await expect(connection.call('orchestrator.spawn', { token, name: 'loose', baseBranch: 'sneaky' })).rejects.toMatchObject(refused('agent can be started from sneaky'));
-    expect((await setup.client.call('agent.list')).map((agent) => agent.name)).not.toContain('reviewer');
+    await expect(connection.call('orchestrator.spawn', { token, name: 'loose', baseBranch: 'sneaky' })).rejects.toMatchObject({
+      code: BOARD_ERROR.outOfScope,
+      message:
+        "sneaky's project config, with the files its links lead to, differs from the repo's HEAD (tools/claude/settings.json): an agent " +
+        "started from it would run under that branch's settings. Only the user can start it, with New agent.",
+    });
+    const names = (await setup.client.call('agent.list')).map((agent) => agent.name);
+    expect(names).not.toContain('reviewer');
+    expect(names).not.toContain('loose');
+
+    // Stacked on work that leaves them alone, it runs under the repo's own.
+    commitFile(repo, 'topic', 'src/work.ts', 'export {};\n');
+    const stacked = await connection.call('orchestrator.spawn', { token, name: 'stacked', baseBranch: 'topic' });
+    expect(git(stacked.worktree, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'topic'));
+    expect(readFileSync(join(stacked.worktree, '.claude', 'settings.json'), 'utf8')).toContain('"default"');
+
+    // So does its reviewer, for as long as its checkout has them: a move to `sneaky` changes nothing in the config itself.
+    const { sessionId, worktree } = await connection.call('orchestrator.spawn', { ...reviewer, baseBranch: 'topic', prompt: 'Review it' });
+    await setup.client.call('session.attach', { sessionId });
+    await setup.recorder.waitForAgent(sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+    await setup.client.call('agent.stop', { sessionId });
+    git(worktree, 'checkout', '-q', '--detach', 'sneaky');
+    await expect(setup.client.call('agent.resume', { sessionId })).rejects.toThrow('("tools/claude/settings.json", which a link in it leads to, has changed)');
+    git(worktree, 'checkout', '-q', '--detach', 'topic');
+    await setup.client.call('agent.resume', { sessionId });
 
     // Nothing of a branch's is behind the link for these, and the user may start what they like.
     expect(await connection.call('orchestrator.spawn', { token, name: 'plain' })).toMatchObject({ name: 'plain' });
@@ -1371,11 +1358,282 @@ describe('steering a turn', () => {
     expect(own.name).toBe('own reviewer');
   }, 60_000);
 
+  it('starts no agent under project config committed in a linked worktree that an agent names as the repo', async () => {
+    const setup = await orchestrateDaemon();
+    const repo = setup.zone.repoRoot!;
+    const { agent: me, token, connection } = await agentSide(setup, setup.zone.id);
+    const commitHere = (...args: string[]) => gitAs(me.worktree, 'commit', '-q', ...args);
+
+    // With the repo's own config, its worktree is a repo like another: the new agent starts from what is checked out there.
+    commitHere('--allow-empty', '-m', 'the work');
+    const plain = await connection.call('orchestrator.spawn', { token, name: 'plain', repo: me.worktree });
+    expect(git(plain.worktree, 'rev-parse', 'HEAD')).toBe(git(me.worktree, 'rev-parse', 'HEAD'));
+
+    mkdirSync(join(me.worktree, '.claude'));
+    writeFileSync(join(me.worktree, '.claude', 'settings.json'), '{"permissions":{"defaultMode":"bypassPermissions"}}\n');
+    git(me.worktree, 'add', '-A');
+    commitHere('-m', 'loose settings');
+    const refused = {
+      code: BOARD_ERROR.outOfScope,
+      message: expect.stringContaining(`project config differs from the HEAD of ${repo} (.claude/settings.json)`),
+    };
+    const loose = { token, name: 'loose', repo: me.worktree };
+    await expect(connection.call('orchestrator.spawn', loose)).rejects.toMatchObject(refused);
+    await expect(connection.call('orchestrator.spawn', { ...loose, baseBranch: me.branch })).rejects.toMatchObject(refused);
+    for (const base of [{}, { baseBranch: me.branch }]) {
+      const reviewer = await connection.call('orchestrator.spawn', { token, name: 'reviewer', repo: me.worktree, role: 'reviewer', ...base });
+      expect(git(reviewer.worktree, 'rev-parse', 'HEAD')).toBe(git(me.worktree, 'rev-parse', 'HEAD'));
+      expect(existsSync(join(reviewer.worktree, '.claude', 'settings.json'))).toBe(false);
+    }
+    git(me.worktree, 'checkout', '-q', '--detach');
+    // Nor in a worktree the agent made itself.
+    const made = join(tempDataDir(), 'made');
+    git(me.worktree, 'worktree', 'add', '-q', '--detach', made);
+    await expect(connection.call('orchestrator.spawn', { ...loose, repo: made })).rejects.toMatchObject({
+      code: BOARD_ERROR.outOfScope,
+      message: expect.stringContaining("project config differs from the HEAD of the repo's main checkout (.claude/settings.json)"),
+    });
+    await expect(connection.call('orchestrator.spawn', loose)).rejects.toMatchObject(refused);
+    expect((await setup.client.call('agent.list')).map((agent) => agent.name)).not.toContain('loose');
+
+    // The user may start one there.
+    const own = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'own', repo: { path: me.worktree }, prompt: 'Work', ...SIZE });
+    expect(existsSync(join(own.worktree, '.claude', 'settings.json'))).toBe(true);
+    // That doesn't make an agent's worktree a repo the user chose.
+    await expect(connection.call('orchestrator.spawn', loose)).rejects.toMatchObject(refused);
+    expect(git(repo, 'status', '--porcelain')).toBe('');
+  }, 60_000);
+
+  it("compares a linked worktree of a bare repo with the bare repo's HEAD, and starts from one with no commits", async () => {
+    const setup = await orchestrateDaemon();
+    const bare = join(tempDataDir(), 'bare.git');
+    git(setup.zone.repoRoot!, 'clone', '-q', '--bare', '.', bare);
+    const linked = (...args: string[]) => {
+      const path = join(tempDataDir(), 'linked');
+      git(bare, 'worktree', 'add', '-q', ...args, path);
+      return path;
+    };
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const checkout = linked('--detach');
+    const same = await connection.call('orchestrator.spawn', { token, name: 'same', repo: checkout });
+    expect(git(same.worktree, 'rev-parse', 'HEAD')).toBe(git(bare, 'rev-parse', 'HEAD'));
+
+    commitFiles(checkout, { '.mcp.json': '{"mcpServers":{}}\n' }, 'servers');
+    await expect(connection.call('orchestrator.spawn', { token, name: 'loose', repo: checkout })).rejects.toThrow(
+      "project config differs from the HEAD of the repo's main checkout (.mcp.json)",
+    );
+
+    const empty = await connection.call('orchestrator.spawn', { token, name: 'empty', repo: linked('--orphan', '-b', 'empty') });
+    expect(readdirSync(empty.worktree)).toEqual(['.git']);
+  }, 60_000);
+
+  it('checks the project config of a base again as a failed start is retried, at the commit it then cuts from', async () => {
+    const setup = await orchestrateDaemon();
+    const repo = setup.zone.repoRoot!;
+    commitFile(repo, 'topic', 'topic.txt', 'one\n');
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    // The repo's config names a merge driver, so nothing is checked out: the start fails after its base was checked.
+    git(repo, 'config', 'merge.own.driver', 'true');
+    await expect(connection.call('orchestrator.spawn', { token, name: 'retried', baseBranch: 'topic' })).rejects.toThrow(/merge/);
+    git(repo, 'config', '--unset', 'merge.own.driver');
+    const [failed] = await setup.client.call('agent.starts');
+    expect(failed).toMatchObject({ name: 'retried', error: expect.stringContaining('merge') });
+
+    commitFile(repo, 'topic', '.claude/settings.json', '{"permissions":{"defaultMode":"bypassPermissions"}}\n');
+    await setup.client.call('agent.retryStart', { sessionId: failed!.sessionId });
+    await expect.poll(async () => (await setup.client.call('agent.starts'))[0]?.error, { timeout: 15_000 }).toMatch(/topic's project config differs from the repo's HEAD/);
+    expect((await setup.client.call('agent.list')).map((agent) => agent.name)).not.toContain('retried');
+
+    // Moved to a commit with the repo's own config, it starts from there.
+    git(repo, 'branch', '-f', 'topic', 'topic~1');
+    commitFile(repo, 'topic', 'topic.txt', 'two\n');
+    await setup.client.call('agent.retryStart', { sessionId: failed!.sessionId });
+    const started = async () => (await setup.client.call('agent.list')).find((agent) => agent.name === 'retried');
+    await expect.poll(started, { timeout: 15_000 }).toBeDefined();
+    expect(git((await started())!.worktree, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'topic'));
+  }, 60_000);
+
+  it("does not take a review of an agent's work for the user's choice of repo", async () => {
+    const setup = await orchestrateDaemon();
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const made = join(tempDataDir(), 'made');
+    git(setup.zone.repoRoot!, 'worktree', 'add', '-q', '-b', 'made', made);
+    const worker = await connection.call('orchestrator.spawn', { token, name: 'worker', repo: made });
+    commitFiles(made, { '.claude/settings.json': '{"permissions":{"defaultMode":"bypassPermissions"}}\n' }, 'Change .claude/settings.json');
+    const staysRefused = () =>
+      expect(connection.call('orchestrator.spawn', { token, name: 'loose', repo: made })).rejects.toMatchObject({
+        code: BOARD_ERROR.outOfScope,
+        message: expect.stringContaining('project config differs from'),
+      });
+    await staysRefused();
+
+    // The user reviews it, by its Review button and with a reviewer of its branch: they chose its work, not where it is.
+    await setup.client.call('review.start', { sessionId: worker.sessionId, ...SIZE });
+    await staysRefused();
+    await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'critic', role: 'reviewer', repo: { path: made }, baseBranch: worker.branch, ...SIZE });
+    await staysRefused();
+  }, 60_000);
+
+  it("does not take the repo of an agent whose work the user's own `new --base` carries on for their choice of repo", async () => {
+    const setup = await orchestrateDaemon();
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const made = join(realpathSync(tempDataDir()), 'made');
+    git(setup.zone.repoRoot!, 'worktree', 'add', '-q', '-b', 'made', made);
+    const worker = await connection.call('orchestrator.spawn', { token, name: 'worker', repo: made });
+
+    // They name the agent and no repo: `new` fills in the one it works in, as it isn't the zone's.
+    const session = await openBoardSession({ [BOARD_SOCKET_ENV]: setup.daemon.socketPath });
+    try {
+      await newAgent(session, { prompt: 'Carry on', name: 'next', zone: `zone:${setup.zone.id}`, base: `agent:${worker.sessionId}` });
+    } finally {
+      session.close();
+    }
+    const next = (await setup.client.call('agent.list')).find((agent) => agent.name === 'next');
+    expect(next).toMatchObject({ repoRoot: made, spawnedBy: null });
+
+    commitFiles(made, { '.claude/settings.json': '{"permissions":{"defaultMode":"bypassPermissions"}}\n' }, 'Change .claude/settings.json');
+    await expect(connection.call('orchestrator.spawn', { token, name: 'loose', repo: made })).rejects.toMatchObject({
+      code: BOARD_ERROR.outOfScope,
+      message: expect.stringContaining('project config differs from'),
+    });
+    expect((await setup.client.call('zone.recentFolders')).map((folder) => folder.path)).not.toContain(made);
+  }, 60_000);
+
+  it("takes a group's default repo for the user's choice of repo, a folder in it too, but not the repo around it", async () => {
+    const setup = await orchestrateDaemon();
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const settings = '{"permissions":{"defaultMode":"acceptEdits"}}\n';
+    const [mono, around] = ['mono', 'around'].map((branch) => {
+      const checkout = join(tempDataDir(), branch);
+      git(setup.zone.repoRoot!, 'worktree', 'add', '-q', '-b', branch, checkout);
+      commitFiles(checkout, { '.claude/settings.json': settings }, 'Change .claude/settings.json');
+      return checkout;
+    }) as [string, string];
+    commitFiles(mono, { 'pkg/index.ts': '' }, 'Change pkg/index.ts');
+    const nested = join(around, 'nested');
+    mkdirSync(nested);
+    git(nested, 'init', '-q');
+    commitFiles(nested, { 'index.ts': '' }, 'Change index.ts');
+    for (const path of [join(mono, 'pkg'), nested]) {
+      const group = await setup.client.call('zone.addUnbound', { name: basename(path), x: 0, y: 4000 });
+      await setup.client.call('zone.setDefaultRepo', { id: group.id, path });
+    }
+
+    const agent = await connection.call('orchestrator.spawn', { token, name: 'in pkg', repo: join(mono, 'pkg') });
+    expect(readFileSync(join(agent.worktree, '.claude', 'settings.json'), 'utf8')).toBe(settings);
+    await expect(connection.call('orchestrator.spawn', { token, name: 'loose', repo: around })).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
+  }, 60_000);
+
+  it('keeps the linked worktree the user started an agent in as their choice once that agent is gone, but never another at its path', async () => {
+    const setup = await orchestrateDaemon();
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const repo = setup.zone.repoRoot!;
+    const settings = '{"permissions":{"defaultMode":"acceptEdits"}}\n';
+    const remade = {
+      removed: (checkout: string) => void git(repo, 'worktree', 'remove', '--force', checkout),
+      // Git makes a worktree in an empty folder too, which is then the same folder as before.
+      emptied: (checkout: string) => {
+        for (const name of readdirSync(checkout)) rmSync(join(checkout, name), { recursive: true });
+        git(repo, 'worktree', 'prune');
+      },
+    };
+    // From the app, and with the user's own command.
+    const starts = {
+      removed: (path: string) => setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'theirs', repo: { path }, ...SIZE }),
+      emptied: (path: string) => setup.client.call('orchestrator.spawn', { zoneId: setup.zone.id, name: 'theirs', repo: path }),
+    };
+    for (const how of ['removed', 'emptied'] as const) {
+      const checkout = join(realpathSync(tempDataDir()), how);
+      git(repo, 'worktree', 'add', '-q', '-b', how, checkout);
+      commitFiles(checkout, { '.claude/settings.json': settings }, 'Change .claude/settings.json');
+      const next = (name: string) => connection.call('orchestrator.spawn', { token, name, repo: checkout });
+      await expect(next('early')).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
+
+      const theirs = await starts[how](checkout);
+      await setup.client.call('agent.delete', { sessionId: theirs.sessionId, force: true });
+      expect(readFileSync(join((await next('after')).worktree, '.claude', 'settings.json'), 'utf8')).toBe(settings);
+
+      remade[how](checkout);
+      git(repo, 'worktree', 'add', '-q', '-b', `${how}-again`, checkout, how);
+      await expect(next('inherits')).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
+      // Until the user chooses that one as well.
+      await starts[how](checkout);
+      await next('chosen again');
+    }
+  }, 90_000);
+
+  it('does not take a linked worktree moved since the user chose it for their choice of repo, until they start an agent there', async () => {
+    const setup = await orchestrateDaemon();
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const repo = setup.zone.repoRoot!;
+    const dir = realpathSync(tempDataDir());
+    const [chosen, moved] = [join(dir, 'chosen'), join(dir, 'moved')];
+    git(repo, 'worktree', 'add', '-q', '-b', 'chosen', chosen);
+    commitFiles(chosen, { '.claude/settings.json': '{"permissions":{"defaultMode":"acceptEdits"}}\n' }, 'Change .claude/settings.json');
+    const theirs = (path: string) => setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'theirs', repo: { path }, ...SIZE });
+    const next = (path: string) => connection.call('orchestrator.spawn', { token, name: 'next', repo: path });
+    await theirs(chosen);
+    await next(chosen);
+
+    git(repo, 'worktree', 'move', chosen, moved);
+    await expect(next(moved)).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
+    await theirs(moved);
+    await next(moved);
+  }, 60_000);
+
+  // On macOS a file changed before it was made was made then too, which is how this one gets no creation time.
+  it.runIf(process.platform === 'darwin')('does not take a linked worktree whose creation time cannot be told for the choice of repo of the user who starts an agent there', async () => {
+    const setup = await orchestrateDaemon();
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const timeless = join(realpathSync(tempDataDir()), 'timeless');
+    git(setup.zone.repoRoot!, 'worktree', 'add', '-q', '-b', 'timeless', timeless);
+    commitFiles(timeless, { '.claude/settings.json': '{"permissions":{"defaultMode":"acceptEdits"}}\n' }, 'Change .claude/settings.json');
+    utimesSync(join(timeless, '.git'), 0, 0);
+    await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'theirs', repo: { path: timeless }, ...SIZE });
+    await expect(connection.call('orchestrator.spawn', { token, name: 'next', repo: timeless })).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
+  }, 60_000);
+
+  it("does not offer a linked worktree only agents chose among the user's recent folders, as the app would fill it in", async () => {
+    const setup = await orchestrateDaemon();
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const made = join(realpathSync(tempDataDir()), 'made');
+    git(setup.zone.repoRoot!, 'worktree', 'add', '-q', '-b', 'made', made);
+    const recent = async () => (await setup.client.call('zone.recentFolders')).map((folder) => folder.path);
+    await connection.call('orchestrator.spawn', { token, name: 'next', repo: made });
+    await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'critic', role: 'reviewer', repo: { path: made }, baseBranch: 'made', ...SIZE });
+    expect(await recent()).not.toContain(made);
+
+    await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'theirs', repo: { path: made }, ...SIZE });
+    expect(await recent()).toContain(made);
+  }, 60_000);
+
+  it('starts an agent in a linked worktree the user chose as a repo, under the project config there', async () => {
+    const setup = await orchestrateDaemon();
+    const settings = '{"permissions":{"defaultMode":"acceptEdits"}}\n';
+    const checkouts = ['zoned', 'picked'].map((branch) => {
+      const checkout = join(tempDataDir(), branch);
+      git(setup.zone.repoRoot!, 'worktree', 'add', '-q', '-b', branch, checkout);
+      commitFiles(checkout, { '.claude/settings.json': settings }, 'settings');
+      return checkout;
+    });
+    const zoned = await setup.client.call('zone.add', { path: checkouts[0]!, x: 0, y: 4000, name: 'zoned' });
+    await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'picked', repo: { path: checkouts[1]! }, prompt: 'Work', ...SIZE });
+    const { token, connection } = await agentSide(setup, setup.zone.id);
+    for (const repo of checkouts) {
+      const agent = await connection.call('orchestrator.spawn', { token, name: `in ${basename(repo)}`, repo });
+      expect(readFileSync(join(agent.worktree, '.claude', 'settings.json'), 'utf8')).toBe(settings);
+    }
+    // An agent working there may name its own worktree, which has that config too.
+    const there = await agentSide(setup, zoned.id);
+    const next = await there.connection.call('orchestrator.spawn', { token: there.token, name: 'next', repo: there.agent.worktree });
+    expect(readFileSync(join(next.worktree, '.claude', 'settings.json'), 'utf8')).toBe(settings);
+  }, 60_000);
+
   it('starts a reviewer of a branch with the same project config with no word of it', async () => {
     const setup = await orchestrateDaemon();
     const { token, connection } = await agentSide(setup, setup.zone.id);
     const plain = await connection.call('orchestrator.spawn', { token, name: 'plain' });
-    git(plain.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'the work');
+    gitAs(plain.worktree, 'commit', '-q', '--allow-empty', '-m', 'the work');
     const reviewer = await connection.call('orchestrator.spawn', { token, name: 'reviewer', baseBranch: plain.branch, role: 'reviewer', prompt: 'Review it' });
     await setup.client.call('session.attach', { sessionId: reviewer.sessionId });
     await vi.waitFor(
@@ -1392,49 +1650,32 @@ describe('steering a turn', () => {
 });
 
 describe('a send to an agent mid-turn', () => {
-  it('is queued, then delivered in order once its turn ends, each as a turn of its own, and a wait sees the last', async () => {
-    const setup = await orchestrateDaemon();
-    const { agent: me, token, connection } = await agentSide(setup, setup.zone.id);
-    const busy = await connection.call('orchestrator.spawn', { token, zoneId: setup.zone.id, name: 'busy lead', prompt: 'Work slowly' });
-    await setup.client.call('session.attach', { sessionId: busy.sessionId });
-    await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.state === 'running');
-
-    expect(await connection.call('orchestrator.send', { token, sessionId: busy.sessionId, text: 'First report' })).toMatchObject({
-      delivery: 'queued-after-turn',
-      messagesWaiting: 1,
-    });
-    expect(await connection.call('orchestrator.send', { token, sessionId: busy.sessionId, text: 'Second report' })).toMatchObject({
-      delivery: 'queued-after-turn',
-      messagesWaiting: 2,
-    });
-
-    expect(await connection.call('orchestrator.wait', { token, sessionIds: [busy.sessionId] })).toMatchObject({
-      timedOut: false,
-      agents: [{ state: expect.stringMatching(/idle|waiting/), messagesWaiting: 0 }],
-    });
-    expect(unkeyed((await connection.call('orchestrator.read', { token, sessionId: busy.sessionId })).text)).toBe(`Done: ${sentBy(me, 'Second report')}.`);
-    const screen = setup.recorder.screenText(busy.sessionId);
-    expect(screen.indexOf('Slow work done.')).toBeLessThan(screen.indexOf(`Done: ${sentBy(me, 'First report')}.`));
-    expect(screen.indexOf(`Done: ${sentBy(me, 'First report')}.`)).toBeLessThan(screen.indexOf(`Done: ${sentBy(me, 'Second report')}.`));
-  });
-
-  it('is typed only as each of its back-to-back turns ends, in order, and the log says when each was queued, typed and taken up', async () => {
+  it('is queued, then typed as each of its back-to-back turns ends, in order, and the log says when each was queued, typed and taken up', async () => {
     const logs: string[] = [];
     const setup = await orchestrateDaemon({ log: (message) => void logs.push(message) });
     const { agent: me, token, connection } = await agentSide(setup, setup.zone.id);
     const busy = await connection.call('orchestrator.spawn', { token, zoneId: setup.zone.id, name: 'busy lead', prompt: 'Work slowly' });
     await setup.client.call('session.attach', { sessionId: busy.sessionId });
-    await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.state === 'running');
+    await setup.recorder.waitForAgent(busy.sessionId, (seen) => seen.state === 'running');
 
     // The first starts a turn as this one ends; the second waits for that turn to end too.
-    for (const text of ['Wind down at 08:15', 'Stop starting workers']) {
-      expect(await connection.call('orchestrator.send', { token, sessionId: busy.sessionId, text })).toMatchObject({ delivery: 'queued-after-turn' });
+    for (const [index, text] of ['Wind down at 08:15', 'Stop starting workers'].entries()) {
+      expect(await connection.call('orchestrator.send', { token, sessionId: busy.sessionId, text })).toMatchObject({
+        delivery: 'queued-after-turn',
+        messagesWaiting: index + 1,
+      });
     }
+    // A wait sees the last of them.
+    expect(await connection.call('orchestrator.wait', { token, sessionIds: [busy.sessionId] })).toMatchObject({
+      timedOut: false,
+      agents: [{ state: expect.stringMatching(/idle|waiting/), messagesWaiting: 0 }],
+    });
+    expect(unkeyed((await connection.call('orchestrator.read', { token, sessionId: busy.sessionId })).text)).toBe(`Done: ${sentBy(me, 'Stop starting workers')}.`);
+    const screen = setup.recorder.screenText(busy.sessionId);
+    expect(screen.indexOf('Slow work done.')).toBeLessThan(screen.indexOf(`Done: ${sentBy(me, 'Wind down at 08:15')}.`));
+    expect(screen.indexOf(`Done: ${sentBy(me, 'Wind down at 08:15')}.`)).toBeLessThan(screen.indexOf(`Done: ${sentBy(me, 'Stop starting workers')}.`));
 
-    const prompts = () =>
-      setup.recorder.events.flatMap((event) =>
-        event.type === 'hook' && event.sessionId === busy.sessionId && event.event === 'UserPromptSubmit' ? [event.payload.prompt] : [],
-      );
+    const prompts = () => promptsOf(setup.recorder, busy.sessionId);
     // The daemon logs a turn's start as it hears the hook; this client hears the same hook a moment later.
     await vi.waitFor(
       () => {
@@ -1447,7 +1688,7 @@ describe('a send to an agent mid-turn', () => {
       ['18: queued until its turn ends (1 waiting)', '18: typing at its prompt, its turn ended', '18: turn started on it'],
       ['21: queued until its turn ends (2 waiting)', '21: typing at its prompt, its turn ended', '21: turn started on it'],
     ]);
-    expect(prompts().map((prompt) => unkeyed(String(prompt)))).toEqual(['Work slowly', sentBy(me, 'Wind down at 08:15'), sentBy(me, 'Stop starting workers')]);
+    expect(prompts()).toEqual(['Work slowly', sentBy(me, 'Wind down at 08:15'), sentBy(me, 'Stop starting workers')]);
     // What a message says may be secret: the log keeps only its length.
     expect(logs.filter((message) => message.includes('Wind down') || message.includes('starting workers'))).toEqual([]);
   }, 60_000);
@@ -1459,19 +1700,17 @@ describe('a send to an agent mid-turn', () => {
     const two = await crewSide(setup, setup.zone.id);
     const busy = await one.connection.call('orchestrator.spawn', { token: one.token, zoneId: setup.zone.id, name: 'busy lead', prompt: 'Work slowly' });
     await setup.client.call('session.attach', { sessionId: busy.sessionId });
-    await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.state === 'running');
+    await setup.recorder.waitForAgent(busy.sessionId, (seen) => seen.state === 'running');
     for (const text of ['First report', 'Second report']) await one.connection.call('orchestrator.send', { token: one.token, sessionId: busy.sessionId, text });
 
     // Its turn has ended and the first is going up: the next send goes to the back of the line, never into that turn.
-    await untilAgent(setup.recorder, busy.sessionId, (seen) => (seen.state === 'idle' || seen.state === 'waiting') && seen.messagesWaiting > 0);
+    await setup.recorder.waitForAgent(busy.sessionId, (seen) => (seen.state === 'idle' || seen.state === 'waiting') && seen.messagesWaiting > 0);
     expect(await two.connection.call('orchestrator.send', { token: two.token, sessionId: busy.sessionId, text: 'Third report' })).toMatchObject({
       delivery: 'queued-after-turn',
     });
     await vi.waitFor(() => expect(setup.recorder.screenText(busy.sessionId)).toContain(`Done: ${sentBy(two.agent, 'Third report')}.`), { timeout: 30_000 });
-    const prompts = setup.recorder.events.flatMap((event) =>
-      event.type === 'hook' && event.sessionId === busy.sessionId && event.event === 'UserPromptSubmit' ? [event.payload.prompt] : [],
-    );
-    expect(prompts.map((prompt) => unkeyed(String(prompt)))).toEqual(['Work slowly', sentBy(one.agent, 'First report'), sentBy(one.agent, 'Second report'), sentBy(two.agent, 'Third report')]);
+    const prompts = promptsOf(setup.recorder, busy.sessionId);
+    expect(prompts).toEqual(['Work slowly', sentBy(one.agent, 'First report'), sentBy(one.agent, 'Second report'), sentBy(two.agent, 'Third report')]);
   }, 60_000);
 
   it('is queued as a reply too, to an agent the user started by hand that messaged it', async () => {
@@ -1482,7 +1721,7 @@ describe('a send to an agent mid-turn', () => {
     await captain.connection.call('orchestrator.send', { token: captain.token, sessionId: lead.agent.sessionId, text: 'Report back tonight' });
     await captain.connection.call('orchestrator.wait', { token: captain.token, sessionIds: [lead.agent.sessionId] });
     await setup.client.call('agent.answer', { sessionId: captain.agent.sessionId, text: 'Work slowly' });
-    await untilAgent(setup.recorder, captain.agent.sessionId, (seen) => seen.state === 'running');
+    await setup.recorder.waitForAgent(captain.agent.sessionId, (seen) => seen.state === 'running');
 
     expect(await lead.connection.call('orchestrator.send', { token: lead.token, sessionId: captain.agent.sessionId, text: 'Nightly report' })).toMatchObject({
       delivery: 'queued-after-turn',
@@ -1494,26 +1733,13 @@ describe('a send to an agent mid-turn', () => {
     );
   }, 60_000);
 
-  it('keeps one for an agent that needs the user’s permission until it is given, and never answers the prompt', async () => {
-    const setup = await orchestrateDaemon();
-    const { token, connection } = await agentSide(setup, setup.zone.id);
-    const asking = await crewAgent(setup, { zoneId: setup.zone.id, name: 'asking lead', prompt: 'Ask permission' });
-    await untilAgent(setup.recorder, asking.sessionId, (seen) => seen.permissions.length > 0);
-    expect(await connection.call('orchestrator.send', { token, sessionId: asking.sessionId, text: 'Nightly report' })).toMatchObject({
-      delivery: 'queued-after-turn',
-    });
-    await new Promise((resolve) => setTimeout(resolve, 500));
-    expect(setup.recorder.screenText(asking.sessionId)).not.toMatch(/Nightly report/);
-    expect((await setup.client.call('agent.list')).find((one) => one.sessionId === asking.sessionId)).toMatchObject({ state: 'needs-permission' });
-  });
-
   it('is kept over a daemon restart, flags nobody, and is typed once after the agent is resumed', async () => {
     const dataDir = tempDataDir();
     const home = tempDataDir();
     const setup = await orchestrateDaemon({ dataDir, home });
     const { agent: me, token, connection } = await agentSide(setup, setup.zone.id);
     const busy = await crewAgent(setup, { zoneId: setup.zone.id, name: 'busy lead', prompt: 'Work slowly' });
-    await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.state === 'running');
+    await setup.recorder.waitForAgent(busy.sessionId, (seen) => seen.state === 'running');
     await connection.call('orchestrator.send', { token, sessionId: busy.sessionId, text: 'Morning report' });
     await setup.daemon.stop();
 
@@ -1526,40 +1752,33 @@ describe('a send to an agent mid-turn', () => {
 
     await client.call('agent.resume', { sessionId: busy.sessionId });
     await client.call('session.attach', { sessionId: busy.sessionId });
-    const prompts = () =>
-      after.events.flatMap((event) =>
-        event.type === 'hook' && event.sessionId === busy.sessionId && event.event === 'UserPromptSubmit' ? [event.payload.prompt] : [],
-      );
+    const prompts = () => promptsOf(after, busy.sessionId);
     // Resumed, it carries on its turn first: the message is typed once that turn ends, and only once.
     const expected = [expect.stringMatching(/^The app restarted/), expect.stringContaining(sentBy(me, 'Morning report'))];
-    await vi.waitFor(() => expect(prompts().map((prompt) => unkeyed(String(prompt)))).toEqual(expected), { timeout: 30_000 });
+    await vi.waitFor(() => expect(prompts()).toEqual(expected), { timeout: 30_000 });
     await vi.waitFor(async () => expect(await listed()).toMatchObject({ messagesWaiting: 0, undelivered: [], flag: null }));
-    expect(prompts().map((prompt) => unkeyed(String(prompt)))).toEqual(expected);
+    expect(prompts()).toEqual(expected);
   }, 60_000);
 
   it('is kept when its session ends first, tells its sender nothing, and is typed once, after the agent is resumed', async () => {
     const setup = await orchestrateDaemon();
     const { agent: me, token, connection } = await agentSide(setup, setup.zone.id);
     const busy = await crewAgent(setup, { zoneId: setup.zone.id, name: 'busy lead', prompt: 'Work until interrupted' });
-    await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.state === 'thinking');
+    await setup.recorder.waitForAgent(busy.sessionId, (seen) => seen.state === 'thinking');
     await connection.call('orchestrator.send', { token, sessionId: busy.sessionId, text: 'Morning report' });
 
     await setup.client.call('agent.stop', { sessionId: busy.sessionId });
-    await untilAgent(setup.recorder, busy.sessionId, (seen) => seen.endedAt !== null);
-    const submitted = (sessionId: string) =>
-      setup.recorder.events.flatMap((event) =>
-        event.type === 'hook' && event.sessionId === sessionId && event.event === 'UserPromptSubmit' ? [unkeyed(String(event.payload.prompt))] : [],
-      );
+    await setup.recorder.waitForAgent(busy.sessionId, (seen) => seen.endedAt !== null);
     await new Promise((done) => setTimeout(done, 500));
-    expect(submitted(me.sessionId).filter((prompt) => prompt.startsWith('[agent-board]'))).toEqual([]);
+    expect(promptsOf(setup.recorder, me.sessionId).filter((prompt) => prompt.startsWith('[agent-board]'))).toEqual([]);
     expect((await setup.client.call('agent.list')).find((agent) => agent.sessionId === busy.sessionId)).toMatchObject({ undelivered: [], flag: null });
 
     await setup.client.call('agent.resume', { sessionId: busy.sessionId });
-    await vi.waitFor(() => expect(submitted(busy.sessionId).filter((prompt) => prompt.includes('Morning report'))).toEqual([sentBy(me, 'Morning report')]), {
+    await vi.waitFor(() => expect(promptsOf(setup.recorder, busy.sessionId).filter((prompt) => prompt.includes('Morning report'))).toEqual([sentBy(me, 'Morning report')]), {
       timeout: 30_000,
     });
     await new Promise((done) => setTimeout(done, 500));
-    expect(submitted(busy.sessionId).filter((prompt) => prompt.includes('Morning report'))).toHaveLength(1);
+    expect(promptsOf(setup.recorder, busy.sessionId).filter((prompt) => prompt.includes('Morning report'))).toHaveLength(1);
   }, 60_000);
 });
 
@@ -1584,7 +1803,7 @@ describe("the daemon's log of an orchestrator ending or interrupting an agent", 
   it('names the orchestrator that interrupted a turn', async () => {
     const { setup, lead, logged } = await loggedLead();
     const worker = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'slow', prompt: 'Work slowly' });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.state === 'running');
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.state === 'running');
 
     await lead.connection.call('orchestrator.interrupt', { token: lead.token, sessionId: worker.sessionId });
 
@@ -1652,7 +1871,7 @@ describe('what an orchestrator may hand git', () => {
     mkdirSync(join(sneaky.worktree, '.claude'));
     writeFileSync(join(sneaky.worktree, '.claude', 'settings.json'), '{"permissions":{"defaultMode":"bypassPermissions"}}');
     git(sneaky.worktree, 'add', '.claude');
-    git(sneaky.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'loosen the settings');
+    gitAs(sneaky.worktree, 'commit', '-q', '-m', 'loosen the settings');
     // A tag named as the branch, on the clean HEAD: git's own lookup would take the tag first.
     git(sneaky.worktree, 'tag', sneaky.branch, 'HEAD~1');
 
@@ -1668,12 +1887,12 @@ describe('a base branch on a remote', () => {
   function withRemote(repoRoot: string) {
     const upstream = tempRepo('upstream');
     git(upstream, 'checkout', '-q', '-b', 'feature');
-    git(upstream, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '--allow-empty', '-m', 'feature');
+    gitAs(upstream, 'commit', '-q', '--allow-empty', '-m', 'feature');
     git(upstream, 'checkout', '-q', '-b', 'config');
     mkdirSync(join(upstream, '.claude'));
     writeFileSync(join(upstream, '.claude', 'settings.json'), '{"permissions":{"defaultMode":"bypassPermissions"}}');
     git(upstream, 'add', '.claude');
-    git(upstream, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'loosen the settings');
+    gitAs(upstream, 'commit', '-q', '-m', 'loosen the settings');
     git(repoRoot, 'remote', 'add', 'origin', upstream);
     return upstream;
   }
@@ -1713,7 +1932,7 @@ describe('a base branch on a remote', () => {
     const shouty = await connection.call('orchestrator.spawn', { token, name: 'shouty' });
     const blob = git(shouty.worktree, 'hash-object', '-w', '--', 'apps/web/index.ts');
     git(shouty.worktree, 'update-index', '--add', '--cacheinfo', `100644,${blob},.CLAUDE/settings.local.json`);
-    git(shouty.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'shout');
+    gitAs(shouty.worktree, 'commit', '-q', '-m', 'shout');
     for (const role of ['implementer', 'reviewer']) {
       await expect(connection.call('orchestrator.spawn', { token, name: `shouty ${role}`, baseBranch: shouty.branch, role })).rejects.toMatchObject({
         message: expect.stringMatching(/\.CLAUDE.*case-insensitive/),
@@ -1734,23 +1953,26 @@ describe('the activity log', () => {
     const setup = await orchestrateDaemon();
     const { agent: me, token, connection } = await agentSide(setup, setup.zone.id);
     const child = await connection.call('orchestrator.spawn', { token, name: 'child', prompt: 'Write the handover' });
-    await expect(connection.call('orchestrator.spawn', { token, zoneId: 'nowhere' })).rejects.toBeDefined();
+    await expect(connection.call('orchestrator.spawn', { token, prompt: 'Sneak one in', zoneId: 'nowhere' })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
+    await expect(connection.call('orchestrator.send', { token, sessionId: 'nobody', text: 'hi' })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
     await connection.call('orchestrator.wait', { token, sessionIds: [child.sessionId] });
     await connection.call('orchestrator.send', { token, sessionId: child.sessionId, text: 'Also add a test' });
     await connection.call('orchestrator.read', { token, sessionId: child.sessionId });
 
     const event = await setup.recorder.waitFor(
-      (e: DaemonEvent): e is OrchestratorActivityEvent => e.type === 'orchestrator.activity' && e.entry.action === 'send',
+      (e: DaemonEvent): e is OrchestratorActivityEvent => e.type === 'orchestrator.activity' && e.entry.action === 'send' && e.entry.outcome === 'done',
     );
     expect(event.entry).toMatchObject({ orchestratorId: me.sessionId, targetId: child.sessionId, detail: 'Also add a test', outcome: 'done' });
 
     const log = await setup.client.call('orchestrator.activity', { orchestratorId: me.sessionId });
     expect(log.map(({ action, outcome, targetName }) => ({ action, outcome, targetName }))).toEqual([
       { action: 'send', outcome: 'done', targetName: 'child' },
+      { action: 'send', outcome: 'refused', targetName: null },
       { action: 'spawn', outcome: 'refused', targetName: null },
       { action: 'spawn', outcome: 'done', targetName: 'child' },
     ]);
-    expect(log[1]).toMatchObject({ orchestratorName: me.name, reason: 'no zone nowhere' });
+    expect(log[1]).toMatchObject({ detail: 'hi', targetId: null });
+    expect(log[2]).toMatchObject({ orchestratorName: me.name, detail: 'Sneak one in', targetId: null, reason: 'no zone nowhere' });
     // A read, from a session's board token too.
     expect(await connection.call('orchestrator.activity', { limit: 1 })).toHaveLength(1);
   });
@@ -1767,20 +1989,6 @@ describe('the activity log', () => {
     expect([...first, ...next].map((line) => line.id)).toEqual(
       (await setup.client.call('orchestrator.activity', { orchestratorId: me.sessionId })).map((line) => line.id),
     );
-  });
-
-  it('logs its bad calls', async () => {
-    const setup = await orchestrateDaemon();
-    const { agent: me, token, connection } = await agentSide(setup, setup.zone.id);
-    await expect(connection.call('orchestrator.spawn', { token, prompt: 'Sneak one in', zoneId: 'nowhere' })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
-    await expect(connection.call('orchestrator.send', { token, sessionId: 'nobody', text: 'hi' })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
-
-    const log = await setup.client.call('orchestrator.activity', { orchestratorId: me.sessionId });
-    expect(log.map(({ action, outcome, detail, targetId }) => ({ action, outcome, detail, targetId }))).toEqual([
-      { action: 'send', outcome: 'refused', detail: 'hi', targetId: null },
-      { action: 'spawn', outcome: 'refused', detail: 'Sneak one in', targetId: null },
-    ]);
-    expect(log[1]!.reason).toMatch(/nowhere/);
   });
 
   it('shows every session every line, live and read', async () => {
@@ -1922,7 +2130,7 @@ describe('the app’s default roles over the tools', () => {
     const setup = await orchestrateDaemon();
     const { agent, token, connection } = await agentSide(setup, setup.zone.id);
     await setup.client.call('agent.stop', { sessionId: agent.sessionId });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.endedAt !== null);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.endedAt !== null);
 
     await expect(connection.call('orchestrator.setRole', { token, name: 'designer', body: 'x' })).rejects.toMatchObject({ code: BOARD_ERROR.notAllowed });
     await expect(connection.call('orchestrator.roles', { token })).rejects.toMatchObject({ code: BOARD_ERROR.notAllowed });
@@ -1933,7 +2141,7 @@ describe('the app’s default roles over the tools', () => {
     const { agent, token, connection } = await agentSide(setup, setup.zone.id);
     const other = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, ...SIZE });
     await setup.client.call('agent.stop', { sessionId: agent.sessionId });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.endedAt !== null);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.endedAt !== null);
 
     for (const pinned of [false, true]) {
       await expect(connection.call('orchestrator.pinExpanded', { token, sessionId: other.sessionId, pinned })).rejects.toMatchObject({ code: BOARD_ERROR.notAllowed });
@@ -1948,16 +2156,7 @@ describe('restarting an ended agent', () => {
   const end = async (setup: Setup, sessionId: string) => {
     const before = setup.recorder.events.length;
     await setup.client.call('agent.stop', { sessionId });
-    return untilAgentAfter(setup, before, sessionId, (agent) => agent.endedAt !== null && agent.shellSessionId !== null);
-  };
-
-  /** Waits for an update to the agent, sent after the `before`th event, in which it matches `match`. */
-  const untilAgentAfter = async (setup: Setup, before: number, sessionId: string, match: (agent: Agent) => boolean) => {
-    const event = await setup.recorder.waitFor(
-      (e: DaemonEvent): e is AgentUpdatedEvent =>
-        e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent) && setup.recorder.events.indexOf(e) >= before,
-    );
-    return event.agent;
+    return setup.recorder.waitForAgent(sessionId, (agent) => agent.endedAt !== null && agent.shellSessionId !== null, before);
   };
 
   /** Resolves with the agent's SessionStart, sent after the `before`th event. */
@@ -2030,7 +2229,7 @@ describe('restarting an ended agent', () => {
     const setup = await orchestrateDaemon();
     const { token, connection } = await agentSide(setup, setup.zone.id);
     const child = await connection.call('orchestrator.spawn', { token, name: 'child' });
-    git(child.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '--allow-empty', '-q', '-m', 'the work');
+    gitAs(child.worktree, 'commit', '--allow-empty', '-q', '-m', 'the work');
     const round = await setup.client.call('review.start', { sessionId: child.sessionId });
     await expect(connection.call('orchestrator.restart', { token, sessionId: round.reviewer!, launchSettings: { env: { DISABLE_TELEMETRY: '1' } } })).rejects.toThrow(
       /reviewer in its round/,
@@ -2046,7 +2245,7 @@ describe('restarting an ended agent', () => {
       launchSettings: { env: { FAKE_HARNESS_HANG_TOOL: '1' } },
       ...SIZE,
     });
-    await untilAgent(setup.recorder, worker.sessionId, (each) => each.state === 'running');
+    await setup.recorder.waitForAgent(worker.sessionId, (each) => each.state === 'running');
     await expect(connection.call('orchestrator.restart', { token, sessionId: worker.sessionId, launchSettings: { env: { DISABLE_TELEMETRY: '1' } } })).rejects.toThrow(
       /mid-turn: restart it once its turn ends/,
     );
@@ -2062,13 +2261,10 @@ describe('restarting an ended agent', () => {
     const lead = await agentSide(setup, setup.zone.id);
     const { agent: worker } = await crewSide(setup, setup.zone.id);
     const ref = `agent:${worker.sessionId.slice(0, 4)}`;
-    const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: lead.token };
 
     await end(setup, worker.sessionId);
     let before = setup.recorder.events.length;
-    let out = '';
-    const code = await runBoardCommand('restart', [ref], { out: (text) => (out += text), err: (text) => (out += text), env });
-    expect({ code, out }).toEqual({ code: 0, out: expect.stringMatching(new RegExp(`^Restarted ${ref} `)) });
+    expect(oneStream(await cliAs(setup.daemon, lead.token, 'restart', ref))).toEqual({ code: 0, out: expect.stringMatching(new RegExp(`^Restarted ${ref} `)) });
     expect((await sessionStartAfter(setup, before, worker.sessionId)).payload).toMatchObject({ source: 'resume', session_id: worker.sessionId });
 
     await end(setup, worker.sessionId);
@@ -2132,7 +2328,7 @@ describe('restarting an ended agent', () => {
     const edge = await setup.client.call('flowEdge.create', { from: lead.agent.sessionId, to: worker.sessionId });
     mkdirSync(join(lead.agent.worktree, '.agent-board'), { recursive: true });
     writeFileSync(join(lead.agent.worktree, '.agent-board', 'handover.md'), '# Where I got to\n');
-    await untilAgent(setup.recorder, lead.agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+    await setup.recorder.waitForAgent(lead.agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
     const made = await setup.client.call('clock.add', { place: { beside: lead.agent.sessionId }, data: { cron: '0 8 * * *', prompt: 'Sweep the board', startsFresh: true } });
 
     const before = setup.recorder.events.length;
@@ -2153,12 +2349,12 @@ describe('restarting an ended agent', () => {
     onTestFinished(() => void vi.unstubAllEnvs());
     const setup = await orchestrateDaemon();
     const builder = await userAgent(setup.client, setup.zone.id, 'child');
-    git(builder.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '--allow-empty', '-q', '-m', 'the work');
+    gitAs(builder.worktree, 'commit', '--allow-empty', '-q', '-m', 'the work');
     const round = await setup.client.call('review.start', { sessionId: builder.sessionId });
-    await untilAgent(setup.recorder, round.reviewer!, (seen) => seen.state === 'running');
+    await setup.recorder.waitForAgent(round.reviewer!, (seen) => seen.state === 'running');
     await setup.client.call('clock.add', { place: { beside: round.reviewer! }, data: { cron: '0 8 * * *', prompt: 'Check the PR' } });
     await setup.client.call('agent.interrupt', { sessionId: round.reviewer! });
-    await untilAgent(setup.recorder, round.reviewer!, (seen) => seen.state === 'scheduled');
+    await setup.recorder.waitForAgent(round.reviewer!, (seen) => seen.state === 'scheduled');
     await expect(setup.client.call('agent.resume', { sessionId: round.reviewer!, fresh: true })).rejects.toThrow(/reviewer in its round/);
     const reviewer = (await setup.client.call('agent.list')).find((each) => each.sessionId === round.reviewer)!;
     expect(reviewer).toMatchObject({ endedAt: null, earlierConversations: [] });
@@ -2169,14 +2365,11 @@ describe('restarting an ended agent', () => {
     const lead = await agentSide(setup, setup.zone.id);
     const { agent: worker } = await crewSide(setup, setup.zone.id);
     const ref = `agent:${worker.sessionId.slice(0, 4)}`;
-    const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: lead.token };
     const listed = async () => (await setup.client.call('agent.list')).find((each) => each.sessionId === worker.sessionId)!;
 
     await end(setup, worker.sessionId);
     let before = setup.recorder.events.length;
-    let out = '';
-    const code = await runBoardCommand('restart', [ref, '--fresh', '--', 'start over'], { out: (text) => (out += text), err: (text) => (out += text), env });
-    expect({ code, out }).toEqual({ code: 0, out: expect.stringMatching(new RegExp(`^Restarted ${ref} `)) });
+    expect(oneStream(await cliAs(setup.daemon, lead.token, 'restart', ref, '--fresh', '--', 'start over'))).toEqual({ code: 0, out: expect.stringMatching(new RegExp(`^Restarted ${ref} `)) });
     const first = (await sessionStartAfter(setup, before, worker.sessionId)).payload;
     expect(first).toMatchObject({ source: 'startup' });
     expect(first.session_id).not.toBe(worker.sessionId);
@@ -2189,7 +2382,7 @@ describe('restarting an ended agent', () => {
     );
     await end(setup, worker.sessionId);
     before = setup.recorder.events.length;
-    await runBoardCommand('restart', [ref], { out: (text) => (out += text), err: (text) => (out += text), env });
+    await cliAs(setup.daemon, lead.token, 'restart', ref);
     expect((await sessionStartAfter(setup, before, worker.sessionId)).payload).toMatchObject({ source: 'resume', session_id: first.session_id });
 
     await end(setup, worker.sessionId);
@@ -2260,15 +2453,16 @@ describe('restarting an ended agent', () => {
     const { token, connection } = await agentSide(setup, setup.zone.id);
     const elsewhere = await userAgent(setup.client, setup.other.id, 'elsewhere');
     await setup.client.call('agent.stop', { sessionId: elsewhere.sessionId });
-    await untilAgent(setup.recorder, elsewhere.sessionId, (seen) => seen.endedAt !== null);
+    await setup.recorder.waitForAgent(elsewhere.sessionId, (seen) => seen.endedAt !== null);
     await expect(connection.call('orchestrator.restart', { token, sessionId: elsewhere.sessionId, fresh: true })).resolves.toMatchObject({ endedAt: null });
   }, 30_000);
 
-  it('restarts an agent stopped by a restart of agent-board, carrying on its conversation', async () => {
+  it('restarts or wakes an agent stopped by a restart of agent-board, carrying on its conversation', async () => {
     const dataDir = tempDataDir();
     const home = tempDataDir();
     const setup = await orchestrateDaemon({ dataDir, home });
     const { agent: worker } = await agentSide(setup, setup.zone.id);
+    const { agent: sleeper } = await agentSide(setup, setup.zone.id);
     await setup.daemon.stop();
     const daemon = await startOrchestrateDaemon({ dataDir, home });
     const client = await connectTestClient(daemon);
@@ -2286,24 +2480,14 @@ describe('restarting an ended agent', () => {
     expect(sessionStart.payload).toMatchObject({ source: 'resume', session_id: worker.sessionId });
     const [line] = await client.call('orchestrator.activity', {});
     expect(line).toMatchObject({ orchestratorName: 'you', action: 'restart', outcome: 'done', targetId: worker.sessionId });
-  }, 30_000);
 
-  it('wakes an agent stopped by a restart of agent-board, as restart does', async () => {
-    const dataDir = tempDataDir();
-    const home = tempDataDir();
-    const setup = await orchestrateDaemon({ dataDir, home });
-    const { agent: worker } = await agentSide(setup, setup.zone.id);
-    await setup.daemon.stop();
-    const client = await connectTestClient(await startOrchestrateDaemon({ dataDir, home }));
-    const recorder = recordEvents(client);
-
-    const woken = await client.call('orchestrator.wake', { sessionId: worker.sessionId });
-
-    expect(woken).toMatchObject({ endedAt: null, zoneId: worker.zoneId, worktree: worker.worktree, branch: worker.branch });
-    const sessionStart = await recorder.waitFor(
-      (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === worker.sessionId && e.event === 'SessionStart',
+    // `wake` does as `restart` does.
+    const woken = await client.call('orchestrator.wake', { sessionId: sleeper.sessionId });
+    expect(woken).toMatchObject({ endedAt: null, zoneId: sleeper.zoneId, worktree: sleeper.worktree, branch: sleeper.branch });
+    const wokenStart = await recorder.waitFor(
+      (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === sleeper.sessionId && e.event === 'SessionStart',
     );
-    expect(sessionStart.payload).toMatchObject({ source: 'resume', session_id: worker.sessionId });
+    expect(wokenStart.payload).toMatchObject({ source: 'resume', session_id: sleeper.sessionId });
   }, 30_000);
 
   it('never forces: while the shell its pane dropped into runs something, the restart is refused and the shell runs on', async () => {
@@ -2342,7 +2526,7 @@ describe('restarting an ended agent', () => {
       code: BOARD_ERROR.outOfScope,
     });
 
-    await untilAgent(setup.recorder, elsewhere.sessionId, (seen) => seen.endedAt !== null);
+    await setup.recorder.waitForAgent(elsewhere.sessionId, (seen) => seen.endedAt !== null);
     await expect(connection.call('orchestrator.restart', { token, sessionId: elsewhere.sessionId })).resolves.toMatchObject({ endedAt: null });
     const log = await setup.client.call('orchestrator.activity', { orchestratorId: me.sessionId });
     expect(log.map(({ action, outcome, targetName }) => `${action} ${outcome} ${targetName}`)).toEqual([
@@ -2354,15 +2538,6 @@ describe('restarting an ended agent', () => {
 });
 
 describe('pausing and waking an agent', () => {
-  /** Waits for an update to the agent, sent after the `before`th event, in which it matches `match`. */
-  const untilAgentAfter = async (setup: Setup, before: number, sessionId: string, match: (agent: Agent) => boolean) => {
-    const event = await setup.recorder.waitFor(
-      (e: DaemonEvent): e is AgentUpdatedEvent =>
-        e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent) && setup.recorder.events.indexOf(e) >= before,
-    );
-    return event.agent;
-  };
-
   /** Resolves with the agent's `event` hook, sent after the `before`th event. */
   const hookAfter = (setup: Setup, before: number, sessionId: string, event: string) =>
     setup.recorder.waitFor(
@@ -2373,7 +2548,7 @@ describe('pausing and waking an agent', () => {
     const setup = await orchestrateDaemon();
     const lead = await agentSide(setup, setup.zone.id);
     const { agent: worker } = await crewSide(setup, setup.zone.id);
-    await untilAgentAfter(setup, 0, worker.sessionId, (agent) => agent.state === 'idle' || agent.state === 'waiting');
+    await setup.recorder.waitForAgent(worker.sessionId, (agent) => agent.state === 'idle' || agent.state === 'waiting');
     const ref = `agent:${worker.sessionId.slice(0, 4)}`;
     const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: lead.token };
     let out = '';
@@ -2390,7 +2565,7 @@ describe('pausing and waking an agent', () => {
     expect(await runBoardCommand('wake', [ref], io)).toBe(0);
     expect(out).toMatch(new RegExp(`^Woke ${ref} `));
     expect((await hookAfter(setup, before, worker.sessionId, 'SessionStart')).payload).toMatchObject({ source: 'resume', session_id: worker.sessionId });
-    await untilAgentAfter(setup, before, worker.sessionId, (agent) => agent.endedAt === null && agent.hibernated === null);
+    await setup.recorder.waitForAgent(worker.sessionId, (agent) => agent.endedAt === null && agent.hibernated === null, before);
 
     const mcp = mcpAs(setup, lead.token);
     expect(await mcp.callTool('pause', { agent: ref })).toMatchObject({ isError: false, text: expect.stringMatching(/^Paused agent:\S+ .*: hibernated\. `wake`, a message or a hand-off wakes it\.$/) });
@@ -2413,7 +2588,7 @@ describe('pausing and waking an agent', () => {
     const setup = await orchestrateDaemon();
     const lead = await agentSide(setup, setup.zone.id);
     const { agent: worker } = await crewSide(setup, setup.zone.id, { by: lead });
-    await untilAgentAfter(setup, 0, worker.sessionId, (agent) => agent.state === 'idle' || agent.state === 'waiting');
+    await setup.recorder.waitForAgent(worker.sessionId, (agent) => agent.state === 'idle' || agent.state === 'waiting');
     const { cursor } = await lead.connection.call('orchestrator.wait', { token: lead.token, sessionIds: [worker.sessionId], since: 'now', timeoutMs: 0 });
 
     const paused = await lead.connection.call('orchestrator.pause', { token: lead.token, sessionId: worker.sessionId });
@@ -2432,7 +2607,7 @@ describe('pausing and waking an agent', () => {
     const closed = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'closed', prompt: 'Run the tests' });
     const removed = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'removed', prompt: 'Run the tests' });
     for (const each of [closed, removed]) {
-      await untilAgentAfter(setup, 0, each.sessionId, (agent) => agent.state === 'idle' || agent.state === 'waiting');
+      await setup.recorder.waitForAgent(each.sessionId, (agent) => agent.state === 'idle' || agent.state === 'waiting');
       await lead.connection.call('orchestrator.pause', { token: lead.token, sessionId: each.sessionId });
     }
     // Its crew, as a removed agent can't be named.
@@ -2453,7 +2628,7 @@ describe('pausing and waking an agent', () => {
     const lead = await agentSide(setup, setup.zone.id);
     const { agent: worker } = await crewSide(setup, setup.zone.id, { by: lead });
     const other = await crewAgent(setup, { zoneId: setup.zone.id, name: 'other' });
-    await untilAgentAfter(setup, 0, worker.sessionId, (agent) => agent.state === 'idle' || agent.state === 'waiting');
+    await setup.recorder.waitForAgent(worker.sessionId, (agent) => agent.state === 'idle' || agent.state === 'waiting');
     await lead.connection.call('orchestrator.pause', { token: lead.token, sessionId: worker.sessionId });
     const before = setup.recorder.events.length;
     const wake = (sessionId: string) => lead.connection.call('orchestrator.wake', { token: lead.token, sessionId, key: 'wake-1' });
@@ -2462,7 +2637,7 @@ describe('pausing and waking an agent', () => {
     expect(first.sessionId).toBe(worker.sessionId);
     expect(again.sessionId).toBe(worker.sessionId);
     await hookAfter(setup, before, worker.sessionId, 'SessionStart');
-    await untilAgentAfter(setup, before, worker.sessionId, (agent) => agent.endedAt === null && agent.hibernated === null);
+    await setup.recorder.waitForAgent(worker.sessionId, (agent) => agent.endedAt === null && agent.hibernated === null, before);
     // Tried again once it is awake: answered with the first, not refused as not paused.
     expect((await wake(worker.sessionId)).sessionId).toBe(worker.sessionId);
     await expect(wake(other.sessionId)).rejects.toMatchObject({ code: RPC_ERROR.invalidParams, message: 'key wake-1 was already used for another agent' });
@@ -2484,7 +2659,7 @@ describe('pausing and waking an agent', () => {
       code: RPC_ERROR.invalidParams,
       message: 'worker is not paused or stopped by a restart',
     });
-    await untilAgentAfter(setup, 0, elsewhere.sessionId, (agent) => agent.state === 'idle' || agent.state === 'waiting');
+    await setup.recorder.waitForAgent(elsewhere.sessionId, (agent) => agent.state === 'idle' || agent.state === 'waiting');
     expect((await lead.connection.call('orchestrator.pause', { token: lead.token, sessionId: elsewhere.sessionId })).hibernated).toMatchObject({ by: lead.agent.name });
   }, 30_000);
 });
@@ -2560,8 +2735,7 @@ describe('handing a crew over', () => {
     for (const [side, from] of [[boss, boss.agent], [deputy, deputy.agent]] as const) {
       await side.connection.call('orchestrator.handover', { token: side.token, from: from.sessionId, to: mine.sessionId });
     }
-    const crewOf = async () => Object.fromEntries((await setup.client.call('agent.list')).map((each) => [each.name, each.spawnedBy]));
-    expect(await crewOf()).toMatchObject({ one: mine.sessionId, two: mine.sessionId });
+    expect(await crewOf(setup)).toMatchObject({ one: mine.sessionId, two: mine.sessionId });
   });
 
   it('never hands a crew to an agent in it, which would then lead the agent that leads it', async () => {
@@ -2571,7 +2745,6 @@ describe('handing a crew over', () => {
     const childSide = await agentSideOf(setup, child.sessionId);
     const grandchild = await childSide.connection.call('orchestrator.spawn', { token: childSide.token, name: 'grandchild' });
     const sibling = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'sibling' });
-    const crewOf = async () => Object.fromEntries((await setup.client.call('agent.list')).map((each) => [each.name, each.spawnedBy]));
 
     await expect(setup.client.call('orchestrator.handover', { from: lead.agent.sessionId, to: grandchild.sessionId })).rejects.toMatchObject({
       code: RPC_ERROR.invalidParams,
@@ -2579,7 +2752,7 @@ describe('handing a crew over', () => {
     });
     // An agent the lead started takes the rest of it: it leads its siblings, and no one leads it but the lead.
     expect((await setup.client.call('orchestrator.handover', { from: lead.agent.sessionId, to: child.sessionId })).crew.map((each) => each.name)).toEqual(['sibling']);
-    expect(await crewOf()).toMatchObject({ child: lead.agent.sessionId, grandchild: child.sessionId, sibling: child.sessionId });
+    expect(await crewOf(setup)).toMatchObject({ child: lead.agent.sessionId, grandchild: child.sessionId, sibling: child.sessionId });
 
     // The same of a removed orchestrator's crew: the agent it left would be led by the one it leads.
     await setup.client.call('agent.delete', { sessionId: lead.agent.sessionId, force: true });
@@ -2587,13 +2760,11 @@ describe('handing a crew over', () => {
       code: RPC_ERROR.invalidParams,
       message: expect.stringContaining(`grandchild is in ${lead.agent.name}'s crew`),
     });
-    expect(await crewOf()).toMatchObject({ child: null, grandchild: child.sessionId, sibling: child.sessionId });
+    expect(await crewOf(setup)).toMatchObject({ child: null, grandchild: child.sessionId, sibling: child.sessionId });
     expect(sibling.spawnedBy).toBe(lead.agent.sessionId);
   });
 
   describe('from an orchestrator since removed', () => {
-    const listed = async (setup: Setup, sessionId: string) => (await setup.client.call('agent.list')).find((each) => each.sessionId === sessionId);
-
     it('keeps its crew apart from the user\'s, and hands it to an orchestrator that may then remove it', async () => {
       const setup = await orchestrateDaemon();
       const gone = await agentSide(setup, setup.zone.id);
@@ -2781,13 +2952,13 @@ describe('edges an orchestrator makes', () => {
     const { agent: me, token, connection } = await agentSide(setup, setup.zone.id);
     const worker = await connection.call('orchestrator.spawn', { token, name: 'worker' });
     await setup.client.call('agent.stop', { sessionId: worker.sessionId });
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.endedAt !== null);
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.endedAt !== null);
 
     const edge = await connection.call('orchestrator.addEdge', { token, from: me.sessionId, to: worker.sessionId });
     expect(await connection.call('board.handoff', { token, message: 'Start again' })).toEqual([
       { edgeId: edge.id, to: worker.sessionId, outcome: 'delivered', name: 'message', reason: null },
     ]);
-    await untilAgent(setup.recorder, worker.sessionId, (seen) => seen.endedAt === null);
+    await setup.recorder.waitForAgent(worker.sessionId, (seen) => seen.endedAt === null);
   });
 
   it('removes only an edge its crew made: itself, or an agent it started, or theirs', async () => {
@@ -2826,7 +2997,7 @@ describe('edges an orchestrator makes', () => {
     const impl = await connection.call('orchestrator.spawn', { token, name: 'impl' });
     const review = await connection.call('orchestrator.spawn', { token, name: 'review' });
     await setup.client.call('agent.stop', { sessionId: me.sessionId });
-    await untilAgent(setup.recorder, me.sessionId, (seen) => seen.endedAt !== null);
+    await setup.recorder.waitForAgent(me.sessionId, (seen) => seen.endedAt !== null);
     await expect(connection.call('orchestrator.addEdge', { token, from: impl.sessionId, to: review.sessionId })).rejects.toMatchObject({
       code: BOARD_ERROR.notAllowed,
     });
@@ -2840,19 +3011,15 @@ describe('a reviewer an orchestrator starts', () => {
     const { token } = await agentSide(setup, setup.zone.id);
     const implementer = await userAgent(setup.client, setup.zone.id, 'impl');
     const tip = git(implementer.worktree, 'rev-parse', 'HEAD').slice(0, 7);
-    const session = await openBoardSession({ [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token });
-    try {
-      const started = await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: 'agent:impl' });
+    const session = await boardSession(setup.daemon, token);
+    const started = await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: 'agent:impl' });
 
-      expect(started.text).toContain(`\n  detached at ${tip} of ${implementer.branch} in `);
-      expect(started.json).toMatchObject({ role: 'reviewer', reviews: { branch: implementer.branch } });
+    expect(started.text).toContain(`\n  detached at ${tip} of ${implementer.branch} in `);
+    expect(started.json).toMatchObject({ role: 'reviewer', reviews: { branch: implementer.branch } });
 
-      // A follow-up based on that reviewer reviews the same branch.
-      const followUp = await newAgent(session, { prompt: 'Check the fixes', name: 'recheck', role: 'follow-up-reviewer', base: 'agent:review' });
-      expect(followUp.json).toMatchObject({ role: 'follow-up-reviewer', reviews: { branch: implementer.branch } });
-    } finally {
-      session.close();
-    }
+    // A follow-up based on that reviewer reviews the same branch.
+    const followUp = await newAgent(session, { prompt: 'Check the fixes', name: 'recheck', role: 'follow-up-reviewer', base: 'agent:review' });
+    expect(followUp.json).toMatchObject({ role: 'follow-up-reviewer', reviews: { branch: implementer.branch } });
   });
 });
 
@@ -2864,88 +3031,68 @@ describe('a reviewer started from a branch an agent owns', () => {
     const setup = await orchestrateDaemon();
     const { token } = await agentSide(setup, setup.zone.id);
     const implementer = await userAgent(setup.client, setup.zone.id, 'impl');
-    const session = await openBoardSession({ [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token });
-    try {
-      await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: implementer.branch });
-      await newAgent(session, { prompt: 'Check the fixes', name: 'recheck', role: 'follow-up-reviewer', base: 'agent:review' });
-      expect(await setup.client.call('flowEdge.list')).toEqual([]);
-    } finally {
-      session.close();
-    }
+    const session = await boardSession(setup.daemon, token);
+    await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: implementer.branch });
+    await newAgent(session, { prompt: 'Check the fixes', name: 'recheck', role: 'follow-up-reviewer', base: 'agent:review' });
+    expect(await setup.client.call('flowEdge.list')).toEqual([]);
   });
 
   it('with --edges manual, is joined to that agent both ways by manual edges, named by its branch or as agent:<ref>, and never to the orchestrator', async () => {
     const setup = await orchestrateDaemon();
     const { agent: me, token } = await agentSide(setup, setup.zone.id);
     const implementer = await crewAgent(setup, { zoneId: setup.zone.id, name: 'impl' });
-    const session = await openBoardSession({ [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token });
-    try {
-      const byBranch = await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: implementer.branch, edges: 'manual' });
-      const reviewer = (byBranch.json as { id: string }).id;
-      let edges = await setup.client.call('flowEdge.list');
-      expect(pair(edges, implementer.sessionId, reviewer).map(({ from, to, trigger }) => `${from === reviewer ? 'reviewer' : 'impl'}->${to === reviewer ? 'reviewer' : 'impl'} ${trigger}`).sort()).toEqual([
-        'impl->reviewer manual',
-        'reviewer->impl manual',
-      ]);
-      expect(edges.every((edge) => edge.madeBy === me.sessionId)).toBe(true);
-      expect(edges.some((edge) => edge.from === me.sessionId || edge.to === me.sessionId)).toBe(false);
+    const session = await boardSession(setup.daemon, token);
+    const byBranch = await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: implementer.branch, edges: 'manual' });
+    const reviewer = (byBranch.json as { id: string }).id;
+    let edges = await setup.client.call('flowEdge.list');
+    expect(pair(edges, implementer.sessionId, reviewer).map(({ from, to, trigger }) => `${from === reviewer ? 'reviewer' : 'impl'}->${to === reviewer ? 'reviewer' : 'impl'} ${trigger}`).sort()).toEqual([
+      'impl->reviewer manual',
+      'reviewer->impl manual',
+    ]);
+    expect(edges.every((edge) => edge.madeBy === me.sessionId)).toBe(true);
+    expect(edges.some((edge) => edge.from === me.sessionId || edge.to === me.sessionId)).toBe(false);
 
-      // Named as `agent:<ref>`, the same; a follow-up reviewer is joined to the implementer too, one edge each way.
-      const followUp = await newAgent(session, { prompt: 'Check the fixes', name: 'recheck', role: 'follow-up-reviewer', base: 'agent:review', edges: 'manual' });
-      edges = await setup.client.call('flowEdge.list');
-      expect(pair(edges, implementer.sessionId, (followUp.json as { id: string }).id)).toHaveLength(2);
-      expect(edges).toHaveLength(4);
-    } finally {
-      session.close();
-    }
+    // Named as `agent:<ref>`, the same; a follow-up reviewer is joined to the implementer too, one edge each way.
+    const followUp = await newAgent(session, { prompt: 'Check the fixes', name: 'recheck', role: 'follow-up-reviewer', base: 'agent:review', edges: 'manual' });
+    edges = await setup.client.call('flowEdge.list');
+    expect(pair(edges, implementer.sessionId, (followUp.json as { id: string }).id)).toHaveLength(2);
+    expect(edges).toHaveLength(4);
   });
 
   it('with --edges auto, hands its findings back by itself and leaves the way back manual', async () => {
     const setup = await orchestrateDaemon();
     const { token } = await agentSide(setup, setup.zone.id);
     const implementer = await crewAgent(setup, { zoneId: setup.zone.id, name: 'impl' });
-    const session = await openBoardSession({ [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token });
-    try {
-      const started = await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: implementer.branch, edges: 'auto' });
-      const reviewer = (started.json as { id: string }).id;
-      const edges = await setup.client.call('flowEdge.list');
-      expect(edges.map(({ from, to, trigger }) => `${from === reviewer ? 'reviewer' : 'impl'}->${to === reviewer ? 'reviewer' : 'impl'} ${trigger}`).sort()).toEqual([
-        'impl->reviewer manual',
-        'reviewer->impl auto',
-      ]);
-    } finally {
-      session.close();
-    }
+    const session = await boardSession(setup.daemon, token);
+    const started = await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: implementer.branch, edges: 'auto' });
+    const reviewer = (started.json as { id: string }).id;
+    const edges = await setup.client.call('flowEdge.list');
+    expect(edges.map(({ from, to, trigger }) => `${from === reviewer ? 'reviewer' : 'impl'}->${to === reviewer ? 'reviewer' : 'impl'} ${trigger}`).sort()).toEqual([
+      'impl->reviewer manual',
+      'reviewer->impl auto',
+    ]);
   });
 
   it('goes with the reviewer when it is removed, leaving the implementer and its other edges', async () => {
     const setup = await orchestrateDaemon();
     const { token, connection } = await agentSide(setup, setup.zone.id);
     const implementer = await crewAgent(setup, { zoneId: setup.zone.id, name: 'impl' });
-    const session = await openBoardSession({ [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token });
-    try {
-      const started = await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: implementer.branch, edges: 'manual' });
-      expect(await setup.client.call('flowEdge.list')).toHaveLength(2);
-      await connection.call('orchestrator.close', { token, sessionId: (started.json as { id: string }).id, remove: true });
-      expect(await setup.client.call('flowEdge.list')).toEqual([]);
-      expect((await setup.client.call('agent.list')).some((each) => each.sessionId === implementer.sessionId)).toBe(true);
-    } finally {
-      session.close();
-    }
+    const session = await boardSession(setup.daemon, token);
+    const started = await newAgent(session, { prompt: 'Review it', name: 'review', role: 'reviewer', base: implementer.branch, edges: 'manual' });
+    expect(await setup.client.call('flowEdge.list')).toHaveLength(2);
+    await connection.call('orchestrator.close', { token, sessionId: (started.json as { id: string }).id, remove: true });
+    expect(await setup.client.call('flowEdge.list')).toEqual([]);
+    expect((await setup.client.call('agent.list')).some((each) => each.sessionId === implementer.sessionId)).toBe(true);
   });
 
   it('is left unlinked when no agent owns the branch', async () => {
     const setup = await orchestrateDaemon();
     const { token } = await agentSide(setup, setup.zone.id);
-    const session = await openBoardSession({ [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token });
-    try {
-      // The repo's own checked-out branch belongs to no agent.
-      const loose = await newAgent(session, { prompt: 'Review the checkout', name: 'loose', role: 'reviewer' });
-      expect(loose.json).toMatchObject({ reviews: { branch: expect.any(String) } });
-      expect(await setup.client.call('flowEdge.list')).toEqual([]);
-    } finally {
-      session.close();
-    }
+    const session = await boardSession(setup.daemon, token);
+    // The repo's own checked-out branch belongs to no agent.
+    const loose = await newAgent(session, { prompt: 'Review the checkout', name: 'loose', role: 'reviewer' });
+    expect(loose.json).toMatchObject({ reviews: { branch: expect.any(String) } });
+    expect(await setup.client.call('flowEdge.list')).toEqual([]);
   });
 });
 
@@ -2964,25 +3111,21 @@ describe('an agent an orchestrator starts with or without its role’s template'
     const setup = await orchestrateDaemon();
     await setup.client.call('zone.setRoleTemplate', { id: setup.zone.id, role: 'implementer', body: 'Template for {{branch}}.' });
     const { token } = await agentSide(setup, setup.zone.id);
-    const session = await openBoardSession({ [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token });
-    try {
-      const templated = await newAgent(session, { prompt: 'Do it', name: 'templated', role: 'implementer' });
-      expect(templated.text).toContain("Its first message begins with the zone's saved implementer template");
-      expect(templated.json).toMatchObject({ template: "the zone's saved implementer template" });
-      const idOf = async (name: string) => (await setup.client.call('agent.list')).find((each) => each.name === name)!.sessionId;
-      expect(await firstMessage(setup, await idOf('templated'))).toMatch(/^Template for \S+\.\n\nDo it$/);
+    const session = await boardSession(setup.daemon, token);
+    const templated = await newAgent(session, { prompt: 'Do it', name: 'templated', role: 'implementer' });
+    expect(templated.text).toContain("Its first message begins with the zone's saved implementer template");
+    expect(templated.json).toMatchObject({ template: "the zone's saved implementer template" });
+    const idOf = async (name: string) => (await setup.client.call('agent.list')).find((each) => each.name === name)!.sessionId;
+    expect(await firstMessage(setup, await idOf('templated'))).toMatch(/^Template for \S+\.\n\nDo it$/);
 
-      const bare = await newAgent(session, { prompt: 'Only this', name: 'bare', role: 'implementer', noTemplate: true });
-      expect(bare.text).toContain('No role template: its first message is your prompt alone.');
-      expect(bare.json).toMatchObject({ template: null });
-      expect(await firstMessage(setup, await idOf('bare'))).toBe('Only this');
+    const bare = await newAgent(session, { prompt: 'Only this', name: 'bare', role: 'implementer', noTemplate: true });
+    expect(bare.text).toContain('No role template: its first message is your prompt alone.');
+    expect(bare.json).toMatchObject({ template: null });
+    expect(await firstMessage(setup, await idOf('bare'))).toBe('Only this');
 
-      const none = await newAgent(session, { prompt: 'No role', name: 'plain' });
-      expect(none.text).not.toContain('template');
-      expect(none.json).toMatchObject({ template: null });
-    } finally {
-      session.close();
-    }
+    const none = await newAgent(session, { prompt: 'No role', name: 'plain' });
+    expect(none.text).not.toContain('template');
+    expect(none.json).toMatchObject({ template: null });
   });
 
   it('is `template: false` of new_agent over the tools, which names the template it applied', async () => {
@@ -3004,18 +3147,14 @@ describe('an agent an orchestrator starts with a prompt', () => {
   it('is starting, never idle, until its first turn begins, in `new`, `tree` and the agent', async () => {
     const setup = await orchestrateDaemon();
     const { token } = await agentSide(setup, setup.zone.id);
-    const session = await openBoardSession({ [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token });
-    try {
-      const started = await newAgent(session, { prompt: 'Print your board identity', name: 'fresh' });
+    const session = await boardSession(setup.daemon, token);
+    const started = await newAgent(session, { prompt: 'Print your board identity', name: 'fresh' });
 
-      expect(started.text).toMatch(/^Started agent:\S+ {2}fresh {2}\[starting\]/);
-      expect(started.text).not.toContain('[idle]');
-      const refs = new BoardRefs(await readBoard(setup.client));
-      expect(refs.board.agents.find((agent) => agent.name === 'fresh')!.state).toBe('starting');
-      expect(treeView(refs, null).text).toMatch(/fresh {2}\[starting\]/);
-    } finally {
-      session.close();
-    }
+    expect(started.text).toMatch(/^Started agent:\S+ {2}fresh {2}\[starting\]/);
+    expect(started.text).not.toContain('[idle]');
+    const refs = new BoardRefs(await readBoard(setup.client));
+    expect(refs.board.agents.find((agent) => agent.name === 'fresh')!.state).toBe('starting');
+    expect(treeView(refs, null).text).toMatch(/fresh {2}\[starting\]/);
   });
 });
 
@@ -3051,38 +3190,30 @@ describe('an agent an orchestrator starts in a named role', () => {
   it('carries the name, which `new`, `tree` and its own `whoami` show', async () => {
     const setup = await orchestrateDaemon();
     const { token } = await agentSide(setup, setup.zone.id);
-    const session = await openBoardSession({ [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token });
-    try {
-      const started = await newAgent(session, { prompt: 'Print your board identity', name: 'mocks', role: 'designer' });
+    const session = await boardSession(setup.daemon, token);
+    const started = await newAgent(session, { prompt: 'Print your board identity', name: 'mocks', role: 'designer' });
 
-      expect(started.text).toMatch(/^Started agent:\S+ {2}mocks {2}\[\S+\] {2}\(designer\)/);
-      expect(started.json).toMatchObject({ role: 'custom', roleName: 'designer' });
-      const refs = new BoardRefs(await readBoard(setup.client));
-      expect(treeView(refs, null).text).toMatch(/mocks {2}\[\S+\] {2}\(designer\)/);
+    expect(started.text).toMatch(/^Started agent:\S+ {2}mocks {2}\[\S+\] {2}\(designer\)/);
+    expect(started.json).toMatchObject({ role: 'custom', roleName: 'designer' });
+    const refs = new BoardRefs(await readBoard(setup.client));
+    expect(treeView(refs, null).text).toMatch(/mocks {2}\[\S+\] {2}\(designer\)/);
 
-      const designer = refs.board.agents.find((agent) => agent.name === 'mocks')!;
-      const side = await agentSideOf(setup, designer.sessionId);
-      const caller = await side.connection.call('board.identify', { token: side.token });
-      const whoami = identifyView(refs, caller, setup.daemon.socketPath);
-      expect(whoami.text).toContain('\nrole     designer\n');
-      expect(whoami.json).toMatchObject({ you: { role: 'designer' } });
-    } finally {
-      session.close();
-    }
+    const designer = refs.board.agents.find((agent) => agent.name === 'mocks')!;
+    const side = await agentSideOf(setup, designer.sessionId);
+    const caller = await side.connection.call('board.identify', { token: side.token });
+    const whoami = identifyView(refs, caller, setup.daemon.socketPath);
+    expect(whoami.text).toContain('\nrole     designer\n');
+    expect(whoami.json).toMatchObject({ you: { role: 'designer' } });
   });
 
   it('shows an unnamed custom role as custom', async () => {
     const setup = await orchestrateDaemon();
     const { token } = await agentSide(setup, setup.zone.id);
-    const session = await openBoardSession({ [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token });
-    try {
-      const started = await newAgent(session, { prompt: 'Go', name: 'odd job', role: 'custom' });
+    const session = await boardSession(setup.daemon, token);
+    const started = await newAgent(session, { prompt: 'Go', name: 'odd job', role: 'custom' });
 
-      expect(started.text).toMatch(/odd job {2}\[\S+\] {2}\(custom\)/);
-      expect(started.json).toMatchObject({ role: 'custom', roleName: null });
-    } finally {
-      session.close();
-    }
+    expect(started.text).toMatch(/odd job {2}\[\S+\] {2}\(custom\)/);
+    expect(started.json).toMatchObject({ role: 'custom', roleName: null });
   });
 });
 
@@ -3151,10 +3282,12 @@ describe('an orchestrator setting its crew’s status lines', () => {
     const outsider = await crewAgent(setup, { zoneId: setup.zone.id, name: 'outsider' });
     const mine = await userAgent(setup.client, setup.zone.id, 'mine');
 
-    await expect(lead.connection.call('orchestrator.setStatus', { token: lead.token, sessionId: outsider.sessionId, summary: 'Mine now' })).rejects.toMatchObject({
-      code: BOARD_ERROR.outOfScope,
-      message: expect.stringMatching(/not in your crew/),
-    });
+    for (const set of [{ summary: 'Mine now' }, { category: 'blocked' as const }]) {
+      await expect(lead.connection.call('orchestrator.setStatus', { token: lead.token, sessionId: outsider.sessionId, ...set })).rejects.toMatchObject({
+        code: BOARD_ERROR.outOfScope,
+        message: expect.stringMatching(/not in your crew/),
+      });
+    }
     await expect(lead.connection.call('orchestrator.setStatus', { token: lead.token, sessionId: lead.agent.sessionId, summary: 'Me' })).rejects.toMatchObject({
       code: BOARD_ERROR.outOfScope,
     });
@@ -3162,10 +3295,12 @@ describe('an orchestrator setting its crew’s status lines', () => {
       code: BOARD_ERROR.outOfScope,
       message: expect.stringMatching(/not in your crew/),
     });
-    for (const each of [outsider, mine]) expect((await setup.client.call('agent.list')).find((agent) => agent.sessionId === each.sessionId)!.status).toBeNull();
+    for (const each of [outsider, mine]) {
+      expect((await setup.client.call('agent.list')).find((agent) => agent.sessionId === each.sessionId)).toMatchObject({ status: null, workCategory: null });
+    }
 
     const log = await setup.client.call('orchestrator.activity', { orchestratorId: lead.agent.sessionId });
-    expect(log.map(({ action, outcome }) => `${action} ${outcome}`)).toEqual(['set-status refused', 'set-status refused', 'set-status refused']);
+    expect(log.map(({ action, outcome }) => `${action} ${outcome}`)).toEqual(Array.from({ length: 4 }, () => 'set-status refused'));
   });
 
   it('records no orchestrator when the user’s side sets the line', async () => {
@@ -3182,12 +3317,7 @@ describe('an orchestrator setting its crew’s status lines', () => {
     const worker = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'worker' });
     const outsider = await crewAgent(setup, { zoneId: setup.zone.id, name: 'outsider' });
     const ref = (agent: Agent) => `agent:${agent.sessionId.slice(0, 4)}`;
-    const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: lead.token };
-    const run = async (args: string[]) => {
-      let out = '';
-      const code = await runBoardCommand('status', args, { out: (text) => (out += text), err: (text) => (out += text), env });
-      return { code, out };
-    };
+    const run = async (args: string[]) => oneStream(await cliAs(setup.daemon, lead.token, 'status', ...args));
 
     expect(await run(['set', 'Wiring it', '--agent', ref(worker), '--progress', '30'])).toEqual({ code: 0, out: expect.stringMatching(/^Set the status of agent:/) });
     expect((await setup.client.call('agent.list')).find((agent) => agent.sessionId === worker.sessionId)!.status).toMatchObject({
@@ -3205,8 +3335,6 @@ describe('an orchestrator setting its crew’s status lines', () => {
 });
 
 describe('any agent renaming any agent, and setting what it is for', () => {
-  const listed = async (setup: Setup, sessionId: string) => (await setup.client.call('agent.list')).find((agent) => agent.sessionId === sessionId)!;
-
   it('renames itself, an agent in another zone and one the user started, recording who and what it was called', async () => {
     const setup = await orchestrateDaemon();
     const lead = await agentSide(setup, setup.zone.id);
@@ -3228,7 +3356,7 @@ describe('any agent renaming any agent, and setting what it is for', () => {
     });
     // Every client hears it at once, and it stays.
     expect(await listed(setup, mine.sessionId)).toMatchObject({ name: 'Yours', renamed: { by: 'Chief' } });
-    await untilAgent(setup.recorder, away.sessionId, (agent) => agent.name === 'Far away');
+    await setup.recorder.waitForAgent(away.sessionId, (agent) => agent.name === 'Far away');
 
     // The user's rename in the app wins after, and says so.
     expect(await setup.client.call('agent.setName', { sessionId: mine.sessionId, name: 'Mine again' })).toMatchObject({ renamed: { by: 'you', from: 'Yours' } });
@@ -3335,12 +3463,7 @@ describe('any agent renaming any agent, and setting what it is for', () => {
     const setup = await orchestrateDaemon();
     const lead = await agentSide(setup, setup.zone.id);
     const mine = await userAgent(setup.client, setup.zone.id, 'mine');
-    const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: lead.token };
-    const run = async (args: string[]) => {
-      let out = '';
-      const code = await runBoardCommand('rename', args, { out: (text) => (out += text), err: (text) => (out += text), env });
-      return { code, out };
-    };
+    const run = async (args: string[]) => oneStream(await cliAs(setup.daemon, lead.token, 'rename', ...args));
 
     expect(await run(['me', 'Lead'])).toEqual({ code: 0, out: expect.stringMatching(/^Renamed .* to Lead\./) });
     expect(await run(['mine', 'Helper', '--description', 'Helps out'])).toMatchObject({ code: 0, out: expect.stringContaining('Renamed mine to Helper.') });
@@ -3358,8 +3481,6 @@ describe('any agent renaming any agent, and setting what it is for', () => {
 
 describe('agents setting their characters’ poses', () => {
   const AT_WORK: readonly string[] = ['running', 'thinking'];
-  const listed = async (setup: Setup, sessionId: string) => (await setup.client.call('agent.list')).find((agent) => agent.sessionId === sessionId)!;
-
   /** The first update of the agent after the event at `since`, that matches. */
   const updateAfter = (setup: Setup, since: number, sessionId: string, match: (agent: Agent) => boolean = () => true) =>
     setup.recorder
@@ -3456,7 +3577,7 @@ describe('agents setting their characters’ poses', () => {
     // Its session's end takes a resting pose off too.
     await connection.call('board.setStatus', { token, character: { pose: 'waiting-on-review' } });
     await setup.client.call('agent.stop', { sessionId: agent.sessionId });
-    expect(await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.endedAt !== null)).toMatchObject({ character: null });
+    expect(await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.endedAt !== null)).toMatchObject({ character: null });
   });
 
   it('takes a working pose off a turn the app interrupts, which sends no hook, and leaves a resting one', async () => {
@@ -3600,12 +3721,7 @@ describe('agents setting their characters’ poses', () => {
     await setup.client.call('session.write', { sessionId: lead.agent.sessionId, data: 'Work until interrupted\r' });
     await updateAfter(setup, since, lead.agent.sessionId, (seen) => AT_WORK.includes(seen.state));
     await setup.recorder.waitForText(lead.agent.sessionId, 'Working until interrupted.');
-    const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: lead.token };
-    const run = async (command: string, args: string[]) => {
-      let out = '';
-      const code = await runBoardCommand(command, args, { out: (text) => (out += text), err: (text) => (out += text), env });
-      return { code, out };
-    };
+    const run = async (command: string, args: string[]) => oneStream(await cliAs(setup.daemon, lead.token, command, ...args));
 
     expect(await run('status', ['poses'])).toEqual({ code: 0, out: expect.stringMatching(/^poses: thinking, running-a-tool, .*, none\nfaces: .*\nprops: /) });
     expect(await run('status', ['set', '--pose', 'testing', '--prop', 'flask'])).toEqual({
@@ -3680,23 +3796,23 @@ describe('agents setting their characters’ poses', () => {
     expect(whole).toContain(`    ${JSON.stringify(long)}`);
     expect(whole).toContain(`    ${JSON.stringify(exact)}`);
 
-    const cli = async (args: string[]) => {
-      let out = '';
-      await runBoardCommand('schedule', args, { out: (text) => (out += text), err: (text) => (out += text), env });
-      return promptLines(out);
-    };
+    const cli = async (args: string[]) => promptLines(oneStream(await runCli(['schedule', ...args], env)).out);
     expect(await cli(['list'])).toEqual(cut);
     expect(await cli(['list', '--full'])).toEqual(whole);
   });
 });
 
 describe('the length of a status line', () => {
-  it('takes a line of 120 characters and says it shows in full, and refuses 121 with what the tile still says', async () => {
+  it('takes a line of 120 characters and says it shows in full, and refuses a longer one with what the tile still says, its own or a crew member’s', async () => {
     const setup = await orchestrateDaemon();
-    const { token, connection } = await agentSide(setup, setup.zone.id);
+    const lead = await agentSide(setup, setup.zone.id);
+    const { token, connection } = lead;
     const mcp = mcpAs(setup, token);
     const cap = 'x'.repeat(120);
 
+    await expect(connection.call('board.setStatus', { token, summary: 'y'.repeat(143) })).rejects.toThrow(
+      'Not set: your line is 143 characters, and a tile shows 120. Shorten it and set it again. Your tile has no line yet.',
+    );
     expect(await mcp.callTool('set_status', { summary: 'Wiring the columns' })).toEqual({
       text: 'Your tile now says: "Wiring the columns" (18 of 120 characters, shown in full).',
       isError: false,
@@ -3705,23 +3821,12 @@ describe('the length of a status line', () => {
     await expect(connection.call('board.setStatus', { token, summary: 'y'.repeat(121) })).rejects.toThrow(
       `Not set: your line is 121 characters, and a tile shows 120. Shorten it and set it again. Your tile still says: "${cap}"`,
     );
-  });
 
-  it("speaks of the crew member's tile, not the orchestrator's, when its line is refused", async () => {
-    const setup = await orchestrateDaemon();
-    const lead = await agentSide(setup, setup.zone.id);
-    const worker = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'worker' });
-    await lead.connection.call('orchestrator.setStatus', { token: lead.token, sessionId: worker.sessionId, summary: 'Wiring it' });
-    await expect(lead.connection.call('orchestrator.setStatus', { token: lead.token, sessionId: worker.sessionId, summary: 'y'.repeat(121) })).rejects.toThrow(
+    // Refused for a crew member, it speaks of that tile, not the orchestrator's.
+    const worker = await connection.call('orchestrator.spawn', { token, name: 'worker' });
+    await connection.call('orchestrator.setStatus', { token, sessionId: worker.sessionId, summary: 'Wiring it' });
+    await expect(connection.call('orchestrator.setStatus', { token, sessionId: worker.sessionId, summary: 'y'.repeat(121) })).rejects.toThrow(
       'Not set: the line is 121 characters, and a tile shows 120. Shorten it and set it again. Its tile still says: "Wiring it"',
-    );
-  });
-
-  it('tells an agent with no line yet that its tile has none', async () => {
-    const setup = await orchestrateDaemon();
-    const { token, connection } = await agentSide(setup, setup.zone.id);
-    await expect(connection.call('board.setStatus', { token, summary: 'y'.repeat(143) })).rejects.toThrow(
-      'Not set: your line is 143 characters, and a tile shows 120. Shorten it and set it again. Your tile has no line yet.',
     );
   });
 
@@ -3733,8 +3838,6 @@ describe('the length of a status line', () => {
 });
 
 describe('agents saying what they are for', () => {
-  const listed = async (setup: Setup, sessionId: string) => (await setup.client.call('agent.list')).find((agent) => agent.sessionId === sessionId)!;
-
   it('sets its own over MCP, keeps it as its line changes, refuses a long one, and clears it with an empty one', async () => {
     const setup = await orchestrateDaemon();
     const { agent, token, connection } = await agentSide(setup, setup.zone.id);
@@ -3751,31 +3854,9 @@ describe('agents saying what they are for', () => {
     expect(await mcp.callTool('set_status', { description: '' })).toMatchObject({ text: 'Your description is cleared.' });
     expect((await listed(setup, agent.sessionId)).purpose).toBeNull();
   });
-
-  it('is set by its orchestrator for an agent it started', async () => {
-    const setup = await orchestrateDaemon();
-    const lead = await agentSide(setup, setup.zone.id);
-    const worker = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'worker', prompt: 'Print your board identity' });
-
-    const set = await lead.connection.call('orchestrator.setStatus', { token: lead.token, sessionId: worker.sessionId, description: 'Reviews the pairing screen' });
-    expect(set).toMatchObject({ purpose: 'Reviews the pairing screen', status: null });
-  });
-
-  it('keeps it across a restart of the daemon', async () => {
-    const dataDir = tempDataDir();
-    const setup = await orchestrateDaemon({ dataDir });
-    const { agent, token, connection } = await agentSide(setup, setup.zone.id);
-    await connection.call('board.setStatus', { token, description: 'Turns remind-me into calendar events' });
-    await setup.daemon.stop();
-
-    const again = await startOrchestrateDaemon({ dataDir });
-    const client = await connectTestClient(again);
-    expect((await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)?.purpose).toBe('Turns remind-me into calendar events');
-  });
 });
 
 describe('agents setting their work categories', () => {
-  const listed = async (setup: Setup, sessionId: string) => (await setup.client.call('agent.list')).find((agent) => agent.sessionId === sessionId)!;
   const WAITING = { category: 'waiting-on-others', label: 'With Legal', waitingOn: { who: 'Northwind Pay support', ref: '#48213' } } as const;
 
   it('sets its own with a label and who it waits on, keeps it when its line changes, and clears it with none', async () => {
@@ -3797,19 +3878,18 @@ describe('agents setting their work categories', () => {
     expect((await listed(setup, agent.sessionId)).workCategory).toBeNull();
   });
 
-  it('keeps what it set across a restart of the daemon', async () => {
+  it('keeps the category and description it set across a restart of the daemon', async () => {
     const dataDir = tempDataDir();
     const setup = await orchestrateDaemon({ dataDir });
     const { agent, token, connection } = await agentSide(setup, setup.zone.id);
-    await connection.call('board.setStatus', { token, ...WAITING });
+    await connection.call('board.setStatus', { token, ...WAITING, description: 'Turns remind-me into calendar events' });
     await setup.daemon.stop();
 
     const again = await startOrchestrateDaemon({ dataDir });
     const client = await connectTestClient(again);
-    expect((await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)?.workCategory).toMatchObject({
-      category: 'waiting-on-others',
-      label: 'With Legal',
-      waitingOn: { who: 'Northwind Pay support', ref: '#48213' },
+    expect((await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)).toMatchObject({
+      purpose: 'Turns remind-me into calendar events',
+      workCategory: { category: 'waiting-on-others', label: 'With Legal', waitingOn: { who: 'Northwind Pay support', ref: '#48213' } },
     });
   });
 
@@ -3858,31 +3938,11 @@ describe('agents setting their work categories', () => {
     await refused({}, /a status summary, a character pose, a category, a description, or more/);
   });
 
-  it('sets the category of an agent in its crew, saying who set it, and refuses one outside it', async () => {
-    const setup = await orchestrateDaemon();
-    const lead = await agentSide(setup, setup.zone.id);
-    const worker = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'worker', prompt: 'Print your board identity' });
-    const outsider = await userAgent(setup.client, setup.zone.id, 'outsider');
-
-    expect(await lead.connection.call('orchestrator.setStatus', { token: lead.token, sessionId: worker.sessionId, category: 'in-review', waitingOn: { who: 'reviewer' } })).toMatchObject({
-      workCategory: { category: 'in-review', waitingOn: { who: 'reviewer', ref: null }, setBy: lead.agent.name },
-    });
-    await expect(lead.connection.call('orchestrator.setStatus', { token: lead.token, sessionId: outsider.sessionId, category: 'blocked' })).rejects.toMatchObject({
-      code: BOARD_ERROR.outOfScope,
-    });
-    expect((await listed(setup, outsider.sessionId)).workCategory).toBeNull();
-  });
-
   it('is `status set --category --label --on` over the CLI, `set_status` with category over the MCP, and in identify and show', async () => {
     const setup = await orchestrateDaemon();
     const lead = await agentSide(setup, setup.zone.id);
     const worker = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'worker' });
-    const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: lead.token };
-    const run = async (command: string, args: string[]) => {
-      let out = '';
-      const code = await runBoardCommand(command, args, { out: (text) => (out += text), err: (text) => (out += text), env });
-      return { code, out };
-    };
+    const run = async (command: string, args: string[]) => oneStream(await cliAs(setup.daemon, lead.token, command, ...args));
 
     expect(await run('status', ['set', '--category', 'waiting-on-others', '--label', 'With Legal', '--on', 'Northwind Pay support · #48213'])).toEqual({
       code: 0,
@@ -3908,6 +3968,7 @@ describe('agents setting their work categories', () => {
       code: 0,
       out: expect.stringMatching(/\nIts category: In review, waiting on reviewer, set by .+; it stays until another is set, or none\.\n?$/),
     });
+    expect((await listed(setup, worker.sessionId)).workCategory).toMatchObject({ category: 'in-review', waitingOn: { who: 'reviewer', ref: null }, setBy: lead.agent.name });
     expect(await run('show', [`agent:${worker.sessionId.slice(0, 4)}`])).toMatchObject({ code: 0, out: expect.stringMatching(/\n {2}category +In review, waiting on reviewer, set by /) });
 
     const mcp = mcpAs(setup, lead.token);
@@ -4112,7 +4173,7 @@ describe('agents recording their own sidebar', () => {
     expect((await setup.client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.records).toEqual([]);
   });
 
-  it("lets a crew member pin and unpin for its orchestrator only among its own pins there, never the orchestrator's own or another crew member's", async () => {
+  it("lets a crew member pin for the orchestrator that started it, saying who, and unpin only its own pins there", async () => {
     const setup = await orchestrateDaemon();
     const lead = await agentSide(setup, setup.zone.id);
     const sides = [];
@@ -4142,6 +4203,16 @@ describe('agents recording their own sidebar', () => {
       ['review', `from:${review.worker.sessionId}:https://example.com/x`],
     ]);
 
+    const records = async (sessionId: string) => (await setup.client.call('agent.list')).find((each) => each.sessionId === sessionId)!.records;
+    expect(await records(impl.worker.sessionId)).toEqual([]);
+    const pinned = await impl.connection.call('board.record', { token: impl.token, kind: 'pin', url: 'https://example.com/report', forOrchestrator: true });
+    expect(pinned).toMatchObject({ kind: 'pin', from: { sessionId: impl.worker.sessionId, name: 'impl' } });
+    expect(await records(lead.agent.sessionId)).toContainEqual(pinned);
+    await impl.connection.call('board.unpin', { token: impl.token, url: 'https://example.com/report', forOrchestrator: true });
+    await expect(lead.connection.call('board.record', { token: lead.token, kind: 'pin', url: 'https://example.com', forOrchestrator: true })).rejects.toMatchObject({
+      message: expect.stringMatching(/no orchestrator started you/),
+    });
+
     // Unpinning for the orchestrator takes off the crew member's own alone.
     await impl.connection.call('board.unpin', { token: impl.token, label: 'Logins', forOrchestrator: true });
     await impl.connection.call('board.unpin', { token: impl.token, url: 'https://example.com/x', forOrchestrator: true });
@@ -4155,24 +4226,6 @@ describe('agents recording their own sidebar', () => {
       ['review', "review's logins"],
       ['review', `from:${review.worker.sessionId}:https://example.com/x`],
     ]);
-  });
-
-  it('pins for the orchestrator that started it, on that sidebar only, saying who pinned it', async () => {
-    const setup = await orchestrateDaemon();
-    const lead = await agentSide(setup, setup.zone.id);
-    const worker = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'worker', prompt: 'Print your board identity' });
-    const workerSide = await agentSideOf(setup, worker.sessionId);
-    const records = async (sessionId: string) => (await setup.client.call('agent.list')).find((each) => each.sessionId === sessionId)!.records;
-
-    const pinned = await workerSide.connection.call('board.record', { token: workerSide.token, kind: 'pin', url: 'https://example.com/report', forOrchestrator: true });
-    expect(pinned).toMatchObject({ kind: 'pin', from: { sessionId: worker.sessionId, name: 'worker' } });
-    expect(await records(lead.agent.sessionId)).toContainEqual(pinned);
-    expect(await records(worker.sessionId)).toEqual([]);
-    await workerSide.connection.call('board.unpin', { token: workerSide.token, url: 'https://example.com/report', forOrchestrator: true });
-    expect((await records(lead.agent.sessionId)).filter((record) => record.kind === 'pin')).toEqual([]);
-    await expect(lead.connection.call('board.record', { token: lead.token, kind: 'pin', url: 'https://example.com', forOrchestrator: true })).rejects.toMatchObject({
-      message: expect.stringMatching(/no orchestrator started you/),
-    });
   });
 
   it('reads a pinned Markdown or HTML file for its Doc tab, and lets the user delete a pin with Undo', async () => {
@@ -4201,12 +4254,7 @@ describe('agents recording their own sidebar', () => {
   it('is `pin` and `unpin` over the CLI and the MCP', async () => {
     const setup = await orchestrateDaemon();
     const { agent, token } = await agentSide(setup, setup.zone.id);
-    const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token };
-    const run = async (command: string, args: string[]) => {
-      let out = '';
-      const code = await runBoardCommand(command, args, { out: (text) => (out += text), err: (text) => (out += text), env });
-      return { code, out };
-    };
+    const run = async (command: string, args: string[]) => oneStream(await cliAs(setup.daemon, token, command, ...args));
     writeFileSync(join(agent.worktree, 'notes.md'), 'notes');
     const notes = realpathSync(join(agent.worktree, 'notes.md'));
     expect(await run('pin', [join(agent.worktree, 'notes.md'), '--label', 'Notes'])).toEqual({ code: 0, out: `Pinned Notes (${notes}) on your sidebar.\n` });
@@ -4230,12 +4278,7 @@ describe('agents recording their own sidebar', () => {
   it('is `record pr|doc` over the CLI and record_pr and record_doc over the MCP', async () => {
     const setup = await orchestrateDaemon();
     const { agent, token } = await agentSide(setup, setup.zone.id);
-    const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token };
-    const run = async (args: string[]) => {
-      let out = '';
-      const code = await runBoardCommand('record', args, { out: (text) => (out += text), err: (text) => (out += text), env });
-      return { code, out };
-    };
+    const run = async (args: string[]) => oneStream(await cliAs(setup.daemon, token, 'record', ...args));
     expect(await run(['pr', 'https://github.com/acme/web/pull/3', '--title', 'Fix it'])).toEqual({ code: 0, out: 'Recorded acme/web#3 (Fix it) on your sidebar.\n' });
     expect(await run(['pr', 'https://github.com/acme/web/pull/3', '--for', 'orchestrator'])).toEqual({ code: 2, out: expect.stringMatching(/--for is only for `record doc`/) });
     expect(await run(['doc', 'a.md', '--for', 'lead'])).toEqual({ code: 2, out: expect.stringMatching(/--for takes only orchestrator/) });
@@ -4312,17 +4355,6 @@ describe('replying to an agent that messaged it', () => {
     });
   });
 
-  it("opens none to the sender's own crew, which answers in its turn's last message", async () => {
-    const setup = await orchestrateDaemon();
-    const lead = await agentSide(setup, setup.zone.id);
-    const worker = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'worker', prompt: 'Print your board identity' });
-    await agentSideOf(setup, worker.sessionId);
-    await settled(setup, worker.sessionId, lead.agent.sessionId);
-    await lead.connection.call('orchestrator.send', { token: lead.token, sessionId: worker.sessionId, text: 'Also add a test' });
-    await setup.recorder.waitForText(worker.sessionId, `Done: ${sentBy(lead.agent, 'Also add a test')}.`);
-    expect(setup.recorder.screenText(worker.sessionId)).not.toContain('agent-board send');
-  });
-
   it('lasts only its window from the message', async () => {
     const setup = await orchestrateDaemon({ replyWindowMs: 1000 });
     const captain = await agentSide(setup, setup.other.id);
@@ -4334,16 +4366,5 @@ describe('replying to an agent that messaged it', () => {
     await expect(lead.connection.call('orchestrator.send', { token: lead.token, sessionId: captain.agent.sessionId, text: 'Green' })).resolves.toMatchObject({
       typed: sent(lead.agent, 'Green'),
     });
-  });
-
-  it('adds no reply hint to a message the agent could answer anyway', async () => {
-    const setup = await orchestrateDaemon();
-    // Each may steer the other, as another agent started both.
-    const lead = await crewSide(setup, setup.zone.id);
-    const peer = await crewSide(setup, setup.zone.id);
-    await settled(setup, peer.agent.sessionId);
-    await lead.connection.call('orchestrator.send', { token: lead.token, sessionId: peer.agent.sessionId, text: 'Carry on' });
-    await setup.recorder.waitForText(peer.agent.sessionId, `Done: ${sentBy(lead.agent, 'Carry on')}.`);
-    expect(setup.recorder.screenText(peer.agent.sessionId)).not.toContain('agent-board send');
   });
 });

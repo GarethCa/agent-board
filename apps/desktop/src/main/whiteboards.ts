@@ -12,8 +12,8 @@ export function registerWhiteboardIpc(daemon: DaemonLink): void {
   passthrough(daemon, WHITEBOARD_IPC.list, 'whiteboard.list');
   passthrough(daemon, WHITEBOARD_IPC.read, 'whiteboard.read', (id: string) => ({ id }));
   passthrough(daemon, WHITEBOARD_IPC.create, 'whiteboard.new', (params: DaemonMethods['whiteboard.new']['params']) => params);
-  passthrough(daemon, WHITEBOARD_IPC.change, 'whiteboard.change', (id: string, ops: WhiteboardOp[], seen?: number) => ({ id, ops, ...(seen === undefined ? {} : { seen }) }));
+  passthrough(daemon, WHITEBOARD_IPC.change, 'whiteboard.change', (id: string, ops: WhiteboardOp[], seen?: number) => ({ id, ops, seen }));
   passthrough(daemon, WHITEBOARD_IPC.undo, 'whiteboard.undo', (id: string, change: number) => ({ id, change }));
-  passthrough(daemon, WHITEBOARD_IPC.history, 'whiteboard.history', (id: string, before?: number) => ({ id, ...(before === undefined ? {} : { before }) }));
+  passthrough(daemon, WHITEBOARD_IPC.history, 'whiteboard.history', (id: string, before?: number) => ({ id, before }));
   passthrough(daemon, WHITEBOARD_IPC.place, 'whiteboard.place', (params: DaemonMethods['whiteboard.place']['params']) => params);
 }

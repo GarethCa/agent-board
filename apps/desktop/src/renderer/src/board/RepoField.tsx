@@ -23,7 +23,7 @@ interface RepoChipProps {
   /** The group's default repo (the board's, for an agent with no zone), tagged on the chip while it is the one picked. */
   defaultRepo: string | null;
   /** What the default is called in its tag: the group's, or the board's for an agent with no zone. */
-  defaultFrom?: 'group' | 'board';
+  defaultFrom?: 'zone' | 'board';
   /** The group's own folder, offered as No repo while the group has no default repo; null for none. */
   groupFolder: string | null;
   /** The work must be in a repo, as a crew's is: only folders are offered, and this is what Browse… asks for. */
@@ -35,7 +35,7 @@ interface RepoChipProps {
 }
 
 /** Which repo a new agent or crew in a group (a zone with no repo of its own) works in. A repo zone has no such chip. */
-export function RepoChip({ value, reviewedRepo, defaultRepo, defaultFrom = 'group', groupFolder, needed, onRecents, onPick, onError }: RepoChipProps) {
+export function RepoChip({ value, reviewedRepo, defaultRepo, defaultFrom = 'zone', groupFolder, needed, onRecents, onPick, onError }: RepoChipProps) {
   const { folders } = useRecentFolders(onRecents);
   const scratch = value.kind === 'scratch';
   const none = value.kind === 'none';
@@ -70,7 +70,7 @@ export function RepoChip({ value, reviewedRepo, defaultRepo, defaultFrom = 'grou
       : [
           {
             label: 'No repo',
-            hint: "The group's own folder, outside git",
+            hint: "The zone's own folder, outside git",
             icon: none ? <Check aria-hidden /> : <Folder aria-hidden />,
             onSelect: () => onPick({ kind: 'none' }),
           },

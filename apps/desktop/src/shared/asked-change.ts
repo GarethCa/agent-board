@@ -2,6 +2,7 @@
 // the chat draws for an edit it made. Nothing is left out: an input not as expected has no change here, and reads raw.
 
 import { plural } from '@agent-board/daemon/text-words';
+import { isObject } from '@agent-board/daemon/json';
 
 export interface ChangeLine {
   /**
@@ -17,10 +18,6 @@ export interface AskedChange {
   /** How much it changes, for a row that is closed: "12 lines", "+3 −2", "2 edits, +3 −2". */
   counts: string;
 }
-
-type Fields = Record<string, unknown>;
-
-const isFields = (value: unknown): value is Fields => typeof value === 'object' && value !== null && !Array.isArray(value);
 
 /** A text's lines; a line break at its end ends its last line and starts no other. */
 const linesOf = (kind: ChangeLine['kind'], text: string): ChangeLine[] =>
@@ -70,7 +67,7 @@ function severalEdits(edits: unknown): AskedChange | undefined {
   if (!Array.isArray(edits) || edits.length === 0) return undefined;
   const lines: ChangeLine[] = [];
   for (const [index, edit] of edits.entries()) {
-    if (!isFields(edit) || Object.keys(edit).some((name) => !EDIT_FIELDS.has(name))) return undefined;
+    if (!isObject(edit) || Object.keys(edit).some((name) => !EDIT_FIELDS.has(name))) return undefined;
     const { old_string: out, new_string: into, replace_all: all = false } = edit;
     if (typeof out !== 'string' || typeof into !== 'string' || typeof all !== 'boolean') return undefined;
     lines.push(note(`Edit ${index + 1} of ${edits.length}${all ? ', replaces every match in the file' : ''}`), ...editLines(out, into));
@@ -80,7 +77,7 @@ function severalEdits(edits: unknown): AskedChange | undefined {
 
 /** The change a file tool's call would make, and the fields of its input that it shows all of. */
 export function changeOf(toolName: string, input: unknown): { change: AskedChange; fields: readonly string[] } | undefined {
-  if (!isFields(input)) return undefined;
+  if (!isObject(input)) return undefined;
   switch (toolName) {
     case 'Write':
       return typeof input.content === 'string' ? { change: newFile(input.content), fields: ['content'] } : undefined;

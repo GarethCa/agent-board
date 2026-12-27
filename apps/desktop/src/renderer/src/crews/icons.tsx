@@ -1,4 +1,4 @@
-import { Bot, Bug, Eye, Hammer, Network, Palette, PenLine, RefreshCw, Rocket, Search, Ticket, Users, Zap } from 'lucide-react';
+import { Bot, Bug, Eye, Hammer, Network, Palette, PenLine, RefreshCw, Rocket, Search, Ticket, Users, Zap, type LucideIcon } from 'lucide-react';
 import { ORCHESTRATOR_ROLE, type PrefabMember } from '@agent-board/daemon/protocol';
 
 /**
@@ -14,17 +14,27 @@ export function RoleIcon({ member }: { member: Pick<PrefabMember, 'id' | 'name' 
   return <PenLine aria-hidden />;
 }
 
-/** A prefab's own icon, by its name in the file (`agent`, `review`, `spike`, `lead`, `ticket`, `bug`, `palette`, `rocket`, `crew`). */
+/** A prefab's own icons, by their names in the file. */
+const PREFAB_ICONS = new Map<string, { label: string; Icon: LucideIcon }>([
+  ['bug', { label: 'Bug', Icon: Bug }],
+  ['ticket', { label: 'Ticket', Icon: Ticket }],
+  ['crew', { label: 'Crew', Icon: Users }],
+  ['palette', { label: 'Palette', Icon: Palette }],
+  ['review', { label: 'Review', Icon: Search }],
+  ['rocket', { label: 'Rocket', Icon: Rocket }],
+  ['agent', { label: 'Agent', Icon: Bot }],
+  ['spike', { label: 'Spike', Icon: Zap }],
+  ['lead', { label: 'Lead', Icon: Network }],
+]);
+
+/** The icons a prefab may pick, in the order a row offers them. */
+export const PICKED_ICONS = ['bug', 'ticket', 'crew', 'palette', 'review', 'rocket'] as const;
+
+export const prefabIconLabel = (icon: string): string => PREFAB_ICONS.get(icon)?.label ?? icon;
+
 export function PrefabIcon({ icon }: { icon: string }) {
-  if (icon === 'agent') return <Bot aria-hidden />;
-  if (icon === 'review') return <Search aria-hidden />;
-  if (icon === 'spike') return <Zap aria-hidden />;
-  if (icon === 'lead') return <Network aria-hidden />;
-  if (icon === 'ticket') return <Ticket aria-hidden />;
-  if (icon === 'bug') return <Bug aria-hidden />;
-  if (icon === 'palette') return <Palette aria-hidden />;
-  if (icon === 'rocket') return <Rocket aria-hidden />;
-  return <Users aria-hidden />;
+  const Icon = PREFAB_ICONS.get(icon)?.Icon ?? Users;
+  return <Icon aria-hidden />;
 }
 
 /** The most faces a row shows before it says how many more. */

@@ -22,6 +22,7 @@ import {
   type RecordParams,
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
+import { oneLine } from './text-words.ts';
 
 type RecordMethods = Pick<DaemonMethods, 'agent.setRecordDeleted' | 'agent.readDoc'>;
 
@@ -185,7 +186,7 @@ export function recordFor(
     return { on, record: { kind: 'doc', key: path, path, from } };
   }
   const target = pinTargetFor(caller.cwd, params);
-  const label = labelOf(params.label ?? '') || null;
+  const label = oneLine(params.label ?? '') || null;
   if (target.kind === 'note' && label === null) throw invalidParams('a note needs a label, which names it on the sidebar');
   if (label !== null && label.length > MAX_PIN_LABEL) throw invalidParams(`a pin's label is at most ${MAX_PIN_LABEL} characters`);
   return { on, record: { kind: 'pin', key: authoredKey(pinKey(target, label), from), target, label, from } };
@@ -208,7 +209,7 @@ export function unpinFor(
 /** A pin's key as `unpin` names it, before whose it is. */
 function pinRefKey(cwd: string, ref: PinRef): string {
   if (ref.url !== undefined) return pinKey(linkTarget(ref.url), null);
-  if (ref.label !== undefined) return noteKey(labelOf(ref.label));
+  if (ref.label !== undefined) return noteKey(oneLine(ref.label));
   const named = resolve(cwd, (ref.path ?? '').trim());
   return isFile(named) ? realpathSync(named) : realFolderOf(named);
 }
@@ -219,9 +220,6 @@ function pinRefKey(cwd: string, ref: PinRef): string {
  * another crew member's.
  */
 const authoredKey = (key: string, from: { sessionId: string } | null): string => (from === null ? key : `from:${from.sessionId}:${key}`);
-
-/** A label as it names a pin: its runs of whitespace (line breaks, tabs) one space, trimmed. */
-const labelOf = (label: string): string => label.replace(/\s+/g, ' ').trim();
 
 /** A path gone from disk, through its folder's real path while that is there, as it was kept when it was. */
 function realFolderOf(path: string): string {
@@ -305,6 +303,13 @@ const isFile = (path: string): boolean => {
   }
 };
 
+/** The agent `sessionId` names; refused when the board has none. */
+export function agentNamed(agents: { get(sessionId: string): Agent | undefined }, sessionId: string): Agent {
+  const agent = agents.get(sessionId);
+  if (agent === undefined) throw invalidParams(`no agent ${sessionId}`);
+  return agent;
+}
+
 /** The file a record names, a hand-off doc's or a pinned file's; undefined for any other. */
 const recordedPath = (record: AgentRecord): string | undefined =>
   record.kind === 'doc' ? record.path : record.kind === 'pin' && record.target.kind === 'file' ? record.target.path : undefined;
@@ -315,11 +320,7 @@ export function recordHandlers<Context>(options: {
   agents: { get(sessionId: string): Agent | undefined; announce(sessionId: string): void; keptCopy(path: string, sessionId: string): string | undefined };
 }): RpcHandlers<RecordMethods, Context> {
   const { records, agents } = options;
-  const agentOf = (sessionId: string): Agent => {
-    const agent = agents.get(sessionId);
-    if (agent === undefined) throw invalidParams(`no agent ${sessionId}`);
-    return agent;
-  };
+  const agentOf = (sessionId: string) => agentNamed(agents, sessionId);
   return {
     'agent.setRecordDeleted': (params) => {
       const p = paramsObject(params);

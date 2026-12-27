@@ -6,7 +6,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { withDaemon } from './board-helpers.ts';
-import { launch, zoneNamed } from './agent-helpers.ts';
+import { launch, openSubmenu, zoneNamed } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
@@ -54,6 +54,7 @@ test('a zone for a new folder outside git starts agents in the folder, and a zon
 
     // Made a git repo on the user's click, the folder's zone is a repo zone with no commits yet.
     await group.getByRole('button', { name: 'Zone options' }).click();
+    await openSubmenu(window, 'Linked to');
     await window.getByRole('menuitem', { name: /^Make it a git repo/ }).click();
     await expect(group).toHaveAttribute('data-kind', 'repo');
     expect(existsSync(join(notes, '.git'))).toBe(true);

@@ -1,9 +1,8 @@
 /**
- * The root's attributes that restyle the page without resizing it: its theme (a theme pack brings its own fonts), its
- * design, and Simplified's technical parts. Not `style` (a zone's properties) or `class` (a capture), which change no
- * text's width.
+ * The root's attribute that restyles the page without resizing it: its theme (a theme pack brings its own fonts). Not
+ * `style` (a zone's properties) or `class` (a capture), which change no text's width.
  */
-export const RESTYLE_ATTRIBUTES = ['data-theme', 'data-design', 'data-technical'];
+export const RESTYLE_ATTRIBUTES = ['data-theme'];
 
 /** Where the page's restyles come from: the root, the style sheets in <head>, and the fonts. */
 export interface RestyleSources {

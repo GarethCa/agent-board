@@ -66,13 +66,4 @@ describe('PopOutButton', () => {
   it('takes a tooltip of its own', () => {
     expect(tooltipOf(html(createElement(PopOutButton, { tooltip: 'Pop out auth to its own window' })))).toBe('Pop out auth to its own window');
   });
-
-  it('with children, is a ghost button that shows them as its label', () => {
-    const out = html(createElement(PopOutButton, { 'aria-label': 'Pop out session window' }, 'Pop out'));
-    expect(out).not.toContain('ui-icon-button');
-    expect(out).toContain('data-variant="ghost"');
-    expect(out).toContain('aria-label="Pop out session window"');
-    expect(out).toContain('>Pop out</button>');
-    expect(tooltipOf(out)).toBe('Pop out to its own window');
-  });
 });

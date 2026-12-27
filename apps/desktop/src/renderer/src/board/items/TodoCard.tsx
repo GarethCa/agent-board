@@ -6,7 +6,7 @@ import { AppWindow, Check, Copy, Eye, GripVertical, Maximize2, Minimize2, Pencil
 import type { TodoData, TodoFullView, TodoLine } from '@agent-board/daemon/protocol';
 import { ContextMenu, Tooltip, type MenuEntry } from '../../ui';
 import { HarnessMark } from '../HarnessMark';
-import { useScrollFade } from './CardSizing';
+import { useScrollFade } from '../../ui/scroll-fade';
 import type { TodoPlace } from './todo-lanes';
 import { iconPress } from './full-screen';
 import { cursorAfterRemove, headCountIn, moveCursor, openWriters, pillText, todoCounts, todoKey, todoState, writerOf, type TodoLook, type TodoLookup, type Writer } from './todo-view';
@@ -59,6 +59,24 @@ interface TodoCardProps {
 }
 
 const SHORTCUT = { tick: 'Space', edit: '↵', copy: '⌘C', remove: '⌫', add: 'N', clear: '⇧⌫' };
+
+/** A line's menu, on the card and on the full screen's board; `words` is what they say differently. */
+export function todoLineEntries(
+  line: TodoLine,
+  lookup: TodoLookup,
+  does: Pick<TodoCardActions, 'copy' | 'showAgent'> & { tick(): void; edit(): void; remove(): void },
+  words: { remove: string; copyKey?: string },
+): MenuEntry[] {
+  const writer = writerOf(line.by, lookup);
+  return [
+    { label: line.done === null ? 'Tick' : 'Untick', icon: <Check />, shortcut: SHORTCUT.tick, onSelect: does.tick },
+    { label: 'Edit', icon: <Pencil />, shortcut: SHORTCUT.edit, onSelect: does.edit },
+    { label: 'Copy text', icon: <Copy />, shortcut: words.copyKey, onSelect: () => does.copy(line.text) },
+    ...(writer.kind === 'agent' && does.showAgent ? [{ label: `Show ${writer.name}`, icon: <Eye />, onSelect: () => does.showAgent?.(writer.sessionId) }] : []),
+    'separator',
+    { label: words.remove, icon: <Trash2 />, shortcut: SHORTCUT.remove, danger: true, onSelect: does.remove },
+  ];
+}
 
 export function WriterChip({ writer }: { writer: Writer }) {
   return (
@@ -240,17 +258,8 @@ export function TodoCardView({ data, lookup, zoneName, look = 'card', steppedIn,
     if (line !== undefined) setCursor(line.id);
     setMenu({ at: { x: event.clientX, y: event.clientY }, line });
   };
-  const lineEntries = (line: TodoLine): MenuEntry[] => {
-    const writer = writerOf(line.by, lookup);
-    return [
-      { label: line.done === null ? 'Tick' : 'Untick', icon: <Check />, shortcut: SHORTCUT.tick, onSelect: () => actions.tick(line, line.done === null) },
-      { label: 'Edit', icon: <Pencil />, shortcut: SHORTCUT.edit, onSelect: () => startEdit(line) },
-      { label: 'Copy text', icon: <Copy />, shortcut: SHORTCUT.copy, onSelect: () => actions.copy(line.text) },
-      ...(writer.kind === 'agent' && actions.showAgent ? [{ label: `Show ${writer.name}`, icon: <Eye />, onSelect: () => actions.showAgent?.(writer.sessionId) }] : []),
-      'separator',
-      { label: 'Delete line', icon: <Trash2 />, shortcut: SHORTCUT.remove, danger: true, onSelect: () => remove(line) },
-    ];
-  };
+  const lineEntries = (line: TodoLine): MenuEntry[] =>
+    todoLineEntries(line, lookup, { ...actions, tick: () => actions.tick(line, line.done === null), edit: () => startEdit(line), remove: () => remove(line) }, { remove: 'Delete line', copyKey: SHORTCUT.copy });
   const headEntries: MenuEntry[] = [
     { label: 'Add a to-do', icon: <Plus />, shortcut: SHORTCUT.add, onSelect: () => startAdd(null) },
     { label: `Clear ticked (${counts.ticked})`, icon: <Check />, shortcut: SHORTCUT.clear, disabled: counts.ticked === 0, onSelect: actions.clear },

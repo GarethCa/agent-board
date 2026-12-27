@@ -49,23 +49,28 @@ export async function readTranscriptTail(path: string, maxBytes = TRANSCRIPT_TAI
   }
 }
 
-/** `readTranscriptTail`, read at once: for a daemon shutting down, which has no turn of its event loop to wait on. */
-export function readTranscriptTailSync(path: string, maxBytes = TRANSCRIPT_TAIL_BYTES): string[] {
+/** The lines of the file at `path` from the byte `from` picks by its size to its end, without a first one it says is cut through, read at once; none if it can't be read. */
+function readLinesSync(path: string, from: (size: number) => { start: number; cut: boolean }): string[] {
   let fd: number | undefined;
   try {
     fd = openSync(path, 'r');
     const { size } = fstatSync(fd);
-    const start = Math.max(0, size - maxBytes);
+    const { start, cut } = from(size);
+    if (size <= start) return [];
     const buffer = Buffer.alloc(size - start);
     const read = readSync(fd, buffer, 0, buffer.length, start);
     const lines = buffer.subarray(0, read).toString('utf8').split('\n');
-    return (start > 0 ? lines.slice(1) : lines).filter((line) => line !== '');
+    return (cut ? lines.slice(1) : lines).filter((line) => line !== '');
   } catch {
     return [];
   } finally {
     if (fd !== undefined) closeSync(fd);
   }
 }
+
+/** `readTranscriptTail`, read at once: for a daemon shutting down, which has no turn of its event loop to wait on. */
+export const readTranscriptTailSync = (path: string): string[] =>
+  readLinesSync(path, (size) => ({ start: Math.max(0, size - TRANSCRIPT_TAIL_BYTES), cut: size > TRANSCRIPT_TAIL_BYTES }));
 
 /** The size of the file at `path` now, as a mark to read what is added after it from (`readTranscriptFromSync`). */
 export function transcriptSizeSync(path: string): number | undefined {
@@ -77,21 +82,7 @@ export function transcriptSizeSync(path: string): number | undefined {
 }
 
 /** The lines of the file at `path` from byte `start` to its end, read at once; none if it can't be read. */
-export function readTranscriptFromSync(path: string, start: number): string[] {
-  let fd: number | undefined;
-  try {
-    fd = openSync(path, 'r');
-    const { size } = fstatSync(fd);
-    if (size <= start) return [];
-    const buffer = Buffer.alloc(size - start);
-    const read = readSync(fd, buffer, 0, buffer.length, start);
-    return buffer.subarray(0, read).toString('utf8').split('\n').filter((line) => line !== '');
-  } catch {
-    return [];
-  } finally {
-    if (fd !== undefined) closeSync(fd);
-  }
-}
+export const readTranscriptFromSync = (path: string, start: number): string[] => readLinesSync(path, () => ({ start, cut: false }));
 
 /** An entry of a Claude transcript, as far as a turn's end is read from it. */
 interface TranscriptEntry {
@@ -109,13 +100,8 @@ const ofConversation = (entry: TranscriptEntry) =>
 const callsTool = (entry: TranscriptEntry) =>
   Array.isArray(entry.message?.content) && (entry.message.content as { type?: unknown }[]).some((part) => part?.type === 'tool_use');
 
-/**
- * Whether the last `lines` of a Claude transcript say its turn ended: its last entry of the conversation is a reply
- * whose message (which Claude may write over several lines) called no tool. After a prompt or a tool result the turn
- * waits on the model; after a tool call, on the tool, however long it is silent. Undefined when no line says.
- */
-export function turnEndedInTranscript(lines: readonly string[]): boolean | undefined {
-  let reply: unknown;
+/** The entries of the conversation in `lines` of a Claude transcript, the last first; a line that isn't one is passed over. */
+function* conversationBackwards(lines: readonly string[]): Generator<TranscriptEntry> {
   for (let index = lines.length - 1; index >= 0; index -= 1) {
     let entry: TranscriptEntry;
     try {
@@ -124,6 +110,18 @@ export function turnEndedInTranscript(lines: readonly string[]): boolean | undef
       continue;
     }
     if (entry === null || typeof entry !== 'object' || !ofConversation(entry)) continue;
+    yield entry;
+  }
+}
+
+/**
+ * Whether the last `lines` of a Claude transcript say its turn ended: its last entry of the conversation is a reply
+ * whose message (which Claude may write over several lines) called no tool. After a prompt or a tool result the turn
+ * waits on the model; after a tool call, on the tool, however long it is silent. Undefined when no line says.
+ */
+export function turnEndedInTranscript(lines: readonly string[]): boolean | undefined {
+  let reply: unknown;
+  for (const entry of conversationBackwards(lines)) {
     if (reply !== undefined && (entry.type !== 'assistant' || entry.message?.id !== reply)) return true;
     if (entry.type === 'user' || callsTool(entry)) return false;
     reply = entry.message?.id ?? null;
@@ -139,14 +137,7 @@ export function turnEndedInTranscript(lines: readonly string[]): boolean | undef
  * until its idle prompt fires.
  */
 export function turnInterruptedInTranscript(lines: readonly string[]): boolean {
-  for (let index = lines.length - 1; index >= 0; index -= 1) {
-    let entry: TranscriptEntry;
-    try {
-      entry = JSON.parse(lines[index]!) as TranscriptEntry;
-    } catch {
-      continue;
-    }
-    if (entry === null || typeof entry !== 'object' || !ofConversation(entry)) continue;
+  for (const entry of conversationBackwards(lines)) {
     if (entry.type !== 'user') return false;
     const { content } = entry.message ?? {};
     const parts = typeof content === 'string' ? [content] : Array.isArray(content) ? content.map((part: { text?: unknown }) => part?.text) : [];

@@ -1,5 +1,5 @@
 import { configDefaults, defineConfig } from 'vitest/config';
-import { GUARDS, PROCESS_TEST_TIMEOUT_MS, workerCounts, workerSettings } from './vitest.shared.ts';
+import { GUARDS, PROCESS_TEST_LIMITS, workerCounts, workerSettings } from './vitest.shared.ts';
 
 const counts = workerCounts();
 
@@ -24,12 +24,12 @@ export default defineConfig({
           name: 'processes',
           include: ['packages/*/test/**/*.test.ts', 'scripts/*/**/*.test.ts'],
           exclude: [...configDefaults.exclude, LEAK_RULES_TEST, ...SERVER_SUITE],
-          testTimeout: PROCESS_TEST_TIMEOUT_MS,
+          ...PROCESS_TEST_LIMITS,
           ...workerSettings(counts, 'processes'),
         },
       },
       // Its tests run real processes, as the processes project's do, so it shares that project's workers and turn.
-      { extends: true, test: { name: 'server', include: SERVER_SUITE, testTimeout: PROCESS_TEST_TIMEOUT_MS, ...workerSettings(counts, 'processes') } },
+      { extends: true, test: { name: 'server', include: SERVER_SUITE, ...PROCESS_TEST_LIMITS, ...workerSettings(counts, 'processes') } },
     ],
   },
 });

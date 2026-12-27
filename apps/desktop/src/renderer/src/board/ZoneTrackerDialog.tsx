@@ -116,54 +116,37 @@ export function ZoneTrackerDialog({ zone, onSaved, onCancel }: ZoneTrackerDialog
     </Button>
   );
 
-  if (scopes === null && auth === 'gh') {
-    return (
-      <Dialog
-        aria-label="Zone tracker"
-        title={`Connect ${name} for ${zone.name}`}
-        onClose={onCancel}
-        onSubmit={(event) => {
-          event.preventDefault();
-          setAttempt((n) => n + 1);
-        }}
-        footer={
-          <>
-            {cancel}
-            <Button type="submit" variant="primary">
-              Try again
-            </Button>
-          </>
-        }
-      >
-        {providerPicker}
-        <p>
-          <GhLoginHelp />, then try again.
-        </p>
-        {errorLine}
-      </Dialog>
-    );
-  }
-
   if (scopes === null) {
+    const gh = auth === 'gh';
+    const tryAgain = (event: FormEvent) => {
+      event.preventDefault();
+      setAttempt((n) => n + 1);
+    };
     return (
       <Dialog
         aria-label="Zone tracker"
         title={`Connect ${name} for ${zone.name}`}
         onClose={onCancel}
-        onSubmit={connect}
+        onSubmit={gh ? tryAgain : connect}
         footer={
           <>
             {cancel}
-            <Button type="submit" variant="primary" loading={busy} disabled={apiKey.trim() === ''}>
-              {busy ? 'Connecting…' : 'Connect'}
+            <Button type="submit" variant="primary" loading={!gh && busy} disabled={!gh && apiKey.trim() === ''}>
+              {gh ? 'Try again' : busy ? 'Connecting…' : 'Connect'}
             </Button>
           </>
         }
       >
         {providerPicker}
-        <Field label={`${name} API key`} hint={apiKeyHint(name)}>
-          <Input type="password" autoFocus value={apiKey} placeholder={LINEAR_KEY_PLACEHOLDER} onChange={(event) => setApiKey(event.target.value)} />
-        </Field>
+        {gh ? (
+          <p>
+            <GhLoginHelp />, then try again.
+          </p>
+        ) : (
+          <Field label={`${name} API key`} hint={apiKeyHint(name)}>
+            <Input type="password" autoFocus value={apiKey} placeholder={LINEAR_KEY_PLACEHOLDER} onChange={(event) => setApiKey(event.target.value)} />
+          </Field>
+        )}
         {errorLine}
       </Dialog>
     );

@@ -3,15 +3,8 @@ import { rmSync } from 'node:fs';
 import { launch, sessionWindow, TURN_MS, windowKey } from './agent-helpers.ts';
 import { removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
+import { addRepoZone, startAgent } from './huddle-helpers.ts';
 import { holdsHelpers } from '../src/renderer/src/board/tiles.ts';
-
-/** Starts an agent in `zoneId` through the daemon: a huddle's chat, or one of its helpers. */
-const start = (window: Page, params: { zoneId: string; prompt: string; name?: string; huddleChat?: boolean; huddle?: string; position?: { x: number; y: number } }) =>
-  window.evaluate(async (asked) => {
-    const result = await globalThis.window.agentBoard.agents.spawn({ ...asked, cols: 100, rows: 30 });
-    if (result.status !== 'started') throw new Error(result.message);
-    return result.agent;
-  }, params);
 
 const spotlight = (page: Page) => page.getByRole('dialog', { name: 'Jump to a session, zone or setting' });
 const field = (page: Page) => spotlight(page).getByRole('combobox', { name: 'Jump to a session, zone or setting' });
@@ -22,13 +15,9 @@ test("⌘K finds a helper from the main board on its huddle's tile and a note on
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
   try {
-    const zone = await window.evaluate(async (path) => {
-      const result = await globalThis.window.agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
-      if (result.status !== 'added') throw new Error(result.message);
-      return result.zone;
-    }, repo);
-    const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
-    const helper = await start(window, { zoneId: zone.id, prompt: 'Run: pnpm test | Run the test suite', name: 'Build the watch settings', huddle: chat.sessionId, position: { x: 400, y: 40 } });
+    const zone = await addRepoZone(window, repo);
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+    const helper = await startAgent(window, { zoneId: zone.id, prompt: 'Run: pnpm test | Run the test suite', name: 'Build the watch settings', huddle: chat.sessionId, position: { x: 400, y: 40 } });
     await window.evaluate(
       (huddle) => globalThis.window.agentBoard.items.create({ kind: 'sticky', huddle, zoneId: null, x: 0, y: 220, width: 200, height: 160, rotation: 0, data: { text: 'Make the dot 8 px on dark', color: '#fff3a3' } }),
       chat.sessionId,
@@ -54,12 +43,13 @@ test("⌘K finds a helper from the main board on its huddle's tile and a note on
     await expect(window.locator(`.react-flow__node[data-id="agent:${chat.sessionId}"]`)).toHaveCount(1);
     await expect(window.locator(`.react-flow__node[data-id="agent:${helper.sessionId}"]`)).toHaveCount(0);
 
-    // ⌘K from the main board: the helper's row says the huddle it is on, and picking it shows it here, as before.
+    // ⌘K from the main board: the helper's row says the huddle it is on, and ⇧↵ shows it here.
     await window.keyboard.press(windowKey('k'));
     await field(window).fill('Build the watch');
     const helperRow = spotlight(window).getByTestId('spotlight-row').filter({ hasText: 'Build the watch settings' });
     await expect(helperRow).toContainText(chat.name);
-    await helperRow.click();
+    await expect(helperRow).toHaveAttribute('aria-selected', 'true');
+    await window.keyboard.press('Shift+Enter');
     // The tile that draws it is picked: the huddle's tile, which holds the helper.
     await expect(window.locator(`.react-flow__node.selected[data-id="agent:${chat.sessionId}"]`)).toHaveCount(1);
     await expect(board).toBeHidden();

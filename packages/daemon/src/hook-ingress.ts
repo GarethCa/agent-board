@@ -106,7 +106,7 @@ export async function startHookIngress(options: HookIngressOptions): Promise<Hoo
           (error: Error) => reply(response, error instanceof RefusedHook ? 400 : 500, error.message),
         );
       },
-      (error: Error) => reply(response, error.message === 'too large' ? 413 : 400, error.message),
+      refuseBody(response),
     );
   });
 
@@ -120,7 +120,7 @@ export async function startHookIngress(options: HookIngressOptions): Promise<Hoo
     if (caller === undefined) return reply(response, 401, 'missing or unknown board token');
     readBody(request, MAX_MCP_BODY_BYTES).then(
       (body) => transport.serve(body, response, caller),
-      (error: Error) => reply(response, error.message === 'too large' ? 413 : 400, error.message),
+      refuseBody(response),
     );
   };
 
@@ -142,7 +142,7 @@ export async function startHookIngress(options: HookIngressOptions): Promise<Hoo
         onStatusLine(sessionId, payload as Record<string, unknown>);
         reply(response, 200);
       },
-      (error: Error) => reply(response, error.message === 'too large' ? 413 : 400, error.message),
+      refuseBody(response),
     );
   };
 
@@ -204,11 +204,17 @@ function isHookPayload(value: unknown): value is HookPayload {
   );
 }
 
+/** Answers a request whose body could not be read. */
+const refuseBody = (response: ServerResponse) => (error: Error) => reply(response, error instanceof BodyTooLargeError ? 413 : 400, error.message);
+
 function readBody(request: IncomingMessage, maxBytes = MAX_BODY_BYTES): Promise<string> {
   return readBodyBytes(request, maxBytes).then((body) => body.toString('utf8'));
 }
 
-/** A request's body as it came, rejecting with `too large` past `maxBytes` and `aborted` if the upload stops. */
+/** A body past the most its route takes. */
+export class BodyTooLargeError extends Error {}
+
+/** A request's body as it came, rejecting with a `BodyTooLargeError` past `maxBytes` and `aborted` if the upload stops. */
 export function readBodyBytes(request: IncomingMessage, maxBytes: number): Promise<Buffer> {
   return new Promise((resolve, reject) => {
     const chunks: Buffer[] = [];
@@ -216,7 +222,7 @@ export function readBodyBytes(request: IncomingMessage, maxBytes: number): Promi
     request.on('data', (chunk: Buffer) => {
       size += chunk.length;
       if (size > maxBytes) {
-        reject(new Error('too large'));
+        reject(new BodyTooLargeError('too large'));
         request.removeAllListeners('data');
         request.resume();
         return;

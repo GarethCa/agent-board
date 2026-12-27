@@ -1,43 +1,5 @@
-import { readFileSync } from 'node:fs';
-import { join } from 'node:path';
-import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
-import { codeGutter, countFindings, findingCounts, quoteByline, SEVERITY_TONE, VERDICT_TONE } from './review-words';
-
-describe('review colours', () => {
-  it('colours a finding by its severity: blocker failed, major waiting, minor muted', () => {
-    expect(SEVERITY_TONE).toEqual({ blocker: 'failed', major: 'waiting', minor: 'muted' });
-  });
-
-  it('colours a verdict: approve success, changes waiting, the others plain', () => {
-    expect(VERDICT_TONE).toEqual({ approve: 'success', changes: 'waiting', comment: 'neutral', none: 'neutral' });
-  });
-
-  // The words pick a tone; app.css turns each tone into the board's token for it.
-  const css = postcss.parse(readFileSync(join(__dirname, '../../app.css'), 'utf8'));
-  const declsOf = (selector: string) => {
-    const found: Record<string, string> = {};
-    css.walkRules((rule) => {
-      if (rule.selectors.includes(selector)) rule.walkDecls((decl) => void (found[decl.prop] = decl.value));
-    });
-    return found;
-  };
-
-  it.each([
-    ['failed', 'background', 'var(--state-failed)'],
-    ['waiting', 'background', 'var(--state-waiting-ink)'],
-    ['muted', 'color', 'var(--muted)'],
-  ])("draws a %s severity tag's %s in %s", (tone, prop, value) => {
-    expect(declsOf(`.review-block-severity[data-tone='${tone}']`)[prop]).toBe(value);
-  });
-
-  it.each([
-    ['success', 'var(--success)', 'var(--success-soft)'],
-    ['waiting', 'var(--state-waiting-ink)', 'var(--state-waiting-soft)'],
-  ])('draws a %s verdict in its colour on its soft fill', (tone, color, background) => {
-    expect(declsOf(`.review-block-verdict[data-tone='${tone}']`)).toMatchObject({ color, background });
-  });
-});
+import { codeGutter, countFindings, findingCounts, quoteByline } from './review-words';
 
 describe('findingCounts', () => {
   it('counts the findings worst first, leaving out the severities with none', () => {

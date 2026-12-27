@@ -1,11 +1,11 @@
 // What the user placed in a zone's clusters (`Zone.clusterPlaces`): read back from its row, and checked as it is set.
 import { invalidParams } from './params.ts';
 import { CLUSTER_STYLES, NO_CLUSTER_PLACES, type ClusterPlace, type ClusterPlaces, type ClusterSlot, type ZoneClusterPlaces } from './protocol.ts';
+import { isObject } from './json.ts';
 
 /** The most clusters, or tiles in one, that places name: far past any zone's, so a runaway list is refused. */
 const MOST = 1000;
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const finite = (value: unknown): value is number => typeof value === 'number' && Number.isFinite(value);
 
 /** Where a cluster was put, if `value` is one. */

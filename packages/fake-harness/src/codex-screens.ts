@@ -59,6 +59,28 @@ export function codexStartScreen(screen: CodexStartScreen, cwd: string): string[
   ];
 }
 
+/**
+ * Its prompt over an edit of `files`, as `apply_patch` asks: Codex always offers these three choices for one, and lists
+ * each file, a move's target too, by its absolute path, sorted. A choice's own key takes effect at once, with no Enter.
+ * Copied from its source (rust-v0.162.0-alpha.17.2, codex-rs/tui/src/bottom_pane: `approval_overlay.rs`'s
+ * `patch_options`, `apply_patch_header.rs`'s `build_header`). A command's prompt has no such session choice.
+ */
+export function codexEditPrompt(files: readonly string[], reason = 'Apply proposed file edits'): string[] {
+  return [
+    '',
+    '  Would you like to make the following edits?',
+    '',
+    `  Description: ${reason}`,
+    ...[...files].sort().map((file) => `  Destination: ${file}`),
+    '',
+    '› 1. Yes, proceed (y)',
+    "  2. Yes, and don't ask again for these files (a)",
+    '  3. No, and tell Codex what to do differently (esc)',
+    '',
+    '  Press enter to confirm or esc to cancel',
+  ];
+}
+
 export function isCodexStartScreen(value: string): value is CodexStartScreen {
   return (CODEX_START_SCREENS as readonly string[]).includes(value);
 }

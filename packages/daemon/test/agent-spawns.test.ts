@@ -15,6 +15,7 @@ import { ASKING_PERMISSION_HOLD_MS } from '../src/permissions.ts';
 import { AGENT_ERROR, FIXED_MODELS, type SessionInfo } from '../src/protocol.ts';
 import type { SessionSpec } from '../src/sessions.ts';
 import { hashToken } from '../src/tokens.ts';
+import { utf8Locale } from '../src/utf8-language.ts';
 import { tempDataDir } from './helpers.ts';
 
 const HOOK_URL = 'http://127.0.0.1:4242/hook';
@@ -46,6 +47,7 @@ function setup(zone: Partial<ZoneRow> = {}, compactWindow = 0, { clickableLinks 
     scratchDir: '/scratch',
     groupsDir: '/groups',
     launchSettingsDir,
+    configCheckoutsDir: '/config-checkouts',
     launchSettings: createLaunchSettingsKeeper({ db, credentials: createMemoryCredentialStore(), log: () => {} }),
     rememberFolder: unused,
     harnessPaths: {
@@ -128,6 +130,16 @@ describe("launching an agent's harness", () => {
     expect(session!.env.CLAUDECODE).toBeUndefined();
     expect(session!.env[HOOK_URL_ENV]).toBe(HOOK_URL);
     expect(session!.hookTokenSha256).toBe(hashToken(session!.env[HOOK_TOKEN_ENV]!));
+  });
+
+  it.each(['claude', 'codex'] as const)('gives %s a UTF-8 language where the daemon has none, and keeps one the person set', (harness) => {
+    const none = setup();
+    none.spawns.launch(spec({ harness }));
+    expect(none.started[0]!.env.LC_CTYPE).toBe(utf8Locale());
+    const own = setup({}, 0, { env: { LANG: 'C' } });
+    own.spawns.launch(spec({ harness }));
+    expect(own.started[0]!.env).toMatchObject({ LANG: 'C' });
+    expect(own.started[0]!.env).not.toHaveProperty('LC_CTYPE');
   });
 
   it('holds what is sent to an agent with no task until its session is up, a codex one too', () => {
@@ -274,13 +286,10 @@ describe("launching an agent's harness", () => {
     expect(own.spawns.hyperlinked('c')).toBe(false);
   });
 
-  it('gives a claude agent the board MCP over HTTP and a codex agent the stdio server', () => {
+  it('gives a codex agent the board MCP over stdio', () => {
     const { spawns, started } = setup();
-    spawns.launch(spec({ harness: 'claude' }));
     spawns.launch(spec({ harness: 'codex' }));
-    const [claude, codex] = started;
-    const mcpConfig = JSON.parse(claude!.args[claude!.args.indexOf('--mcp-config') + 1]!);
-    expect(mcpConfig.mcpServers['agent-board']).toEqual({ type: 'http', url: MCP_URL, headers: { Authorization: 'Bearer ${AGENT_BOARD_IDENTITY}' } });
+    const [codex] = started;
     const overrides = codex!.args.filter((_, i) => codex!.args[i - 1] === '-c' && codex!.args[i]!.startsWith('mcp_servers.'));
     expect(overrides).toContain('mcp_servers.agent-board.command="/bin/agent-board"');
     expect(overrides).toContain('mcp_servers.agent-board.args=["mcp"]');
@@ -370,22 +379,6 @@ describe('launching a harness', () => {
 
   it('starts it directly for a login shell whose syntax it does not know', () => {
     expect(harnessLaunch('/usr/local/bin/nu', ['-l'], '/repo', 'claude', ['x'])).toEqual({ command: 'claude', args: ['x'] });
-  });
-});
-
-describe("starting under the repo's own project config", () => {
-  const configFrom = 'a'.repeat(40);
-
-  it.each([
-    ['an implementer', { role: 'implementer', baseBranch: 'feat' }, undefined],
-    ['a reviewer with no base branch', { role: 'reviewer' }, undefined],
-    ['a reviewer in a place it was given', { role: 'reviewer', baseBranch: 'feat' }, { cwd: '/repo', repoRoot: '/repo', readOnly: true }],
-  ])('refuses it for %s', async (_, params, place) => {
-    const { spawns, started } = setup({ id: 'z', name: 'Repo', repo_root: '/repo' });
-    await expect(spawns.spawn({ zoneId: 'z', cols: 100, rows: 30, ...params }, undefined, place, { template: null, configFrom })).rejects.toThrow(
-      "only a reviewer of a base branch, in a worktree of its own, starts under the repo's own project config",
-    );
-    expect(started).toEqual([]);
   });
 });
 

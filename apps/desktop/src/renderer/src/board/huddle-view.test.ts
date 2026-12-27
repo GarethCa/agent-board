@@ -1,7 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { PullRequest } from '@agent-board/daemon/protocol';
 import {
-  keepHuddleViews,
   liveWhileOpen,
   opensAsBoard,
   restingOver,
@@ -16,6 +15,7 @@ import {
   withHuddleTerminals,
   withHuddleView,
 } from './huddle-view';
+import { keepPresent } from './tile-size';
 
 describe('the Huddles open as setting', () => {
   it('is Card, as an agent’s tile rests, unless Terminal or Board was saved', () => {
@@ -74,8 +74,8 @@ describe('a huddle’s own view', () => {
 
   it('is forgotten once its tile goes', () => {
     const views = { 'agent:a': 'card', 'agent:b': 'terminal' } as const;
-    expect(keepHuddleViews(views, new Set(['agent:a', 'agent:b']))).toBe(views);
-    expect(keepHuddleViews(views, new Set(['agent:b']))).toEqual({ 'agent:b': 'terminal' });
+    expect(keepPresent(views, new Set(['agent:a', 'agent:b']))).toBe(views);
+    expect(keepPresent(views, new Set(['agent:b']))).toEqual({ 'agent:b': 'terminal' });
   });
 });
 

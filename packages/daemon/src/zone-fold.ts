@@ -8,6 +8,7 @@ import { invalidParams, optionalBooleanParam, paramsObject, stringParam } from '
 import type { DaemonMethods, Zone, ZoneFoldResult, ZoneUnfoldResult } from './protocol.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import type { ZoneTable } from './zones.ts';
+import { errorMessage } from './text-words.ts';
 
 type FoldMethods = Pick<DaemonMethods, 'zone.fold' | 'zone.unfold'>;
 
@@ -16,7 +17,7 @@ type FoldAgents = Pick<AgentHost, 'list' | 'get' | 'pause' | 'resume'>;
 
 /** Why a pause or a wake was refused, without the agent's name: what a fold or an unfold left carries that beside it. */
 const whyOf = (error: unknown): string =>
-  error instanceof RpcMethodError && error.reason !== undefined ? error.reason : error instanceof Error ? error.message : String(error);
+  error instanceof RpcMethodError && error.reason !== undefined ? error.reason : errorMessage(error);
 
 /** The `zone.fold` and `zone.unfold` handlers. */
 export function zoneFoldHandlers<Context>(db: DatabaseSync, zones: ZoneTable, agents: FoldAgents): RpcHandlers<FoldMethods, Context> {

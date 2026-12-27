@@ -1,5 +1,5 @@
 import { Segmented, Tooltip } from '../ui';
-import { setViewSetting, useReadingWidth } from '../board/view-settings';
+import { setViewSetting, useViewSetting } from '../board/view-settings';
 import { READING_WIDTHS } from './reading-width';
 
 const FITS = 'The pane is narrower than the column already';
@@ -10,7 +10,7 @@ const FITS = 'The pane is narrower than the column already';
  * `off` (why, as its tooltip) while the text isn't being read, as in Edit.
  */
 export function ReadingWidthSwitch({ fits = false, off }: { fits?: boolean | undefined; off?: string | undefined }) {
-  const width = useReadingWidth();
+  const width = useViewSetting('readingWidth');
   const why = off ?? (fits ? FITS : undefined);
   return (
     <Tooltip content={why ?? 'Text width: a reading column, or the pane’s full width'}>

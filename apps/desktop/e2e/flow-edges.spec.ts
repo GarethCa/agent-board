@@ -1,10 +1,11 @@
-import { expect, type Locator, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join as joinPath } from 'node:path';
 import type { FlowEdge } from '@agent-board/daemon/protocol';
 import { agents, launch, recordedStates, recordStates, spawnAgent, tile, zones } from './agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from './launch.ts';
 import { scratch } from './scratch.ts';
+import { centreOf } from './board-helpers.ts';
 
 const flowEdges = (page: Page): Promise<FlowEdge[]> => page.evaluate(() => window.agentBoard.flowEdges.list());
 const answer = (page: Page, sessionId: string, text: string): Promise<{ queued: boolean }> =>
@@ -24,10 +25,6 @@ async function spaceApart(page: Page, first: string, second: string): Promise<vo
     { zoneId: zone!.id, first, second },
   );
 }
-const centreOf = async (locator: Locator) => {
-  const box = (await locator.boundingBox())!;
-  return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
-};
 
 test("a hand-off drawn from one agent's handle to another opens its Edge rules, delivers its final message on Stop along the edge, and a manual one waits to be sent", async () => {
   const { dir, repo, env } = scratch('output');
@@ -52,8 +49,8 @@ test("a hand-off drawn from one agent's handle to another opens its Edge rules, 
     const handle = window.locator(`.react-flow__node[data-id="agent:${coderAgent.sessionId}"] > .connector-handle[data-side="right"]`);
     await coder.hover();
     await expect(handle).toHaveCSS('opacity', '1');
-    const from = await centreOf(handle);
-    const to = await centreOf(reviewer);
+    const from = centreOf((await handle.boundingBox())!);
+    const to = centreOf((await reviewer.boundingBox())!);
     await window.mouse.move(from.x, from.y);
     await window.mouse.down();
     await window.mouse.move(to.x, to.y, { steps: 12 });

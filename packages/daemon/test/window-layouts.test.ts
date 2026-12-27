@@ -1,24 +1,14 @@
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { DaemonRpcError } from '../src/client.ts';
 import { paneIds } from '../src/pane-layout.ts';
 import type { ShellOwner } from '../src/protocol.ts';
 import { placeSurface, singlePane, type WindowLayout } from '../src/window-layout.ts';
-import { connectTestClient, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, startTestDaemon, tempDataDir, tempRepo, rejects } from './helpers.ts';
 
 async function setup(dataDir = tempDataDir()) {
   const daemon = await startTestDaemon({ dataDir, worktreesDir: tempDataDir(), agentEnv: fakeHarnessEnv({ scenario: 'waiting', home: tempDataDir(), idleNotifyMs: 200 }) });
   return { daemon, client: await connectTestClient(daemon), dataDir };
 }
-
-const rejects = async (call: Promise<unknown>, message: RegExp) => {
-  const error = await call.then(
-    () => undefined,
-    (thrown: unknown) => thrown,
-  );
-  expect(error).toBeInstanceOf(DaemonRpcError);
-  expect((error as Error).message).toMatch(message);
-};
 
 /** The window with a shell tab beside its own surface, in a pane of its own. */
 const besideOwn = (shellId: string): WindowLayout => {

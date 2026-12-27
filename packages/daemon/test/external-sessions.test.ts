@@ -1,10 +1,8 @@
-import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import {
   createExternalSessionHost,
-  readStatusFile,
   sessionPlace,
   zoneForPlace,
   type SessionPlace,
@@ -26,6 +24,16 @@ const ZONES = [
   { id: 'web', repo_root: '/code/app', folder: 'apps/web' },
   { id: 'other', repo_root: '/code/other', folder: '' },
 ];
+
+/** A host started on a board from before the unsorted group was a zone, holding what `sql` puts there. */
+function oldBoard(sql: string, broadcast: (event: DaemonEvent) => void = () => {}) {
+  const db = new DatabaseSync(':memory:');
+  migrate(db, MIGRATIONS.slice(0, 27));
+  db.exec(sql);
+  migrate(db);
+  const external = createExternalSessionHost({ db, groupsDir: '/groups', isAgentSession: () => false, broadcast, log: () => {} });
+  return { db, external };
+}
 
 describe('zone placement', () => {
   it("puts a session in its repo's zone, or the most specific folder zone its folder is in", () => {
@@ -75,47 +83,6 @@ describe('where a session is', () => {
   });
 });
 
-describe('worker status files', () => {
-  it('reads the status file the worker hooks write', () => {
-    const worktree = tempDataDir();
-    writeStatus(worktree, {
-      version: 1,
-      issue: 'ACME-15',
-      role: 'implement',
-      state: 'done',
-      summary: 'All green',
-      handover: '.agent-board/handover.md',
-      review_doc: null,
-      updated_at: '2026-10-09T14:00:00Z',
-    });
-    expect(readStatusFile(worktree)).toEqual({
-      state: 'done',
-      summary: 'All green',
-      issue: 'ACME-15',
-      role: 'implement',
-      handover: '.agent-board/handover.md',
-      reviewDoc: null,
-      updatedAt: '2026-10-09T14:00:00Z',
-      sessionId: null,
-      harness: null,
-    });
-  });
-
-  it('is null when missing, not JSON, or without a state', () => {
-    const worktree = tempDataDir();
-    expect(readStatusFile(worktree)).toBeNull();
-    writeStatus(worktree, '{ half');
-    expect(readStatusFile(worktree)).toBeNull();
-    writeStatus(worktree, { summary: 'no state' });
-    expect(readStatusFile(worktree)).toBeNull();
-  });
-});
-
-function writeStatus(worktree: string, status: unknown): void {
-  mkdirSync(join(worktree, '.agent-board'), { recursive: true });
-  writeFileSync(join(worktree, '.agent-board', 'status.json'), typeof status === 'string' ? status : JSON.stringify(status));
-}
-
 /** An external session host on an in-memory database, with its events recorded. */
 function host(options: { agentSessions?: string[]; zones?: { repoRoot: string; folder?: string }[] } = {}) {
   const db = new DatabaseSync(':memory:');
@@ -134,9 +101,7 @@ function host(options: { agentSessions?: string[]; zones?: { repoRoot: string; f
     isAgentSession: (id) => options.agentSessions?.includes(id) ?? false,
     broadcast: (event) => events.push(event),
     log: () => {},
-    statusPollMs: 20,
   });
-  onTestFinished(() => external.stop());
   const updates = () =>
     events.flatMap((event) => (event.type === 'external.updated' ? [event.session] : [])) as ExternalSession[];
   return { db, external, events, updates };
@@ -180,7 +145,6 @@ describe('external sessions', () => {
       branch: git(repo, 'branch', '--show-current'),
       description: 'Fix the login page',
       state: 'done',
-      status: null,
     });
     expect(session!.endedAt).not.toBeNull();
   });
@@ -296,12 +260,7 @@ describe('external sessions', () => {
     });
 
     it('is made at daemon start even for sessions that have ended (the old area showed them), but never by a list', async () => {
-      const db = new DatabaseSync(':memory:');
-      migrate(db, MIGRATIONS.slice(0, 27));
-      db.exec("INSERT INTO external_sessions (id, harness, session_id, cwd, state, ended_at) VALUES ('claude:s1', 'claude', 's1', '/', 'done', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))");
-      migrate(db);
-      const external = createExternalSessionHost({ db, groupsDir: '/groups', isAgentSession: () => false, broadcast: () => {}, log: () => {} });
-      onTestFinished(() => external.stop());
+      const { db, external } = oldBoard("INSERT INTO external_sessions (id, harness, session_id, cwd, state, ended_at) VALUES ('claude:s1', 'claude', 's1', '/', 'done', strftime('%Y-%m-%dT%H:%M:%fZ', 'now'))");
       expect(unsortedGroups(db)).toHaveLength(1);
 
       db.prepare('DELETE FROM zones').run();
@@ -313,41 +272,26 @@ describe('external sessions', () => {
     });
 
     it('is put right of the zones as the board draws them, grown to hold their tiles, not as they are stored', async () => {
-      const db = new DatabaseSync(':memory:');
-      migrate(db, MIGRATIONS.slice(0, 27));
-      db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height) VALUES ('a', '/code/app', '', 'app', '#4c6ef5', 0, 50, 300, 200);
+      const { db } = oldBoard(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height) VALUES ('a', '/code/app', '', 'app', '#4c6ef5', 0, 50, 300, 200);
         INSERT INTO shells (id, zone_id, name, cwd, layout, x, y) VALUES ('sh', 'a', 'sh', '/', '{}', 500, 40);
         INSERT INTO external_sessions (id, harness, session_id, cwd, state) VALUES ('claude:s1', 'claude', 's1', '/', 'idle');`);
-      migrate(db);
-      const external = createExternalSessionHost({ db, groupsDir: '/groups', isAgentSession: () => false, broadcast: () => {}, log: () => {} });
-      onTestFinished(() => external.stop());
       // The tile at x 500 is 256 wide, and the zone has 20 padding past it: drawn 776 wide, not the 300 stored.
       expect(unsortedGroups(db)[0]).toMatchObject({ x: 776 + 40, y: 50 });
     });
 
     it('steps right past a tile loose on the board where it would go, as a new zone does', async () => {
-      const db = new DatabaseSync(':memory:');
-      migrate(db, MIGRATIONS.slice(0, 27));
-      db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height) VALUES ('a', '/code/app', '', 'app', '#4c6ef5', 0, 50, 300, 200);
+      const { db } = oldBoard(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height) VALUES ('a', '/code/app', '', 'app', '#4c6ef5', 0, 50, 300, 200);
         INSERT INTO shells (id, zone_id, name, cwd, layout, x, y) VALUES ('sh', NULL, 'sh', '/', '{}', 400, 100);
         INSERT INTO external_sessions (id, harness, session_id, cwd, state) VALUES ('claude:s1', 'claude', 's1', '/', 'idle');`);
-      migrate(db);
-      const external = createExternalSessionHost({ db, groupsDir: '/groups', isAgentSession: () => false, broadcast: () => {}, log: () => {} });
-      onTestFinished(() => external.stop());
       // Wanted at 300 + 40, where the loose shell (400, 256 wide) is: one zone gap right of it instead.
       expect(unsortedGroups(db)[0]).toMatchObject({ x: 400 + 256 + 40, y: 50 });
     });
 
     it("is made for a board's sessions that had no zone before it was a group, when the daemon starts", async () => {
-      const db = new DatabaseSync(':memory:');
-      migrate(db, MIGRATIONS.slice(0, 27));
-      db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height) VALUES ('a', '/code/app', '', 'app', '#4c6ef5', 10, 20, 300, 200);
-        INSERT INTO external_sessions (id, harness, session_id, cwd, state) VALUES ('claude:s1', 'claude', 's1', '/', 'idle'), ('claude:s2', 'claude', 's2', '/', 'idle');
-        INSERT INTO external_sessions (id, harness, session_id, cwd, state, x, y) VALUES ('claude:s3', 'claude', 's3', '/', 'idle', 1, 2);`);
-      migrate(db);
       const events: DaemonEvent[] = [];
-      const external = createExternalSessionHost({ db, groupsDir: '/groups', isAgentSession: () => false, broadcast: (event) => events.push(event), log: () => {} });
-      onTestFinished(() => external.stop());
+      const { db, external } = oldBoard(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height) VALUES ('a', '/code/app', '', 'app', '#4c6ef5', 10, 20, 300, 200);
+        INSERT INTO external_sessions (id, harness, session_id, cwd, state) VALUES ('claude:s1', 'claude', 's1', '/', 'idle'), ('claude:s2', 'claude', 's2', '/', 'idle');
+        INSERT INTO external_sessions (id, harness, session_id, cwd, state, x, y) VALUES ('claude:s3', 'claude', 's3', '/', 'idle', 1, 2);`, (event) => events.push(event));
 
       const [unsorted] = unsortedGroups(db);
       expect(unsorted).toMatchObject({ name: 'Unsorted', x: 350, y: 20, width: 568 });
@@ -388,36 +332,6 @@ describe('external sessions', () => {
     await external.onHook('claude', hook('SessionEnd', { cwd: '/' }));
     await external.onHook('claude', hook('SessionStart', { cwd: '/', source: 'resume' }));
     expect(external.list()[0]).toMatchObject({ state: 'running', endedAt: null });
-  });
-
-  it("show their worktree's status file, named by the worker's issue and role, and follow it while live", async () => {
-    const repo = tempRepo('app');
-    writeStatus(repo, { issue: 'ACME-15', role: 'implement', state: 'running', summary: 'Writing tests' });
-    const { external, updates } = host();
-    await external.onHook('claude', hook('SessionStart', { cwd: repo }));
-    expect(external.list()[0]).toMatchObject({ name: 'ACME-15 implement', status: { state: 'running', summary: 'Writing tests' } });
-
-    writeStatus(repo, { issue: 'ACME-15', role: 'implement', state: 'done', summary: 'Pushed', handover: '.agent-board/handover.md' });
-    await expect.poll(() => updates().at(-1)?.status?.state).toBe('done');
-    expect(updates().at(-1)!.status).toMatchObject({ summary: 'Pushed', handover: '.agent-board/handover.md' });
-
-    rmSync(join(repo, '.agent-board'), { recursive: true });
-    await expect.poll(() => updates().at(-1)?.status).toBeNull();
-  });
-
-  it("show a status file that names a session only on that session, not on others in the same worktree", async () => {
-    const repo = tempRepo('app');
-    writeStatus(repo, { issue: 'ACME-15', role: 'implement', state: 'running', summary: 'Mine', session_id: 'ses-1', harness: 'claude' });
-    const { external } = host();
-    await external.onHook('claude', hook('SessionStart', { cwd: repo }));
-    await external.onHook('claude', { ...hook('SessionStart', { cwd: repo }), session_id: 'ses-2' });
-    await external.onHook('codex', hook('SessionStart', { cwd: repo }));
-
-    const byId = new Map(external.list().map((session) => [session.id, session]));
-    expect(byId.get('claude:ses-1')).toMatchObject({ name: 'ACME-15 implement', status: { summary: 'Mine' } });
-    expect(byId.get('claude:ses-2')).toMatchObject({ name: 'app', status: null });
-    // Same session id, other harness: not the worker either.
-    expect(byId.get('codex:ses-1')).toMatchObject({ status: null });
   });
 
   it('carry their subagents', async () => {

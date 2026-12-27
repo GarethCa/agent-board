@@ -38,7 +38,7 @@ describe('the pop-up settings', () => {
     expect(picked).toHaveBeenCalledWith(80);
   });
 
-  it('have no Frosted switch any more: the slider took its place', () => {
+  it('have one switch, to fill a wide screen', () => {
     const switches = [...html.matchAll(/<label class="ui-check[^"]*">(.*?)<\/label>/g)].map(([, inner]) => inner!.replace(/<[^>]*>/g, ''));
     expect(switches).toEqual(['Pop-up fills a wide screen']);
   });

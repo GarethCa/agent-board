@@ -1,6 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { PullRequest } from '@agent-board/tracker';
+import { agentNamed } from './agent-records.ts';
 import { runGit } from './git.ts';
 import { dimensionParam, invalidParams, paramsObject, stringParam } from './params.ts';
 import {
@@ -47,11 +48,11 @@ export interface ReviewHost {
    */
   onExit(sessionId: string, resumable: boolean): void;
   /**
-   * Deletes an agent with `remove`: first the reviewers of its rounds, telling every client, as `remove` would not; and
-   * after it, tells them of the rounds it reviewed, which no longer have their reviewer. The reviewers go `force`d:
-   * their reviews are kept, and a close that must not lose their work checks them first (`reviewersOf`).
+   * Deletes an agent with `remove`: first `reviewers`, those of its rounds' that go with it, telling every client, as
+   * `remove` would not; and after it, tells them of the rounds it reviewed, which no longer have their reviewer. The
+   * reviewers go `force`d: their reviews are kept, and a close that must not lose their work checks them first (`reviewersOf`).
    */
-  deleteAgent(sessionId: string, why: string, remove: () => Promise<null>): Promise<null>;
+  deleteAgent(sessionId: string, why: string, remove: () => Promise<null>, reviewers: string[]): Promise<null>;
   /** The reviewers of `sessionId`'s rounds still on the board. */
   reviewersOf(sessionId: string): string[];
   /** Whether `sessionId` reviews a round it has left no review for yet, which deleting it would fail. */
@@ -132,11 +133,7 @@ export function createReviewHost(options: ReviewHostOptions): ReviewHost {
     options.broadcast({ type: 'review.updated', round });
     return round;
   };
-  const requireAgent = (sessionId: string): Agent => {
-    const agent = agents.get(sessionId);
-    if (agent === undefined) throw invalidParams(`no agent ${sessionId}`);
-    return agent;
-  };
+  const requireAgent = (sessionId: string) => agentNamed(agents, sessionId);
   const reviewing = (sessionId: string) =>
     (selectByReviewer.all(sessionId) as unknown as RoundRow[]).find((row) => toRound(row).status === 'reviewing');
 
@@ -160,11 +157,15 @@ export function createReviewHost(options: ReviewHostOptions): ReviewHost {
     return { base: commit.stdout, wholeBranch: false };
   };
 
+  /** The round's reviewer, while it is still on the board. */
+  const liveReviewer = ({ reviewer }: ReviewRound) => (reviewer !== null && agents.get(reviewer) !== undefined ? reviewer : undefined);
+
   /** Deletes the reviewers of the implementer's rounds that are still on the board, then tells of those rounds. */
   const deleteReviewers = async (rounds: readonly ReviewRound[]) => {
     for (const round of rounds) {
-      if (round.reviewer === null || agents.get(round.reviewer) === undefined) continue;
-      await agents.delete(round.reviewer, 'a new review round', true);
+      const reviewer = liveReviewer(round);
+      if (reviewer === undefined) continue;
+      await agents.delete(reviewer, 'a new review round', true);
       announce(round.id);
     }
   };
@@ -223,15 +224,13 @@ export function createReviewHost(options: ReviewHostOptions): ReviewHost {
       announce(row.id);
     },
 
-    reviewersOf: (sessionId) => roundsOf(sessionId).flatMap((round) => (round.reviewer !== null && agents.get(round.reviewer) !== undefined ? [round.reviewer] : [])),
+    reviewersOf: (sessionId) => roundsOf(sessionId).flatMap((round) => liveReviewer(round) ?? []),
 
     inReview: (sessionId) => reviewing(sessionId) !== undefined,
 
-    async deleteAgent(sessionId, why, removeAgent) {
-      for (const round of roundsOf(sessionId)) {
-        if (round.reviewer !== null && agents.get(round.reviewer) !== undefined) {
-          await agents.delete(round.reviewer, `its implementer's delete for ${why}`, true);
-        }
+    async deleteAgent(sessionId, why, removeAgent, reviewers) {
+      for (const reviewer of new Set(reviewers)) {
+        if (agents.get(reviewer) !== undefined) await agents.delete(reviewer, `its implementer's delete for ${why}`, true);
       }
       const reviewed = (selectByReviewer.all(sessionId) as unknown as RoundRow[]).map((row) => row.id);
       const removed = await removeAgent();
@@ -263,7 +262,8 @@ export function createReviewHost(options: ReviewHostOptions): ReviewHost {
 
       'review.dismiss': async (params) => {
         const round = get(stringParam(paramsObject(params), 'id'));
-        if (round.reviewer !== null && agents.get(round.reviewer) !== undefined) await agents.delete(round.reviewer, "the app's review.dismiss", true);
+        const reviewer = liveReviewer(round);
+        if (reviewer !== undefined) await agents.delete(reviewer, "the app's review.dismiss", true);
         setFailed.run('dismissed before its reviewer left a review', round.id);
         setDismissed.run(round.id);
         return announce(round.id);

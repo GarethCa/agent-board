@@ -48,6 +48,7 @@ describe('the Settings window', () => {
         return window as never;
       },
       board: () => board as never,
+      scale: { zoom: () => 1, openingSize: (size) => size },
     });
   });
 
@@ -62,6 +63,23 @@ describe('the Settings window', () => {
     board!.setFull(true);
     settings.show();
     expect(opened[0]!.options).toMatchObject({ parent: board, x: 100 + (1400 - 780) / 2, y: 50 + (900 - 560) / 2 });
+  });
+
+  it('is centred on a full-screen board at the size the Interface size setting opens it at', () => {
+    const near = vi.fn();
+    const larger = registerSettingsWindow({
+      open: (query, options) => {
+        const window = fakeWindow();
+        opened.push({ query, options, window });
+        return window as never;
+      },
+      board: () => board as never,
+      scale: { zoom: () => 1.5, openingSize: (size, at) => (near(at), { width: size.width * 1.5, height: size.height * 1.5 }) },
+    });
+    board!.setFull(true);
+    larger.show();
+    expect(near).toHaveBeenCalledWith(expect.objectContaining({ x: 100, y: 50 }));
+    expect(opened[0]!.options).toMatchObject({ width: 1170, height: 840, x: 100 + (1400 - 1170) / 2, y: 50 + (900 - 840) / 2 });
   });
 
   it('is a window of its own when there is no board, or its board is gone', () => {

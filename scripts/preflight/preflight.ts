@@ -8,6 +8,7 @@
  *  - The merged tree's daemon migrations are numbered 1..n, each number once.
  */
 import { execFileSync } from 'node:child_process';
+import { runsTranslated } from '../../packages/daemon/src/native-arch.ts';
 
 /** Where the daemon's migrations live, `NNNN_name.sql` each (packages/daemon/src/migrate.ts). */
 export const MIGRATIONS_DIR = 'packages/daemon/src/migrations';
@@ -38,6 +39,17 @@ export function migrationProblems(names: readonly string[]): string[] {
   const missing = Array.from({ length: highest }, (_, i) => i + 1).filter((n) => !byNumber.has(n));
   if (missing.length > 0) problems.push(`migrations must be numbered 1..n, but ${missing.map(pad).join(', ')} ${missing.length === 1 ? 'is' : 'are'} missing`);
   return problems;
+}
+
+/**
+ * What would run under Rosetta on an Apple silicon Mac, with the fix, given what `arch` prints and the `git` on PATH.
+ * The tests start git hundreds of times a minute, and enough programs started under Rosetta panic the machine.
+ */
+export function rosettaWarnings(arch: string, git: string): string[] {
+  const warnings: string[] = [];
+  if (arch !== 'arm64') warnings.push("this run is under Rosetta: start it with arch -arm64 /bin/zsh -c '<command>'");
+  if (runsTranslated(git, { platform: 'darwin', arch: 'arm64' })) warnings.push(`${git} is Intel-only, so it runs under Rosetta: put a native git first on PATH, such as Xcode's (xcrun -f git)`);
+  return warnings;
 }
 
 export interface PreflightResult {

@@ -1,12 +1,11 @@
 import { createContext, memo, useContext, useState } from 'react';
 import { NodeToolbar, Position, type NodeProps } from '@xyflow/react';
-import { CircleStop, Trash2 } from 'lucide-react';
+import { CircleStop,  } from 'lucide-react';
 import type { Agent, BoardItem, PullRequest } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../../shared/errors';
-import { IconButton, Kbd } from '../../ui';
-import { keyText } from '../../keys/registry';
+import { IconButton,  } from '../../ui';
 import { useNeedsYouShows } from '../../needs-you-setting';
-import { useTechnicalDetails } from '../../technical';
+import { DeleteButton } from './DeleteButton';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 import { CrewCardView } from './CrewCard';
 import { crewCardData, crewCardModel, type CrewAction } from './crew-card';
@@ -35,9 +34,7 @@ export const CrewCardNode = memo(function CrewCardNode({ data, selected: picked,
   const shows = useNeedsYouShows();
   const { item } = data;
   const card = crewCardData(item.data);
-  // Under Simplified an agent is read by its status; its raw state belongs to Show technical details.
-  const technical = useTechnicalDetails();
-  const model = crewCardModel(card, board.agents, shows, !technical);
+  const model = crewCardModel(card, board.agents, shows);
   const [busy, setBusy] = useState<CrewAction['id']>();
   const [error, setError] = useState<string>();
   const running = card.crew.stopped === null;
@@ -66,18 +63,7 @@ export const CrewCardNode = memo(function CrewCardNode({ data, selected: picked,
     <CrewCardView title={card.title} icon={card.icon} model={model} busy={busy} error={error} onAction={act} onOpenAgent={board.openAgent} onOpenPullRequest={openPullRequest}>
       <NodeToolbar isVisible={selected && !dragging} position={Position.Top} className="sticky-toolbar">
         {running && <IconButton icon={<CircleStop />} size="sm" aria-label="Stop crew" tooltip="Stop crew: nothing more is handed on, and its agents stay" onClick={() => board.stop(item)} />}
-        <IconButton
-          icon={<Trash2 />}
-          size="sm"
-          aria-label={takes}
-          tooltip={
-            <>
-              {takes}
-              <Kbd>{keyText('edit.delete')}</Kbd>
-            </>
-          }
-          onClick={() => remove(item.id)}
-        />
+        <DeleteButton label={takes} onClick={() => remove(item.id)} />
       </NodeToolbar>
     </CrewCardView>
   );

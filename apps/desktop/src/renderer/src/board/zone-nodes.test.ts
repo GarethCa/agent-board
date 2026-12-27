@@ -1,43 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import type { Zone } from '@agent-board/daemon/protocol';
 import { droppedLayout, withSavedLayout, withZone, withoutZone } from './zone-nodes';
+import { zoneFixture as zone } from './zone-fixture';
 import { zoneNode } from './ZoneNode';
-
-const zone = (id: string, overrides: Partial<Zone> = {}): Zone => ({
-  id,
-  boardId: 'brd_test',
-  kind: 'unbound',
-  repoRoot: null,
-  folder: '',
-  name: id,
-  color: '#4c6ef5',
-  fillOpacity: null,
-  x: 0,
-  y: 0,
-  width: 720,
-  height: 480,
-  codexBypassHookTrust: true,
-  trustsFolder: false,
-  boardMcp: true,
-  claudeAccount: 'claude',
-  codexAccount: 'codex',
-  gateCommand: null,
-  spacing: 'normal',
-  layoutMode: 'free',
-  layoutRule: 'off',
-  lanes: null,
-  handPlaced: [], free: [], placements: {}, clusterPlaces: { islands: { at: {}, slots: {}, order: {} }, grid: { at: {}, slots: {}, order: {} } },
-  folded: false,
-  sizedByHand: false,
-  tracker: null,
-  clone: null,
-  managedClone: false,
-  defaultRepo: null,
-  groupFolder: null,
-  userFolder: false,
-  createdAt: '',
-  ...overrides,
-});
 
 describe('withZone', () => {
   it('adds a new zone first, under everything else', () => {

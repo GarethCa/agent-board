@@ -1,6 +1,7 @@
 import { useCallback, useSyncExternalStore } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
+import type { Attachment } from './attachments';
 import { agentAtWork, pastedParts, type Transcript } from './chat';
 
 /**
@@ -10,8 +11,10 @@ import { agentAtWork, pastedParts, type Transcript } from './chat';
 export interface SentMessage {
   id: string;
   text: string;
-  /** The paths of images pasted into it, which the harness writes as it likes. */
+  /** The paths in it of the images and files attached, which the harness writes as it likes. */
   images: string[];
+  /** What its bubble shows for `text`, when files were attached: the words typed, and the files over them. */
+  shown?: { words: string; attachments: readonly Attachment[]; /** The key of what is kept of it (`recordSending`). */ record?: string };
   /**
    * Where the transcript the chat has ended as it was sent: its copy is written after that. Null until the chat has
    * read the transcript; a message from an earlier generation is placed again at the end of the next one read.
@@ -111,17 +114,17 @@ function withoutImages(text: string, images: readonly string[]): string {
 }
 
 /** The ways a harness may write a path pasted as `image`: as pasted, unescaped, and unquoted. */
-function pathForms(image: string): string[] {
+export function pathForms(image: string): string[] {
   const unquoted = /^(['"])(.*)\1$/s.exec(image)?.[2];
   const unescaped = image.replace(/\\(.)/gs, '$1');
   return [...new Set([image, unescaped, ...(unquoted === undefined ? [] : [unquoted])])];
 }
 
 /** What a harness writes in a copy for an image it took: `[Image #1]`, and Codex's tags around one. */
-const IMAGE_PLACEHOLDER = /\[Image #\d+\]|<image(?: name=\[Image #\d+\])?>|<\/image>/g;
+export const IMAGE_PLACEHOLDER = /\[Image #\d+\]|<image(?: name=\[Image #\d+\])?>|<\/image>/g;
 
 /** A message's words, one space between each: what was pasted in it unwrapped. */
-function words(text: string): string {
+export function words(text: string): string {
   return pastedParts(text)
     .map((part) => part.text)
     .join('\n')
@@ -142,14 +145,14 @@ export function sentLabel(message: SentMessage, agent: Pick<Agent, 'harness' | '
   // A turn came and went with no copy: the harness took it as something else, or never took it.
   if (message.status !== 'sending' && message.turns > 0 && !atWork) return 'Not seen in the transcript';
   // Held until its session was up, it was typed behind the first prompt's turn.
-  if ((message.midTurn || message.status === 'waiting') && atWork) return QUEUED[agent.harness];
+  if ((message.midTurn || message.status === 'waiting') && atWork) return `queued: ${MID_TURN[agent.harness]}`;
   return 'sending…';
 }
 
 /** What a message sent mid-turn waits for: Claude takes it at the turn's next step, Codex once the turn ends. */
-const QUEUED: Record<Agent['harness'], string> = {
-  claude: 'queued: taken at its next step',
-  codex: 'queued: delivered when the turn ends',
+export const MID_TURN: Record<Agent['harness'], string> = {
+  claude: 'taken at its next step',
+  codex: 'delivered when the turn ends',
 };
 
 type Send = (sessionId: string, text: string, paste: boolean) => Promise<{ queued: boolean }>;
@@ -176,13 +179,16 @@ export function createSentMessages(answer: Send) {
     set(sessionId, (messages) => messages.map((message) => (message.id === id ? { ...message, ...change } : message)));
   const drop = (sessionId: string, id: string) => set(sessionId, (messages) => messages.filter((message) => message.id !== id));
 
-  const deliver = async (sessionId: string, message: SentMessage) => {
+  /** Whether it went. */
+  const deliver = async (sessionId: string, message: SentMessage): Promise<boolean> => {
     try {
       const { queued } = await answer(sessionId, message.text, message.images.length > 0);
       if (message.command && !queued) drop(sessionId, message.id);
       else update(sessionId, message.id, { status: queued ? 'waiting' : 'sent' });
+      return true;
     } catch (problem) {
       update(sessionId, message.id, { status: 'failed', error: errorMessage(problem) });
+      return false;
     }
   };
 
@@ -205,12 +211,16 @@ export function createSentMessages(answer: Send) {
           : { ...message, after: message.after?.generation === NO_TRANSCRIPT ? { generation: end.generation, end: 0 } : end };
       set(sessionId, (messages) => (messages.some((message) => message.after?.generation !== end.generation) ? messages.map(place) : messages));
     },
-    /** Shows `text` in the session's chat and sends it; `images`, the paths pasted into the box, are pasted with it. */
-    send(sessionId: string, text: string, images: readonly string[], midTurn: boolean): Promise<void> {
+    /**
+     * Shows `text`, or `shown` in its place, in the session's chat and sends it: pasted when it has `images` in it, the
+     * paths of what was attached. Resolves to whether it went.
+     */
+    send(sessionId: string, text: string, images: readonly string[], midTurn: boolean, shown?: SentMessage['shown']): Promise<boolean> {
       const message: SentMessage = {
         id: `sent-${++ids}`,
         text,
         images: images.filter((image) => text.includes(image)),
+        shown,
         after: ends.get(sessionId) ?? null,
         status: 'sending',
         midTurn,
@@ -220,10 +230,10 @@ export function createSentMessages(answer: Send) {
       set(sessionId, (messages) => [...messages, message]);
       return deliver(sessionId, message);
     },
-    /** Sends a message that failed again. */
-    retry(sessionId: string, id: string, midTurn: boolean): Promise<void> {
+    /** Sends a message that failed again; resolves to whether it went. */
+    retry(sessionId: string, id: string, midTurn: boolean): Promise<boolean> {
       const message = get(sessionId).find((each) => each.id === id);
-      if (message === undefined) return Promise.resolve();
+      if (message === undefined) return Promise.resolve(false);
       const again: SentMessage = { ...message, status: 'sending', midTurn, turns: 0, error: undefined, after: ends.get(sessionId) ?? message.after };
       update(sessionId, id, again);
       return deliver(sessionId, again);

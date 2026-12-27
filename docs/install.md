@@ -3,7 +3,8 @@
 agent-board installs from source, on macOS (Apple silicon or Intel) or [Linux](#linux) (x86-64). Windows isn't supported yet. You need:
 
 - [Node.js](https://nodejs.org) 24 or later, and pnpm 11: `npm install -g pnpm@11`.
-- `git`.
+- `git` 2.38 or later. An older one works for all but crews.
+- Optional, on Linux: `lsof`, to show which ports a shell's command listens on. macOS has it.
 - The [`claude`](https://code.claude.com/docs) CLI, installed and logged in. The [`codex`](https://github.com/openai/codex) CLI is optional.
 - Optional, for GitHub zones, issues and pull requests on tiles: the [`gh`](https://cli.github.com) CLI, logged in.
 
@@ -33,6 +34,14 @@ Linux is newer than macOS, and some things don't work there yet:
 - **The tar.gz needs Chromium's sandbox set up by hand.** The `.deb` does it for you. Unpacked elsewhere, the app may not start on Ubuntu 24.04 and later, which restrict the user namespaces the sandbox needs; make `chrome-sandbox` in the unpacked folder owned by root with mode 4755 (`sudo chown root:root chrome-sandbox && sudo chmod 4755 chrome-sandbox`).
 - **Unsigned, and no apt repository.** You build and install it yourself, as on macOS.
 - **macOS-only features don't apply:** the menu-bar icon (Linux has no tray icon or tray count of what needs you yet), and the app staying open with no windows. On a desktop with no keyring, web tabs' logins are encrypted with a fixed key, as Chrome does there, which is no better than plain text.
+
+## How it runs your CLIs
+
+**Using your own `claude` and `codex`.** agent-board starts each agent through your login shell, so it runs the same `claude` or `codex` that `which claude` finds in a new terminal, with that install's own login, settings and model. To use a different install, put its folder first on `PATH` in your shell profile (for zsh, `~/.zprofile`). New agents pick it up, and onboarding's **Re-check** shows which one was found.
+
+**Compacting earlier.** Long Claude sessions re-read their whole context on every call. In Settings, **Compact agents' context at** (Off, 200k, 400k or a custom size) starts the Claude agents agent-board launches with Claude Code's own `CLAUDE_CODE_AUTO_COMPACT_WINDOW` set to that size, so they summarise sooner and read fewer tokens per call. Off, the default, passes nothing. Codex has no equivalent, so it is not affected. It applies to agents started or restarted after the change.
+
+**Clickable links.** In Settings, **Clickable links from Claude** (on by default) starts the Claude agents agent-board launches with `FORCE_HYPERLINK=1`, so the links Claude prints, such as PR titles and long addresses it wraps across lines, open on ⌘-click. Every command Claude runs inherits the variable, so a tool's output can carry link escape codes. Codex agents and shells are not affected, and a `FORCE_HYPERLINK` you set yourself is kept. A change applies to agents started or restarted after it; with Claude agents running, Settings offers a button to restart them.
 
 ## Update
 

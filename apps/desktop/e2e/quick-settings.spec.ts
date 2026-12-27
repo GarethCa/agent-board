@@ -47,24 +47,10 @@ test('each quick setting shows and changes the value its Settings row shows, and
     await usage.uncheck();
     await expect(settings.getByRole('switch', { name: 'Show usage on the board' })).not.toBeChecked();
 
-    // Simplified design, and Show technical details, which is there only while it is on.
-    const simplified = quick.getByRole('switch', { name: 'Simplified design' });
-    const technical = quick.getByRole('switch', { name: 'Show technical details' });
-    await expect(technical).toHaveCount(0);
-    await simplified.check();
-    await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
-    await expect(technical).not.toBeChecked();
-    await technical.check();
-    await openSettings(window, 'general');
-    await reopen();
-    await expect(settings.getByRole('switch', { name: 'Show technical details' })).toBeChecked();
-    await technical.uncheck();
-    await expect(settings.getByRole('switch', { name: 'Show technical details' })).not.toBeChecked();
     // Keyboard: Space toggles a focused switch.
-    await simplified.focus();
+    await usage.focus();
     await window.keyboard.press('Space');
-    await expect(window.locator('html')).not.toHaveAttribute('data-design', 'simplified');
-    await expect(technical).toHaveCount(0);
+    await expect(usage).toBeChecked();
   } finally {
     await app.close();
     await removeDataDir(dataDir);

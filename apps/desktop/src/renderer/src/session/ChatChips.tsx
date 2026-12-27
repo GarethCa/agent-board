@@ -1,21 +1,17 @@
-import { memo, useMemo, useState } from 'react';
+import { memo, useState } from 'react';
 import { Asterisk, Bot, CircleX } from 'lucide-react';
 import { toolKind, toolLine, type ChatItem, type SubagentMessage, type ToolCall } from './chat';
-import { chipLabel, chipParts, openChip, openingChip, opens, workRuns, type Chip, type WorkRun } from './chat-chips';
+import { chipLabel, chipParts, openChip, openingChip, opens, type Chip, type WorkRun } from './chat-chips';
 import { callName, callStatus, CallOutcome, ToolIcon, useChatSetting } from './chat-parts';
-import { Beat, CallDetail, RunRow, StreamItem, thoughtFor } from './ChatStream';
+import { Beat, CallDetail, RunRow, thoughtFor, WorkRunStream } from './ChatStream';
+import { ShellBadge, useCallShell } from './ShellBadge';
 
 /**
  * The conversation in the Chips look: its words as in the stream, and each stretch of work between them a row of small
  * chips, one a thought, call or message between agents, that wraps. A chip opens what it did below its row.
  */
 export const ChipsStream = memo(function ChipsStream({ items }: { items: ChatItem[] }) {
-  const { atWork } = useChatSetting();
-  const runs = useMemo(() => workRuns(items), [items]);
-  return runs.map((run, index) => {
-    const last = index === runs.length - 1;
-    return run.kind === 'work' ? <ChipRun key={run.key} run={run} going={atWork && last} /> : <StreamItem key={run.key} item={run} last={last} />;
-  });
+  return <WorkRunStream items={items} Run={ChipRun} />;
 });
 
 /** A stretch of work: its rows of chips, and its plans and questions each on its own line. The live call is left to the live state. */
@@ -79,27 +75,38 @@ function ChipOf({ chip, going, ...opening }: { chip: Chip; going: boolean } & Op
 
 function CallChip({ call, going, open, setOpen }: { call: ToolCall; going: boolean } & Opening) {
   const status = callStatus(call, going);
+  const shell = useCallShell(call.id);
   const { detail, outcome } = toolLine(call);
   // Only what a chip has room for: a change's counts, and a call that is running or stopped short.
-  const said = status !== 'done' || outcome.tone === 'diff';
+  const said = shell === undefined && (status !== 'done' || outcome.tone === 'diff');
+  const chip = (
+    <button
+      type="button"
+      className="chat-chip"
+      data-testid="chat-chip"
+      data-kind={toolKind(call.name)}
+      data-status={status}
+      data-call={call.id}
+      data-at={call.at}
+      aria-expanded={open}
+      title={[callName(call), detail].filter(Boolean).join(' ')}
+      onClick={() => setOpen(!open)}
+    >
+      {status === 'failed' ? <CircleX className="chat-tool-icon" aria-hidden /> : <ToolIcon name={call.name} />}
+      <span className="chat-chip-label">{chipLabel(call)}</span>
+      {said && <CallOutcome call={call} status={status} />}
+    </button>
+  );
   return (
     <>
-      <button
-        type="button"
-        className="chat-chip"
-        data-testid="chat-chip"
-        data-kind={toolKind(call.name)}
-        data-status={status}
-        data-call={call.id}
-        data-at={call.at}
-        aria-expanded={open}
-        title={[callName(call), detail].filter(Boolean).join(' ')}
-        onClick={() => setOpen(!open)}
-      >
-        {status === 'failed' ? <CircleX className="chat-tool-icon" aria-hidden /> : <ToolIcon name={call.name} />}
-        <span className="chat-chip-label">{chipLabel(call)}</span>
-        {said && <CallOutcome call={call} status={status} />}
-      </button>
+      {shell === undefined ? (
+        chip
+      ) : (
+        <span className="shell-chip-pair">
+          {chip}
+          <ShellBadge shell={shell} />
+        </span>
+      )}
       {open && (
         <div className="chat-chip-detail chat-call-body" data-opened={call.id}>
           <CallDetail call={call} />

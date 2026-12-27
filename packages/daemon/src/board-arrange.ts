@@ -13,6 +13,7 @@ import {
   PERCH_ROOM,
   sizedFootprint,
   TILE_GAP,
+  union,
   zoneGrid,
   zoneHeightFor,
   type Point,
@@ -378,23 +379,15 @@ function rowsOf(tiles: readonly ArrangeTile[], links: readonly ArrangeLink[], by
     // The lead, the shells and the clocks share the top row, above the lanes; the items placed on top go under it.
     add([...lead, ...shells]);
     segment();
-    const units = new Map<string, ArrangeTile[]>();
+    // A lane per unit, and one for each chain of no unit.
+    const lanes = new Map<string | readonly ArrangeTile[], ArrangeTile[]>();
     for (const chain of chains) {
-      const unit = unitOf(chain);
-      if (unit !== null) units.set(unit, [...(units.get(unit) ?? []), ...chain]);
-    }
-    const lanes: ArrangeTile[][] = [];
-    for (const chain of chains) {
-      const unit = unitOf(chain);
-      if (unit === null) lanes.push(chain);
-      else if (units.has(unit)) {
-        lanes.push(units.get(unit)!);
-        units.delete(unit);
-      }
+      const lane = unitOf(chain) ?? chain;
+      lanes.set(lane, [...(lanes.get(lane) ?? []), ...chain]);
     }
     // In the order their work started, so a new lane goes last and the others stay put.
     const started = (lane: readonly ArrangeTile[]) => lane.map((tile) => tile.createdAt ?? '').reduce((first, at) => (at !== '' && (first === '' || at < first) ? at : first), '');
-    rows.push(...laneRows(lanes.toSorted((a, b) => byText(started(a), started(b))), itemsOf));
+    rows.push(...laneRows([...lanes.values()].toSorted((a, b) => byText(started(a), started(b))), itemsOf));
     return rows;
   }
   add(lead);
@@ -479,12 +472,6 @@ export function lanesOf(tiles: readonly ArrangeTile[], links: readonly ArrangeLi
  * A reviewer joined by none draws none.
  */
 const joins = (links: readonly ArrangeLink[], a: string, b: string) => links.some((link) => (link.from === a && link.to === b) || (link.from === b && link.to === a));
-
-/** The least box holding both `a` and `b`. */
-const hull = (a: Rect, b: Rect): Rect => {
-  const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)];
-  return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
-};
 
 /**
  * Where `tiles` go as a grid filling a zone `width` wide in their order, from grid row `fromRow` down, each on `grid`
@@ -643,6 +630,15 @@ function layoutTiles(
   const grid = zoneGrid(options.spacing ?? 'normal');
   const { gaps } = grid;
   const clusters: ArrangedCluster[] = [];
+  const isCluster = (row: Row) => options.clusters === true && options.by === 'issue' && row.unit;
+  const clusterOf = (row: Row, labelAt: Point, noteAt: Point, noteSize: Size): ArrangedCluster => ({
+    key: laneKey(row.tiles),
+    label: labelOf(row.tiles),
+    members: crewIn(row.tiles).map((tile) => tile.id),
+    labelAt,
+    noteAt,
+    noteSize,
+  });
   // A lane's note is as tall as its text needs, and never less than its slot (`least`).
   const noteSizeOf = (key: string, least: Size): Size => ({ width: Math.max(least.width, options.noteWidths?.get(key) ?? 0), height: Math.max(least.height, options.noteHeights?.get(key) ?? 0) });
   const rows = rowsOf(tiles, links, options.by);
@@ -651,7 +647,6 @@ function layoutTiles(
   // or state, each role's or state's row.
   const packs = options.layout === 'masonry' || options.layout === 'treemap';
   if (options.layout === 'columns' || options.layout === 'cards' || (options.layout === 'wrap' && options.by === 'issue') || packs) {
-    const isCluster = (row: Row) => options.clusters === true && options.by === 'issue' && row.unit;
     const headOf = (row: Row) => headSize(noteSizeOf(laneKey(row.tiles), HEAD_NOTE_SIZE));
     const cells = packs
       ? packedCells(rows, isCluster, headOf, (row) => (options.by === 'issue' ? !row.unit : row.segment === true || row.tiles.some((tile) => tile.lead)), (blocks, above) =>
@@ -663,7 +658,7 @@ function layoutTiles(
       const key = laneKey(row.tiles);
       const labelAt = positions.get(headId(key))!;
       positions.delete(headId(key));
-      clusters.push({ key, label: labelOf(row.tiles), members: crewIn(row.tiles).map((tile) => tile.id), labelAt, noteAt: noteBelow(labelAt), noteSize: noteSizeOf(key, HEAD_NOTE_SIZE) });
+      clusters.push(clusterOf(row, labelAt, noteBelow(labelAt), noteSizeOf(key, HEAD_NOTE_SIZE)));
     }
   } else if (options.layout === 'grid') {
     // A unit joined by edges goes as rows lay it out, from the top, and only the tiles no edge joins fill the grid, round
@@ -680,7 +675,7 @@ function layoutTiles(
     const footprint = (tile: ArrangeTile) => sizedFootprint(positions.get(tile.id)!, sizeOf(tile));
     const railed = links.flatMap((link) => {
       const [from, to] = [block.find((tile) => tile.id === link.from), block.find((tile) => tile.id === link.to)];
-      return from === undefined || to === undefined || from === to ? [] : [hull(footprint(from), footprint(to))];
+      return from === undefined || to === undefined || from === to ? [] : [union(footprint(from), footprint(to))];
     });
     const rest = rows
       .flatMap((row) => row.tiles)
@@ -691,7 +686,6 @@ function layoutTiles(
   } else {
     positions = new Map();
     // A cluster's label takes the column before its tiles.
-    const isCluster = (row: Row) => options.clusters === true && options.by === 'issue' && row.unit;
     const columnsOf = (row: Row) => row.columns.map((column) => column + (isCluster(row) ? 1 : 0));
     const noteColumn = (row: Row) => Math.max(-1, ...row.columns) + 2;
     // Each column as wide as its widest tile, in px, and a rail's room past a tile of a row a rail runs past the right
@@ -747,16 +741,7 @@ function layoutTiles(
       ];
       const at = downPast(next, parts, obstacles, gaps.lane);
       row.tiles.forEach((tile, index) => positions.set(tile.id, { x: xs[index]!, y: at }));
-      if (cluster) {
-        clusters.push({
-          key: laneKey(row.tiles),
-          label: labelOf(row.tiles),
-          members: crewIn(row.tiles).map((tile) => tile.id),
-          labelAt: labelAt(at),
-          noteAt: noteAt(at),
-          noteSize,
-        });
-      }
+      if (cluster) clusters.push(clusterOf(row, labelAt(at), noteAt(at), noteSize));
       // As tall as its tallest tile, or its note, and a lane's gap (the next one's perch in it) below it.
       next = at + Math.max(...row.tiles.map((tile) => sizeOf(tile).height), cluster ? noteSize.height : 0) + gaps.lane;
     }
@@ -790,6 +775,7 @@ interface Cell {
 
 /** A lane's head cell's id among the tiles' (where its label and note go). */
 const headId = (key: string) => `#head:${key}`;
+const headCell = (row: Row, size: Size) => ({ id: headId(laneKey(row.tiles)), size });
 /** Where a lane's note goes in its head cell: below its label. */
 const noteBelow = (labelAt: Point): Point => ({ x: labelAt.x, y: labelAt.y + CLUSTER_LABEL_SIZE.height + TILE_GAP });
 
@@ -800,7 +786,7 @@ const inSlotOrder = (row: Row): ArrangeTile[] =>
 /** Lanes as columns: the lead, the shells and the clocks stacked in the first, then a column per lane, its head cell first, its tiles under it. */
 function columnCells(rows: readonly Row[], isCluster: (row: Row) => boolean, headOf: (row: Row) => Size): Cell[] {
   return rows.flatMap((row, column) => {
-    const head = isCluster(row) ? [{ id: headId(laneKey(row.tiles)), size: headOf(row) }] : [];
+    const head = isCluster(row) ? [headCell(row, headOf(row))] : [];
     return [...head, ...inSlotOrder(row).map((tile) => ({ id: tile.id, size: sizeOf(tile) }))].map((cell, index) => ({ ...cell, column, row: index }));
   });
 }
@@ -814,7 +800,7 @@ function cardCells(rows: readonly Row[], isCluster: (row: Row) => boolean, headO
   const top = rows.filter((row) => !row.unit);
   const lanes = rows.filter((row) => row.unit);
   const cards = lanes.map((row) => {
-    const head = isCluster(row) ? [{ id: headId(laneKey(row.tiles)), size: headOf(row) }] : [];
+    const head = isCluster(row) ? [headCell(row, headOf(row))] : [];
     const tiles = inSlotOrder(row).map((tile) => ({ id: tile.id, size: sizeOf(tile), slot: row.unit && !isItem(tile) ? slotOf(tile) : 'implementer' }));
     const first = [...head, ...tiles.filter((tile) => tile.slot !== 'follow-up')];
     const second = tiles.filter((tile) => tile.slot === 'follow-up');
@@ -856,7 +842,7 @@ function wrapCells(rows: readonly Row[], isCluster: (row: Row) => boolean, headO
       continue;
     }
     const lines = Math.max(1, Math.ceil(row.tiles.length / WRAP_AFTER));
-    const head = isCluster(row) ? [{ id: headId(laneKey(row.tiles)), size: headOf(row), column: 0, row: next, band, span: lines }] : [];
+    const head = isCluster(row) ? [{ ...headCell(row, headOf(row)), column: 0, row: next, band, span: lines }] : [];
     const tiles = inSlotOrder(row).map((tile, index) => ({
       id: tile.id,
       size: sizeOf(tile),
@@ -890,7 +876,7 @@ interface Block {
 function blockOf({ row, head }: Group, across: number, grid: ZoneGrid): Block {
   const tiles = inSlotOrder(row);
   const rows = Math.max(Math.ceil(tiles.length / across), head === undefined ? 1 : gridSpan(head, grid).rows);
-  const first = head === undefined ? [] : [{ id: headId(laneKey(row.tiles)), size: head, column: 0, row: 0, span: rows }];
+  const first = head === undefined ? [] : [{ ...headCell(row, head), column: 0, row: 0, span: rows }];
   const cells = tiles.map((tile, index) => ({ id: tile.id, size: sizeOf(tile), column: first.length + (index % across), row: Math.floor(index / across) }));
   return { cells: [...first, ...cells], columns: first.length + Math.min(across, tiles.length), rows };
 }
@@ -1015,7 +1001,7 @@ function filledBlock({ row, head }: Group, across: number, grid: ZoneGrid): Bloc
     const [column, line] = [spot % across, Math.floor(spot / across)];
     if (column > 0 || line >= tall) spots.push({ column, row: line });
   }
-  const first = head === undefined ? [] : [{ id: headId(laneKey(row.tiles)), size: head, column: 0, row: 0, span: tall }];
+  const first = head === undefined ? [] : [{ ...headCell(row, head), column: 0, row: 0, span: tall }];
   const cells = [...first, ...tiles.map((tile, index) => ({ id: tile.id, size: sizeOf(tile), ...spots[index]! }))];
   return { cells, columns: Math.max(...cells.map((cell) => cell.column + 1)), rows: Math.max(tall, ...spots.map((spot) => spot.row + 1)) };
 }

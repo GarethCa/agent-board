@@ -3,16 +3,14 @@
 import { MAX_INTAKE_LIVE_HELD, needsYouKind, type Agent, type IntakeFlowLive, type IntakeGraph, type IntakeHeldWay, type IntakeItemSummary, type IntakeLimitState, type IntakeLiveItem, type IntakeStuckNode } from '@agent-board/daemon/protocol';
 import type { FlowWorld } from './flow-board-destinations';
 import { noteHeight, smallLines } from './flow-board-layout';
-import { changeStep, durationWords } from './sheets/sheet-edits';
-
-/** A limit's counts, each by its name in its config. */
-export type Cap = 'atATime' | 'perHour' | 'perDay';
+import { changeStep, durationWords, type LimitCap } from './sheets/sheet-edits';
+import { upperFirst } from '../upper-first';
 
 /** One way to get a stuck step going, as a button. */
 export type WayOut = { label: string } & (
   | { does: 'link'; url: string }
   | { does: 'board'; boardId: string }
-  | { does: 'raise'; cap: Cap; to: number }
+  | { does: 'raise'; cap: LimitCap; to: number }
   /** The guide asks for the step's one setting. */
   | { does: 'guide' }
   /** The step's sheet. */
@@ -40,16 +38,14 @@ export interface StuckSeen {
   waiting?: number;
 }
 
-/** A reason the daemon gave, with a capital. */
-const capital = (text: string): string => `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
-/** The same as a sentence. */
-const sentence = (text: string): string => `${capital(text)}${/[.!?…]$/.test(text) ? '' : '.'}`;
+/** A reason the daemon gave, as a sentence. */
+const sentence = (text: string): string => `${upperFirst(text)}${/[.!?…]$/.test(text) ? '' : '.'}`;
 
 /** All `count` of something, as a person would say it. */
 const allOf = (count: number): string => (count === 1 ? 'the only one' : count === 2 ? 'both' : `all ${count}`);
 
 /** The cap that keeps a limit full: the one the daemon names. */
-function fullCap({ config, slots, lastHour, lastDay }: IntakeLimitState): { cap: Cap; at: number; words: string } | null {
+function fullCap({ config, slots, lastHour, lastDay }: IntakeLimitState): { cap: LimitCap; at: number; words: string } | null {
   if (config.atATime !== undefined && slots.length >= config.atATime) return { cap: 'atATime', at: config.atATime, words: config.atATime === 1 ? 'the only slot is full' : `${allOf(config.atATime)} slots full` };
   if (config.perHour !== undefined && lastHour >= config.perHour) return { cap: 'perHour', at: config.perHour, words: `${allOf(config.perHour)} for the hour used` };
   if (config.perDay !== undefined && lastDay >= config.perDay) return { cap: 'perDay', at: config.perDay, words: `${allOf(config.perDay)} for the day used` };
@@ -99,7 +95,7 @@ export function stuckNote({ kind, why, since }: IntakeStuckNode, { limit, world,
 export const stuckNoteHeight = ({ title, why, ways }: StuckNote): number => noteHeight(title, why, ways.length);
 
 /** `graph` with limit `id`'s `cap` raised to `to`; null when it is as high already, or gone. */
-export const raiseCap = (graph: IntakeGraph, id: string, cap: Cap, to: number): IntakeGraph | null =>
+export const raiseCap = (graph: IntakeGraph, id: string, cap: LimitCap, to: number): IntakeGraph | null =>
   changeStep(graph, id, (config) => (typeof config[cap] === 'number' && config[cap] < to ? { ...config, [cap]: to } : null));
 
 /**
@@ -159,7 +155,7 @@ export const holdsMoreThanListed = (flow: Pick<IntakeFlowLive, 'heldCount' | 'it
 export function heldRow({ id, title, reason }: IntakeItemSummary, live: IntakeLiveItem | undefined, nameOf: (stepId: string) => string, { tooMany = false, paused = false } = {}): LiveRow {
   // With no reason from the daemon, the flow sent it to its Your OK.
   const asks = live?.way?.does === 'done' ? 'No single way on from here. Done closes it.' : 'The flow asks for your approval';
-  const row = { itemId: id, title, why: reason === null || reason === '' ? asks : capital(reason) };
+  const row = { itemId: id, title, why: reason === null || reason === '' ? asks : upperFirst(reason) };
   if (live === undefined && tooMany) return { ...row, why: `OK is off while more than ${MAX_INTAKE_LIVE_HELD} items wait. ${row.why}`, let: null };
   if (live?.way === undefined || live.since === null) return { ...row, let: null };
   const { way } = live;
@@ -173,7 +169,7 @@ export function goneRows(items: readonly IntakeLiveItem[], said: ReadonlyMap<str
   const rows = new Map<string, LiveRow[]>();
   for (const { itemId, title, why, goneAt } of items) {
     if (goneAt === undefined) continue;
-    const own = why === null || why === said.get(goneAt) ? null : capital(why);
+    const own = why === null || why === said.get(goneAt) ? null : upperFirst(why);
     rows.set(goneAt, [...(rows.get(goneAt) ?? []), { itemId, title, why: own, let: null }]);
   }
   return rows;

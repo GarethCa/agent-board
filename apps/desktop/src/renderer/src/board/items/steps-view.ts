@@ -244,6 +244,9 @@ export function fullSections(view: StepsView, settled?: ReadonlySet<string>): Fu
 /** The steps finished now, by id: what the card in full keeps under Done while it is open. */
 export const settledSteps = (view: StepsView): Set<string> => new Set(view.sections.flatMap((section) => section.steps.filter((each) => each.state === 'done').map((each) => each.step.id)));
 
+/** What Send says: how many answers it sends. */
+export const sendWords = (answers: number) => (answers === 0 ? 'Send' : answers === 1 ? 'Send 1 answer' : `Send ${answers} answers`);
+
 /** What is the user's, as the card's foot and the card in full say: "Yours: N left", and how many an agent waits on. */
 export const yoursText = (view: StepsView): string | null => (view.userAnswers && view.yoursLeft > 0 ? `Yours: ${view.yoursLeft} left${view.waitedOn > 0 ? ` · ${view.waitedOn} waited on` : ''}` : null);
 

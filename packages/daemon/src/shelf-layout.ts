@@ -31,7 +31,7 @@ export const needsUser = (agent: Agent, shows: NeedsYouShows): boolean => needsY
 const failed = (agent: Agent): boolean => agent.state === 'failed';
 
 /** Whether one of the agents' pull requests is open (a draft too): waiting on review, or on CI, someone else's turn. */
-const prOpen = (agent: Agent): boolean => agent.pullRequests.some((pr) => pr.state === 'open' || pr.state === 'draft');
+export const prOpen = (agent: Agent): boolean => agent.pullRequests.some((pr) => pr.state === 'open' || pr.state === 'draft');
 const prMerged = (agent: Agent): boolean => agent.pullRequests.some((pr) => pr.state === 'merged');
 
 /**
@@ -215,8 +215,8 @@ export interface ShelfInput {
   rowBottom?: number | null;
 }
 
-/** Earliest first; a stack with no start time (none known) last. */
-const byStart = (a: ShelfStack, b: ShelfStack) => (a.startedAt === b.startedAt ? (a.key < b.key ? -1 : 1) : a.startedAt === '' ? 1 : b.startedAt === '' ? -1 : a.startedAt < b.startedAt ? -1 : 1);
+/** Earliest first; a stack or ticket with no start time (none known) last. */
+export const byStart = (a: Pick<ShelfStack, 'key' | 'startedAt'>, b: Pick<ShelfStack, 'key' | 'startedAt'>) => (a.startedAt === b.startedAt ? (a.key < b.key ? -1 : 1) : a.startedAt === '' ? 1 : b.startedAt === '' ? -1 : a.startedAt < b.startedAt ? -1 : 1);
 
 /** The order a shelf lists its stacks in: what needs the user first, then by when the work started (Done newest first). */
 export function shelfOrder(stage: ShelfStage, ended: ReadonlyMap<string, string>) {
@@ -230,31 +230,30 @@ export function shelfOrder(stage: ShelfStage, ended: ReadonlyMap<string, string>
   };
 }
 
-/** The zone's stacks, unplaced: one per unit of work among its agents that aren't pinned leads. */
-export function stacksOf(input: Pick<ShelfInput, 'agents' | 'zoneId' | 'pinned' | 'links' | 'shows'>): ShelfStack[] {
-  const here = input.agents.filter((agent) => agent.zoneId === input.zoneId && !input.pinned.has(agent.sessionId));
+/** The units of work among `here`, some of the board's `agents`, a lane each: what a stack and a stage board's ticket both say of one. */
+export function workOf(input: Pick<ShelfInput, 'agents' | 'links' | 'shows'>, here: readonly Agent[]) {
   const byKey = new Map(here.map((agent) => [tileSizeKey('agent', agent.sessionId), agent]));
   const { lanes } = lanesOf(workTilesOf(input.agents, here, undefined, {}), input.links);
-  return lanes.map((lane): ShelfStack => {
-    const tiles = LANE_SLOTS.flatMap((slot) => lane.slots[slot]);
+  return lanes.map(({ key, slots }) => {
+    const tiles = LANE_SLOTS.flatMap((slot) => slots[slot]);
     const agents = tiles.map((tile) => byKey.get(tile.id)!);
     const issued = tiles.find((tile) => tile.issueTitle);
-    const ticket = lane.key.startsWith('issue:') ? lane.key.slice('issue:'.length) : null;
-    return {
-      key: lane.key,
-      ticket,
+    const work = {
+      key,
+      ticket: key.startsWith('issue:') ? key.slice('issue:'.length) : null,
       title: issued?.issueTitle ?? agents[0]!.name,
-      stage: stageOf(agents, input.shows),
       needsYou: agents.some((agent) => !isClosed(agent) && needsUser(agent, input.shows)),
       members: agents.map((agent) => agent.sessionId),
       startedAt: agents.map((agent) => agent.createdAt).reduce((first, at) => (first === '' || at < first ? at : first), ''),
-      x: 0,
-      y: 0,
-      width: 0,
-      height: 0,
-      placed: false,
     };
+    return { slots, tiles, agents, work };
   });
+}
+
+/** The zone's stacks, unplaced: one per unit of work among its agents that aren't pinned leads. */
+export function stacksOf(input: Pick<ShelfInput, 'agents' | 'zoneId' | 'pinned' | 'links' | 'shows'>): ShelfStack[] {
+  const here = input.agents.filter((agent) => agent.zoneId === input.zoneId && !input.pinned.has(agent.sessionId));
+  return workOf(input, here).map(({ agents, work }) => ({ ...work, stage: stageOf(agents, input.shows), x: 0, y: 0, width: 0, height: 0, placed: false }));
 }
 
 /** The gap between tiles side by side, in a head row, a fan or a cluster, at the zone's spacing. */

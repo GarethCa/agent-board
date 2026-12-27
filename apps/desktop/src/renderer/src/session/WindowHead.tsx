@@ -1,20 +1,17 @@
 import type { MouseEvent, ReactNode } from 'react';
 import type { Agent, Harness, Shell } from '@agent-board/daemon/protocol';
-import { HUMAN_STATUS_LABELS, humanStatus } from '@agent-board/daemon/human-status';
 import { Ticket } from 'lucide-react';
-import { useSimplified } from '../design';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { agentPill } from '../states';
 import { StatusPill } from '../ui';
 import { FrostMark, FrozenOr } from '../board/FrostMark';
 import { HarnessMark } from '../board/HarnessMark';
-import { StatusMark } from '../board/StatusMark';
 import { SessionName } from './SessionName';
 
 /** Who a window header is for: a session (an agent, a shell or an external session). */
 export interface WindowIdentity {
   kind: 'session';
-  /** Its mark; none for a window of joined tabs or under the Simplified design. */
+  /** Its mark; none for a window of joined tabs. */
   harness?: Harness | 'shell' | undefined;
   agent?: Agent | undefined;
   shell?: Shell | undefined;
@@ -24,7 +21,7 @@ export interface WindowIdentity {
   nodeId?: string | undefined;
   /** Going up, it opens the name field. */
   renameAsk?: number | undefined;
-  /** After its name: its status pill or mark, as the place draws it. */
+  /** After its name: its status pill, as the place draws it. */
   status?: ReactNode;
 }
 
@@ -83,17 +80,13 @@ export function IssueChip({ id }: { id: string }) {
 }
 
 /**
- * An agent's status in its header: a mark under the Simplified design, else a pill; `look: 'pill'` keeps the pill in
- * both, for a window of joined tabs. `frost` puts a paused agent's frost mark before it and its frozen chip in its
+ * An agent's status pill in its header. `frost` puts a paused agent's frost mark before it and its frozen chip in its
  * place, as every header but the pop-up's does.
  */
-export function AgentStatus({ agent, frost = false, look = 'auto' }: { agent: Agent; frost?: boolean; look?: 'auto' | 'pill' }) {
-  const shows = useNeedsYouShows();
-  const simplified = useSimplified();
-  const human = humanStatus(agent, shows).status;
-  const pill = agentPill(agent, shows);
-  // Each has its words on hover: a narrow header leaves the dot or the mark alone.
-  const status = simplified && look === 'auto' ? <StatusMark status={human} title={HUMAN_STATUS_LABELS[human]} /> : <StatusPill {...pill} title={pill.label} />;
+export function AgentStatus({ agent, frost = false }: { agent: Agent; frost?: boolean }) {
+  const pill = agentPill(agent, useNeedsYouShows());
+  // It has its words on hover: a narrow header leaves the dot alone.
+  const status = <StatusPill {...pill} title={pill.label} />;
   if (!frost) return status;
   return (
     <>

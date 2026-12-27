@@ -158,26 +158,15 @@ describe("the agents an agent's shelves need", () => {
     for (let i = 0; i < 3; i++) board.push(named(`kid${i}`, { spawnedBy: 'own' }));
     for (let i = 0; i < 35; i++) board.push(named(`a${i}`, { spawnedBy: 'boss' }));
     const changes: AgentChange[] = Array.from({ length: 200 }, (_, i) => ({ put: { ...board[i % board.length]!, state: i % 2 === 0 ? 'running' : 'idle' } as Agent }));
-    const renders = (first: unknown, snapshotAfter: (change: AgentChange) => unknown) => {
-      let count = 0;
-      let last = first;
-      for (const change of changes) {
-        const next = snapshotAfter(change);
-        if (next !== last) count++;
-        last = next;
-      }
-      return count;
-    };
-    // Before: the sidebar's state was the whole list, a new array on every change: an assumed baseline, not measured.
-    let all = board;
-    const before = renders(all, (change) => (all = all.map((each) => ('put' in change && each.sessionId === change.put.sessionId ? change.put : each))));
     const tracker = shelvesTracker('own', 'boss');
     tracker.load(board);
-    const after = renders(tracker.snapshot(), (change) => {
+    let after = 0;
+    let last = tracker.snapshot();
+    for (const change of changes) {
       tracker.hear(change);
-      return tracker.snapshot();
-    });
-    expect(before).toBe(200);
+      if (tracker.snapshot() !== last) after++;
+      last = tracker.snapshot();
+    }
     // Its three crew members change 15 times each; the starter's state changes don't count.
     expect(after).toBe(15);
   });

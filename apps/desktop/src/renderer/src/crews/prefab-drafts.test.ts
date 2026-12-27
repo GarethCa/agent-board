@@ -57,7 +57,7 @@ describe('the prefab drafts store', () => {
 });
 
 describe('a draft’s note on its board', () => {
-  it('says it is not saved yet, offers Save to library, and lists what the drafter assumed', () => {
+  it('says it is not saved yet, offers Save to Crew library, and lists what the drafter assumed', () => {
     const html = renderToStaticMarkup(
       createElement(PrefabDraftNote, {
         assumptions: [
@@ -70,14 +70,14 @@ describe('a draft’s note on its board', () => {
       }),
     );
     expect(html).toContain('A draft · not saved yet');
-    expect(html).toContain('Save to library');
+    expect(html).toContain('Save to Crew library');
     expect(html).toContain('What Captain assumed');
     // One about a thing on the board is a button that selects it; one about nothing in particular is only said.
     expect(html.match(/<button type="button" class="prefab-draft-assumption"/g)).toHaveLength(1);
     expect(html).toContain('It runs on weekdays only.');
   });
 
-  it('says what it will start, with Start, Edit and Discard, Save to library beside them', () => {
+  it('says what it will start, with Start, Edit and Discard, Save to Crew library beside them', () => {
     const summary = { agents: [{ id: 'm1', name: 'Builder', role: 'Builder', model: 'Claude · opus · high' }], inputs: ['Your prompt'], lines: ['Your prompt starts Builder.'] };
     const html = renderToStaticMarkup(createElement(PrefabDraftNote, { assumptions: [], drafter: 'Captain', summary, onSave: () => undefined, onStart: () => undefined, onDiscard: () => undefined, onPick: () => undefined }));
     expect(html).toContain('What it will start');

@@ -15,6 +15,7 @@ import { useAction } from '../use-action';
 import { ReadingView, type ReadingStatus } from './ReadingView';
 import { ReadingWidthSwitch } from './ReadingWidthSwitch';
 import { changedLineCount, docMeta, docTypeTag, editHint } from './doc-view';
+import { useDraft } from './drafts';
 
 const openLink = (url: string) => void window.agentBoard.trackers.openLink(url).catch(() => {});
 
@@ -63,35 +64,37 @@ interface DocumentTabProps {
  * The Document tab: a document an agent showed. Read renders it (Markdown as the PR tab renders a description; HTML in a
  * locked-down view of its own, view-only, with comments for the agent). Edit, for Markdown, splits it into its source
  * and the live render; ⌘S writes the file and tells the agent what changed, esc leaves Edit. While the user edits, the
- * view stops following the file; a rewrite by the agent meanwhile is a banner, nothing lost.
+ * view stops following the file; a version saved meanwhile is a banner, nothing lost. A changed draft outlives the
+ * tab (drafts.ts): opened again, it is back in Edit with it.
  */
 export function DocumentTab({ agent, document, visible, onFocus, onPaneKey }: DocumentTabProps) {
-  const [mode, setMode] = useState<DocMode>('read');
-  const [draft, setDraft] = useState<{ text: string; from: string; base: number }>();
+  const [draft, setDraft] = useDraft({ kind: 'document', sessionId: agent.sessionId, id: document.id });
   const [reading, setReading] = useState<ReadingStatus>();
-  const editing = mode === 'edit' && draft !== undefined;
+  const editing = draft !== undefined;
+  const mode: DocMode = editing ? 'edit' : 'read';
   const { content, problem } = useDocText(document, editing);
   const save = useAction();
   const source = useRef<HTMLTextAreaElement>(null);
+  /** Edit was pressed here: its source takes the keyboard. A draft that is back with its tab leaves it where it is. */
+  const pressedEdit = useRef(false);
   const markdown = document.format === 'markdown';
   const keepMine = useRef<HTMLButtonElement>(null);
   const viewer = useRef<HTMLDivElement>(null);
   const finder = useMemo(() => domFinder(() => viewer.current?.querySelector('[data-testid="doc-body"]') ?? null), []);
   // Edit takes the text as read at the version the board knows: not a read from before a newer save landed.
   const current = content !== undefined && content.text !== null && content.version === document.version;
-  // The agent wrote the file again since the user began editing.
-  const rewritten = editing && document.version > draft.base && document.writtenBy === 'agent';
+  // The file was saved again since this edit began: by the agent, or by the user elsewhere (a plan's file from its Plan
+  // tab). This edit's own save is one too, until its answer is back.
+  const byAgent = document.writtenBy === 'agent';
+  const rewritten = editing && document.version > draft.base && (byAgent || !save.busy);
 
   const startEdit = useCallback(() => {
     if (!document.editable || content?.text == null || content.version !== document.version) return;
+    pressedEdit.current = true;
     setDraft({ text: content.text, from: content.text, base: content.version });
-    setMode('edit');
-  }, [content, document.editable, document.version]);
-  const leaveEdit = () => {
-    setMode('read');
-    setDraft(undefined);
-  };
-  /** Saves the draft; only Keep mine (`force`) writes over a version the agent saved meanwhile, never Save or ⌘S. */
+  }, [content, document.editable, document.version, setDraft]);
+  const leaveEdit = () => setDraft(undefined);
+  /** Saves the draft; only Keep mine (`force`) writes over a version saved meanwhile, never Save or ⌘S. */
   const saveDraft = (force = false) => {
     if (draft === undefined) return;
     save.run(() => window.agentBoard.asks.saveDoc(document.id, draft.text, draft.base, force), leaveEdit);
@@ -102,14 +105,15 @@ export function DocumentTab({ agent, document, visible, onFocus, onPaneKey }: Do
       () => {},
     );
   useEffect(() => {
-    if (editing) source.current?.focus();
+    if (editing && pressedEdit.current) source.current?.focus();
+    pressedEdit.current = false;
   }, [editing]);
 
   const onEditKey = (event: KeyboardEvent<HTMLElement>) => {
     if (pressed('window.saveDoc', event)) {
       event.preventDefault();
       event.stopPropagation();
-      // With the agent's newer version up, ⌘S is not a choice between theirs and yours: the banner asks for one.
+      // With a newer version up, ⌘S is not a choice between it and this edit: the banner asks for one.
       if (rewritten) keepMine.current?.focus();
       else saveDraft();
     } else if (event.key === 'Escape') {
@@ -169,12 +173,12 @@ export function DocumentTab({ agent, document, visible, onFocus, onPaneKey }: Do
         <>
           {rewritten && (
             <div className="doc-banner" role="alert" data-testid="doc-rewritten">
-              <span>{`${agent.name} saved v${document.version} while you were editing.`}</span>
+              <span>{byAgent ? `${agent.name} saved v${document.version} while you were editing.` : `You saved v${document.version} elsewhere since you began this edit.`}</span>
               <Button size="sm" onClick={() => void takeTheirs()}>
-                Take theirs
+                {byAgent ? 'Take theirs' : `Take v${document.version}`}
               </Button>
               <Button ref={keepMine} size="sm" variant="primary" onClick={() => saveDraft(true)}>
-                Keep mine
+                {byAgent ? 'Keep mine' : 'Keep this edit'}
               </Button>
             </div>
           )}
@@ -194,7 +198,9 @@ export function DocumentTab({ agent, document, visible, onFocus, onPaneKey }: Do
           <footer className="doc-edit-bar" data-dirty={changed > 0 || undefined}>
             <span className="review-meta" data-testid="doc-edit-hint">
               {rewritten
-                ? 'Keep yours or take theirs to go on'
+                ? byAgent
+                  ? 'Keep yours or take theirs to go on'
+                  : `Keep this edit or take v${document.version} to go on`
                 : editHint(changed, isActive(binding('window.saveDoc')) ? keyText('window.saveDoc') : undefined, isActive(binding('window.leaveDocEdit')) ? keyText('window.leaveDocEdit') : undefined)}
             </span>
             {save.error && <ErrorText>{save.error}</ErrorText>}

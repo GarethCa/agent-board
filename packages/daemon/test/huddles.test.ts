@@ -7,12 +7,10 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testing';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from '../src/board-env.ts';
-import { runBoardCommand } from '../src/board-cli.ts';
-import { BUILT_IN_PREFABS, parsePrefab, prefabFile } from '../src/crew-prefabs.ts';
 import { stageBoardMembers } from '../src/stage-board.ts';
 import { flagLeadOf, helpersOf, isHelper } from '../src/huddles.ts';
-import { AGENT_ERROR, type Agent, type AgentUpdatedEvent, type DaemonEvent, type NewAgentsOn, type RemoveAsk } from '../src/protocol.ts';
-import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { AGENT_ERROR, type Agent, type NewAgentsOn, type RemoveAsk } from '../src/protocol.ts';
+import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo, cliAs, oneStream, runCli } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -29,13 +27,6 @@ async function setUp({ repeat = false }: { repeat?: boolean } = {}) {
 }
 
 type Setup = Awaited<ReturnType<typeof setUp>>;
-
-async function untilAgent(setup: Setup, sessionId: string, match: (agent: Agent) => boolean): Promise<Agent> {
-  const event = await setup.recorder.waitFor(
-    (e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent),
-  );
-  return event.agent;
-}
 
 /** The board token `agent` printed, its first prompt having been `Print your board identity`. */
 async function tokenOf(setup: Setup, sessionId: string): Promise<string> {
@@ -134,9 +125,8 @@ describe('a new agent', () => {
   /** `agent-board new` with `args`, run from the user's own shell, or as the agent whose token is `token`. */
   async function runNew(setup: Setup, args: string[], token?: string, zoneId = setup.zone.id): Promise<Agent> {
     const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, ...(token === undefined ? {} : { [BOARD_TOKEN_ENV]: token }) };
-    let out = '';
-    const io = { out: (text: string) => (out += text), err: (text: string) => (out += text), env };
-    expect(await runBoardCommand('new', [...args, '--zone', zoneId, '--json'], io), out).toBe(0);
+    const { code, out } = oneStream(await runCli(['new', ...args, '--zone', zoneId, '--json'], env));
+    expect(code, out).toBe(0);
     return agentNamed(setup, (JSON.parse(out) as { name: string }).name);
   }
 
@@ -188,7 +178,7 @@ describe('a new agent', () => {
     // Its tile is a start until the agent is made, which says from the first whether it is a huddle; then the agent's.
     const started = async (params: { huddleChat?: true }) => {
       const { sessionId } = await setup.client.call('agent.start', { zoneId: setup.zone.id, prompt: '', ...params, ...SIZE });
-      const agent = await untilAgent(setup, sessionId, () => true);
+      const agent = await setup.recorder.waitForAgent(sessionId, () => true);
       const starts = setup.recorder.events.flatMap((event) => (event.type === 'agent.starting' && event.start.sessionId === sessionId ? [event.start] : []));
       return { agent, starts: starts.map((start) => start.huddleChat) };
     };
@@ -225,12 +215,7 @@ describe('a new agent', () => {
     const { chat, token } = await huddle(setup);
     const builder = await helper(setup, token, 'builder', 'Print your board identity');
     const builderToken = await tokenOf(setup, builder.sessionId);
-    const run = async (args: string[], as: string) => {
-      const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: as };
-      let out = '';
-      const io = { out: (text: string) => (out += text), err: (text: string) => (out += text), env };
-      return { code: await runBoardCommand('new-agents-on', args, io), out };
-    };
+    const run = async (args: string[], as: string) => oneStream(await cliAs(setup.daemon, as, 'new-agents-on', ...args));
     expect(await run(['me'], builderToken)).toMatchObject({ code: 0, out: expect.stringContaining('inside it, on its own board (huddle)') });
     // A helper sets its huddle's, which is its chat's.
     expect(await run(['me', 'board'], builderToken)).toMatchObject({ code: 0, out: expect.stringContaining('on the main board, each a huddle of its own (board)') });
@@ -272,13 +257,13 @@ describe('a new agent', () => {
     expect(review).toMatchObject({ huddleChat: false, huddle: chat.sessionId, spawnedBy: master.sessionId, reportsToStarter: true, zoneId: chat.zoneId, ledBy: 'master' });
     expect(await setup.client.call('flowEdge.list')).toEqual([]);
     // Its flag goes to the agent that started it, the Master that relays reviews, not to the huddle's chat.
-    expect((await untilAgent(setup, review.sessionId, (seen) => seen.flag !== null)).flag).toMatchObject({ to: 'orchestrator' });
+    expect((await setup.recorder.waitForAgent(review.sessionId, (seen) => seen.flag !== null)).flag).toMatchObject({ to: 'orchestrator' });
     await setup.recorder.waitForText(master.sessionId, 'the review is in');
     expect(setup.recorder.screenText(chat.sessionId)).not.toContain('the review is in');
     // The user's own reviewer goes in too, and its flags go to the user who started it, never to the chat it reviews.
     const users = await runNew(setup, ['Flag: the user review is in', '--role', 'reviewer', '--base', ref, '--name', 'users', '--no-template']);
     expect(users).toMatchObject({ huddle: chat.sessionId, spawnedBy: null, reportsToStarter: true, ledBy: null });
-    expect((await untilAgent(setup, users.sessionId, (seen) => seen.flag !== null)).flag).toMatchObject({ to: 'user' });
+    expect((await setup.recorder.waitForAgent(users.sessionId, (seen) => seen.flag !== null)).flag).toMatchObject({ to: 'user' });
     expect(setup.recorder.screenText(chat.sessionId)).not.toContain('the user review is in');
     // Asked onto the board, it is a huddle of its own.
     expect(await runNew(setup, ['Look again', '--role', 'reviewer', '--base', ref, '--on-board', '--no-template'], masterToken)).toMatchObject({ huddleChat: true, huddle: null });
@@ -293,7 +278,7 @@ describe('a new agent', () => {
     await setup.client.call('agent.answer', { sessionId: captain.sessionId, text: 'Print your board identity' });
     const review = await runNew(setup, ['Flag: the captain review is in', '--role', 'reviewer', '--base', `agent:${chat.sessionId}`, '--name', 'review', '--no-template'], await tokenOf(setup, captain.sessionId));
     expect(review).toMatchObject({ huddle: chat.sessionId, spawnedBy: captain.sessionId, reportsToStarter: true, zoneId: chat.zoneId, ledBy: null });
-    expect((await untilAgent(setup, review.sessionId, (seen) => seen.flag !== null)).flag).toMatchObject({ to: 'user' });
+    expect((await setup.recorder.waitForAgent(review.sessionId, (seen) => seen.flag !== null)).flag).toMatchObject({ to: 'user' });
     expect(setup.recorder.screenText(chat.sessionId)).not.toContain('the captain review is in');
   });
 
@@ -304,7 +289,7 @@ describe('a new agent', () => {
     const asked = { zoneId: setup.zone.id, role: 'reviewer', baseBranch: chat.branch, baseAgent: chat.sessionId, noTemplate: true, ...SIZE };
     const review = await setup.client.call('agent.spawn', { ...asked, name: 'review', prompt: 'Flag: the sheet review is in', huddleChat: true });
     expect(review).toMatchObject({ huddleChat: false, huddle: chat.sessionId, spawnedBy: null, reportsToStarter: true, zoneId: chat.zoneId, ledBy: null });
-    expect((await untilAgent(setup, review.sessionId, (seen) => seen.flag !== null)).flag).toMatchObject({ to: 'user' });
+    expect((await setup.recorder.waitForAgent(review.sessionId, (seen) => seen.flag !== null)).flag).toMatchObject({ to: 'user' });
     expect(setup.recorder.screenText(chat.sessionId)).not.toContain('the sheet review is in');
     // Plain on the sheet, it stays a plain tile, as `--solo` does; another role from the same base is a huddle of its own.
     expect(await setup.client.call('agent.spawn', { ...asked, name: 'plain', prompt: 'Look' })).toMatchObject({ huddleChat: false, huddle: null });
@@ -320,19 +305,17 @@ describe('ls', () => {
     await helper(setup, token, 'builder');
     await helper(setup, token, 'designer');
     await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'loose', ...SIZE });
-    const env = { [BOARD_SOCKET_ENV]: setup.daemon.socketPath, [BOARD_TOKEN_ENV]: token };
-    let out = '';
-    const io = { out: (text: string) => (out += text), err: (text: string) => (out += text), env };
-    expect(await runBoardCommand('ls', [], io)).toBe(0);
-    const lines = out.trimEnd().split('\n');
+    const printed = oneStream(await cliAs(setup.daemon, token, 'ls'));
+    expect(printed.code).toBe(0);
+    const lines = printed.out.trimEnd().split('\n');
     const at = lines.findIndex((line) => line.includes(`  ${chat.name}  `));
     expect(lines[at]).toContain('(huddle, 2 helpers)');
     expect(lines.slice(at + 1, at + 3).map((line) => /^ {2}└ agent:[0-9a-f]+ {2}(\S+)/.exec(line)?.[1])).toEqual(['builder', 'designer']);
     expect(lines.filter((line) => line.includes('loose'))).toEqual([expect.stringMatching(/^agent:/)]);
 
-    out = '';
-    expect(await runBoardCommand('ls', ['--json'], io)).toBe(0);
-    const json = JSON.parse(out) as { name: string; huddle: string | null; huddleChat: boolean }[];
+    const listed = oneStream(await cliAs(setup.daemon, token, 'ls', '--json'));
+    expect(listed.code).toBe(0);
+    const json = JSON.parse(listed.out) as { name: string; huddle: string | null; huddleChat: boolean }[];
     const chatRef = json.find((each) => each.name === chat.name)!;
     expect(chatRef).toMatchObject({ huddleChat: true, huddle: null });
     expect(json.find((each) => each.name === 'builder')).toMatchObject({ huddleChat: false, huddle: expect.stringMatching(/^agent:/) });
@@ -345,7 +328,7 @@ describe("a helper's asks", () => {
     const { chat, token } = await huddle(setup);
     const [a, b] = await Promise.all([helper(setup, token, 'builder', 'Flag: the tests need a key'), helper(setup, token, 'designer', 'Flag: which colour?')]);
     for (const each of [a, b]) {
-      expect((await untilAgent(setup, each.sessionId, (seen) => seen.flag !== null)).flag).toMatchObject({ to: 'orchestrator' });
+      expect((await setup.recorder.waitForAgent(each.sessionId, (seen) => seen.flag !== null)).flag).toMatchObject({ to: 'orchestrator' });
     }
     await setup.recorder.waitForText(chat.sessionId, 'which colour?');
     const screen = setup.recorder.screenText(chat.sessionId);
@@ -368,7 +351,7 @@ describe("a helper's asks", () => {
     });
     expect([asker.spawnedBy, flagger.spawnedBy]).toEqual([null, lead.sessionId]);
     for (const each of [asker, flagger]) {
-      expect(await untilAgent(setup, each.sessionId, (seen) => seen.flag !== null)).toMatchObject({ ledBy: chat.name, flag: { to: 'orchestrator' } });
+      expect(await setup.recorder.waitForAgent(each.sessionId, (seen) => seen.flag !== null)).toMatchObject({ ledBy: chat.name, flag: { to: 'orchestrator' } });
     }
     expect((await agentNamed(setup, 'asker')).flag?.reason).toContain('which colour?');
     await setup.recorder.waitForText(chat.sessionId, 'which colour?');
@@ -403,12 +386,12 @@ describe('removing a huddle', () => {
     const builder = await helper(setup, token, 'builder');
     for (const each of [builder, chat]) {
       await setup.client.call('agent.stop', { sessionId: each.sessionId });
-      await untilAgent(setup, each.sessionId, (seen) => seen.endedAt !== null);
+      await setup.recorder.waitForAgent(each.sessionId, (seen) => seen.endedAt !== null);
     }
     const asker = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'tidier', prompt: 'Print your board identity', ...SIZE });
     const askerToken = await tokenOf(setup, asker.sessionId);
     const answer = (await asAgent(setup)).call('orchestrator.askRemove', { token: askerToken, sessionIds: [chat.sessionId] });
-    const ask: RemoveAsk = (await untilAgent(setup, asker.sessionId, (seen) => seen.removeAsk !== null)).removeAsk!;
+    const ask: RemoveAsk = (await setup.recorder.waitForAgent(asker.sessionId, (seen) => seen.removeAsk !== null)).removeAsk!;
     expect(ask.tiles).toEqual([{ sessionId: chat.sessionId, name: chat.name, held: 'its helper builder would go with it' }]);
     await setup.client.call('removeAsk.decide', { sessionId: asker.sessionId, askId: ask.id, allow: true, include: [chat.sessionId] });
     expect(await answer).toEqual({
@@ -434,7 +417,7 @@ describe('removing a huddle', () => {
       prompt: 'Print your board identity',
     });
     const builder = await helper(setup, await tokenOf(setup, chat.sessionId), 'builder');
-    await untilAgent(setup, builder.sessionId, (agent) => agent.state === 'idle');
+    await setup.recorder.waitForAgent(builder.sessionId, (agent) => agent.state === 'idle');
     writeFileSync(join(builder.worktree!, 'draft.txt'), 'unsaved');
     await expect((await asAgent(setup)).call('orchestrator.close', { token: leadToken, sessionId: chat.sessionId, remove: true })).rejects.toThrow(
       /^chat is a huddle's chat with a helper you did not start \(builder\), and its worktree has 1 uncommitted file: .*--remove --ask/,
@@ -447,17 +430,6 @@ describe('removing a huddle', () => {
     expect((await setup.client.call('agent.list')).map((agent) => agent.name)).toEqual(['lead']);
   });
 
-  it('removes nothing when the app deletes a chat whose helper has unsaved work', async () => {
-    const setup = await setUp();
-    const { chat, token } = await huddle(setup);
-    const builder = await helper(setup, token, 'builder');
-    writeFileSync(join(builder.worktree!, 'draft.txt'), 'unsaved');
-    await expect(setup.client.call('agent.delete', { sessionId: chat.sessionId })).rejects.toMatchObject({
-      code: AGENT_ERROR.unsavedWork,
-      message: expect.stringMatching(/^builder: /),
-    });
-    expect((await setup.client.call('agent.list')).map((agent) => agent.name).sort()).toEqual(['builder', chat.name].sort());
-  });
 });
 
 describe('closing a huddle', () => {
@@ -488,12 +460,15 @@ describe('closing a huddle', () => {
     expect((await setup.client.call('agent.list')).map((agent) => agent.name).sort()).toEqual(['builder', 'chat', 'lead']);
   });
 
-  it('closes nothing when a helper has unsaved work', async () => {
+  it.each([
+    { how: "the app's Delete of its chat", method: 'agent.delete' as const },
+    { how: 'closing its chat', method: 'orchestrator.close' as const },
+  ])('removes nothing by $how when a helper has unsaved work', async ({ method }) => {
     const setup = await setUp();
     const { chat, token } = await huddle(setup);
     const builder = await helper(setup, token, 'builder');
     writeFileSync(join(builder.worktree!, 'draft.txt'), 'unsaved');
-    await expect(setup.client.call('orchestrator.close', { sessionId: chat.sessionId })).rejects.toMatchObject({
+    await expect(setup.client.call(method, { sessionId: chat.sessionId })).rejects.toMatchObject({
       code: AGENT_ERROR.unsavedWork,
       message: expect.stringMatching(/^builder: /),
     });
@@ -585,9 +560,4 @@ describe('the huddle rules', () => {
     expect(stageBoardMembers([chat, builder], 'y', { joined: ['builder'], left: [] })).toEqual(['builder']);
   });
 
-  it('reads and writes a huddle prefab', () => {
-    const prefab = BUILT_IN_PREFABS.find((each) => each.name === 'Huddle')!;
-    expect(prefab.onBoard).toBe('huddle');
-    expect(parsePrefab(prefabFile(prefab))).toEqual(prefab);
-  });
 });

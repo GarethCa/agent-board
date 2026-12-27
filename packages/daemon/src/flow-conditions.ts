@@ -2,6 +2,7 @@ import { spawn, type ChildProcess } from 'node:child_process';
 import type { PullRequest } from '@agent-board/tracker';
 import type { FlowCommandPlan, FlowCondition, FlowConditionCheck } from './protocol.ts';
 import { childEnv } from './sessions.ts';
+import { lastLine } from './text-words.ts';
 
 /** How long a custom script may run before it counts as failed. */
 const SCRIPT_TIMEOUT_MS = 60_000;
@@ -55,20 +56,12 @@ export interface ConditionChecker {
   all(conditions: readonly FlowCondition[], agent: ConditionAgent, approvals: Approvals): Promise<FlowConditionCheck[]>;
 }
 
-/** The last non-empty line of a command's output, as short as a condition's detail should be. */
-const lastLine = (output: string) =>
-  output
-    .split('\n')
-    .map((line) => line.trim())
-    .filter(Boolean)
-    .at(-1)
-    ?.slice(0, 200);
-
 /** What a command that didn't pass says: how it ended, and its last line. */
 export function commandFailure({ code, timedOut, output }: RunResult): string {
-  const said = lastLine(output);
+  // As short as a condition's detail should be.
+  const said = lastLine(output).slice(0, 200);
   const how = timedOut ? 'timed out' : code === null ? 'was stopped' : `exited ${code}`;
-  return said === undefined ? how : `${how}: ${said}`;
+  return said === '' ? how : `${how}: ${said}`;
 }
 
 type Verdict = Omit<FlowConditionCheck, 'at'>;

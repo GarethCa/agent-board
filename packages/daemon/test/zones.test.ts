@@ -1,26 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
+import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, writeFileSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { RPC_ERROR, zoneSnapshot, type ZoneSnapshot } from '../src/protocol.ts';
-import { accountsOf, connectTestClient, startTestDaemon, tempDataDir } from './helpers.ts';
-
-/** A fresh git repo named `name` with an `apps/web` folder, removed when the test ends. */
-function tempRepo(name = 'monorepo'): string {
-  const parent = realpathSync(mkdtempSync(join(tmpdir(), 'ab-repo-')));
-  onTestFinished(() => rmSync(parent, { recursive: true, force: true }));
-  const repo = join(parent, name);
-  mkdirSync(join(repo, 'apps', 'web'), { recursive: true });
-  execFileSync('git', ['init', '--quiet', repo]);
-  return repo;
-}
-
-function tempPlainFolder(): string {
-  const dir = realpathSync(mkdtempSync(join(tmpdir(), 'ab-plain-')));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-  return dir;
-}
+import { accountsOf, connectTestClient, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const at = { x: 40, y: 80 };
 
@@ -50,7 +33,7 @@ describe('zones over the socket', () => {
   it('resolves a picked path through symlinks to the repo it lives in', async () => {
     const client = await connectTestClient(await startTestDaemon());
     const repo = tempRepo();
-    const link = join(tempPlainFolder(), 'link');
+    const link = join(tempDataDir(), 'link');
     execFileSync('ln', ['-s', join(repo, 'apps'), link]);
 
     const zone = await client.call('zone.add', { path: link, ...at });
@@ -60,7 +43,7 @@ describe('zones over the socket', () => {
 
   it('adds a folder outside git as a group whose own folder it is', async () => {
     const client = await connectTestClient(await startTestDaemon());
-    const plain = tempPlainFolder();
+    const plain = tempDataDir();
 
     const zone = await client.call('zone.add', { path: plain, ...at });
 
@@ -292,7 +275,7 @@ describe('zones over the socket', () => {
     expect(asked.trustsFolder).toBe(true);
     const group = await client.call('zone.addUnbound', { name: 'Ideas', ...at, trustsFolder: true });
     expect(group.trustsFolder).toBe(false);
-    const plain = await client.call('zone.add', { path: tempPlainFolder(), ...at, trustsFolder: true });
+    const plain = await client.call('zone.add', { path: tempDataDir(), ...at, trustsFolder: true });
     expect(plain.trustsFolder).toBe(false);
   });
 
@@ -323,12 +306,12 @@ describe('zones over the socket', () => {
     await client.call('zone.dissolve', { id: zone.id });
     expect(await client.call('zone.list')).toEqual([]);
 
-    const { id, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, spacing, layoutMode } = full;
-    const restored = await client.call('zone.restore', { id, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo, spacing, layoutMode });
+    const snapshot = zoneSnapshot(full);
+    const restored = await client.call('zone.restore', snapshot);
 
     expect(restored).toEqual({ ...full, createdAt: restored.createdAt });
     expect(await client.call('zone.list')).toEqual([restored]);
-    await expect(client.call('zone.restore', { id, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker, defaultRepo })).rejects.toMatchObject({
+    await expect(client.call('zone.restore', snapshot)).rejects.toMatchObject({
       code: RPC_ERROR.invalidParams,
     });
   });
@@ -420,20 +403,16 @@ describe('zones over the socket', () => {
     expect(restored).toMatchObject({ kind: 'folder', repoRoot: zone.repoRoot, folder: 'apps/web' });
 
     await client.call('zone.dissolve', { id });
-    const gone = await client.call('zone.restore', { ...snapshot, repoRoot: join(tempPlainFolder(), 'gone') });
+    const gone = await client.call('zone.restore', { ...snapshot, repoRoot: join(tempDataDir(), 'gone') });
     expect(gone).toMatchObject({ kind: 'unbound', repoRoot: null, folder: '' });
   });
 
   it('restores a group without a default repo whose folder has gone, rather than failing', async () => {
     const client = await connectTestClient(await startTestDaemon());
     const zone = await client.call('zone.addUnbound', { name: 'Ideas', ...at });
-    const { id, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker } = zone;
-    await client.call('zone.dissolve', { id });
+    await client.call('zone.dissolve', { id: zone.id });
 
-    const restored = await client.call('zone.restore', {
-      id, name, color, fillOpacity, x, y, width, height, codexBypassHookTrust, boardMcp, gateCommand, tracker,
-      defaultRepo: join(tempPlainFolder(), 'gone'),
-    });
+    const restored = await client.call('zone.restore', { ...zoneSnapshot(zone), defaultRepo: join(tempDataDir(), 'gone') });
 
     expect(restored.defaultRepo).toBeNull();
   });
@@ -494,12 +473,15 @@ describe('zones over the socket', () => {
     const whole = await before.call('zone.add', { path: repo, ...at });
     const web = await before.call('zone.add', { path: join(repo, 'apps', 'web'), x: 900, y: 80 });
     const moved = await before.call('zone.update', { id: web.id, x: 1000, y: 200, width: 640, height: 420 });
+    const unbound = await before.call('zone.addUnbound', { name: 'Ideas', ...at });
+    const group = await before.call('zone.setDefaultRepo', { id: unbound.id, path: repo });
+    expect(group.defaultRepo).toBe(repo);
     before.close();
     await first.stop();
 
     const after = await connectTestClient(await startTestDaemon({ dataDir }));
 
-    expect(await after.call('zone.list')).toEqual([whole, moved]);
+    expect(await after.call('zone.list')).toEqual([whole, moved, group]);
   });
 });
 
@@ -521,7 +503,7 @@ function script(path: string, body: string): void {
  * `core.hooksPath` and from `init.templateDir` that fail, and a post-commit hook that leaves `marker` if it ever runs.
  */
 function hostileGlobalConfig(): { marker: string } {
-  const dir = tempPlainFolder();
+  const dir = tempDataDir();
   const marker = join(dir, 'post-commit-ran');
   script(join(dir, 'hooks', 'pre-commit'), 'echo "pre-commit: blocked" >&2; exit 1');
   script(join(dir, 'hooks', 'commit-msg'), 'echo "commit-msg: blocked" >&2; exit 1');
@@ -575,7 +557,7 @@ describe('unbound zones', () => {
 
   it('refuses to bind to a folder outside git, leaving the zone unbound', async () => {
     const client = await connectTestClient(await startTestDaemon());
-    const plain = tempPlainFolder();
+    const plain = tempDataDir();
     const zone = await client.call('zone.addUnbound', { name: 'Ideas', ...at });
 
     const error = await client.call('zone.bind', { id: zone.id, as: 'repo', path: plain }).catch((e: unknown) => e);
@@ -586,7 +568,7 @@ describe('unbound zones', () => {
 
   it('opens an empty folder as a new project: a git repo with a first commit, so worktrees work', async () => {
     const client = await connectTestClient(await startTestDaemon());
-    const empty = tempPlainFolder();
+    const empty = tempDataDir();
     const zone = await client.call('zone.addUnbound', { name: 'Ideas', ...at });
 
     const bound = await client.call('zone.bind', { id: zone.id, as: 'project', path: empty });
@@ -595,20 +577,9 @@ describe('unbound zones', () => {
     expect(gitLog(empty)).toEqual({ toplevel: empty, subjects: ['Initial commit'] });
   });
 
-  it('opens a folder that does not exist yet as a new project, creating it', async () => {
-    const client = await connectTestClient(await startTestDaemon());
-    const project = join(tempPlainFolder(), 'new-project');
-    const zone = await client.call('zone.addUnbound', { name: 'Ideas', ...at });
-
-    const bound = await client.call('zone.bind', { id: zone.id, as: 'project', path: project });
-
-    expect(bound).toMatchObject({ kind: 'repo', repoRoot: project });
-    expect(gitLog(project).subjects).toEqual(['Initial commit']);
-  });
-
   it('refuses to open a folder with files in it as a new project, touching nothing', async () => {
     const client = await connectTestClient(await startTestDaemon());
-    const full = tempPlainFolder();
+    const full = tempDataDir();
     writeFileSync(join(full, 'notes.md'), '');
     const zone = await client.call('zone.addUnbound', { name: 'Ideas', ...at });
 
@@ -620,10 +591,10 @@ describe('unbound zones', () => {
     expect(() => execFileSync('git', ['-C', full, 'rev-parse'], { stdio: 'ignore' })).toThrow();
   });
 
-  it("opens a new project without running the user's git hooks or templates", async () => {
+  it("opens a folder that does not exist yet as a new project, without running the user's git hooks or templates", async () => {
     const { marker } = hostileGlobalConfig();
     const client = await connectTestClient(await startTestDaemon());
-    const project = join(tempPlainFolder(), 'new-project');
+    const project = join(tempDataDir(), 'new-project');
     const zone = await client.call('zone.addUnbound', { name: 'Ideas', ...at });
 
     const bound = await client.call('zone.bind', { id: zone.id, as: 'project', path: project });
@@ -640,8 +611,8 @@ describe('unbound zones', () => {
     onTestFinished(() => void vi.unstubAllEnvs());
     const client = await connectTestClient(await startTestDaemon());
     const zone = await client.call('zone.addUnbound', { name: 'Ideas', ...at });
-    const missing = join(tempPlainFolder(), 'new-project');
-    const empty = tempPlainFolder();
+    const missing = join(tempDataDir(), 'new-project');
+    const empty = tempDataDir();
 
     for (const path of [missing, empty]) {
       await expect(client.call('zone.bind', { id: zone.id, as: 'project', path })).rejects.toMatchObject({
@@ -658,8 +629,8 @@ describe('unbound zones', () => {
   it('binds to the first of two racing binds, and removes the project the other one made', async () => {
     const client = await connectTestClient(await startTestDaemon());
     const zone = await client.call('zone.addUnbound', { name: 'Ideas', ...at });
-    const missing = join(tempPlainFolder(), 'new-project');
-    const empty = tempPlainFolder();
+    const missing = join(tempDataDir(), 'new-project');
+    const empty = tempDataDir();
 
     const results = await Promise.allSettled([
       client.call('zone.bind', { id: zone.id, as: 'project', path: missing }),
@@ -681,7 +652,7 @@ describe('unbound zones', () => {
   it('binds one zone once when two binds race to the same folder, and keeps the repo the winner made', async () => {
     const client = await connectTestClient(await startTestDaemon());
     const zone = await client.call('zone.addUnbound', { name: 'Ideas', ...at });
-    const empty = tempPlainFolder();
+    const empty = tempDataDir();
 
     const [first, second] = await Promise.allSettled([
       client.call('zone.bind', { id: zone.id, as: 'project', path: empty }),
@@ -697,7 +668,7 @@ describe('unbound zones', () => {
     const client = await connectTestClient(await startTestDaemon());
     const one = await client.call('zone.addUnbound', { name: 'One', ...at });
     const two = await client.call('zone.addUnbound', { name: 'Two', ...at });
-    const empty = tempPlainFolder();
+    const empty = tempDataDir();
 
     const [first, second] = await Promise.allSettled([
       client.call('zone.bind', { id: one.id, as: 'project', path: empty }),
@@ -713,7 +684,7 @@ describe('unbound zones', () => {
   it('removes the project it made for a zone that was removed while it was making it', async () => {
     const client = await connectTestClient(await startTestDaemon());
     const zone = await client.call('zone.addUnbound', { name: 'Ideas', ...at });
-    const empty = tempPlainFolder();
+    const empty = tempDataDir();
 
     const [bind, remove] = await Promise.allSettled([
       client.call('zone.bind', { id: zone.id, as: 'project', path: empty }),
@@ -745,16 +716,4 @@ describe('unbound zones', () => {
     });
   });
 
-  it('keeps unbound zones across a daemon restart', async () => {
-    const dataDir = tempDataDir();
-    const first = await startTestDaemon({ dataDir });
-    const before = await connectTestClient(first);
-    const zone = await before.call('zone.addUnbound', { name: 'Ideas', ...at });
-    before.close();
-    await first.stop();
-
-    const after = await connectTestClient(await startTestDaemon({ dataDir }));
-
-    expect(await after.call('zone.list')).toEqual([zone]);
-  });
 });

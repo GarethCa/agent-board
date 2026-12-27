@@ -1,15 +1,15 @@
 import { memo, useContext, useMemo, useSyncExternalStore, type CSSProperties, type ReactNode } from 'react';
 import { NodeToolbar, Position, type NodeProps } from '@xyflow/react';
 import { MAX_STICKY_TEXT, STICKY_COLORS, type StickyData } from '@agent-board/daemon/protocol';
-import { Trash2 } from 'lucide-react';
 import { stickyPaint } from '../../board-colors';
 import { token, tokenNumber } from '../../theme';
-import { IconButton, Kbd, Swatch } from '../../ui';
-import { ItemResizer } from './ItemHandles';
+import { Swatch } from '../../ui';
+import { DeleteButton } from './DeleteButton';
+import { restyles } from './grow-to-fit';
+import { StickyResizer } from './ItemHandles';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 import { useDraftText } from './useDraftText';
 import { fitFontSize, parseMarkdown, plainText, type FontFit, type Inline, type MeasureText } from './sticky-text';
-import { keyText } from '../../keys/registry';
 
 const MIN_STICKY_SIZE = 80;
 /** The font sizes a note's text is fitted between, px. */
@@ -29,27 +29,19 @@ function stickyMetrics(): NonNullable<typeof metrics> {
   return metrics;
 }
 
+let askedForFont = false;
 /**
- * Counts the font faces that have finished loading. A note's fit is measured on a canvas, which uses a fallback face
- * until the handwriting face has loaded, so notes fit again once it has. Nothing on the page uses that face before the
- * first note does, so the first note asks for it.
+ * The page's restyles, a font loaded among them. A note's fit is measured on a canvas, which uses a fallback face until
+ * the handwriting face has loaded, so notes fit again once it has. Nothing on the page uses that face before the first
+ * note does, so the first note asks for it.
  */
-let fontsLoaded = 0;
-const fontListeners = new Set<() => void>();
-const fontLoaded = () => {
-  fontsLoaded++;
-  for (const listener of fontListeners) listener();
-};
-function subscribeToFonts(listener: () => void): () => void {
-  if (fontListeners.size === 0) {
-    document.fonts.addEventListener('loadingdone', fontLoaded);
-    void document.fonts.load(stickyMetrics().font(FONT_SIZES.max)).then(fontLoaded, () => {});
+function subscribeToRestyles(listener: () => void): () => void {
+  const unsubscribe = restyles.subscribe(listener);
+  if (!askedForFont) {
+    askedForFont = true;
+    document.fonts.load(stickyMetrics().font(FONT_SIZES.max)).catch(() => {});
   }
-  fontListeners.add(listener);
-  return () => {
-    fontListeners.delete(listener);
-    if (fontListeners.size === 0) document.fonts.removeEventListener('loadingdone', fontLoaded);
-  };
+  return unsubscribe;
 }
 
 /** A new note's data. */
@@ -89,7 +81,7 @@ export const StickyNode = memo(function StickyNode({ id, data, selected: picked,
   const { padding, fit } = stickyMetrics();
   const textWidth = (width ?? item.width) - 2 * padding;
   const textHeight = (height ?? item.height) - 2 * padding;
-  const fonts = useSyncExternalStore(subscribeToFonts, () => fontsLoaded);
+  const fonts = useSyncExternalStore(subscribeToRestyles, restyles.snapshot);
   const fontSize = useMemo(
     () => fitFontSize(plainText(shown), { width: textWidth, height: textHeight }, measure, fit),
     // `fonts`: measured again once the handwriting face has loaded.
@@ -109,9 +101,8 @@ export const StickyNode = memo(function StickyNode({ id, data, selected: picked,
         if (!editing) startEditing();
       }}
     >
-      <ItemResizer
+      <StickyResizer
         isVisible={selected && !editing}
-        color="var(--sticky-resizer)"
         minWidth={MIN_STICKY_SIZE}
         minHeight={MIN_STICKY_SIZE}
         onResizeEnd={(_event, { x, y, width, height }) => update({ id: item.id, x, y, width, height })}
@@ -126,18 +117,7 @@ export const StickyNode = memo(function StickyNode({ id, data, selected: picked,
             onClick={() => update({ id: item.id, data: { color: preset.value } })}
           />
         ))}
-        <IconButton
-          icon={<Trash2 />}
-          size="sm"
-          aria-label="Delete note"
-          tooltip={
-            <>
-              Delete note
-              <Kbd>{keyText('edit.delete')}</Kbd>
-            </>
-          }
-          onClick={() => remove(item.id)}
-        />
+        <DeleteButton label="Delete note" onClick={() => remove(item.id)} />
       </NodeToolbar>
       {editing ? (
         <textarea

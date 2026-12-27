@@ -1,8 +1,8 @@
-import { memo, useMemo } from 'react';
+import { memo } from 'react';
 import type { ChatItem, SubagentMessage, ToolCall } from './chat';
-import { workRuns, type WorkRun } from './chat-chips';
+import type { WorkRun } from './chat-chips';
 import { useChatSetting } from './chat-parts';
-import { Beat, RunRow, StreamItem, Thinking, timesOf } from './ChatStream';
+import { Beat, RunRow, Thinking, timesOf, WorkRunStream } from './ChatStream';
 
 /**
  * The conversation in the ruled looks, Thread and Hover: its words as in the stream, and each stretch of work between
@@ -11,12 +11,7 @@ import { Beat, RunRow, StreamItem, Thinking, timesOf } from './ChatStream';
  * or the keyboard is on the run (`chat-looks.css`).
  */
 export const RuledStream = memo(function RuledStream({ items }: { items: ChatItem[] }) {
-  const { atWork } = useChatSetting();
-  const runs = useMemo(() => workRuns(items), [items]);
-  return runs.map((run, index) => {
-    const last = index === runs.length - 1;
-    return run.kind === 'work' ? <RuledRun key={run.key} run={run} going={atWork && last} /> : <StreamItem key={run.key} item={run} last={last} />;
-  });
+  return <WorkRunStream items={items} Run={RuledRun} />;
 });
 
 type Line = Extract<ChatItem, { kind: 'thinking' }> | ToolCall | SubagentMessage;

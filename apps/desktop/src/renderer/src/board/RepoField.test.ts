@@ -46,7 +46,7 @@ describe('the repo chip of New agent', () => {
       );
     expect(inRow(undefined)).toContain('title="/r/storefront"');
     for (const tight of ['words', 'lines'] as const) {
-      expect(inRow(tight)).toContain('title="/r/storefront (group default)"');
+      expect(inRow(tight)).toContain('title="/r/storefront (zone default)"');
       expect(inRow(tight, { defaultFrom: 'board' })).toContain('title="/r/storefront (board default)"');
       expect(inRow(tight, { defaultRepo: '/r/api' })).toContain('title="/r/storefront"');
       expect(inRow(tight, { reviewedRepo: '/r/storefront' })).not.toContain('default)');

@@ -3,8 +3,8 @@ import type { InternalNode, Node, NodeChange } from '@xyflow/react';
 import { commandKey } from '../../keys';
 import { boundsOnBoard } from '../items/items';
 import { isZone, type BoardNode } from '../tiles';
-import { overlaps, type Rect } from '../../geometry';
-import { boundsOf, snapToGrid, snapToGuides, type Guide } from './snap';
+import { boundsOf, overlaps, type Rect } from '../../geometry';
+import { snapToGrid, snapToGuides, type Guide } from './snap';
 
 /** How near, on the screen, an edge or centre must come to another's to snap to it, px. */
 const SNAP_DISTANCE_PX = 6;

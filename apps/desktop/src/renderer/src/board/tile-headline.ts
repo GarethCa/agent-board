@@ -1,8 +1,9 @@
 // What the Classic agent tile says at rest (tile B): a short line on what the agent is for, a line on what is true
 // now, its state in a word with a time that moves in steps, and at most one button. Pure, so the rules are unit-tested;
-// HybridTile draws them. The Simplified tile (`calm-tile.ts`) keeps its own.
+// HybridTile draws them. The glance designs (`calm-tile.ts`) keep their own.
 import { needsYouKind, needsYouReading, planPending, statusLine, type Agent, type AgentState, type NeedsYouReadingFacts, type NeedsYouShows, type WorkCategory } from '@agent-board/daemon/protocol';
 import { WORKING_STATES } from '@agent-board/daemon/human-status';
+import { firstLine, lastLine } from '@agent-board/daemon/text-words';
 import { agentPill, TILE_STATE_LABELS } from '../states';
 import { sinceText, WAITS_IN_NEEDS_YOU, waitsOnBoard } from '../../../shared/needs-you';
 import { clockWakes, clockWakesHow, endedAs, exitedLine, wakeAct } from './paused';
@@ -12,7 +13,7 @@ import { whenLabel } from './schedule';
 /** The seven states the tile tells apart, each with its word in the tile's bottom row. */
 export type TileState = 'thinking' | 'needs-you' | 'waiting' | 'idle' | 'done' | 'paused' | 'failed';
 
-export const TILE_STATE_WORDS: Record<TileState, string> = {
+const TILE_STATE_WORDS: Record<TileState, string> = {
   thinking: 'Thinking',
   'needs-you': 'Needs you',
   waiting: 'Waiting',
@@ -40,19 +41,9 @@ export const FLAT_STATES: ReadonlySet<TileState> = new Set<TileState>(['idle', '
 const WAITS_ON_OTHERS: ReadonlySet<WorkCategory> = new Set<WorkCategory>(['waiting-on-others', 'in-review', 'blocked']);
 
 /** `text` as one line: its lines joined by spaces, trimmed; undefined when nothing is left. */
-function oneLine(text: string | null | undefined): string | undefined {
+function joinedLines(text: string | null | undefined): string | undefined {
   const line = text?.replace(/\s*\n\s*/g, ' ').trim();
   return line === undefined || line === '' ? undefined : line;
-}
-
-/** The first line of `text` with words on it, trimmed. */
-function firstLine(text: string): string | undefined {
-  return text.split('\n').map((line) => line.trim()).find((line) => line !== '');
-}
-
-/** The last line of `text` with words on it, trimmed. */
-function lastLine(text: string | null): string | undefined {
-  return text?.split('\n').map((line) => line.trim()).findLast((line) => line !== '');
 }
 
 /**
@@ -60,7 +51,7 @@ function lastLine(text: string | null): string | undefined {
  * first line. Undefined when it has none of them.
  */
 export function tileAbout(agent: Pick<Agent, 'purpose' | 'issue' | 'description'>): string | undefined {
-  return oneLine(agent.purpose) ?? oneLine(agent.issue?.title) ?? firstLine(agent.description);
+  return joinedLines(agent.purpose) ?? joinedLines(agent.issue?.title) ?? (firstLine(agent.description) || undefined);
 }
 
 /**
@@ -91,6 +82,7 @@ export function tileState(agent: Agent, shows: NeedsYouShows, pill: AgentState):
  */
 export function tileNow(agent: Agent, state: TileState, now: number = Date.now()): string | undefined {
   const status = agent.status === null ? undefined : statusLine(agent.status);
+  const said = lastLine(agent.lastMessage ?? '') || undefined;
   switch (state) {
     case 'thinking':
       // Its last message is its last turn's: not what it is doing now.
@@ -99,12 +91,12 @@ export function tileNow(agent: Agent, state: TileState, now: number = Date.now()
       const held = agent.permissions.find(waitsOnBoard);
       if (held !== undefined) return `${held.toolName} waits ${WAITS_IN_NEEDS_YOU}`;
       if (planPending(agent)) return `Plan to review: ${agent.plan.title}`;
-      return lastLine(agent.lastMessage) ?? status;
+      return said ?? status;
     }
     case 'idle':
       // Its status line first, then its last line: a line it set says what it is doing more surely than the last thing it
       // said, which its hover card holds (the design said its last line; this keeps the status line the board has shown).
-      return status ?? lastLine(agent.lastMessage);
+      return status ?? said;
     case 'waiting':
       // Exited on an error, its clock still on: how it ended stays on its face till the clock runs it again.
       return exitedLine(agent) ?? waitsLine(agent, now);
@@ -114,7 +106,7 @@ export function tileNow(agent: Agent, state: TileState, now: number = Date.now()
       if (agent.state === 'stopped-by-restart') return `Stopped by a restart · ${sinceText(agent.endedAt ?? agent.stateSince, now)}`;
       return 'Wake starts it where it left off.';
     case 'failed':
-      return agent.notice ?? exitedLine(agent) ?? lastLine(agent.lastMessage) ?? status ?? 'It failed';
+      return agent.notice ?? exitedLine(agent) ?? said ?? status ?? 'It failed';
   }
 }
 
@@ -125,7 +117,7 @@ function waitsLine(agent: Agent, now: number): string {
   if (clockWakes(agent) && agent.schedule?.nextRunAt != null) return `Wakes ${whenLabel(new Date(agent.schedule.nextRunAt), new Date(now))} · ${clockWakesHow(agent.schedule)}`;
   if (agent.state === 'scheduled' || clockWakes(agent)) return 'Waits on its next run';
   const own = agent.workCategory;
-  const open = agent.pullRequests.find((pr) => pr.state === 'open');
+  const open = reviewablePr(agent);
   const pr = open === undefined ? '' : ` · PR #${open.number}`;
   if (own?.category === 'blocked') return own.label === null ? `Blocked${pr}` : `Blocked · ${own.label}`;
   if (own?.waitingOn != null) return `Waits on ${own.waitingOn.who}${own.waitingOn.ref === null ? pr : ` · ${own.waitingOn.ref}`}`;

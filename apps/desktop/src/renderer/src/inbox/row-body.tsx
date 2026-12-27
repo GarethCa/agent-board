@@ -1,6 +1,6 @@
 import { useContext, useState, type FormEvent, type ReactNode } from 'react';
 import { planPending, type Agent, type AgentAsk, type AgentFlag, type PlanSummary } from '@agent-board/daemon/protocol';
-import { Check, CheckCheck, ClipboardList, Copy, FolderCheck, GitPullRequest, SendHorizontal, Terminal, Timer, TriangleAlert } from 'lucide-react';
+import { Check, ClipboardList, Copy, FolderCheck, GitPullRequest, SendHorizontal, Terminal, Timer, TriangleAlert } from 'lucide-react';
 import { Button, ErrorText, IconButton, Input, Kbd, Truncate, useToast } from '../ui';
 import { useAction } from '../use-action';
 import { HARNESSES } from '../harness';
@@ -84,7 +84,6 @@ export const ROW_TAGS: Record<NeedsYouRowKind, { label: string; icon?: ReactNode
   ...KIND_TAGS,
   accept: { label: 'ready to accept', icon: <GitPullRequest aria-hidden /> },
   problem: { label: 'problem', icon: <TriangleAlert aria-hidden /> },
-  done: { label: 'done', icon: <CheckCheck aria-hidden /> },
 };
 
 /**

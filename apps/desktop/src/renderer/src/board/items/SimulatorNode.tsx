@@ -6,7 +6,7 @@ import type { MenuEntry } from '../../ui';
 import { TileButton, TileMenu } from '../tile-parts';
 import { CardResizer, FoldedPicture } from './CardSizing';
 import { foldTo } from './card-size';
-import { ItemActionsContext, isItemNode, useOnlySelected, type ItemNodeType } from './items';
+import { ItemActionsContext, isItemNode, nodeElement, useOnlySelected, type ItemNodeType } from './items';
 import { ListCardToolbar, useFullKey } from './ListCardNodeParts';
 import { FullScreen } from './FullScreen';
 import { SimulatorCardView, SimulatorPillView, SimulatorWell } from './SimulatorCard';
@@ -20,7 +20,6 @@ function useTaken(id: string): readonly string[] {
   return useMemo(() => (taken === '' ? [] : taken.split('\n')), [taken]);
 }
 
-const nodeElement = (nodeId: string) => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`);
 
 /** The menu's way back into the huddle's pop-up: not while the device is off (`on` false), when no window keeps its tab. */
 export const bringBackEntry = (huddle: string, on: boolean, onSelect: () => void) => ({

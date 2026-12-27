@@ -12,19 +12,24 @@ const PS_TIMEOUT_MS = 2_000;
  */
 const PROGRAM_TIMEOUT_MS = 10_000;
 
+/** The foreground process group of the shell `pid`'s terminal, undefined while that is the shell's own or can't be told. */
+function foregroundGroup(pid: number): Promise<number | undefined> {
+  return new Promise((resolve) => {
+    // tpgid: the foreground process group of the process's terminal. A shell at its prompt is its own group's leader.
+    execFile('ps', ['-o', 'tpgid=', '-p', String(pid)], { timeout: PS_TIMEOUT_MS }, (error, stdout) => {
+      const foreground = Number.parseInt(stdout.trim(), 10);
+      resolve(error === null && foreground > 0 && foreground !== pid ? foreground : undefined);
+    });
+  });
+}
+
 /**
  * Whether the shell `pid` is running something: its terminal's foreground process group is not the shell's own, as
  * while a command runs in it. False if it can't be told (the shell has exited, or `ps` fails). Never throws. On
  * Windows, which has no `ps` or process groups, it is always false, so a restart there never asks first.
  */
 export async function isRunningSomething(pid: number): Promise<boolean> {
-  return new Promise((resolve) => {
-    // tpgid: the foreground process group of the process's terminal. A shell at its prompt is its own group's leader.
-    execFile('ps', ['-o', 'tpgid=', '-p', String(pid)], { timeout: PS_TIMEOUT_MS }, (error, stdout) => {
-      const foreground = Number.parseInt(stdout.trim(), 10);
-      resolve(error === null && foreground > 0 && foreground !== pid);
-    });
-  });
+  return (await foregroundGroup(pid)) !== undefined;
 }
 
 /** The executable a foreground process group's leader runs, and its arguments as it can say them. */
@@ -44,6 +49,16 @@ export interface Foreground {
   program?: ForegroundProgram | null;
   /** The agent harness that program is (`harnessOfProgram`), set by whoever knows where the harnesses are. */
   harness?: Harness | null;
+}
+
+/**
+ * What to call what a terminal runs, to the user: the harness it is, else its executable's name (`node`, `vim`).
+ * "something" when that can't be told, or the file is named by its version alone, as each native Claude Code install is.
+ */
+export function programName({ harness, program }: Pick<Foreground, 'harness' | 'program'>): string {
+  if (harness) return harness;
+  const name = program ? basename(program.exe) : '';
+  return name === '' || /^v?\d+(\.\d+)+/.test(name) ? 'something' : name;
 }
 
 const realpathOrNull = (path: string): string | null => {
@@ -115,12 +130,7 @@ async function executableOf(pid: number): Promise<string | null> {
  * foreground process group listens on (a dev server's), from `lsof`. Never throws.
  */
 export async function foregroundOf(pid: number): Promise<Foreground> {
-  const group = await new Promise<number | undefined>((resolve) => {
-    execFile('ps', ['-o', 'tpgid=', '-p', String(pid)], { timeout: PS_TIMEOUT_MS }, (error, stdout) => {
-      const foreground = Number.parseInt(stdout.trim(), 10);
-      resolve(error === null && foreground > 0 && foreground !== pid ? foreground : undefined);
-    });
-  });
+  const group = await foregroundGroup(pid);
   if (group === undefined) return { busy: false, ports: [], program: null };
   // The group leader's program: its pid is the group's id.
   const exe = await executableOf(group);

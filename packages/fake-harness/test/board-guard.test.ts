@@ -14,6 +14,15 @@ const boardSessionEnv = {
   AGENT_BOARD_SESSION_ID: 'session',
 };
 
+const checkLocal = readFileSync(fileURLToPath(new URL('../../../scripts/check-local.sh', import.meta.url)), 'utf8');
+
+/** What sh makes of `words` in `env`, once scripts/check-local.sh has scrubbed it. */
+function afterScrub(words: string, env: Record<string, string>): string {
+  const scrub = /^if \[ -n "\$\{AGENT_BOARD_FORCED_HYPERLINK.*?^done$/ms.exec(checkLocal)?.[0];
+  expect(scrub).toBeDefined();
+  return spawnSync('sh', ['-c', `${scrub}\nprintf '%s' ${words}`], { env: { PATH: process.env.PATH!, ...env }, encoding: 'utf8' }).stdout;
+}
+
 describe('board guard', () => {
   it('starts the worker with none of an enclosing board\'s session variables', () => {
     expect(BOARD_SESSION_VARS.filter((name) => process.env[name] !== undefined)).toEqual([]);
@@ -57,30 +66,18 @@ describe('board guard', () => {
   }, 30_000);
 
   it('keeps the same run knobs in scripts/check-local.sh', () => {
-    const script = readFileSync(fileURLToPath(new URL('../../../scripts/check-local.sh', import.meta.url)), 'utf8');
-    const kept = /^ {4}(AGENT_BOARD_[A-Z0-9_ |]+)\) ;;$/m.exec(script)?.[1]?.split(' | ');
+    const kept = /^ {4}(AGENT_BOARD_[A-Z0-9_ |]+)\) ;;$/m.exec(checkLocal)?.[1]?.split(' | ');
     expect(kept).toEqual([...RUN_KNOBS]);
   });
 
   it('keeps a forced Vitest worker count through the scrub in scripts/check-local.sh, so a gate can set it', () => {
-    const script = readFileSync(fileURLToPath(new URL('../../../scripts/check-local.sh', import.meta.url)), 'utf8');
-    const scrub = /^if \[ -n "\$\{AGENT_BOARD_FORCED_HYPERLINK.*?^done$/ms.exec(script)?.[0];
-    expect(scrub).toBeDefined();
-    const run = (env: Record<string, string>) =>
-      spawnSync('sh', ['-c', `${scrub}\nprintf '%s %s' "\${AGENT_BOARD_VITEST_WORKERS:-unset}" "\${AGENT_BOARD_SOCKET:-unset}"`], {
-        env: { PATH: process.env.PATH!, ...env },
-        encoding: 'utf8',
-      }).stdout;
-    expect(run({ AGENT_BOARD_VITEST_WORKERS: '1', AGENT_BOARD_SOCKET: '/live/board.sock' })).toBe('1 unset');
+    const env = { AGENT_BOARD_VITEST_WORKERS: '1', AGENT_BOARD_SOCKET: '/live/board.sock' };
+    expect(afterScrub('"${AGENT_BOARD_VITEST_WORKERS:-unset} ${AGENT_BOARD_SOCKET:-unset}"', env)).toBe('1 unset');
   });
 
   it("drops agent-board's own FORCE_HYPERLINK with its marker in scripts/check-local.sh, and keeps a user's", () => {
-    const script = readFileSync(fileURLToPath(new URL('../../../scripts/check-local.sh', import.meta.url)), 'utf8');
-    const scrub = /^if \[ -n "\$\{AGENT_BOARD_FORCED_HYPERLINK.*?^done$/ms.exec(script)?.[0];
-    expect(scrub).toBeDefined();
-    const run = (env: Record<string, string>) =>
-      spawnSync('sh', ['-c', `${scrub}\nprintf '%s' "\${FORCE_HYPERLINK:-unset}"`], { env: { PATH: process.env.PATH!, ...env }, encoding: 'utf8' }).stdout;
-    expect(run({ FORCE_HYPERLINK: '1', AGENT_BOARD_FORCED_HYPERLINK: '1' })).toBe('unset');
-    expect(run({ FORCE_HYPERLINK: '1' })).toBe('1');
+    const kept = '"${FORCE_HYPERLINK:-unset}"';
+    expect(afterScrub(kept, { FORCE_HYPERLINK: '1', AGENT_BOARD_FORCED_HYPERLINK: '1' })).toBe('unset');
+    expect(afterScrub(kept, { FORCE_HYPERLINK: '1' })).toBe('1');
   });
 });

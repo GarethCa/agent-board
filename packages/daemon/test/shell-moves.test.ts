@@ -1,11 +1,11 @@
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { DaemonRpcError, type DaemonClient } from '../src/client.ts';
+import type { DaemonClient } from '../src/client.ts';
 import type { Daemon } from '../src/daemon.ts';
 import { readBoard } from '../src/board-ops.ts';
 import { paneIds } from '../src/pane-layout.ts';
 import { inTabOrder, isOwnedBy, type Shell, type ShellOwner, type ShellRemovedEvent } from '../src/protocol.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, rejects } from './helpers.ts';
 
 /** A daemon whose agents run the fake claude, waiting for an answer so they stay running. */
 async function setup() {
@@ -31,15 +31,6 @@ const listed = async (client: DaemonClient, id: string) => (await client.call('s
 const onlyPane = (shell: Shell) => paneIds(shell.layout)[0]!;
 const running = async (client: DaemonClient, sessionId: string) =>
   (await client.call('session.list')).some((session) => session.id === sessionId && session.endedAt === null);
-
-const rejects = async (call: Promise<unknown>, message: RegExp) => {
-  const error = await call.then(
-    () => undefined,
-    (thrown: unknown) => thrown,
-  );
-  expect(error).toBeInstanceOf(DaemonRpcError);
-  expect((error as Error).message).toMatch(message);
-};
 
 /** Types `echo <marker>` into the pane and waits for it: output the pane must still show after it moves. */
 async function mark(client: DaemonClient, recorder: ReturnType<typeof recordEvents>, pane: string, marker: string) {

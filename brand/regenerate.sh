@@ -27,7 +27,7 @@ done
 for n in 16 32 48; do render favicon.svg $n favicon/favicon-$n.png; done
 for n in 180 192 512; do render mark.svg $n favicon/favicon-$n.png; done
 render avatar.svg 500 github/avatar-500.png
-for way in blue green plum warm bold dark; do render mark-$way-needs.svg 512 colourways/$way-512.png; done
+for way in blue dark; do render mark-$way-needs.svg 512 colourways/$way-512.png; done
 render menubar-template.svg 18 menubar/menubarTemplate.png
 render menubar-template.svg 36 menubar/menubarTemplate@2x.png
 magick "$B/png/favicon/favicon-16.png" "$B/png/favicon/favicon-32.png" "$B/png/favicon/favicon-48.png" "$B/favicon.ico"

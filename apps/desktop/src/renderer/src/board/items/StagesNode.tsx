@@ -6,13 +6,12 @@
 import { plural } from '@agent-board/daemon/text-words';
 import { memo, useContext, type CSSProperties, type MouseEvent, type PointerEvent } from 'react';
 import { NodeToolbar, Position, type NodeProps } from '@xyflow/react';
-import { GripVertical, StickyNote, Trash2 } from 'lucide-react';
+import { GripVertical, StickyNote } from 'lucide-react';
 import { STAGE_BOARD_HEADER, STAGE_HEADING_HEIGHT, STAGE_HEADING_TOP, STAGE_NAMES } from '@agent-board/daemon/stage-board';
-import { IconButton, Kbd } from '../../ui';
-import { keyText } from '../../keys/registry';
 import { useNeedsYouShows } from '../../needs-you-setting';
 import { MemberLine } from '../ShelvesView';
 import { doneShown, needYouLabel, type DrawnStageTicket, type StageBoardView } from '../stage-boards';
+import { DeleteButton } from './DeleteButton';
 import { CrewCardBoardContext } from './CrewCardNode';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 
@@ -144,18 +143,7 @@ export const StagesNode = memo(function StagesNode({ data, selected: picked, dra
           update({ id: change.id, data: { ...change.data } }, undefined, { silent: true });
         }} />}
       <NodeToolbar isVisible={selected && !dragging} position={Position.Top} className="sticky-toolbar">
-        <IconButton
-          icon={<Trash2 />}
-          size="sm"
-          aria-label="Take the stage board off the board"
-          tooltip={
-            <>
-              Take it off the board: its agents stay, where they were
-              <Kbd>{keyText('edit.delete')}</Kbd>
-            </>
-          }
-          onClick={() => remove(data.item.id)}
-        />
+        <DeleteButton label="Take the stage board off the board" tip="Take it off the board: its agents stay, where they were" onClick={() => remove(data.item.id)} />
       </NodeToolbar>
     </div>
   );

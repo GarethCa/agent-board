@@ -1,7 +1,7 @@
 // A review doc: the markdown a reviewer agent leaves as its final message, in the format its prompt asks for.
 // Read by the daemon (a merge waits for no open blockers) and the app's review viewer, which share the rules below for
 // when a round may start or approve a merge.
-import { plural } from './text-words.ts';
+import { oneLine, plural } from './text-words.ts';
 import type { Agent, ReviewRound } from './protocol.ts';
 
 export const SEVERITIES = ['blocker', 'major', 'minor'] as const;
@@ -112,7 +112,7 @@ function finding(severity: Severity, text: string): ReviewFinding {
     title = rest.trim().replace(/[\s:—–-]+$/, '');
     rest = '';
   }
-  const detail = rest.replace(/^[\s:—–-]+/, '').replace(/\s+/g, ' ').trim();
+  const detail = oneLine(rest.replace(/^[\s:—–-]+/, ''));
   return { severity, title, detail, location, resolved };
 }
 

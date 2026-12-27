@@ -3,13 +3,13 @@
 // secret or bearing it. A request is checked (method, content type, size, then its signature, age and the source's
 // rate) before its JSON is read; one refused is counted by why, and its body is never kept nor echoed. One taken is
 // kept as a sample (the newest 20), made into an item by the source's field map, and put into the flow.
-import { createHash, createHmac, randomBytes, randomUUID, timingSafeEqual } from 'node:crypto';
+import { createHash, createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import type { IncomingHttpHeaders, IncomingMessage, ServerResponse } from 'node:http';
 import type { DatabaseSync } from 'node:sqlite';
 import type { CredentialStore } from '@agent-board/tracker';
 import type { Clock } from './clock.ts';
-import { readBodyBytes, reply } from './hook-ingress.ts';
-import type { IntakeDryRunner } from './intake-drafts.ts';
+import { BodyTooLargeError, readBodyBytes, reply } from './hook-ingress.ts';
+import { sampleItem, testFire, type IntakeDryRunner } from './intake-drafts.ts';
 import { intakeItemInput, type IntakeStore } from './intake-flows.ts';
 import { invalidParams, optionalBooleanParam, optionalCountParam, optionalStringParam, paramsObject, stringParam } from './params.ts';
 import {
@@ -17,17 +17,16 @@ import {
   MAX_INTAKE_WEBHOOK_SAMPLES,
   type DaemonEvent,
   type DaemonMethods,
-  type IntakeItem,
   type IntakeItemInput,
   type IntakeItemSummary,
   type IntakeSample,
   type IntakeSource,
-  type IntakeTestFire,
   type IntakeWebhook,
   type IntakeWebhookRefusal,
 } from './protocol.ts';
 import { createRateLimiter } from './rate-limiter.ts';
 import type { RpcHandlers } from './rpc.ts';
+import { isObject } from './json.ts';
 
 type WebhookMethods = Pick<DaemonMethods, 'intake.webhook' | 'intake.webhookSecret' | 'intake.samples' | 'intake.webhookTestFire'>;
 
@@ -61,7 +60,6 @@ const ADDRESS = /^[a-z0-9][a-z0-9-]{0,63}$/;
 const DEFAULT_FIELDS = { title: '$.title', body: '$.body', from: '$.from', link: '$.link' } as const;
 type FieldName = keyof typeof DEFAULT_FIELDS;
 
-const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const iso = (ms: number) => new Date(ms).toISOString();
 
 /** The signature a sender puts in `X-Signature-256` for `body`, signed at `timestamp` (seconds since the epoch). */
@@ -471,7 +469,7 @@ export function createIntakeWebhooks(options: IntakeWebhooksOptions) {
     try {
       body = await readBodyBytes(request, MAX_INTAKE_WEBHOOK_BYTES);
     } catch (error) {
-      if ((error as Error).message === 'too large') return refused('too-large', 413, `the body is over ${MAX_INTAKE_WEBHOOK_BYTES / 1024} KB`);
+      if (error instanceof BodyTooLargeError) return refused('too-large', 413, `the body is over ${MAX_INTAKE_WEBHOOK_BYTES / 1024} KB`);
       if (late) return refuse(address, 'too-slow');
       return refused('ended-early', 400, 'the request ended early');
     } finally {
@@ -585,10 +583,7 @@ export function createIntakeWebhooks(options: IntakeWebhooksOptions) {
       } catch (error) {
         throw invalidParams((error as Error).message);
       }
-      const now = iso(clock.now());
-      const item: IntakeItem = { ...input, id: `intake-sample:${randomUUID()}`, flowId: flow.id, sourceId: source.id, status: 'waiting', version: null, outcome: null, reason: null, receivedAt: now, endedAt: null, waitingAt: null };
-      const result: IntakeTestFire = { flowId: flow.id, version: flow.version, item: { title: item.title, from: item.from, sourceId: item.sourceId }, ...(await options.dry.run(flow, item)) };
-      return result;
+      return testFire(options.dry, flow, sampleItem(flow, source.id, input, clock));
     },
   };
 

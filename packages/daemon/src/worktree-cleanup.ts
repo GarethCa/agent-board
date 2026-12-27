@@ -11,8 +11,9 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { runGit, type RunGitOptions } from './git.ts';
 import { closeCopyToOthers } from './private-files.ts';
 import type { PullRequest } from './protocol.ts';
-import { hasRepoInside, MAX_GIT_OUTPUT } from './repos-inside.ts';
+import { hasRepoInside, LIST_TAGGED, MAX_GIT_OUTPUT, overlooked } from './repos-inside.ts';
 import { isAgentWorktreePath, isRegistered } from './worktrees.ts';
+import { plural } from './text-words.ts';
 
 /** What merged: the commit the pull request's branch was at, and the commits it lists. */
 export interface MergedWork {
@@ -129,8 +130,6 @@ const NOT_COMPARED = 'its commits could not be compared with the merged pull req
 
 export const isInFolder = (folder: string, path: string): boolean => path === folder || path.startsWith(folder.endsWith(sep) ? folder : `${folder}${sep}`);
 
-const plural = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`;
-
 export interface FolderToGo {
   repoRoot: string;
   /** The folder the board puts every agent's worktree under. */
@@ -175,11 +174,8 @@ async function changesIn(worktree: string): Promise<string | undefined> {
   const status = await read(worktree, ['status', '--porcelain', '-z', '--untracked-files=normal', '--ignore-submodules=none', '--no-renames'], { repoFiltersOff: true });
   const changes = status.split('\0').filter(Boolean);
   if (changes.length > 0) return `it has ${plural(changes.length, 'uncommitted file')}`;
-  // A lowercase tag is `assume-unchanged`, `S` is `skip-worktree` (a sparse checkout's, when the file isn't there).
-  const flagged = (await read(worktree, ['ls-files', '-v', '-z']))
-    .split('\0')
-    .find((line) => /^[a-zS] /.test(line) && existsSync(join(worktree, line.slice(2))));
-  if (flagged !== undefined) return `git is told to overlook changes to ${flagged.slice(2)}`;
+  const flagged = overlooked(await read(worktree, LIST_TAGGED)).find((file) => existsSync(join(worktree, file)));
+  if (flagged !== undefined) return `git is told to overlook changes to ${flagged}`;
   const gitDir = (await read(worktree, ['rev-parse', '--absolute-git-dir'])).trim();
   const halfDone = HALF_DONE.find(([file]) => existsSync(join(gitDir, file)));
   if (halfDone !== undefined) return `it is in the middle of ${halfDone[1]}`;

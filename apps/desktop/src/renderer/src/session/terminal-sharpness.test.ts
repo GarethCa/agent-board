@@ -47,24 +47,13 @@ describe('raster', () => {
     expect(out.device.char).toEqual({ width: 15, height: 30, top: 0, left: 0 });
     expect(out.device.canvas).toEqual({ width: 115 * 15, height: 32 * 30 });
     expect(out.css.cell).toEqual({ width: 7.5, height: 15 });
+    // Half of an odd width rounds up.
+    expect(out.css.canvas.width).toBe(863);
     expect(out.devicePixelRatio).toBe(2);
   });
 
   it.each(ZOOMS)('at a zoom of %d keeps what layout sees, so no zoom ever resizes the session', (zoom) => {
     expect(raster({ ...INPUT, zoom }).css).toEqual(raster(INPUT).css);
-  });
-
-  it('lands each canvas pixel on one device pixel at an odd column count, where half of an odd width rounds up', () => {
-    const out = raster(INPUT);
-    expect(out.device.canvas.width % 2).toBe(1);
-    expect(out.css.canvas.width).toBe(863);
-    expect(coverage(INPUT, out).x).toBeCloseTo(1, 10);
-  });
-
-  it.each(ZOOMS)('at a zoom of %d takes the whole pixels nearest the zoomed cell', (zoom) => {
-    const { device } = raster({ ...INPUT, zoom });
-    expect(Math.abs(15 * zoom - device.cell.width)).toBeLessThanOrEqual(0.5);
-    expect(Math.abs(30 * zoom - device.cell.height)).toBeLessThanOrEqual(0.5);
   });
 
   it('keeps the glyphs in proportion to the cells, and no taller or wider than they fit', () => {

@@ -11,8 +11,9 @@ import { JOB_DRAG, setJobDropOver, startJobDrag } from './queue-board';
 import { peekKeys, ScopeChip, ListCardAddBox, ListCardFace, ListCardIconView } from './ListCardParts';
 import { FlowLinksContext, flowWords, useFlowOrigin } from '../../flowboard/flow-links';
 import { trailOf } from '../../flowboard/FlowLinkChips';
-import { useScrollFade } from './CardSizing';
-import { countsText, DONE_SHOWN, doneJobs, isLaterRow, jobCorner, jobLine, jobState, leftJobs, matchingJobs, moveTarget, nextJob, openInCardOrder, handable, puttable } from './queue-card';
+import { useScrollFade } from '../../ui/scroll-fade';
+import { OneLineEdit } from './OneLineEdit';
+import { countsText, DONE_SHOWN, doneJobs, handable, isLaterRow, isWaiting, jobCorner, jobLine, jobState, leftJobs, matchingJobs, moveTarget, nextJob, openInCardOrder } from './queue-card';
 
 /** A job or note to add: its text, and its link when the line ends ` -> link`. */
 /** What the add box adds: the queue's own kind (a task, or backlog on the user's queue), or a note, read, never taken. */
@@ -386,6 +387,12 @@ interface QueuePeekProps extends JobActions {
 /** A row's text as it is edited: its link after ` -> `, as it is typed. */
 export const editText = (job: QueueJob) => (job.link === null ? job.text : `${job.text} -> ${job.link}`);
 
+/** Saves a row's `text` as it was edited, unless it says nothing or nothing new. */
+export function saveEdit(job: QueueJob, text = '', onEdit: JobActions['onEdit']): void {
+  const line = jobsFrom(text)[0];
+  if (line !== undefined && (line.text !== job.text || line.link !== job.link)) onEdit(job, line);
+}
+
 /**
  * Every job and note of a queue, in its order, searchable, over the board, with the last few done under them. A click
  * on a row edits it (↵ saves, esc puts it back). Each open row moves to the top, is marked Later (or moved up, at the
@@ -408,8 +415,7 @@ export function QueuePeek(props: QueuePeekProps) {
   const next = nextJob(jobs);
   const shown = [...matchingJobs(open, search), ...matchingJobs(later, search), ...matchingJobs(done, search)];
   const save = (job: QueueJob) => {
-    const line = jobsFrom(editing?.text ?? '')[0];
-    if (line !== undefined && (line.text !== job.text || line.link !== job.link)) onEdit(job, line);
+    saveEdit(job, editing?.text, onEdit);
     setEditing(undefined);
   };
   useEffect(() => {
@@ -457,16 +463,6 @@ export function QueuePeek(props: QueuePeekProps) {
       onDone(job);
     } else keys(event);
   };
-  const editKeys = (job: QueueJob) => (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    // ⇧↵ saves too: a row is one line.
-    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      save(job);
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      setEditing(undefined);
-    }
-  };
   const actions = (job: QueueJob) => (
     <span className="listcard-row-actions">
       <JobTrail job={job} />
@@ -476,7 +472,7 @@ export function QueuePeek(props: QueuePeekProps) {
       {onHand !== undefined && handable(job, audience) && (
         <IconButton icon={<Hand />} size="sm" aria-label={`Hand ${jobLine(job)} to an agent`} tooltip="Hand it to an idle agent" onClick={() => onHand(job)} />
       )}
-      {onLater !== undefined && puttable(job) && (
+      {onLater !== undefined && isWaiting(job) && (
         <IconButton icon={<ClockArrowDown />} size="sm" aria-label={`Mark ${jobLine(job)} Later`} tooltip="Later: no agent takes it until it is moved up" onClick={() => onLater(job, true)} />
       )}
       {onLater !== undefined && job.state === 'queued' && isLaterRow(job) && (
@@ -527,16 +523,14 @@ export function QueuePeek(props: QueuePeekProps) {
                 <span className="queue-state" data-tone={rowChip(job, next, audience).tone}>
                   {rowChip(job, next, audience).text}
                 </span>
-                <textarea
+                <OneLineEdit
                   className="listcard-edit"
                   value={editing.text}
                   maxLength={MAX_JOB_TEXT}
-                  autoFocus
-                  aria-label={`Edit ${jobLine(job)}`}
-                  // A row is one line: a line break typed or pasted becomes a space, so nothing after it is lost.
-                  onChange={(event) => setEditing({ job: editing.job, text: event.target.value.replace(/\s*\n\s*/g, ' ') })}
-                  onKeyDown={editKeys(job)}
-                  onBlur={() => save(job)}
+                  label={`Edit ${jobLine(job)}`}
+                  onChange={(text) => setEditing({ job: editing.job, text })}
+                  onSave={() => save(job)}
+                  onCancel={() => setEditing(undefined)}
                 />
                 <span className="listcard-who">{job.updatedAt === editing.job.updatedAt ? '↵ saves · esc' : 'changed meanwhile: ↵ replaces'}</span>
               </>

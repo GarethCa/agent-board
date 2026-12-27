@@ -2,6 +2,7 @@ import { DEFAULT_HUDDLE_CHAT_KIND, DEFAULT_NEW_AGENTS_ON, type Agent, type NewAg
 import { CircleX, Eye, GitMerge, GitPullRequest, LayoutDashboard, Network, Smartphone, Users } from 'lucide-react';
 import { simulatorEntries, withoutRows, type ModelEntry } from './menu-model';
 import { huddlePr } from './huddle';
+import { restartsInPlace } from './paused';
 
 const KINDS: readonly { kind: HuddleChatKind; label: string }[] = [
   { kind: 'lead', label: 'Its own lead' },
@@ -67,7 +68,7 @@ export function huddleChatMenu({ chat, helpers = [], views, own, actions, simula
     ...(kind === undefined ? [] : [kind]),
     newAgentsOnRow(chat, actions.setNewAgentsOn),
   ];
-  // Its own rows have no Stop session, and no Delete agent while any of the huddle is live or paused: either would end
+  // Its own rows have no End session, and no Delete agent while any of the huddle is live or paused: either would end
   // the chat alone and leave its helpers running. Once Close huddle… has ended them all, Delete removes its tile.
   const open = [chat, ...helpers].some(closable);
   const mine = withoutRows(own, open ? ['stop', 'delete'] : ['stop']);
@@ -82,13 +83,16 @@ function closeRow(chat: Agent, helpers: readonly Agent[], close: () => void): Mo
   return { id: 'close-huddle', label: 'Close huddle…', icon: <CircleX />, disabled: !open, hint: open ? undefined : 'Its chat and helpers have ended', onSelect: close };
 }
 
-/** Close huddle?'s words: who ends, and what stays. */
+/** Close huddle?'s words: who ends, and what stays. Wake is named only if each one that ends has it: a reviewer doesn't. */
 export function closeHuddleLines(chat: Agent, helpers: readonly Agent[]): string[] {
-  const live = helpers.filter(closable).length;
-  const keeps = 'Their worktrees, branches and conversations stay, and Restart carries each on.';
-  if (!closable(chat)) return [`Its ${live} helper${live === 1 ? ' ends' : 's end'}. ${live === 1 ? 'Its worktree, branch and conversation stay, and Restart carries it on.' : keeps}`];
-  if (live === 0) return [`${chat.name} ends. Its worktree, branch and conversation stay, and Restart carries it on.`];
-  return [`${chat.name} and its ${live} helper${live === 1 ? '' : 's'} end. ${keeps}`];
+  const ending = helpers.filter(closable);
+  const live = ending.length;
+  const wakes = [...ending, ...(closable(chat) ? [chat] : [])].every(restartsInPlace);
+  const one = `Its worktree, branch and conversation stay${wakes ? ', and Wake carries it on' : ''}.`;
+  const each = `Their worktrees, branches and conversations stay${wakes ? ', and Wake carries each on' : ''}.`;
+  if (!closable(chat)) return [`Its ${live} helper${live === 1 ? ' ends' : 's end'}. ${live === 1 ? one : each}`];
+  if (live === 0) return [`${chat.name} ends. ${one}`];
+  return [`${chat.name} and its ${live} helper${live === 1 ? '' : 's'} end. ${each}`];
 }
 
 /**

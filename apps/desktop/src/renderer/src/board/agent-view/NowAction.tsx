@@ -1,18 +1,18 @@
-import { useContext, useEffect, useRef, useState } from 'react';
+import { useContext, useState } from 'react';
 import { GitMerge, Pause, Play, Square } from 'lucide-react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { humanStatus } from '@agent-board/daemon/human-status';
-import { keyText, pressed } from '../../keys/registry';
 import { useNeedsYouShows } from '../../needs-you-setting';
 import { Button, useToast } from '../../ui';
 import { errorMessage } from '../../../../shared/errors';
+import { STOP_TURN_HINT } from '../../session/controls';
 import { wakeFromWindow } from '../../windows/pop-out-actions';
 import { PAUSE_HINT, wakeAct, wakeLabel } from '../paused';
 import { TileActionsContext } from '../tile';
 import { nowActions, pauseFromHeader, wakeFromHeader } from './now-action';
 
 /**
- * The header's buttons for what the agent is doing now (`nowActions`): Stop (⌘.) while a turn is under way, Wake whenever its
+ * The header's buttons for what the agent is doing now (`nowActions`): Stop while a turn is under way, Wake whenever its
  * tile's Wake would wake it (paused, stopped by a restart, done or exited), else Pause at its prompt once its turn has
  * ended, then a huddle's Merge once its pull request is ready (`onMerge`, which opens it to merge there).
  */
@@ -26,7 +26,6 @@ export function NowAction({ agent, placement, onMerge }: { agent: Agent; placeme
   const [busy, setBusy] = useState(false);
   const shows = useNeedsYouShows();
   const actions = nowActions(agent, { status: humanStatus(agent, shows).status, merge: onMerge !== undefined });
-  const working = actions.includes('stop');
   const run = (what: string, call: () => Promise<unknown>) => {
     setBusy(true);
     call()
@@ -34,23 +33,10 @@ export function NowAction({ agent, placement, onMerge }: { agent: Agent; placeme
       .finally(() => setBusy(false));
   };
   const pause = () => pauseFromHeader(agent.sessionId, placement, { boardPause: pauseAgent, windowPause: (sessionId) => window.agentBoard.agents.pause(sessionId) });
-  const stop = useRef(() => {});
-  stop.current = () => run('stop its step', () => window.agentBoard.agents.interrupt(agent.sessionId));
-  // ⌘. while it works, wherever the focus is in the window, before the terminal takes it.
-  useEffect(() => {
-    if (!working) return;
-    const onKeyDown = (event: KeyboardEvent) => {
-      if (!pressed('window.stopStep', event)) return;
-      event.preventDefault();
-      event.stopPropagation();
-      stop.current();
-    };
-    window.addEventListener('keydown', onKeyDown, true);
-    return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [working]);
+  const stop = () => run('stop its turn', () => window.agentBoard.agents.interrupt(agent.sessionId));
   return actions.map((action) =>
     action === 'stop' ? (
-      <Button key={action} size="sm" icon={<Square />} loading={busy} onClick={() => stop.current()} tooltip={`Stop what it is doing now; it keeps its conversation  ${keyText('window.stopStep')}`}>
+      <Button key={action} size="sm" icon={<Square />} loading={busy} onClick={stop} tooltip={STOP_TURN_HINT}>
         <span className="agent-popup-work-word">Stop</span>
       </Button>
     ) : action === 'pause' ? (

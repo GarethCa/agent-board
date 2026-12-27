@@ -28,6 +28,9 @@ export function scratch(scenario: FakeScenario): Scratch {
   const env: Record<string, string> = {
     PATH: `${fake.PATH}:${process.env.PATH}`,
     HOME: home,
+    // Never the developer's own ~/.claude or ~/.codex.
+    CLAUDE_CONFIG_DIR: join(home, '.claude'),
+    CODEX_HOME: join(home, '.codex'),
     FAKE_HARNESS_SCENARIO: fake.FAKE_HARNESS_SCENARIO!,
     FAKE_HARNESS_STEP_DELAY_MS: fake.FAKE_HARNESS_STEP_DELAY_MS!,
     FAKE_HARNESS_IDLE_NOTIFY_MS: fake.FAKE_HARNESS_IDLE_NOTIFY_MS!,

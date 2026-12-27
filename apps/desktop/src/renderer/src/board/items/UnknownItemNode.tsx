@@ -1,9 +1,7 @@
 import { memo, useContext } from 'react';
 import { NodeToolbar, Position, type NodeProps } from '@xyflow/react';
-import { Trash2 } from 'lucide-react';
-import { IconButton, Kbd } from '../../ui';
-import { keyText } from '../../keys/registry';
-import { ItemResizer } from './ItemHandles';
+import { DeleteButton } from './DeleteButton';
+import { StickyResizer } from './ItemHandles';
 import { itemKindTitle } from './kind-labels';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 
@@ -34,26 +32,14 @@ export const UnknownItemNode = memo(function UnknownItemNode({ data, selected: p
   const deleteLabel = `Delete ${itemKindTitle(item.kind).toLowerCase()}: this version can't undo it`;
   return (
     <>
-      <ItemResizer
+      <StickyResizer
         isVisible={selected}
-        color="var(--sticky-resizer)"
         minWidth={MIN_SIZE.width}
         minHeight={MIN_SIZE.height}
         onResizeEnd={(_event, { x, y, width, height }) => update({ id: item.id, x, y, width, height })}
       />
       <NodeToolbar isVisible={selected && !dragging} position={Position.Top} className="sticky-toolbar">
-        <IconButton
-          icon={<Trash2 />}
-          size="sm"
-          aria-label={deleteLabel}
-          tooltip={
-            <>
-              {deleteLabel}
-              <Kbd>{keyText('edit.delete')}</Kbd>
-            </>
-          }
-          onClick={() => remove(item.id)}
-        />
+        <DeleteButton label={deleteLabel} onClick={() => remove(item.id)} />
       </NodeToolbar>
       <UnknownItemCard kind={item.kind} zoneId={item.zoneId} />
     </>

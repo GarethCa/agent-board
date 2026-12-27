@@ -1,0 +1,102 @@
+/* The menu a + opens: a field over a short list, and a longer list at its side. Its rows are a menu's (ui.css). */
+
+/* The list at the side is drawn outside the card, so the card's rows scroll and the card itself doesn't. */
+.ui-popover.new-tab-menu {
+  display: flex;
+  width: var(--size-new-tab);
+  padding: 0;
+  overflow: visible;
+}
+
+.new-tab-card {
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
+.new-tab-find {
+  padding: calc(var(--space-1-25) + var(--space-1)) calc(var(--space-1-25) + var(--space-1)) var(--space-px);
+}
+
+.new-tab-find .ui-input-wrap,
+.new-tab-find .ui-input {
+  width: 100%;
+}
+
+.new-tab-rows {
+  position: relative;
+  display: flex;
+  min-height: 0;
+}
+
+.new-tab-scroll {
+  flex: 1;
+  min-width: 0;
+  padding: var(--space-1-25);
+  overflow-y: auto;
+}
+
+.new-tab-rows[data-more]::after {
+  position: absolute;
+  inset: auto 0 0;
+  height: var(--size-new-tab-fade);
+  border-radius: 0 0 var(--radius-card) var(--radius-card);
+  background: linear-gradient(transparent, var(--raised));
+  content: '';
+  pointer-events: none;
+}
+
+.new-tab-side {
+  position: absolute;
+  display: flex;
+  width: var(--size-new-tab-side);
+  max-height: min(var(--size-new-tab-list), calc(100vh - 2 * var(--space-2)));
+}
+
+.new-tab-side .new-tab-rows {
+  flex: 1;
+  min-width: 0;
+}
+
+.new-tab-menu .ui-menu-detail + :is(.ui-kbd, .ui-menu-chevron) {
+  margin-left: 0;
+}
+
+.new-tab-menu .ui-menu-item[data-whole] > .ui-menu-text {
+  flex: none;
+  max-width: 100%;
+}
+
+.new-tab-menu .ui-menu-item[data-disabled]:hover {
+  background: transparent;
+}
+
+.new-tab-none {
+  margin: 0;
+  padding: var(--space-2) calc(var(--space-1-25) + var(--space-2));
+  color: var(--text-soft);
+  font-size: var(--font-size-sm);
+  overflow-wrap: anywhere;
+}
+
+.new-tab-card > .ui-menu-separator {
+  flex: none;
+  /* At the foot of a card held taller than what it lists. */
+  margin: auto calc(var(--space-1-25) + var(--space-0-5)) var(--space-1);
+}
+
+.new-tab-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-25);
+  padding: var(--space-1-25) calc(var(--space-1-25) + var(--space-2)) var(--space-2-5);
+  color: var(--muted);
+  font-size: var(--font-size-xs);
+}
+
+.new-tab-foot .ui-kbd:not(:first-child) {
+  margin-left: var(--space-2);
+}

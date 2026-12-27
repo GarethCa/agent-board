@@ -2,6 +2,7 @@
 // them runs under the agent.
 import { execFile } from 'node:child_process';
 import { basename } from 'node:path';
+import { isObject } from './json.ts';
 import type { AgentShell, BackgroundCommand, Harness } from './protocol.ts';
 
 /** How often the process table is read while an agent at its prompt may have a command running. */
@@ -36,6 +37,12 @@ const TURN_ENDS = new Set(['Stop', 'StopFailure', 'Interrupt']);
 /** The tools that stop a background command, and the fields of their input naming it. */
 const STOP_TOOLS = new Set(['KillShell', 'KillBash', 'TaskStop']);
 const STOP_ID_FIELDS = ['shell_id', 'bash_id', 'task_id'] as const;
+
+/** The background tasks a hook says its call stopped, by Claude's ids for them; none for a call of any other tool. */
+export function stoppedTaskIds({ tool_name: tool, tool_input: input }: Record<string, unknown>): string[] {
+  if (!STOP_TOOLS.has(tool as string) || !isObject(input)) return [];
+  return STOP_ID_FIELDS.map((field) => input[field]).filter((id) => typeof id === 'string');
+}
 
 /** A process, as `ps` lists it. */
 export interface ProcessEntry {
@@ -590,14 +597,15 @@ export function createBackgroundCommands(options: BackgroundCommandsOptions) {
 
     /**
      * Notes a background command a hook says the agent started or stopped, before the hook moves the agent on. Its own
-     * turn ending looks at once, after that.
+     * turn ending looks at once, after that. A `stale` hook, landing late from a turn interrupted, says nothing of what
+     * the agent does now, so what was found running stays.
      */
-    onHook(sessionId: string, payload: Record<string, unknown>) {
+    onHook(sessionId: string, payload: Record<string, unknown>, stale = false) {
       const started = backgroundStart(payload);
       // It is working, or ended a turn: what was found running at its prompt may have ended since, so is read again.
       // Not on a notification: its idle prompt changes nothing it runs.
       const mine = recorded.get(sessionId) ?? [];
-      if (payload.agent_id === undefined && TURN_HOOKS.has(payload.hook_event_name as string)) {
+      if (!stale && payload.agent_id === undefined && TURN_HOOKS.has(payload.hook_event_name as string)) {
         found.delete(sessionId);
         unread.delete(sessionId);
         movedOn.add(sessionId);
@@ -623,16 +631,12 @@ export function createBackgroundCommands(options: BackgroundCommandsOptions) {
         const known = (each: RecordedCommand) => each.taskId === moved?.taskId || (each.toolUseId !== null && each.toolUseId === moved?.toolUseId);
         if (moved !== undefined && !mine.some(known)) record(sessionId, { ...moved, returnedAt: now() });
         const response = payload.tool_response as Record<string, unknown> | undefined;
-        const input = payload.tool_input as Record<string, unknown> | undefined;
         const taskId = response?.backgroundTaskId;
         if (typeof taskId === 'string') {
           for (const each of mine) if (each.toolUseId !== null && each.toolUseId === payload.tool_use_id) each.taskId = taskId;
         }
-        if (STOP_TOOLS.has(payload.tool_name as string)) {
-          const ids = STOP_ID_FIELDS.map((field) => input?.[field]).filter((id) => typeof id === 'string');
-          const kept = mine.filter((each) => each.taskId === null || !ids.includes(each.taskId));
-          keepRecorded(sessionId, kept);
-        }
+        const stopped = stoppedTaskIds(payload);
+        if (stopped.length > 0) keepRecorded(sessionId, mine.filter((each) => each.taskId === null || !stopped.includes(each.taskId)));
       }
       if (payload.agent_id === undefined && TURN_ENDS.has(payload.hook_event_name as string)) turnEnded(sessionId);
     },

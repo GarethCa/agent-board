@@ -17,7 +17,6 @@ const device = (udid: string, name: string, more: Partial<SimulatorDevice> = {})
   streamUrl: null,
   viewOnly: null,
   deviceHub: null,
-  bootedHere: false,
   ...more,
 });
 

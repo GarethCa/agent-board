@@ -30,6 +30,7 @@ import {
 import { graphOf, roundLimitOf, startsOf } from '@agent-board/daemon/prefab-graph';
 import { graphProblem } from '@agent-board/daemon/prefab-graph-checks';
 import { gateWait, graphLayout, graphSentence, MAX_PREFAB_NAME, memberBranch, memberLabel, SOURCE_NAMES, type GraphPrefab, type Size, type Words } from './prefab-flow';
+import { firstFree } from '../first-free';
 
 /** An agent tile's size on the board, an input's pill (`Your approval` with room by both its dots), and a loop gate's diamond. */
 export const AGENT_TILE = { width: 240, height: 150 } as const;
@@ -109,8 +110,8 @@ const NEW_INPUTS: Record<PrefabInputKind, (id: string) => PrefabInput> = {
 };
 const INPUT_STEMS: Record<PrefabInputKind, string> = { prompt: 'prompt', user: 'ok', queue: 'queue', ticket: 'ticket', clock: 'clock', end: 'end' };
 
-const agentNamed = (draft: BoardDraft, id: string) => draft.agents.find((agent) => agent.member.id === id);
-const inputNamed = (draft: BoardDraft, id: string) => draft.inputs.find((each) => each.input.id === id)?.input;
+const agentNamed = (draft: Pick<BoardDraft, 'agents'>, id: string) => draft.agents.find((agent) => agent.member.id === id);
+const inputNamed = (draft: Pick<BoardDraft, 'inputs'>, id: string) => draft.inputs.find((each) => each.input.id === id)?.input;
 const isGate = (draft: BoardDraft, id: string) => draft.gates.some((each) => each.gate.id === id);
 const sameLine = (a: Pick<PrefabLine, 'from' | 'to'>, b: Pick<PrefabLine, 'from' | 'to'>) => a.from === b.from && a.to === b.to;
 
@@ -453,36 +454,23 @@ export const withGate = (draft: BoardDraft, gate: PrefabGate): BoardDraft => ({
 const takenIds = (draft: BoardDraft) => new Set([...draft.agents.map((agent) => agent.member.id), ...draft.inputs.map((each) => each.input.id), ...draft.gates.map((each) => each.gate.id)]);
 
 /** `stem`, or `stem-2` and on, whichever no thing on the board has. */
-function freeStem(taken: ReadonlySet<string>, stem: string): string {
-  if (!taken.has(stem)) return stem;
-  let n = 2;
-  while (taken.has(`${stem}-${n}`)) n += 1;
-  return `${stem}-${n}`;
-}
+const freeStem = (taken: ReadonlySet<string>, stem: string): string => (taken.has(stem) ? firstFree(taken, (n) => `${stem}-${n}`) : stem);
 
 /** An id like `stem` that nothing on the board has, in the form the file takes. */
 function freeId(taken: ReadonlySet<string>, stem: string): string {
   const base = stem.slice(0, 20).replace(/-+$/, '') || 'member';
-  let n = 2;
-  while (taken.has(`${base}-${n}`)) n += 1;
-  return `${base}-${n}`;
+  return firstFree(taken, (n) => `${base}-${n}`);
 }
 
 /** A name like `name` that no agent of the board has: `Builder`, then `Builder 2`. */
 function freeName(draft: BoardDraft, name: string): string {
   const taken = new Set(draft.agents.map((agent) => memberLabel(agent.member)));
-  if (!taken.has(name)) return name;
-  let n = 2;
-  while (taken.has(`${name} ${n}`)) n += 1;
-  return `${name} ${n}`;
+  return taken.has(name) ? firstFree(taken, (n) => `${name} ${n}`) : name;
 }
 
 /** The board with a new agent of `kind` at `at`, and its id. */
 export function addAgent(draft: BoardDraft, kind: AgentKind, at: Point): { draft: BoardDraft; id: string } {
-  const taken = takenIds(draft);
-  let n = draft.agents.length + 1;
-  while (taken.has(`member-${n}`)) n += 1;
-  const id = `member-${n}`;
+  const id = firstFree(takenIds(draft), (n) => `member-${n}`, draft.agents.length + 1);
   const { role, name } = AGENT_KINDS[kind];
   const member: PrefabMember = { id, role, name: freeName(draft, name), harness: 'claude', model: null, effort: null, template: null, starts: 'handoff', subagents: [] };
   return { draft: { ...draft, agents: [...draft.agents, { member, place: at }] }, id };
@@ -520,9 +508,9 @@ export const inputName = (input: PrefabInput): string => (input.kind === 'end' ?
 
 /** A member, input or loop gate by name, as a sentence says it: an agent's label, a pill's words, or the loop gate. */
 export function nodeName(draft: Pick<BoardDraft, 'agents' | 'inputs'>, id: string): string {
-  const member = draft.agents.find((agent) => agent.member.id === id)?.member;
+  const member = agentNamed(draft, id)?.member;
   if (member !== undefined) return memberLabel(member);
-  const input = draft.inputs.find((each) => each.input.id === id)?.input;
+  const input = inputNamed(draft, id);
   return input === undefined ? 'the loop gate' : inputName(input);
 }
 
@@ -530,10 +518,9 @@ export function nodeName(draft: Pick<BoardDraft, 'agents' | 'inputs'>, id: strin
 export function lineWords(draft: BoardDraft, line: PrefabLine): string {
   const from = nodeName(draft, line.from);
   const to = nodeName(draft, line.to);
-  const input = (id: string) => draft.inputs.find((each) => each.input.id === id)?.input;
-  const end = input(line.to);
+  const end = inputNamed(draft, line.to);
   if (end?.kind === 'end') return `${from} ends the crew here, ${end.as === 'ready' ? 'ready to merge' : 'done'}.`;
-  const source = input(line.from);
+  const source = inputNamed(draft, line.from);
   if (source?.kind === 'user') return `The crew waits for your approval, then ${to} starts.`;
   if (source !== undefined) return `${from} starts ${to}.`;
   if (line.way === 'again') return `The loop gate sends the work back to ${to} for another round.`;

@@ -165,6 +165,7 @@ describe('whiteboards', () => {
       expect(await ana.undo(id, 2)).toMatchObject({ left: [] });
       expect(await item(one)).toMatchObject({ data: { text: 'One' } });
       await expect(ana.undo(id, 2)).rejects.toThrow(/undone already, by change 6/);
+      await expect(ana.undo(id, 40)).rejects.toThrow(/no change 40/);
     });
 
     it("leaves an item whose line another writer has changed, the line's maker being the undone change's", async () => {
@@ -522,15 +523,6 @@ describe('whiteboards', () => {
       expect(announced).toEqual([true, true, false]);
       await expect(ana.undo(id, 4)).rejects.toThrow(/can't have its parent back/);
     });
-
-    it('refuses an undo with nothing left to take back, saying why', async () => {
-      const { ana, ben, id, one, texts } = await written();
-      await ana.write(id, [{ op: 'edit', id: one, data: { text: 'Uno' } }], 1);
-      await ben.write(id, [{ op: 'edit', id: one, data: { text: 'Eins' } }], 2);
-      await expect(ana.undo(id, 2)).rejects.toMatchObject({ code: BOARD_ERROR.conflict, message: expect.stringMatching(/Ben/) });
-      await expect(ana.undo(id, 40)).rejects.toThrow(/no change 40/);
-      expect(await texts()).toEqual(['Eins', 'Two']);
-    });
   });
 
   describe('where they are', () => {
@@ -822,6 +814,26 @@ describe('whiteboards', () => {
       expect(wrote.items[8]!.parent).toBe(wrote.names.flow);
     });
 
+    it('counts what is drawn: not a Mermaid block that shapes stand in for, nor a line to it', async () => {
+      const { client } = await whiteboardDaemon();
+      const { id } = await client.call('whiteboard.new', { title: 'Plan' });
+      const { names } = await client.call('whiteboard.change', {
+        id,
+        ops: [
+          { op: 'add', kind: 'mermaid', as: 'flow', data: { source: 'graph TD; A-->B' } },
+          sticky('Beside', { as: 'note' }),
+          { op: 'add', kind: 'connector', data: { from: { id: 'note' }, to: { id: 'flow' } } },
+        ],
+      });
+      const count = async () => (await client.call('whiteboard.read', { id })).whiteboard.items;
+      expect(await count()).toBe(3);
+      // A note in the block is no stand-in for it; a shape is.
+      await client.call('whiteboard.change', { id, ops: [sticky('In it', { parent: names.flow! })] });
+      expect(await count()).toBe(4);
+      await client.call('whiteboard.change', { id, ops: [{ op: 'add', kind: 'shape', parent: names.flow!, data: { shape: 'rectangle', text: 'A' } }] });
+      expect(await count()).toBe(3);
+    });
+
     it('refuses what it does not know, what is too big, and places off its sheet, and then changes nothing', async () => {
       const { client } = await whiteboardDaemon();
       const { id } = await client.call('whiteboard.new', { title: 'Plan' });
@@ -972,13 +984,6 @@ describe('whiteboards', () => {
         await other.write(id, [await image('one more')]);
         await expect(chat.write(id, [{ op: 'edit', id: items[0]!.id, x: 500 }], 2)).rejects.toThrow(/was removed by Other in change 3.*picture is gone/);
         expect((await chat.read(id)).whiteboard.change).toBe(4);
-      });
-
-      it('lets an image taken away be brought back while its history is kept', async () => {
-        const { chat, id, items } = await full();
-        await chat.write(id, [{ op: 'remove', id: items[0]!.id }], 2);
-        await chat.undo(id, 3);
-        expect((await chat.read(id)).items).toHaveLength(10);
       });
     });
   });

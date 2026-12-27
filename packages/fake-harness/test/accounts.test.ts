@@ -31,6 +31,16 @@ function twoAccounts(harness: HarnessName) {
   return { home, first: join(home, `.${harness}`), second, run, signedIn, signIn };
 }
 
+/** A folder standing in for the real home, the `env` that guards it, and the `log` of each hit on it. */
+function pretendRealHome() {
+  const real = tempDir('pretend-real-home-');
+  const guard = mkdtempSync(join(tmpdir(), GUARD_DIR_PREFIX));
+  onTestFinished(() => rmSync(guard, { recursive: true, force: true }));
+  const log = join(guard, 'hits.log');
+  writeFileSync(log, '');
+  return { real, log, env: { [REAL_HOME_ENV]: real, AGENT_BOARD_HARNESS_GUARD_DIR: guard } };
+}
+
 describe.each<HarnessName>(['claude', 'codex'])('two %s accounts', (harness) => {
   it('signs in to one folder and leaves the others as they were', async () => {
     const { home, second, signedIn, signIn } = twoAccounts(harness);
@@ -119,17 +129,12 @@ describe.each<HarnessName>(['claude', 'codex'])('two %s accounts', (harness) => 
   });
 
   it('refuses a sign-in or a status aimed at the real home, by link too, and records each', async () => {
-    const real = tempDir('pretend-real-home-');
+    const { real, log, env } = pretendRealHome();
     const realFolder = join(real, `.${harness}`);
     mkdirSync(realFolder);
     const link = join(tempDir('link-'), 'innocent');
     symlinkSync(realFolder, link);
-    const guard = mkdtempSync(join(tmpdir(), GUARD_DIR_PREFIX));
-    onTestFinished(() => rmSync(guard, { recursive: true, force: true }));
-    const log = join(guard, 'hits.log');
-    writeFileSync(log, '');
     const { signIn, run } = twoAccounts(harness);
-    const env = { [REAL_HOME_ENV]: real, AGENT_BOARD_HARNESS_GUARD_DIR: guard };
 
     const results = [await signIn(realFolder, env), await signIn(link, env), await signIn(join(link, 'new'), env), await run(CLIS[harness].status, realFolder, env)];
 
@@ -140,15 +145,10 @@ describe.each<HarnessName>(['claude', 'codex'])('two %s accounts', (harness) => 
   });
 
   it('refuses a link to a real folder that does not exist yet, and makes nothing there', async () => {
-    const real = tempDir('pretend-real-home-');
+    const { real, log, env } = pretendRealHome();
     const link = join(tempDir('link-'), 'dangling');
     symlinkSync(join(real, `.${harness}`), link);
-    const guard = mkdtempSync(join(tmpdir(), GUARD_DIR_PREFIX));
-    onTestFinished(() => rmSync(guard, { recursive: true, force: true }));
-    const log = join(guard, 'hits.log');
-    writeFileSync(log, '');
     const { signIn, run } = twoAccounts(harness);
-    const env = { [REAL_HOME_ENV]: real, AGENT_BOARD_HARNESS_GUARD_DIR: guard };
 
     const results = [await signIn(link, env), await run(CLIS[harness].status, link, env)];
     // A disk that ignores case (macOS) makes this the same folder.
@@ -225,7 +225,7 @@ describe('what a sign-in can do', () => {
   });
 
   it('refuses to set the state of a folder in the real home', () => {
-    const real = tempDir('pretend-real-home-');
+    const { real } = pretendRealHome();
     expect(() => setFakeAccount(join(real, '.claude'), { signedIn: true }, { [REAL_HOME_ENV]: real })).toThrow(/real/);
     expect(existsSync(join(real, '.claude'))).toBe(false);
   });

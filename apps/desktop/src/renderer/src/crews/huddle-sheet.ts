@@ -3,6 +3,7 @@
 import { withHuddleChat } from '@agent-board/daemon/huddles';
 import { DEFAULT_HUDDLE_CHAT_KIND, isOrchestratorRole, REVIEWER_ROLES, type CrewPrefab, type LibraryPrefab, type PrefabMember, type HuddleChatKind } from '@agent-board/daemon/protocol';
 import type { HelperKind } from '../board/huddle';
+import { upperFirst } from '../upper-first';
 
 export interface HuddlePreset {
   /** The prefab it starts. */
@@ -26,10 +27,8 @@ function helperKind(member: PrefabMember): HelperKind {
   return 'build';
 }
 
-const capital = (word: string) => word.charAt(0).toUpperCase() + word.slice(1);
-
 /** A helper's model and reasoning, as the sheet words it: `Opus high`; empty for its defaults. */
-const modelWords = (member: PrefabMember) => [member.model === null ? null : capital(member.model), member.effort].filter((part) => part !== null).join(' ');
+const modelWords = (member: PrefabMember) => [member.model === null ? null : upperFirst(member.model), member.effort].filter((part) => part !== null).join(' ');
 
 /**
  * The huddle prefabs, the ones with the most helpers first, each with the chat `kind(prefab)` says: its helpers are the

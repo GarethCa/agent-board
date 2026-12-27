@@ -1,9 +1,11 @@
-import { Fragment, useEffect, useRef, useState, type ReactNode } from 'react';
-import { ArrowUpRight, Columns2, EyeOff, FolderOpen, GitPullRequest, Globe, PanelsTopLeft, Play, Plus, SquareCheckBig, SquareTerminal } from 'lucide-react';
-import type { PackageScripts } from '@agent-board/daemon/protocol';
-import { useSimplified } from '../design';
-import { binding, chordText, keyText } from '../keys/registry';
-import { Button, CloseButton, IconButton, Kbd, Menu, scrollIntoTrack, useRovingTabs, type MenuEntry } from '../ui';
+import { Fragment, useEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
+import { ArrowUpRight, Columns2, Plus } from 'lucide-react';
+import { binding, chordText } from '../keys/registry';
+import { Button, CloseButton, IconButton, scrollIntoTrack, useRovingTabs } from '../ui';
+import { NewTabMenu, NewTabTooltip, type PaneOffers } from './NewTabMenu';
+import { SplitMenu } from './split-menu';
+import type { TabName } from './tab-name';
+import { TabMenu, TabNameField, useSaveTabName } from './TabRename';
 import type { AttachState } from './TerminalPane';
 import type { ShellState } from './tabs';
 
@@ -40,6 +42,10 @@ export interface StripTab {
   ask?: boolean;
   /** What stands in place of its label while it is renamed in place: its name field. */
   editing?: ReactNode;
+  /** What Rename in its menu changes: undefined for one that keeps its name, or has a menu of its own (`onContextMenu`). */
+  rename?: TabName | undefined;
+  /** Whether its menu closes it, where its × shows only while it is on; `closable` without. */
+  closes?: boolean;
 }
 
 interface TabStripProps {
@@ -74,8 +80,10 @@ interface TabStripProps {
   reorder?(id: string, index: number): void;
   /** The tab the user came from, marked with a quiet line so one click (or ⌘[) goes back to it. */
   from?: string | undefined;
-  /** What a right-click on a tab opens at the pointer, its menu; undefined for a tab with none, and where tabs have none. */
+  /** Opens a tab's own menu at the pointer, for a right-click on it: false for a tab with none, which gets the strip's (Rename, Close). */
   onContextMenu?(id: string, at: { x: number; y: number }): boolean;
+  /** Names web tab `id`, in its window's layout: a blank name takes its name off. */
+  nameWeb?(id: string, name: string): void;
 }
 
 /**
@@ -88,29 +96,10 @@ export const ROW_TAB_TYPE = 'application/x-agent-board-row-tab';
 export const movesAlong = (reorders: boolean, drag: TabDrag | undefined): boolean => reorders && drag === undefined;
 
 /** What a session window's strip adds: its + menu, and Split. */
-export interface TabAdds {
-  /** A new shell where the agent started, or in the shell tile's folder (⌘T). */
-  onNewShell(): void;
-  /** Where that is, as its menu entry says: "in this worktree", "in this folder". */
-  here: string;
-  /** A new shell in a folder the user picks. */
-  onNewShellAt(): void;
-  onRunScript(script: string): void;
-  /** The scripts of the agent's folder, looked up as the + menu opens. */
-  scripts(): Promise<PackageScripts>;
-  /** The other agents and shell tiles the + menu offers to show as a tab here. */
-  sessions: { label: string; onSelect(): void }[];
-  /** The agent's pull requests the + menu offers to open as a tab here. */
-  pullRequests?: { label: string; onSelect(): void }[];
-  /** Opens the agent's to-do list as a tab here: undefined where there is none to open. */
-  onOpenTodo?(): void;
-  /** Asks for a page to open in a web tab here: the + menu's "Web…", or its "Private web…" for a `private` one. */
-  onOpenWeb?(options?: { private?: boolean }): void;
+export interface TabAdds extends PaneOffers {
   /** Named "Shell", not just +, while the window has no tab but its own, so the way to one is plain to see. */
   named: boolean;
-  /** Whether + offers shells and Split makes one: not in a tab window (slice 4), which holds none. True by default. */
-  shells?: boolean;
-  /** Splits the pane, a new shell tab beside it (⌘D). */
+  /** Splits the pane, a new shell beside it (⌘D, the split icon's first row). */
   onSplit(): void;
 }
 
@@ -120,8 +109,16 @@ export interface TabAdds {
  * switch. A tab closes by its ×, shown on hover and on the tab showing, or a middle-click. A tab dragged along the
  * strip, from another, or from another window lands where a slot shows.
  */
-export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect, onClose, label = 'Terminal tabs', adds, panelId, dragOf, drop, trailing, reorder, from, onContextMenu }: TabStripProps) {
+export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect, onClose, label = 'Terminal tabs', adds, panelId, dragOf, drop, trailing, reorder, from, onContextMenu, nameWeb }: TabStripProps) {
   const list = useRef<HTMLDivElement>(null);
+  /** The tab whose menu the strip has open, and the one it is renaming in place. */
+  const [menu, setMenu] = useState<{ id: string; at: { x: number; y: number } }>();
+  const [renaming, setRenaming] = useState<string>();
+  const saveName = useSaveTabName(nameWeb);
+  const menuTab = menu && tabs.find((tab) => tab.id === menu.id);
+  const editingOf = (tab: StripTab): ReactNode =>
+    tab.editing ?? (tab.id === renaming && tab.rename !== undefined ? <TabNameField name={tab.rename} save={(name) => saveName(tab.rename!.target, name)} onDone={() => setRenaming(undefined)} /> : undefined);
+  useFocusAfterRename(list, tabs.find((tab) => editingOf(tab) !== undefined)?.id);
   // A tab or pane held over the strip that would land here shows a slot where it would go.
   const dragging = useTabDrag();
   /** The tab dragged along the strip to move it, where its tabs reorder (`reorder`). */
@@ -187,6 +184,7 @@ export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect,
         {tabs.map((tab, index) => {
           const drag = dragOf?.(tab.id);
           const moves = movesAlong(reorder !== undefined, drag);
+          const editing = editingOf(tab);
           return (
             <Fragment key={tab.id}>
               {over === index && slot}
@@ -200,7 +198,8 @@ export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect,
                 data-testid="session-tab"
                 data-tab={tab.id}
                 data-dragging={(drag !== undefined && dragging !== undefined && dragKey(dragging) === dragKey(drag)) || moving === tab.id || undefined}
-                draggable={drag !== undefined || moves}
+                // Not while it is renamed: a drag across its field selects the text.
+                draggable={editing === undefined && (drag !== undefined || moves)}
                 onDragStart={
                   moves
                     ? (event) => {
@@ -215,15 +214,13 @@ export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect,
                 onDragEnd={moves ? () => setMoving(undefined) : drag === undefined ? undefined : (event) => endDrag(event, drag)}
                 // A middle-click closes a shell tab, as in a browser; held down, it neither scrolls nor pastes.
                 onMouseDown={tab.closable ? (event) => event.button === 1 && event.preventDefault() : undefined}
-                onContextMenu={
-                  onContextMenu === undefined
-                    ? undefined
-                    : (event) => {
-                        if (!onContextMenu(tab.id, { x: event.clientX, y: event.clientY })) return;
-                        event.preventDefault();
-                        event.stopPropagation();
-                      }
-                }
+                onContextMenu={(event) => {
+                  if (editing !== undefined) return;
+                  const at = { x: event.clientX, y: event.clientY };
+                  if (onContextMenu?.(tab.id, at) !== true) setMenu({ id: tab.id, at });
+                  event.preventDefault();
+                  event.stopPropagation();
+                }}
                 onAuxClick={
                   tab.closable
                     ? (event) => {
@@ -234,7 +231,7 @@ export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect,
                     : undefined
                 }
               >
-                {tab.editing ?? (
+                {editing ?? (
                 <button
                   type="button"
                   role="tab"
@@ -280,100 +277,50 @@ export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect,
       </div>
       {adds !== undefined && <AddTabs {...adds} />}
       {trailing}
+      {menu !== undefined && menuTab !== undefined && (
+        <TabMenu
+          label={menuTab.label}
+          at={menu.at}
+          onRename={menuTab.rename && (() => setRenaming(menuTab.id))}
+          onCloseTab={(menuTab.closes ?? menuTab.closable) ? () => onClose(menuTab.id) : undefined}
+          onClose={() => setMenu(undefined)}
+        />
+      )}
     </div>
   );
 }
 
-/**
- * What a + offers for a pane: shells here or at a folder, web pages, the folder's scripts (looked up as the menu opens),
- * other sessions, the pull requests and the to-do list, and Split under the Simplified design. `onOpenChange` is the
- * menu's, to start the lookup. With `split` false it leaves Split to whoever offers its own.
- */
-export function useAddEntries({ onNewShell, here, onNewShellAt, onRunScript, scripts, sessions, pullRequests = [], onOpenTodo, onOpenWeb, shells = true, onSplit }: TabAdds, { split = true } = {}): {
-  entries: MenuEntry[];
-  menuOpen: boolean;
-  onOpenChange(open: boolean): void;
-} {
-  const simplified = useSimplified();
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [found, setFound] = useState<PackageScripts | 'looking' | 'failed'>('looking');
-  const openMenu = (open: boolean) => {
-    setMenuOpen(open);
-    if (!open) return;
-    if (!shells) return;
-    setFound('looking');
-    scripts().then(setFound, () => setFound('failed'));
-  };
-  const scriptEntries: MenuEntry[] =
-    found === 'looking'
-      ? [{ label: 'Looking for scripts…', disabled: true, onSelect: () => {} }]
-      : found === 'failed' || found.scripts.length === 0
-        ? [{ label: found === 'failed' ? 'Could not read package.json' : 'No package.json scripts here', disabled: true, onSelect: () => {} }]
-        : found.scripts.map((script) => ({ label: script, icon: <Play />, hint: `${found.runner} run ${script}`, onSelect: () => onRunScript(script) }));
-  const shellEntries: MenuEntry[] = [
-    { label: `New shell ${here}`, icon: <SquareTerminal />, shortcut: keyText('window.newTab'), onSelect: onNewShell },
-    { label: 'New shell at a folder…', icon: <FolderOpen />, onSelect: onNewShellAt },
-  ];
-  // Under the Simplified design the menu says where its entries open, and holds Split, in place of the strip's icon.
-  const entries: MenuEntry[] = [
-    ...(simplified ? ([{ heading: 'Open in this pane' }] as MenuEntry[]) : []),
-    ...(shells ? shellEntries : []),
-    ...(onOpenWeb === undefined
-      ? []
-      : [
-          { label: 'Web…', icon: <Globe />, hint: 'A dev server, or an https page', onSelect: () => onOpenWeb() },
-          { label: 'Private web…', icon: <EyeOff />, hint: 'Keeps no login or cookie past the tab', onSelect: () => onOpenWeb({ private: true }) },
-        ]),
-    ...(shells ? (['separator', { heading: 'Run a script' }, ...scriptEntries] as MenuEntry[]) : []),
-    ...(sessions.length === 0 ? [] : (['separator', { heading: 'Show a session' }] as MenuEntry[])),
-    ...sessions.map((session): MenuEntry => ({ label: session.label, icon: <PanelsTopLeft />, onSelect: session.onSelect })),
-    ...(pullRequests.length === 0 ? [] : (['separator', { heading: 'Open a pull request' }] as MenuEntry[])),
-    ...pullRequests.map((pr): MenuEntry => ({ label: pr.label, icon: <GitPullRequest />, onSelect: pr.onSelect })),
-    ...(onOpenTodo === undefined ? [] : (['separator', { label: 'To-do list', icon: <SquareCheckBig />, hint: 'Its reminders for you', onSelect: onOpenTodo }] as MenuEntry[])),
-    ...(simplified && shells && split ? (['separator', { heading: 'Split' }, { label: 'Split right', icon: <Columns2 />, shortcut: keyText('window.splitBeside'), onSelect: onSplit }] as MenuEntry[]) : []),
-  ];
-  return { entries, menuOpen, onOpenChange: openMenu };
+/** Gives the keyboard back to the tab `renamed` once its name field closes, unless a click has put it somewhere else. */
+function useFocusAfterRename(list: RefObject<HTMLElement | null>, renamed: string | undefined): void {
+  const was = useRef(renamed);
+  useEffect(() => {
+    const last = was.current;
+    was.current = renamed;
+    if (last === undefined || renamed !== undefined) return;
+    // After the click that closed it has moved the focus, if one did.
+    const timer = setTimeout(() => {
+      if (document.activeElement !== null && document.activeElement !== document.body) return;
+      list.current?.querySelector<HTMLElement>(`[data-tab="${CSS.escape(last)}"] [role="tab"]`)?.focus({ preventScroll: true });
+    });
+    return () => clearTimeout(timer);
+  }, [list, renamed]);
 }
 
-/** A session window's + (⌘T), named Shell while it has no tab but its own, and Split (⌘D). */
-function AddTabs(adds: TabAdds) {
-  const { named, shells = true, onSplit } = adds;
-  const simplified = useSimplified();
-  const { entries, menuOpen, onOpenChange: openMenu } = useAddEntries(adds);
+/** A session window's + (⌘T), named Shell while it has no tab but its own, and the split icon's menu, whose new shell is ⌘D. */
+function AddTabs({ named, onSplit, ...offers }: TabAdds) {
+  const shells = offers.shell !== undefined;
   return (
     <>
-      <Menu entries={entries} open={menuOpen} onOpenChange={openMenu}>
+      <NewTabMenu offers={() => offers}>
         {/* Named while the window has no shell tabs yet, so the way to one is plain to see. */}
-        <Button
-          size="xs"
-          variant="ghost"
-          className="session-tab-new"
-          icon={<Plus />}
-          aria-label="New tab"
-          tooltip={
-            <>
-              New shell tab<Kbd>{keyText('window.newTab')}</Kbd>
-            </>
-          }
-        >
+        <Button size="xs" variant="ghost" className="session-tab-new" icon={<Plus />} aria-label="New tab" tooltip={<NewTabTooltip />}>
           {named ? 'Shell' : undefined}
         </Button>
-      </Menu>
-      {shells && !simplified && (
-        <IconButton
-          className="session-tab-split"
-          icon={<Columns2 />}
-          size="xs"
-          variant="ghost"
-          aria-label="Split pane"
-          tooltip={
-            <>
-              Split: a new shell beside this pane
-              <Kbd>{keyText('window.splitBeside')}</Kbd>
-            </>
-          }
-          onClick={onSplit}
-        />
+      </NewTabMenu>
+      {shells && (
+        <SplitMenu newShell={onSplit} sessions={offers.sessions.map(({ key, label, open }) => ({ key, label, open: () => open(true) }))}>
+          <IconButton className="session-tab-split" icon={<Columns2 />} size="xs" variant="ghost" aria-label="Split" tooltip="Split: a new shell or another session beside this pane" />
+        </SplitMenu>
       )}
     </>
   );

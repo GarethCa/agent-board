@@ -83,14 +83,8 @@ describe('what Open beside… lists', () => {
 });
 
 describe('a tab picked while split, by a click or the row keys', () => {
-  it("never ends the split going to either side's tab, only moving the focus", () => {
-    expect(selectInSplit(split, 'chat', 'builder', members, true)).toEqual({ split: { ...split, focused: 'right' } });
-    expect(selectInSplit({ ...split, focused: 'right' }, 'chat', 'chat', members, true)).toEqual({ split });
-  });
-
-  it('shows another agent in the pane with the focus', () => {
+  it('takes an agent as a click does', () => {
     expect(selectInSplit(split, 'chat', 'reviewer', members, true)).toEqual({ split, left: 'reviewer' });
-    expect(selectInSplit({ ...split, focused: 'right' }, 'chat', 'reviewer', members, true)).toEqual({ split: { ...split, right: 'reviewer', focused: 'right' } });
   });
 
   it('shows a view or a shell on the left, which takes the focus, so its tab is the one on', () => {

@@ -5,6 +5,7 @@ import type { IntakeLimitConfig, IntakeLimitNode, IntakeLimitSlot } from '@agent
 import { Button, Dialog, ErrorText, Hint, IconButton, Radio } from '../../ui';
 import { changeStep, durationWords, LIMIT_CAPS, setCap, stepCap, type LimitCap } from './sheet-edits';
 import { SheetSection, useMoved, useRead, type SheetProps } from './sheet-parts';
+import { errorMessage } from '../../../../shared/errors';
 
 const CAP_NAMES: Record<LimitCap, string> = { atATime: 'At a time', perHour: 'An hour', perDay: 'A day' };
 
@@ -51,7 +52,7 @@ export function LimitSheet({ flow, step, change, reads, now }: SheetProps<Intake
     setFailed(null);
     reads.sendNow(itemId).then(
       readAgain,
-      (error: unknown) => setFailed(error instanceof Error ? error.message : String(error)),
+      (error: unknown) => setFailed(errorMessage(error)),
     );
   };
 

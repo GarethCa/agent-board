@@ -132,18 +132,6 @@ describe('zone-less agents', () => {
     expect(git(repo, 'worktree', 'list').split('\n')).toHaveLength(1);
   });
 
-  it('start with no task at their prompt, named new-agent-N', async () => {
-    const { client } = await agentDaemon();
-    const repo = tempRepo();
-
-    const first = await client.call('agent.spawn', { zoneId: null, repo: { path: repo }, prompt: '', position: at, ...SIZE });
-    const second = await client.call('agent.spawn', { zoneId: null, repo: { path: repo }, prompt: '', position: at, ...SIZE });
-
-    expect(first).toMatchObject({ name: 'new-agent-1', description: '' });
-    expect(second.name).toBe('new-agent-2');
-    expect(second.branch).toMatch(/^new-agent-2-[0-9a-f]{6}$/);
-  });
-
   it('launch the harness with no message when the task is empty or missing', async () => {
     const { client, recorder } = await agentDaemon();
     const repo = tempRepo();
@@ -170,22 +158,15 @@ describe('zone-less agents', () => {
     expect(existsSync(agent.worktree)).toBe(true);
   });
 
-  it('run the model asked for, and keep it', async () => {
+  it('run the model and the reasoning effort asked for, and keep them', async () => {
     const { client, recorder } = await agentDaemon();
 
-    const agent = await client.call('agent.spawn', { zoneId: null, repo: { path: tempRepo() }, prompt: 'Go', model: 'haiku', position: at, ...SIZE });
+    const agent = await client.call('agent.spawn', { zoneId: null, repo: { path: tempRepo() }, prompt: 'Go', model: 'haiku', effort: 'high', position: at, ...SIZE });
 
-    expect(agent.model).toBe('haiku');
-    expect(await commandOf(client, recorder, agent.sessionId)).toContain('--model haiku');
-  });
-
-  it('run at the reasoning effort asked for, and keep it', async () => {
-    const { client, recorder } = await agentDaemon();
-
-    const agent = await client.call('agent.spawn', { zoneId: null, repo: { path: tempRepo() }, prompt: 'Go', effort: 'high', position: at, ...SIZE });
-
-    expect(agent.effort).toBe('high');
-    expect(await commandOf(client, recorder, agent.sessionId)).toContain('--effort high');
+    expect(agent).toMatchObject({ model: 'haiku', effort: 'high' });
+    const command = await commandOf(client, recorder, agent.sessionId);
+    expect(command).toContain('--model haiku');
+    expect(command).toContain('--effort high');
   });
 
   it('refuse a reasoning effort the harness does not take', async () => {
@@ -238,17 +219,19 @@ describe('zone-less agents', () => {
     ).rejects.toMatchObject({ message: 'a role name has no control characters' });
   });
 
-  it('started at once with no task get names of their own, and the next name is offered beforehand', async () => {
+  it('started at once with no task get names of their own', async () => {
     const { client } = await agentDaemon();
     const repo = tempRepo();
-    expect(await client.call('agent.nextName')).toEqual({ name: 'new-agent-1' });
 
     const both = await Promise.all(
       [1, 2].map(() => client.call('agent.spawn', { zoneId: null, repo: { path: repo }, prompt: '', position: at, ...SIZE })),
     );
 
     expect(both.map((agent) => agent.name).sort()).toEqual(['new-agent-1', 'new-agent-2']);
-    expect(await client.call('agent.nextName')).toEqual({ name: 'new-agent-3' });
+    for (const agent of both) {
+      expect(agent.description).toBe('');
+      expect(agent.branch).toMatch(new RegExp(`^${agent.name}-[0-9a-f]{6}$`));
+    }
   });
 
   it('start from an issue in a tracker group, on the board or in it, in a repo picked for them', async () => {
@@ -463,20 +446,5 @@ describe('group zones', () => {
     const { client } = await agentDaemon();
 
     await expect(client.call('zone.unbind', { id: 'nope' })).rejects.toMatchObject({ message: 'no zone nope' });
-  });
-
-  it('keep their default repo across a restart', async () => {
-    const dataDir = tempDataDir();
-    const repo = tempRepo();
-    const first = await startTestDaemon({ dataDir });
-    const before = await connectTestClient(first);
-    const group = await before.call('zone.addUnbound', { name: 'Ideas', ...at });
-    await before.call('zone.setDefaultRepo', { id: group.id, path: repo });
-    before.close();
-    await first.stop();
-
-    const after = await connectTestClient(await startTestDaemon({ dataDir }));
-
-    expect((await after.call('zone.list'))[0]).toMatchObject({ id: group.id, defaultRepo: repo });
   });
 });

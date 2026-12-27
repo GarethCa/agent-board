@@ -5,6 +5,7 @@
  */
 import { mkdirSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { basename, join, relative } from 'node:path';
+import { unfinishedTests } from '../e2e-progress/progress.ts';
 import { STAMP_KEEP_DAYS, stampDir } from '../gate-stamp/stamp.ts';
 
 /** Bumped when the record's shape changes; a reader ignores records of another version. */
@@ -19,6 +20,11 @@ export interface StepRecord {
    * step reruns then.
    */
   failed?: string[];
+  /**
+   * For an `e2e` step cut off at a limit, where the tests that failed or never ran are: `<spec file>:<line>` under
+   * apps/desktop/e2e, or the file alone. Absent when that isn't known: the whole step reruns then.
+   */
+  unfinished?: string[];
   /** For a failed `visual` step, the baselines its failed shots compared against (file names in the snapshot dir). */
   shots?: string[];
 }
@@ -125,7 +131,7 @@ function crashed(log: string): boolean {
 
 /**
  * The record of a check-local.sh run from its log dir: each step's `.result`, and for a failed test step the files its
- * report names. A step with no `.result` did not run.
+ * report names, or for an e2e step cut off, the tests it still owed. A step with no `.result` did not run.
  */
 export function recordFromLogs({ logDir, steps, sha, tree, root, at }: { logDir: string; steps: string[]; sha: string; tree: string; root: string; at: Date }): GateRecord {
   const record: GateRecord = { version: RECORD_VERSION, sha, tree, at: at.toISOString(), steps: {} };
@@ -149,6 +155,9 @@ export function recordFromLogs({ logDir, steps, sha, tree, root, at }: { logDir:
           if (name === 'visual') step.shots = found.shots;
         }
       }
+    } else if (outcome === 'TIMEOUT' && name === 'e2e') {
+      const unfinished = unfinishedTests(join(logDir, 'e2e.progress'));
+      if (unfinished !== undefined) step.unfinished = unfinished;
     }
     record.steps[name] = step;
   }

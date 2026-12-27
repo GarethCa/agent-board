@@ -25,7 +25,7 @@ test("a reviewer spawned from an implementer's tile leaves its doc and ends; the
     const [coderAgent] = await agents(window);
 
     // From its tile: a reviewer starts on the board, dashed, writes its review and is stopped.
-    await tileAction(coder, 'Review its work', 'Review & gate');
+    await tileAction(coder, 'Review its work', 'Agent');
     const reviewer = window.locator('[data-testid="agent-tile"][data-reviewer]');
     await expect(reviewer).toHaveCount(1);
     // Its round is a subtitle, not part of its name; the whole name is the tooltip.
@@ -95,7 +95,7 @@ test("a reviewer spawned from an implementer's tile leaves its doc and ends; the
     ]);
 
     // Asked for again from the tile, the docs can still be read.
-    await win.getByRole('button', { name: 'Close session window' }).click();
+    await win.getByRole('button', { name: 'Back to its tile' }).click();
     await coder.getByTestId('tile-review').click();
     await expect(sessionWindow(window).getByRole('tab', { name: 'Review · round 2' })).toHaveAttribute('aria-selected', 'true');
     await expect(sessionWindow(window).getByTestId('review-verdict')).toContainText('Approve');
@@ -105,6 +105,40 @@ test("a reviewer spawned from an implementer's tile leaves its doc and ends; the
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+for (const [view, clickOpens, testId] of [
+  ['pop-up', '', 'agent-popup'],
+  ['session window', undefined, 'session-window'],
+] as const) {
+  test(`Show its reviewer, from the ⋯ of an implementer's ${view}, puts the ${view} away and shows the reviewer's tile`, async () => {
+    const { dir, repo, env } = scratch('review');
+    const dataDir = tempDataDir();
+    const { app, window } = await launch(dataDir, { ...env, ...(clickOpens === undefined ? {} : { AGENT_BOARD_CLICK_OPENS: clickOpens }) });
+    try {
+      await window.emulateMedia({ reducedMotion: 'reduce' });
+      await pickFolderNext(app, repo);
+      await browseForZone(window);
+      await spawnAgent(window, 'monorepo', 'Write the code');
+      const coder = tile(window).filter({ hasText: 'Write the code' }).and(window.locator(':not([data-reviewer])'));
+      await expect(coder).toHaveAttribute('data-state', 'waiting');
+      await tileAction(coder, 'Review its work', 'Agent');
+      const reviewer = window.locator('[data-testid="agent-tile"][data-reviewer]');
+      await expect(reviewer).toHaveAttribute('data-state', 'done', { timeout: REVIEW_MS });
+
+      await coder.dblclick();
+      const open = window.getByTestId(testId);
+      await expect(open).toBeVisible();
+      await tileAction(open.locator('.session-window-head'), 'Show its reviewer', 'Board');
+      await expect(open).toBeHidden();
+      await expect(window.locator('.react-flow__node.selected')).toHaveCount(1);
+      await expect(window.locator('.react-flow__node.selected').locator(reviewer)).toBeInViewport({ ratio: 1 });
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
 
 test("a popped-out implementer's tile's Open review brings its window forward on its Review tab", async () => {
   const { dir, repo, env } = scratch('review');
@@ -117,7 +151,7 @@ test("a popped-out implementer's tile's Open review brings its window forward on
     const coder = tile(window).filter({ hasText: 'Write the code' });
     await expect(coder).toHaveAttribute('data-state', 'waiting');
     const [coderAgent] = await agents(window);
-    await tileAction(coder, 'Review its work', 'Review & gate');
+    await tileAction(coder, 'Review its work', 'Agent');
     await expect.poll(async () => (await rounds(window))[0]?.status, { timeout: REVIEW_MS }).toBe('ready');
 
     // Popped out from its tile (the board keeps which agents are out), it is its pop-up in a window of its own.
@@ -132,7 +166,7 @@ test("a popped-out implementer's tile's Open review brings its window forward on
     await expect(reviewTab).toHaveCount(0);
 
     // Its tile's Open review goes to that window, on its Review tab; the board opens no session window of its own.
-    await tileAction(coder, 'Open review', 'Review & gate');
+    await tileAction(coder, 'Open review', 'Agent');
     await expect(reviewTab).toHaveAttribute('aria-selected', 'true');
     await expect(own.getByTestId('review-viewer').getByTestId('review-verdict')).toContainText('Changes requested');
     await expect(sessionWindow(window)).toHaveCount(0);

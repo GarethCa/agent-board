@@ -6,9 +6,8 @@ import type { BoardConnection } from './board.ts';
 import { itemMaker } from './item-makers.ts';
 import { notReadBecause } from './item-scope.ts';
 import type { ActivityEntry, OrchestratorAccess } from './orchestrator-types.ts';
-import { invalidParams, optionalBooleanParam, optionalCountParam, paramsObject, stringParam } from './params.ts';
+import { invalidParams, optionalBooleanParam, optionalCountParam, outOfScope, paramsObject, stringParam } from './params.ts';
 import {
-  BOARD_ERROR,
   DEFAULT_ASK_WAIT_MS,
   MAX_ASK_WAIT_MS,
   NOTE_KINDS,
@@ -21,7 +20,7 @@ import {
   type TodoData,
 } from './protocol.ts';
 import type { RemoveAskEnd, RemoveAskStore } from './remove-asks.ts';
-import { RpcMethodError, type RpcHandlers } from './rpc.ts';
+import type { RpcHandlers } from './rpc.ts';
 import { cutText, plural } from './text-words.ts';
 
 type ItemDeleteMethods = Pick<DaemonMethods, 'orchestrator.deleteItem'>;
@@ -34,8 +33,6 @@ export interface ItemDeletesOptions {
   /** Of `list`, the items `connection` reads: a card on a huddle's board or in a zone only where its audience takes it in. */
   visible: (list: BoardItem[], connection: BoardConnection) => BoardItem[];
 }
-
-const outOfScope = (message: string) => new RpcMethodError(BOARD_ERROR.outOfScope, message);
 
 /** The kinds any agent deletes at once, whoever made them, as it edits and removes them: notes, link cards and shapes. */
 const ANYONES_KINDS: ReadonlySet<BoardItem['kind']> = new Set([...NOTE_KINDS, 'agent-note', 'link', 'shape']);

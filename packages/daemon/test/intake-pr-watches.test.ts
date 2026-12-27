@@ -2,14 +2,13 @@ import { DatabaseSync } from 'node:sqlite';
 import { ghLogin, pullRequestWatchFacts, RateLimitedError, type PullRequestRef, type PullRequestWatchFacts } from '@agent-board/tracker';
 import { createFakeGitHub, createMemoryCredentialStore, FAKE_GITHUB_STATE, type FakeGitHubPullRequest, type FakeGitHubState } from '@agent-board/tracker/testing';
 import { beforeEach, describe, expect, it, onTestFinished } from 'vitest';
-import { createIntakeStore, type IntakeStore } from '../src/intake-flows.ts';
+import type { IntakeStore } from '../src/intake-flows.ts';
 import { createIntakePolls } from '../src/intake-poll.ts';
 import { agentFlowItem, boardPullRequests, flowWakesFor, pullRequestsFor, type AgentPullRequest } from '../src/intake-pr-watches.ts';
-import { migrate } from '../src/migrate.ts';
 import type { IntakeGraph, IntakeItemInput, IntakePoll, IntakeSource } from '../src/protocol.ts';
 import { createPullRequestFacts } from '../src/pull-request-facts.ts';
-import { createFakeClock, type FakeClock } from './fake-clock.ts';
-import { insertFlowBoard } from './helpers.ts';
+import type { FakeClock } from './fake-clock.ts';
+import { intakeStore } from './helpers.ts';
 
 const graphOf = (...sources: IntakeSource[]): IntakeGraph => ({
   sources,
@@ -55,12 +54,7 @@ let clock: FakeClock;
 let store: IntakeStore;
 
 beforeEach(() => {
-  db = new DatabaseSync(':memory:');
-  db.exec('PRAGMA foreign_keys = ON');
-  migrate(db);
-  insertFlowBoard(db);
-  clock = createFakeClock(new Date('2026-12-02T09:00:00Z'));
-  store = createIntakeStore(db, clock);
+  ({ db, clock, store } = intakeStore('2026-12-02T09:00:00Z'));
 });
 
 const minutes = (n: number) => clock.advance(n * 60_000);

@@ -9,13 +9,17 @@ class Element {
   childNodes: Part[] = [];
   style = { removeProperty: () => {} };
   readonly localName: string;
+  readonly namespaceURI = 'http://www.w3.org/2000/svg';
   private readonly values: Map<string, string>;
   constructor(localName: string, values: Map<string, string>) {
     this.localName = localName;
     this.values = values;
   }
   get attributes() {
-    return [...this.values].map(([name, value]) => ({ name, value }));
+    return [...this.values].map(([name, value]) => {
+      const link = name.startsWith('xlink:');
+      return { name, value, localName: link ? name.slice(6) : name, namespaceURI: link ? 'http://www.w3.org/1999/xlink' : null };
+    });
   }
   get viewBox() {
     const [, , width, height] = (this.values.get('viewBox') ?? '').split(' ').map(Number);
@@ -85,6 +89,8 @@ it.each([
   ['a remote picture’s address', '<image href="https://a.example/a.png" xlink:href="//a.example/a.png"></image>', '<image></image>'],
   ['what an element does when pressed or loaded', '<g onclick="alert(1)" onload="alert(1)" class="x"></g>', '<g class="x"></g>'],
   ['a remote address in a look', '<path style="fill:url(https://a.example/a.svg)" fill="url(#b)"></path>', '<path style="fill:none" fill="url(#b)"></path>'],
+  ['an element and an attribute it doesn’t know', '<g formaction="x" fill="red"><portal></portal></g>', '<g fill="red"></g>'],
+  ['characters a picture can’t have', '<g data-id="a\u0000b"><text>\u001b[31mred\u001b[0m</text></g>', '<g data-id="ab"><text>[31mred[0m</text></g>'],
   ['a remote sheet', '<style>@import "https://a.example/a.css";.a{fill:red}</style>', '<style>.a{fill:red}</style>'],
 ])('takes out %s', (_what, drawn, left) => expect(cleaned(drawn)).toBe(left));
 

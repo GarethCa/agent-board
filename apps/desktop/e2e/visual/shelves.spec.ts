@@ -2,7 +2,7 @@ import { expect, type Page } from '@playwright/test';
 import { createFakeGitHub, FAKE_GITHUB_STATE, type FakeGitHubPullRequest } from '@agent-board/tracker/testing';
 import { execFileSync } from 'node:child_process';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { closeAgent, launch, windowKey } from '../agent-helpers.ts';
+import { closeAgent, launch, spawnAt, windowKey } from '../agent-helpers.ts';
 import { makeRepo, pinPaths, pinRandomLooks, scenarioPicker, stillBoard } from '../demo-board.ts';
 import { removeDataDir, tempDataDir, test } from '../launch.ts';
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, pinNow, settle } from '../render.ts';
@@ -54,6 +54,16 @@ async function holdPulse(page: Page) {
   });
 }
 
+/** Waits until the board's `count` agents have each ended their first turn. */
+async function allFinished(page: Page, count: number): Promise<void> {
+  await expect
+    .poll(async () => {
+      const all = await page.evaluate(() => window.agentBoard.agents.list());
+      return all.length === count && all.every((agent) => agent.finishedAt !== null && (agent.state === 'idle' || agent.state === 'waiting'));
+    }, { timeout: 60_000 })
+    .toBe(true);
+}
+
 async function seedShelvedZone(page: Page, dir: string, github: ReturnType<typeof createFakeGitHub>): Promise<string> {
   const repo = makeRepo(dir, 'web-app');
   execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/web-app.git']);
@@ -63,14 +73,7 @@ async function seedShelvedZone(page: Page, dir: string, github: ReturnType<typeo
     return result.zone;
   }, repo);
   const spawn = (name: string, prompt: string | undefined, role?: string) =>
-    page.evaluate(
-      async (params) => {
-        const result = await window.agentBoard.agents.spawn(params);
-        if (result.status !== 'started') throw new Error(result.message);
-        return result.agent;
-      },
-      { zoneId: zone.id, name, ...(prompt === undefined ? {} : { prompt }), ...(role === undefined ? {} : { role }), cols: 100, rows: 30 },
-    );
+    spawnAt(page, { zoneId: zone.id, name, ...(prompt === undefined ? {} : { prompt }), ...(role === undefined ? {} : { role }) });
   // Read from the daemon, not the tiles: with this many, the board draws only those in view.
   const listed = (name: string) => page.evaluate(async (wanted) => (await window.agentBoard.agents.list()).find((agent) => agent.name === wanted), name);
   const settled = (names: readonly string[], ready: (agent: Agent) => boolean) =>
@@ -165,10 +168,10 @@ async function dragLabel(page: Page, dx: number, dy: number) {
 
 // A shelved zone of about 30 agents, so "at a glance" can be judged: zoomed out with the lead pinned top-left and Done
 // folded to its line; a needs-you stack fanned out by a jump to it; Done shown as chips; and the same zone in clusters.
-// In Classic and the Simplified design, light and dark.
-test('a zone of about 30 agents on status shelves (at a glance, a stack fanned out, Done shown) and in clusters, in both designs, light and dark', async () => {
+// Light and dark.
+test('a zone of about 30 agents on status shelves (at a glance, a stack fanned out, Done shown) and in clusters, light and dark', async () => {
   test.setTimeout(6 * 60_000);
-  const combos = (['classic', 'simplified'] as const).flatMap((design) => THEMES.map(({ theme, suffix }) => ({ design, theme, name: `${design === 'simplified' ? 'simplified-' : ''}shelves${suffix}` })));
+  const combos = THEMES.map(({ theme, suffix }) => ({ theme, name: `shelves${suffix}` }));
   needsBaselines(...combos.flatMap(({ name }) => [`${name}-overview`, `${name}-fanned`, `${name}-done`, `${name}-lanes`, ...['overview', 'placed', 'grid-overview', 'grid-pinned'].map((shot) => `${name.replace('shelves', 'clusters')}-${shot}`)]));
   const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [] });
   const { dir, env } = scratch('output');
@@ -187,17 +190,8 @@ test('a zone of about 30 agents on status shelves (at a glance, a stack fanned o
     await pinNow(page, seededAt);
     await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'shelves' }), zoneId);
     await expect(page.getByTestId('shelves')).toHaveCount(1);
-    for (const { design, theme, name } of combos) {
-      await page.evaluate(
-        async ({ design, mode }) => {
-          await window.agentBoard.design.set(design);
-          await window.agentBoard.appearance.set({ mode, theme: 'agent-board' });
-        },
-        { design, mode: theme },
-      );
-      // Classic marks nothing on the page; the Simplified design marks itself.
-      if (design === 'simplified') await expect(page.locator('html')).toHaveAttribute('data-design', 'simplified');
-      else await expect(page.locator('html')).not.toHaveAttribute('data-design', 'simplified');
+    for (const { theme, name } of combos) {
+      await page.evaluate((mode) => window.agentBoard.appearance.set({ mode, theme: 'agent-board' }), theme);
       await expect(page.locator('html')).toHaveAttribute('data-scheme', theme);
 
       // At a glance: needs you first on Doing, those at work, those waiting on review, those not started, Done folded.
@@ -209,7 +203,7 @@ test('a zone of about 30 agents on status shelves (at a glance, a stack fanned o
       await page.keyboard.press(windowKey('k'));
       await page.getByTestId('spotlight').getByRole('combobox').fill(NEEDS_YOU[1]!);
       await watchPulse(page);
-      await page.keyboard.press('Enter');
+      await page.keyboard.press('Shift+Enter');
       // Its stack of three, open: the three tiles fanned out below the shelves, the rest of the zone stepped back.
       const stack = page.getByTestId('shelf-stack').filter({ hasText: NEEDS_YOU[0]! });
       await expect(stack).toHaveAttribute('aria-expanded', 'true');
@@ -300,10 +294,10 @@ test('a zone of about 30 agents on status shelves (at a glance, a stack fanned o
 });
 
 // A zone in clusters with a huddle whose helper is inside its card, beside two lone tiles: the huddle draws as one tile,
-// with no outline or label, on the same grid as the tiles beside it. In Classic and the Simplified design, light and dark.
-test('a huddle holding its helper in its card draws as one tile in clusters, lined up with the lone tiles beside it, in both designs, light and dark', async () => {
+// with no outline or label, on the same grid as the tiles beside it. Light and dark.
+test('a huddle holding its helper in its card draws as one tile in clusters, lined up with the lone tiles beside it, light and dark', async () => {
   test.setTimeout(3 * 60_000);
-  const combos = (['classic', 'simplified'] as const).flatMap((design) => THEMES.map(({ theme, suffix }) => ({ design, theme, name: `${design === 'simplified' ? 'simplified-' : ''}clusters-huddle${suffix}` })));
+  const combos = THEMES.map(({ theme, suffix }) => ({ theme, name: `clusters-huddle${suffix}` }));
   needsBaselines(...combos.map(({ name }) => name));
   const { dir, env } = scratch('output');
   const dataDir = tempDataDir();
@@ -318,24 +312,12 @@ test('a huddle holding its helper in its card draws as one tile in clusters, lin
       return result.zone;
     }, repo);
     const spawn = (params: { name: string; huddleChat?: boolean; huddle?: string; role?: string }) =>
-      page.evaluate(
-        async (asked) => {
-          const result = await window.agentBoard.agents.spawn(asked);
-          if (result.status !== 'started') throw new Error(result.message);
-          return result.agent;
-        },
-        { zoneId: zone.id, prompt: params.name, cols: 100, rows: 30, ...params },
-      );
+      spawnAt(page, { zoneId: zone.id, prompt: params.name, ...params });
     const chat = await spawn({ name: 'Watch settings for a zone', huddleChat: true });
     await spawn({ name: 'Review the watch settings', huddle: chat.sessionId, role: 'reviewer' });
     await spawn({ name: 'Trim the bundle' });
     await spawn({ name: 'Retry failed webhooks' });
-    await expect
-      .poll(async () => {
-        const all = await page.evaluate(() => window.agentBoard.agents.list());
-        return all.length === 4 && all.every((agent) => agent.finishedAt !== null && (agent.state === 'idle' || agent.state === 'waiting'));
-      }, { timeout: 60_000 })
-      .toBe(true);
+    await allFinished(page, 4);
     await pinNow(page, seededAt);
     await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'clusters' }), zone.id);
     await expect(page.getByTestId('clusters')).toHaveCount(1);
@@ -344,16 +326,8 @@ test('a huddle holding its helper in its card draws as one tile in clusters, lin
     await expect(page.getByTestId('zone-cluster')).toHaveCount(3);
     await expect(page.locator('[data-testid="zone-cluster"][data-solo]')).toHaveCount(3);
     await expect(page.getByTestId('zone-cluster-label')).toHaveCount(0);
-    for (const { design, theme, name } of combos) {
-      await page.evaluate(
-        async ({ design, mode }) => {
-          await window.agentBoard.design.set(design);
-          await window.agentBoard.appearance.set({ mode, theme: 'agent-board' });
-        },
-        { design, mode: theme },
-      );
-      if (design === 'simplified') await expect(page.locator('html')).toHaveAttribute('data-design', 'simplified');
-      else await expect(page.locator('html')).not.toHaveAttribute('data-design', 'simplified');
+    for (const { theme, name } of combos) {
+      await page.evaluate((mode) => window.agentBoard.appearance.set({ mode, theme: 'agent-board' }), theme);
       await framed(page);
       // Every card's top on one line.
       const tops = await page.locator('.react-flow__node[data-id^="agent:"]').evaluateAll((nodes) => nodes.map((node) => Math.round(node.getBoundingClientRect().top)));
@@ -391,24 +365,8 @@ test('a zone in clusters saved far bigger than its clusters, its tiles saved far
     }, repo);
     const names = ['Trim the bundle', 'Retry failed webhooks', 'Paginate the orders list'];
     const agents: Agent[] = [];
-    for (const name of names) {
-      agents.push(
-        await page.evaluate(
-          async (asked) => {
-            const result = await window.agentBoard.agents.spawn(asked);
-            if (result.status !== 'started') throw new Error(result.message);
-            return result.agent;
-          },
-          { zoneId: zone.id, prompt: name, name, cols: 100, rows: 30 },
-        ),
-      );
-    }
-    await expect
-      .poll(async () => {
-        const all = await page.evaluate(() => window.agentBoard.agents.list());
-        return all.length === names.length && all.every((agent) => agent.finishedAt !== null && (agent.state === 'idle' || agent.state === 'waiting'));
-      }, { timeout: 60_000 })
-      .toBe(true);
+    for (const name of names) agents.push(await spawnAt(page, { zoneId: zone.id, prompt: name, name }));
+    await allFinished(page, names.length);
     await pinNow(page, seededAt);
     // Saved far right in a zone far wider than they need, then laid out in clusters.
     await page.evaluate(

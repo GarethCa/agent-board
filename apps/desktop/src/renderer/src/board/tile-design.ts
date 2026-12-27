@@ -1,5 +1,5 @@
 // Which design draws an agent's tile, a Settings choice kept in localStorage so every window hears it change: Porthole,
-// the default, today's tile (Classic's, or the calm tile under the Simplified design) or Shelf. The glance designs draw
+// the default, Classic or Shelf. The glance designs draw
 // the same facts (glance-tile.ts) and differ only in how they look.
 import { useSyncExternalStore } from 'react';
 import { storedValue } from '../stored-value';
@@ -11,7 +11,7 @@ export type TileDesign = (typeof TILE_DESIGNS)[number];
 export const TILE_DESIGN_CHOICES: readonly TileDesign[] = ['porthole', 'current', 'shelf'];
 
 /** The design a window draws before one is picked. */
-export const DEFAULT_TILE_DESIGN: TileDesign = 'porthole';
+const DEFAULT_TILE_DESIGN: TileDesign = 'porthole';
 
 const offered = (value: string | null | undefined): TileDesign | undefined => TILE_DESIGN_CHOICES.find((design) => design === value);
 

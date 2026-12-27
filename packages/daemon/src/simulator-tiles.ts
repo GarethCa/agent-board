@@ -2,7 +2,7 @@
 // on a simulator (`simctl-command.ts`), Xcode's list says which booted device that is, and the device gets a tile right
 // of that agent, or the tile it has says who drove it last. A tile made here whose device has shut down is used again. Nothing polls: simctl is asked once for each such command, once more before one that makes the device it drives, and as a tile is removed.
 import type { DatabaseSync } from 'node:sqlite';
-import type { Size } from './board-layout.ts';
+import { type Size, zoneCorner } from './board-layout.ts';
 import type { Clock } from './clock.ts';
 import type { PlacementTurn } from './orchestrator-layout.ts';
 import { SIMULATOR_TILE_SIZE, type Agent, type BoardPlace, type DaemonCall, type SimulatorDevice, type SimulatorItemData } from './protocol.ts';
@@ -139,7 +139,7 @@ export function createSimulatorTiles(options: SimulatorTilesOptions): SimulatorT
       return;
     }
     await options.placementTurn(agent.zoneId, async () => {
-      const spot = (await options.place(agent.sessionId, SIMULATOR_TILE_SIZE)) ?? { zoneId: agent.zoneId, x: 0, y: 0, boardId: agent.boardId };
+      const spot = (await options.place(agent.sessionId, SIMULATOR_TILE_SIZE)) ?? zoneCorner(agent);
       if (closed) return;
       await options.call('item.create', { kind: 'simulator', ...spot, ...SIMULATOR_TILE_SIZE, data: { ...data } });
     });

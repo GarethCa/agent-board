@@ -6,7 +6,7 @@
 import { AGENT_ERROR, type Agent, type ClosedKept } from './protocol.ts';
 import { RpcMethodError } from './rpc.ts';
 import { helpersOf } from './huddles.ts';
-import { unsavedWork } from './worktrees.ts';
+import { checkNoneInside, unsavedWork } from './worktrees.ts';
 
 /** How a close or delete goes. */
 export interface CloseHow {
@@ -68,23 +68,43 @@ export interface AgentCloserDeps {
   reviews: {
     /** The live reviewers of `sessionId`'s rounds. */
     reviewersOf(sessionId: string): string[];
-    /** Deletes `sessionId`'s reviewers, forced, then `remove`s it. */
-    deleteAgent(sessionId: string, why: string, remove: () => Promise<null>): Promise<null>;
+    /** Deletes `reviewers`, those of `sessionId`'s that go with it, forced, then `remove`s it. */
+    deleteAgent(sessionId: string, why: string, remove: () => Promise<null>, reviewers: string[]): Promise<null>;
   };
+  /** Whether a close of `sessionId` takes its helper or reviewer `other`: not one a delete of its own holds (`delete-holds.ts`). */
+  takes?: (sessionId: string, other: string) => boolean;
   /** `unsavedOf` but in tests. */
   unsaved?: (agent: Agent) => Promise<string | undefined>;
+  /** Throws when another worktree is inside the one at `worktree`: `checkNoneInside` but in tests. */
+  noneInside?: (repoRoot: string, worktree: string) => Promise<void>;
+  /** How long a close waits for the one before it: `CLOSE_WAIT_MS` but in tests. */
+  waitMs?: number;
   log(line: string): void;
 }
 
+/** Longer than a delete takes, and as long as a user's forced one may wait for a close that hangs. */
+const CLOSE_WAIT_MS = 30_000;
+
 export interface AgentCloser {
-  /** Closes or deletes `sessionId` as `how` says, or refuses before any agent goes. What a `keep` close kept, else null. */
+  /**
+   * Closes or deletes `sessionId` as `how` says, or refuses before any agent goes. What a `keep` close kept, else null.
+   * One close of an agent at a time: another asked for meanwhile waits, then looks afresh, as two at once each delete what
+   * the other is about to, and both can fail with the agent left. It waits no longer than `waitMs`, then goes ahead: the
+   * one before may hang on what the agent left in its worktree.
+   */
   closeAgent(sessionId: string, how: CloseHow): Promise<ClosedKept | null>;
+  /**
+   * The first look of a delete (`how` without `ends`), which takes nothing: refuses as `closeAgent` would, else answers
+   * with the agents that would go, `sessionId` with its helpers and reviewers.
+   */
+  check(sessionId: string, how: CloseHow): Promise<Agent[]>;
   /** What deleting `agent`'s worktree and branch would lose, by the one rule, or undefined: nothing, or it has none. */
   unsaved(agent: Agent): Promise<string | undefined>;
 }
 
 export function createAgentCloser(deps: AgentCloserDeps): AgentCloser {
-  const { agents, reviews, log } = deps;
+  const { agents, log, takes: takesWith = () => true } = deps;
+  const reviewersOf = (sessionId: string) => deps.reviews.reviewersOf(sessionId).filter((id) => takesWith(sessionId, id));
   const unsavedOfAny = deps.unsaved ?? unsavedOf;
   const unsaved = async (agent: Agent) => (agent.ownsWorktree ? unsavedOfAny(agent) : (await agents.leftOf(agent.sessionId))?.why);
   /** Whether `how` lets unsaved work refuse it: a worktree kept loses nothing. */
@@ -97,6 +117,21 @@ export function createAgentCloser(deps: AgentCloserDeps): AgentCloser {
       if (agent === undefined) continue;
       const reason = await unsaved(agent);
       if (reason !== undefined) throw new UnsavedWorkError(agent, reason);
+    }
+  };
+
+  const noneInside = deps.noneInside ?? checkNoneInside;
+  /**
+   * Refuses when another worktree is inside one of those that `going` take with them, forced or not: before any agent is
+   * ended, as its delete would refuse only then.
+   */
+  const refuseInside = async (going: Agent[]) => {
+    for (const { sessionId, name, repoRoot, worktree, ownsWorktree } of going) {
+      const path = ownsWorktree ? worktree : (await agents.leftOf(sessionId))?.path;
+      if (path === undefined) continue;
+      await noneInside(repoRoot, path).catch((error: Error) => {
+        throw new Error(`${name}: ${error.message}`, { cause: error });
+      });
     }
   };
 
@@ -121,7 +156,7 @@ export function createAgentCloser(deps: AgentCloserDeps): AgentCloser {
     }
     // A delete looks once more just before the kill: helpers and reviewers went since its first look.
     if (how.ends !== true && refuses(how) && agent !== undefined) {
-      const reviewers = how.checkReviewers === true ? reviews.reviewersOf(sessionId).flatMap((id) => agents.get(id) ?? []) : [];
+      const reviewers = how.checkReviewers === true ? reviewersOf(sessionId).flatMap((id) => agents.get(id) ?? []) : [];
       await refuse([...reviewers, agent]);
       for (const each of [...reviewers, agent]) {
         const now = agents.get(each.sessionId);
@@ -129,40 +164,85 @@ export function createAgentCloser(deps: AgentCloserDeps): AgentCloser {
       }
     }
     // Checked by this close's own rule: never again by another.
-    await reviews.deleteAgent(sessionId, how.why, () => agents.delete(sessionId, how.why, true, keep.worktree, keep.branch).then(() => null));
+    await deps.reviews.deleteAgent(sessionId, how.why, () => agents.delete(sessionId, how.why, true, keep.worktree, keep.branch).then(() => null), reviewersOf(sessionId));
     return kept;
   };
+
+  /** What a close of `sessionId` as `how` says takes and checks, once a worktree inside one that goes has not refused it. */
+  const look = async (sessionId: string, how: CloseHow) => {
+    const agent = agents.get(sessionId);
+    const helperHow: CloseHow =
+      how.helpers === 'as-agent'
+        ? how
+        : {
+            why: how.why,
+            ...(how.ends === true ? { ends: true } : {}),
+            ...(how.checkReviewers === true ? { checkReviewers: true } : {}),
+            ...(how.recheck === undefined ? {} : { recheck: how.recheck }),
+            unsaved: 'refuse',
+          };
+    // Its own reviewers go as reviewers, after the helpers.
+    const helpers = agent === undefined ? [] : helpersOf(agents.list(), sessionId).filter((helper) => helper.reviewOf !== sessionId && takesWith(sessionId, helper.sessionId));
+    const allReviewers = [sessionId, ...helpers.map((helper) => helper.sessionId)].flatMap(reviewersOf).flatMap((id) => agents.get(id) ?? []);
+    const reviewers = how.checkReviewers === true ? allReviewers : [];
+    /** Whether a close as `by` says takes the worktree whatever is in it: one that keeps unsaved work keeps this too. */
+    const takes = (by: CloseHow) => by.keep?.worktree !== true && by.unsaved !== 'keep';
+    await refuseInside([...(takes(helperHow) ? helpers : []), ...allReviewers, ...(agent !== undefined && takes(how) ? [agent] : [])]);
+    const checked = [...(refuses(helperHow) ? helpers : []), ...reviewers, ...(agent !== undefined && refuses(how) ? [agent] : [])];
+    return { agent, helperHow, helpers, checked, going: [...helpers, ...allReviewers, ...(agent === undefined ? [] : [agent])] };
+  };
+
+  const close = async (sessionId: string, how: CloseHow): Promise<ClosedKept | null> => {
+    const { agent, helperHow, helpers, checked } = await look(sessionId, how);
+    // A close ends the agent itself before its one look, as it is closing it anyway.
+    await refuse(how.ends === true ? checked.filter((each) => each !== agent) : checked);
+    if (how.ends === true && checked.length > 0) {
+      for (const each of checked) await end(each.sessionId, how.why);
+      await refuse(checked);
+    }
+    for (const helper of helpers) if (agents.get(helper.sessionId) !== undefined) await remove(helper.sessionId, helperHow);
+    return remove(sessionId, how);
+  };
+
+  /** The last close asked for of each agent, until it is over. */
+  const closing = new Map<string, Promise<void>>();
+
+  /** Waits for `before`, a close of `sessionId`, to be over, for `waitMs` at most. */
+  const waitFor = (sessionId: string, before: Promise<void>) =>
+    new Promise<void>((resolve) => {
+      const { waitMs = CLOSE_WAIT_MS } = deps;
+      const limit = setTimeout(() => {
+        log(`closing ${sessionId} though its close before this one was not over after ${waitMs / 1000} s`);
+        resolve();
+      }, waitMs);
+      void before.then(() => {
+        clearTimeout(limit);
+        resolve();
+      });
+    });
 
   return {
     unsaved,
 
+    async check(sessionId, how) {
+      const { checked, going } = await look(sessionId, how);
+      await refuse(checked);
+      return going;
+    },
+
     async closeAgent(sessionId, how) {
-      const agent = agents.get(sessionId);
-      const helperHow: CloseHow =
-        how.helpers === 'as-agent'
-          ? how
-          : {
-              why: how.why,
-              ...(how.ends === true ? { ends: true } : {}),
-              ...(how.checkReviewers === true ? { checkReviewers: true } : {}),
-              ...(how.recheck === undefined ? {} : { recheck: how.recheck }),
-              unsaved: 'refuse',
-            };
-      // Its own reviewers go as reviewers, after the helpers.
-      const helpers = agent === undefined ? [] : helpersOf(agents.list(), sessionId).filter((helper) => helper.reviewOf !== sessionId);
-      const reviewers =
-        how.checkReviewers === true
-          ? [sessionId, ...helpers.map((helper) => helper.sessionId)].flatMap((id) => reviews.reviewersOf(id)).flatMap((id) => agents.get(id) ?? [])
-          : [];
-      const checked = [...(refuses(helperHow) ? helpers : []), ...reviewers, ...(agent !== undefined && refuses(how) ? [agent] : [])];
-      // A close ends the agent itself before its one look, as it is closing it anyway.
-      await refuse(how.ends === true ? checked.filter((each) => each !== agent) : checked);
-      if (how.ends === true && checked.length > 0) {
-        for (const each of checked) await end(each.sessionId, how.why);
-        await refuse(checked);
+      const before = closing.get(sessionId);
+      const asked = before === undefined ? close(sessionId, how) : waitFor(sessionId, before).then(() => close(sessionId, how));
+      const over = asked.then(
+        () => {},
+        () => {},
+      );
+      closing.set(sessionId, over);
+      try {
+        return await asked;
+      } finally {
+        if (closing.get(sessionId) === over) closing.delete(sessionId);
       }
-      for (const helper of helpers) if (agents.get(helper.sessionId) !== undefined) await remove(helper.sessionId, helperHow);
-      return remove(sessionId, how);
     },
   };
 }

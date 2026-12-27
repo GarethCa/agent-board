@@ -2,25 +2,9 @@ import { expect } from '@playwright/test';
 import { GLANCE_STATES } from '../../src/renderer/src/board/glance-tile.ts';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, expectAgeWhole, expectCaptainClear, expectControlsClear, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
+import { SHOT, clearOfAction, expectAgeWhole, expectCaptainClear, expectControlsClear, expectPairMark, hoverReviewers, inside, needsBaselines, THEMES, launchGallery, gallerySection, shootAtRest } from './shared.ts';
 
 test.use({ viewport: null });
-
-// Whether every shown child of a band ends before its action starts, and the action ends inside it (true when it has no action).
-function clearOfAction(band: Element): boolean {
-  const action = band.querySelector('.shelf-tile-act');
-  if (action === null) return true;
-  const { left: start, right: end } = action.getBoundingClientRect();
-  if (end > band.getBoundingClientRect().right + 0.5) return false;
-  const corner = action.parentElement!;
-  return [...band.children].filter((each) => each !== corner && getComputedStyle(each).display !== 'none').every((each) => each.getBoundingClientRect().right <= start + 0.5);
-}
-
-// Whether every shown child of a band ends inside it.
-function inside(band: Element): boolean {
-  const end = band.getBoundingClientRect().right + 0.5;
-  return [...band.children].filter((each) => getComputedStyle(each).display !== 'none').every((each) => each.getBoundingClientRect().right <= end);
-}
 
 // The tiles hovered: one that wants the user (its action in its age's place), one at work, and one done.
 const HOVERED = ['permission', 'working', 'done'] as const;
@@ -42,7 +26,7 @@ for (const { theme, suffix } of THEMES) {
       `shelf-tile-needs-icons${suffix}`,
     );
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('shelf-tile-gallery'));
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('shelf-tile-gallery'));
     try {
       const gallery = window.getByTestId('shelf-tile-gallery');
       // One per state, two reviewers at work (one with a long name), a builder beside its reviewer, the Captain, one with a long name, a line at the cap and long tags, a reviewer with the fullest band, and one with a prompt row.
@@ -74,9 +58,7 @@ for (const { theme, suffix } of THEMES) {
       await expect.soft(reviewerLong).toHaveScreenshot(`shelf-tile-reviewer-long${suffix}.png`, SHOT);
       // A builder and its reviewer side by side show the same name: only the reviewer has the mark after it.
       const pair = window.getByTestId('shelf-tile-reviewer-pair');
-      await expect(pair.locator('.glance-tile-name')).toHaveText(['Fix login redirect', 'Fix login redirect']);
-      await expect(pair.getByTestId('agent-tile').first().getByTestId('tile-reviewer-mark')).toHaveCount(0);
-      await expect(pair.getByTestId('agent-tile').last().getByTestId('tile-reviewer-mark')).toBeVisible();
+      await expectPairMark(pair);
       await expect.soft(pair).toHaveScreenshot(`shelf-tile-reviewer-pair${suffix}.png`, SHOT);
       const captain = window.getByTestId('shelf-tile-captain');
       await expectCaptainClear(captain);
@@ -109,34 +91,25 @@ for (const { theme, suffix } of THEMES) {
         await expect(tile.getByTestId('tile-controls')).toHaveCSS('opacity', '1');
         await expectControlsClear(tile);
         // Its action keeps its own room in the band: nothing shown there runs under it.
-        expect(await tile.getByTestId('tile-band').evaluate(clearOfAction)).toBe(true);
+        expect(await tile.getByTestId('tile-band').evaluate(clearOfAction, '.shelf-tile-act')).toBe(true);
         await expect.soft(tile).toHaveScreenshot(`shelf-tile-${state}-hover${suffix}.png`, SHOT);
       }
       // A hovered reviewer shows its tray and its mark, the mark clear of the tray, a long name cut short before both.
-      for (const name of ['reviewer-working', 'reviewer-long'] as const) {
-        const tile = window.getByTestId(`shelf-tile-${name}`);
-        await tile.scrollIntoViewIfNeeded();
-        await tile.getByTestId('tile-band').hover();
-        await expect(tile.getByTestId('tile-controls')).toHaveCSS('opacity', '1');
-        await expect(tile.getByTestId('tile-reviewer-mark')).toHaveCount(1);
-        await expectControlsClear(tile);
-      }
+      await hoverReviewers(window, 'shelf-tile', 'tile-band');
       await expect.soft(window.getByTestId('shelf-tile-reviewer-long')).toHaveScreenshot(`shelf-tile-reviewer-long-hover${suffix}.png`, SHOT);
       // The fullest band on hover: its action still has its own room.
       await full.scrollIntoViewIfNeeded();
       await full.getByTestId('tile-band').hover();
       await expect(full.getByTestId('tile-controls')).toHaveCSS('opacity', '1');
       await expectControlsClear(full);
-      expect(await full.getByTestId('tile-band').evaluate(clearOfAction)).toBe(true);
+      expect(await full.getByTestId('tile-band').evaluate(clearOfAction, '.shelf-tile-act')).toBe(true);
       await window.evaluate(() => {
         localStorage.setItem('agent-board.character-style', 'off');
         location.reload();
       });
       await expect(gallery.getByTestId('tile-peek')).toHaveCount(0);
       await pinFonts(window);
-      await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.getByTestId('shelf-tile-needs')).toHaveScreenshot(`shelf-tile-needs-icons${suffix}.png`, SHOT);
+      await shootAtRest(window, window.getByTestId('shelf-tile-needs'), `shelf-tile-needs-icons${suffix}.png`);
     } finally {
       await app.close();
       await removeDataDir(dataDir);

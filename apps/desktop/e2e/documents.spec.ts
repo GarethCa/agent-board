@@ -1,10 +1,9 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { launch, screen, sessionWindow, setClickOpens, spawnAgent, tile, TURN_MS, windowKey } from './agent-helpers.ts';
-import { browseForZone, OWN_TAB, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
-import { scratch } from './scratch.ts';
+import { latestAgent, screen, sessionWindow, setClickOpens, shrinkWindow, spawnNew, tile, TURN_MS, windowKey, withApp } from './agent-helpers.ts';
+import { OWN_TAB, test } from './launch.ts';
 import { centreOf, drag, settledBox } from './board-helpers.ts';
 import { putDocsOnBoard, showTileParts } from './settings-helpers.ts';
 
@@ -16,37 +15,18 @@ import { putDocsOnBoard, showTileParts } from './settings-helpers.ts';
 const agentTile = (window: Page, agent: Agent) => tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`));
 const docView = (window: Page) => sessionWindow(window).getByTestId('document-view');
 
-async function spawn(page: Page, prompt: string): Promise<Agent> {
-  const before = await page.evaluate(() => window.agentBoard.agents.list());
-  await spawnAgent(page, 'monorepo', prompt);
-  const after = await page.evaluate(() => window.agentBoard.agents.list());
-  return after.find((agent) => !before.some((known) => known.sessionId === agent.sessionId))!;
-}
-
-/** The agent as the daemon has it now. */
-const latest = (page: Page, agent: Agent) => page.evaluate((sessionId) => window.agentBoard.agents.list().then((all) => all.find((each) => each.sessionId === sessionId)!), agent.sessionId);
-
-async function withApp(body: (window: Page, app: ElectronApplication) => Promise<void>, { docsOnBoard = true } = {}): Promise<void> {
-  const setup = scratch('ask-plan');
-  const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, setup.env);
-  try {
-    await showTileParts(window, ['chips']);
-    if (docsOnBoard) await putDocsOnBoard(window);
-    await pickFolderNext(app, setup.repo);
-    await browseForZone(window);
-    await body(window, app);
-  } finally {
-    await app.close();
-    await removeDataDir(dataDir);
-    rmSync(setup.dir, { recursive: true, force: true });
-  }
-}
+const withDocs = (body: (window: Page, app: ElectronApplication) => Promise<void>, { docsOnBoard = true } = {}) =>
+  withApp(body, {
+    before: async (window) => {
+      await showTileParts(window, ['chips']);
+      if (docsOnBoard) await putDocsOnBoard(window);
+    },
+  });
 
 test('by default a document asked for on the board gets no card: it is listed with its agent, and ⌘K opens it', async () => {
-  await withApp(
+  await withDocs(
     async (window) => {
-      const agent = await spawn(window, 'Doc on the board: docs/release-plan.md');
+      const agent = await spawnNew(window, 'Doc on the board: docs/release-plan.md');
       await expect(agentTile(window, agent).getByTestId('tile-docs')).toHaveText('1 doc');
       await expect(window.getByTestId('doc-card')).toHaveCount(0);
 
@@ -61,8 +41,8 @@ test('by default a document asked for on the board gets no card: it is listed wi
 });
 
 test('a document shown on the board is a card beside its agent; its Document tab edits the file and tells the agent the diff', async () => {
-  await withApp(async (window) => {
-    const agent = await spawn(window, 'Doc on the board: docs/release-plan.md');
+  await withDocs(async (window) => {
+    const agent = await spawnNew(window, 'Doc on the board: docs/release-plan.md');
 
     const card = window.getByTestId('doc-card');
     await expect(card).toBeVisible();
@@ -88,7 +68,7 @@ test('a document shown on the board is a card beside its agent; its Document tab
 
     await expect(docView(window)).toHaveAttribute('data-mode', 'read');
     await expect(docView(window).getByTestId('doc-meta')).toContainText('v2 · written by you');
-    const saved = await latest(window, agent);
+    const saved = await latestAgent(window, agent);
     expect(readFileSync(join(saved.worktree, 'docs/release-plan.md'), 'utf8')).toBe('# Release 1.4 plan\n\n## Order\nHold the pin bump to 1.5.\n');
     await expect(card).toContainText('you edited');
 
@@ -98,7 +78,7 @@ test('a document shown on the board is a card beside its agent; its Document tab
     await expect(screen(window)).toContainText('+ Hold the pin bump to 1.5.', { timeout: TURN_MS });
 
     // The card collapses to a slim bar and back, and taken off the board, the document stays the agent's.
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await card.click();
     await window.getByRole('button', { name: 'Collapse to a bar' }).click();
     await expect(card).toHaveAttribute('data-collapsed', 'true');
@@ -113,8 +93,8 @@ test('a document shown on the board is a card beside its agent; its Document tab
 });
 
 test('Save and ⌘S never write over a version the agent saved while the user was editing: only Keep mine does', async () => {
-  await withApp(async (window) => {
-    const agent = await spawn(window, 'Doc: plan.md');
+  await withDocs(async (window) => {
+    const agent = await spawnNew(window, 'Doc: plan.md');
     await expect(agentTile(window, agent).getByTestId('tile-docs')).toHaveText('1 doc');
     await agentTile(window, agent).getByTestId('tile-docs').click();
     await docView(window).getByRole('button', { name: 'Edit' }).click();
@@ -122,7 +102,7 @@ test('Save and ⌘S never write over a version the agent saved while the user wa
     await source.fill('# Release 1.4 plan\n\nMine.\n');
 
     // The agent writes the file again meanwhile.
-    const path = join((await latest(window, agent)).worktree, 'plan.md');
+    const path = join((await latestAgent(window, agent)).worktree, 'plan.md');
     writeFileSync(path, '# Release 1.4 plan\n\nThe agent’s new section.\n');
     const banner = docView(window).getByTestId('doc-rewritten');
     await expect(banner).toContainText(`${agent.name} saved v2 while you were editing.`);
@@ -142,12 +122,12 @@ test('Save and ⌘S never write over a version the agent saved while the user wa
 });
 
 test('a long Markdown document reads with its contents rail, its findings fold and open, and it reopens where the reader left it, its findings still open', async () => {
-  await withApp(async (window) => {
-    const agent = await spawn(window, 'Doc: plan.md');
+  await withDocs(async (window) => {
+    const agent = await spawnNew(window, 'Doc: plan.md');
     await expect(agentTile(window, agent).getByTestId('tile-docs')).toHaveText('1 doc');
     const sections = Array.from({ length: 12 }, (_, at) => `## Step ${at + 1}\n\n${'Merge it once the gate is green, then tell the team. '.repeat(12)}\n`);
     const long = ['# Release 1.4 plan', '', '## Findings', '', '1. **[blocker] The pin bump breaks the build.** It needs the new lockfile.', '2. [minor] A typo in the notes.', '', ...sections].join('\n');
-    const path = join((await latest(window, agent)).worktree, 'plan.md');
+    const path = join((await latestAgent(window, agent)).worktree, 'plan.md');
     writeFileSync(path, long);
     await agentTile(window, agent).getByTestId('tile-docs').click();
     const body = docView(window).getByTestId('doc-body');
@@ -203,7 +183,7 @@ test('a long Markdown document reads with its contents rail, its findings fold a
     await expect(docView(window).getByRole('button', { name: 'Back to the top' })).toBeVisible();
 
     // Closed and opened again, it is where it was.
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
     await agentTile(window, agent).getByTestId('tile-docs').click();
     await expect(body).toContainText('Step 13');
@@ -213,8 +193,8 @@ test('a long Markdown document reads with its contents rail, its findings fold a
 });
 
 test('esc leaves Edit with nothing written, and an HTML document is view-only with comments for the agent', async () => {
-  await withApp(async (window) => {
-    const agent = await spawn(window, 'Doc: notes/plan.md');
+  await withDocs(async (window) => {
+    const agent = await spawnNew(window, 'Doc: notes/plan.md');
     await expect(agentTile(window, agent).getByTestId('tile-docs')).toHaveText('1 doc');
     await agentTile(window, agent).getByTestId('tile-docs').click();
     await expect(docView(window)).toBeVisible();
@@ -232,15 +212,26 @@ test('esc leaves Edit with nothing written, and an HTML document is view-only wi
     await expect(source).toBeFocused();
     await expect(sessionWindow(window)).toBeVisible();
     await expect(source).toHaveValue('Not this.');
+    // Nor does a click on the board beside it, left or right, which leaves the board as it was.
+    await shrinkWindow(window);
+    const win = (await sessionWindow(window).boundingBox())!;
+    for (const button of ['left', 'right'] as const) {
+      await window.mouse.click(win.x + win.width + 20, 20, { button });
+      await expect(source).toBeFocused();
+      await expect(window.getByRole('menu')).toHaveCount(0);
+    }
+    await expect(sessionWindow(window)).toBeVisible();
+    await expect(source).toHaveValue('Not this.');
+    await sessionWindow(window).getByRole('button', { name: 'Maximise session window' }).click();
     await source.press('Escape');
     await expect(docView(window)).toHaveAttribute('data-mode', 'read');
     // The window stays open: the first esc was the editor's.
     await expect(sessionWindow(window)).toBeVisible();
-    expect((await latest(window, agent)).docs[0]).toMatchObject({ version: 1, writtenBy: 'agent' });
+    expect((await latestAgent(window, agent)).docs[0]).toMatchObject({ version: 1, writtenBy: 'agent' });
 
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
-    const page = await spawn(window, 'Doc: bench.html');
+    const page = await spawnNew(window, 'Doc: bench.html');
     await expect(agentTile(window, page).getByTestId('tile-docs')).toHaveText('1 doc');
     await agentTile(window, page).getByTestId('tile-docs').click();
     await expect(docView(window)).toHaveAttribute('data-format', 'html');
@@ -257,8 +248,8 @@ test('esc leaves Edit with nothing written, and an HTML document is view-only wi
 });
 
 test('Markdown in an expanded tile selects with a mouse drag and copies, and only the Edit button opens the editor', async () => {
-  await withApp(async (window, app) => {
-    const agent = await spawn(window, 'Doc on the board: docs/release-plan.md');
+  await withDocs(async (window, app) => {
+    const agent = await spawnNew(window, 'Doc on the board: docs/release-plan.md');
     await setClickOpens(window, 'Expand in place');
     await agentTile(window, agent).dblclick();
     const expanded = window.getByTestId('expanded-tile');
@@ -297,8 +288,8 @@ test('Markdown in an expanded tile selects with a mouse drag and copies, and onl
 });
 
 test('a selected document card resizes from a side and a corner, undoes in one step, and keeps its size through the slim bar', async () => {
-  await withApp(async (page) => {
-    await spawn(page, 'Doc on the board: docs/long-plan.md');
+  await withDocs(async (page) => {
+    await spawnNew(page, 'Doc on the board: docs/long-plan.md');
     const card = page.getByTestId('doc-card');
     // How many of the preview's lines show whole inside the card, not clipped.
     const shownLines = () =>
@@ -341,8 +332,8 @@ test('a selected document card resizes from a side and a corner, undoes in one s
 });
 
 test('⌘F in a Markdown document opens a find bar with a count; ↵ and ⇧↵ step through the matches and esc closes it', async () => {
-  await withApp(async (window) => {
-    const agent = await spawn(window, 'Doc: plan.md');
+  await withDocs(async (window) => {
+    const agent = await spawnNew(window, 'Doc: plan.md');
     await agentTile(window, agent).getByTestId('tile-docs').click();
     const body = docView(window).getByTestId('doc-body');
     await expect(body).toContainText('Merge the flake fix first');

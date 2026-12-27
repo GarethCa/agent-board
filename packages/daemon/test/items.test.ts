@@ -179,18 +179,6 @@ describe('board items over the socket', () => {
       expect(await client.call('item.list')).toEqual([item]);
     });
 
-    it("puts a removed zone's items back on the board where they were", async () => {
-      const client = await connectTestClient(await startTestDaemon());
-      const zone = await client.call('zone.add', { path: tempRepo(), x: 100, y: 200 });
-      const item = await client.call('item.create', sticky({ zoneId: zone.id, x: 30, y: 40 }));
-
-      await client.call('zone.remove', { id: zone.id });
-
-      expect(await client.call('item.list')).toEqual([
-        { ...item, zoneId: null, x: 130, y: 240, updatedAt: expect.any(String) as unknown },
-      ]);
-    });
-
     it('tells every client about the items a removed zone leaves on the board', async () => {
       const daemon = await startTestDaemon();
       const client = await connectTestClient(daemon);
@@ -202,7 +190,7 @@ describe('board items over the socket', () => {
       await client.call('zone.remove', { id: zone.id });
 
       const moved = (await client.call('item.list')).find((item) => item.id === inside.id);
-      expect(moved).toMatchObject({ zoneId: null, x: 130, y: 240 });
+      expect(moved).toEqual({ ...inside, zoneId: null, x: 130, y: 240, updatedAt: expect.any(String) as unknown });
       await other.waitFor(
         (event): event is ItemUpdatedEvent =>
           event.type === 'item.updated' && event.item.id === inside.id && event.item.zoneId === null,

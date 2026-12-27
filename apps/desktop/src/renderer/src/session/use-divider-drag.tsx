@@ -1,8 +1,6 @@
 import { useEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
 import { setSplitRatio, type SplitTree } from '@agent-board/daemon/pane-layout';
-import { paneGeometry, ratioAt, type Divider, type PaneGeometry } from './pane-geometry';
-
-const percent = (fraction: number) => `${fraction * 100}%`;
+import { paneGeometry, percent, ratioAt, type Divider, type PaneGeometry } from './pane-geometry';
 
 /**
  * Drags the dividers of a split tree laid out flat in `container` (a shell's panes, or a window's), each pane by `idOf`: a

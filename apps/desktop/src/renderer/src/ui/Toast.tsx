@@ -100,10 +100,13 @@ export function ToastProvider({ children }: { children: ReactNode }) {
 
 /** The app's toasts. */
 export function useToast(): Toasts {
-  const toasts = use(ToastContext);
+  const toasts = useToastOnPress();
   if (toasts === undefined) throw new Error('useToast needs a ToastProvider');
   return toasts;
 }
+
+/** The app's toasts, for what is drawn in many places and shows one only once pressed: none where no window holds them. */
+export const useToastOnPress = (): Toasts | undefined => use(ToastContext);
 
 const TONE_ICONS: Record<ToastTone, ReactNode> = {
   info: <Info aria-hidden />,

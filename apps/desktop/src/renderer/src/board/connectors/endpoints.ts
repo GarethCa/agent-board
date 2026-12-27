@@ -4,7 +4,7 @@ import type { ConnectorChange, ItemChange } from '../../../../preload/api';
 import { ITEM_NODE_PREFIX } from '../items/items';
 import { AGENT_NODE_PREFIX, EXTERNAL_NODE_PREFIX, SHELL_NODE_PREFIX } from '../tiles';
 import type { ChangeBacklog } from '../change-backlog';
-import type { Rect } from '../../geometry';
+import { centreOf, type Rect } from '../../geometry';
 
 /** The React Flow edge type of a connector, apart from the flow edges (M2) the board will draw. */
 const CONNECTOR_EDGE_TYPE = 'connector';
@@ -151,7 +151,6 @@ export function sidePoint(rect: Rect, side: ConnectorSide, share: number): { x: 
   return { x: side === 'left' ? rect.x : rect.x + rect.width, y: rect.y + rect.height * share };
 }
 
-const centreOf = (rect: Rect) => ({ x: rect.x + rect.width / 2, y: rect.y + rect.height / 2 });
 const measured = (rect: Rect | undefined): rect is Rect => rect !== undefined && rect.width > 0 && rect.height > 0;
 
 /**

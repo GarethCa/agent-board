@@ -1,5 +1,6 @@
 import { WORK_CATEGORIES, type Agent, type NeedsYouShows, type WaitingOn, type WorkCategory, type Zone } from '@agent-board/daemon/protocol';
 import { WORK_CATEGORY_GROUP, WORK_CATEGORY_LABELS, WORK_GROUP_LABELS, workCategory } from '@agent-board/daemon/work-category';
+import { firstLine } from '@agent-board/daemon/text-words';
 
 /** One agent as the Overview shows it: a card in its project's column, in its category's group. */
 export interface OverviewThread {
@@ -22,8 +23,6 @@ export interface OverviewThread {
   changedAt: string;
   /** Whether it changed since the user last looked. */
   fresh: boolean;
-  /** Its PR as `#n`: the open one, else its newest; null without one. */
-  pr: string | null;
   /** What a search reads, lower case. */
   haystack: string;
 }
@@ -92,7 +91,7 @@ export function overviewThreads(agents: readonly Agent[], { shows, seenAt }: { s
     const since = reading.since ?? agent.stateSince;
     const changedAt = latest([agent.stateSince, agent.status?.updatedAt, agent.workCategory?.setAt]);
     // Never the board's reason: it is a fragment ("its usage limit"), kept for the tooltip and the card's name.
-    const line = agent.status?.summary || firstLine(agent.lastMessage) || '';
+    const line = agent.status?.summary || firstLine(agent.lastMessage ?? '');
     const chip = reading.label ?? WORK_CATEGORY_LABELS[reading.category];
     const open = agent.pullRequests.find((pr) => pr.state === 'open') ?? agent.pullRequests[0];
     const pr = open === undefined ? null : `#${open.number}`;
@@ -110,7 +109,6 @@ export function overviewThreads(agents: readonly Agent[], { shows, seenAt }: { s
       since,
       changedAt,
       fresh: Date.parse(changedAt) > seen,
-      pr,
       haystack,
     });
   }
@@ -223,10 +221,6 @@ export function initials(who: string): string {
     .map((word) => word[0])
     .join('')
     .toUpperCase();
-}
-
-function firstLine(text: string | null): string {
-  return text?.split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
 }
 
 function latest(times: readonly (string | null | undefined)[]): string {

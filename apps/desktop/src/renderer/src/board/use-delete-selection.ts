@@ -3,7 +3,7 @@ import type { Edge } from '@xyflow/react';
 import type { Agent, BoardItem, Shell, Whiteboard, Zone } from '@agent-board/daemon/protocol';
 import { liveShellCount } from '../session/tabs';
 import { boardKeysBlocked, SESSION_SURFACES } from './board-shortcuts';
-import { deleteLines, needsConfirmation, type DeleteTargets, type PendingDelete } from './editing/delete-plan';
+import { deleteLines, endingWith, needsConfirmation, type DeleteTargets, type PendingDelete } from './editing/delete-plan';
 import { zoneDeleteText, type ZoneToDelete } from './editing/delete-zones';
 import { selectedNodes } from './editing/selection';
 import type { useEditing } from './editing/use-editing';
@@ -15,6 +15,7 @@ import { isSessionTile, isZone, type BoardNode } from './tiles';
 interface DeleteSelectionOptions {
   editing: ReturnType<typeof useEditing>;
   nodesRef: RefObject<BoardNode[]>;
+  agentsRef: RefObject<Agent[]>;
   /** Undefined until listed. */
   shellsRef: RefObject<Shell[] | undefined>;
   selectedConnectorsRef: RefObject<ReadonlySet<string>>;
@@ -49,6 +50,7 @@ interface DeleteSelectionOptions {
 export function useDeleteSelection({
   editing,
   nodesRef,
+  agentsRef,
   shellsRef,
   selectedConnectorsRef,
   tileActions,
@@ -91,8 +93,9 @@ export function useDeleteSelection({
     if (sessions.length === 0 && zones.length === 0 && crews.length === 0) return editing.deleteSelection();
     // What is selected now: the confirmation may wait, and a zone's delete takes a while.
     const picked = editing.selectedForDelete();
+    const agents = sessions.flatMap((node) => node.data.agent ?? []);
     const targets: DeleteTargets = {
-      agents: sessions.flatMap((node) => node.data.agent ?? []),
+      agents,
       shells: sessions.flatMap((node) =>
         node.data.shell === undefined ? [] : [{ name: node.data.shell.name, live: liveShellCount({ kind: 'shell', shell: node.data.shell }, shellsRef.current ?? []) > 0 }],
       ),
@@ -101,6 +104,7 @@ export function useDeleteSelection({
       connectors: selectedConnectorsRef.current.size,
       crews: crews.map((card) => crewCardData(card.data).title),
       agentShells: new Map(sessions.flatMap((node) => (node.data.agent === undefined ? [] : [[node.data.agent.sessionId, liveShellCount({ kind: 'agent', agent: node.data.agent }, shellsRef.current ?? [])]]))),
+      endingToo: endingWith(agentsRef.current, agents.map((agent) => agent.sessionId), shellsRef.current ?? []),
     };
     const whiteboards = leftBehindBy(targets.agents);
     if (zones.length > 0) {

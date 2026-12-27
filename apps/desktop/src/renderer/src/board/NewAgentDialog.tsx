@@ -21,7 +21,6 @@ import { ChipRow } from './ChipRow';
 import { RepoChip, repoParam, type RepoValue } from './RepoField';
 import { useCheckoutWarning } from './checkout-warning';
 import { keyText } from '../keys/registry';
-import { useTechnicalDetails } from '../technical';
 import { useAction } from '../use-action';
 import { parseEnvLines } from './launch-env';
 import { huddleParams, kindOptions, kindToRemember, rememberedKindFrom, type SheetKind } from './new-agent-kind';
@@ -47,7 +46,7 @@ interface NewAgentDialogProps {
   onZoneChanged(zone: Zone): void;
   /** A crew prefab was picked, under Crew: its prompt box takes this sheet's place. */
   onCrew(prefab: LibraryPrefab): void;
-  /** All prefabs… was picked, under Crew. */
+  /** Crew library… was picked, under Crew. */
   onCrewLibrary(): void;
 }
 
@@ -99,12 +98,6 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
       options={kindOptions(crewable)}
     />
   );
-  // Under the Simplified design the model, reasoning and role chips go with Show technical details: switching it off puts
-  // them back to their defaults, so nothing they set stays on the dialog with no chip to change it.
-  const technicalShown = useTechnicalDetails();
-  useEffect(() => {
-    if (!technicalShown) setSetup((current) => ({ ...current, model: '', effort: '', role: null }));
-  }, [technicalShown]);
   const candidates = reviewable(zone, agents);
   /** A group (a zone with no repo of its own) asks which repo the agent works in; a repo zone's agent works in its own. */
   const group = zone === undefined || zone.repoRoot === null;
@@ -173,12 +166,12 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
   const [name, setName] = useState(initialName);
   const [issue, setIssue] = useState<PickedIssue | undefined>(initialIssue);
   const [bypass, setBypass] = useState(zone?.codexBypassHookTrust ?? true);
-  /** Its launch settings as typed: env vars, one NAME=value a line, under the technical details. */
+  /** Its launch settings as typed: env vars, one NAME=value a line. */
   const [envText, setEnvText] = useState('');
   const [launchOpen, setLaunchOpen] = useState(false);
   /** What can't be read in them, once Start has tried: it keeps the agent from starting. */
   const [launchError, setLaunchError] = useState<string>();
-  const launchEnv = technicalShown ? parseEnvLines(envText) : { env: {} };
+  const launchEnv = parseEnvLines(envText);
   const task = useRef<HTMLTextAreaElement>(null);
   const { busy, error, setError, run } = useAction();
   const [step, setStep] = useState<Step>({ kind: 'form' });
@@ -286,7 +279,7 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
               onCrewLibrary();
             }}
           >
-            All prefabs…
+            Crew library…
           </Button>
         }
         footer={
@@ -309,7 +302,7 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
             </li>
           ))}
         </ul>
-        {prefabs.length === 0 && <Hint>{libraryFailed ? "Couldn't read the library. Trying again…" : 'Loading the library…'}</Hint>}
+        {prefabs.length === 0 && <Hint>{libraryFailed ? "Couldn't read the Crew library. Trying again…" : 'Loading the Crew library…'}</Hint>}
       </Dialog>
     );
   }
@@ -333,7 +326,7 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
   } else if (group) {
     placeChip = (
       <Hint className="new-agent-place">
-        {repo.kind === 'scratch' ? 'A new git repo, made for this agent' : "The group's own folder, outside git: no worktree or branch"}
+        {repo.kind === 'scratch' ? 'A new git repo, made for this agent' : "The zone's own folder, outside git: no worktree or branch"}
       </Hint>
     );
   }
@@ -405,7 +398,7 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
                 value={repo}
                 reviewedRepo={reviewed?.repoRoot}
                 defaultRepo={defaultRepo}
-                defaultFrom={zone === undefined ? 'board' : 'group'}
+                defaultFrom={zone === undefined ? 'board' : 'zone'}
                 groupFolder={groupFolder}
                 onRecents={(found) => {
                   const last = lastUsedRepo(found[0], {
@@ -423,23 +416,19 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
             {placeChip}
           </ChipRow>
         )}
-        {((tracked !== undefined && issue === undefined) || technicalShown) && (
-          <ChipRow>
-            {tracked !== undefined && issue === undefined && <IssueChip zone={tracked} task={task} onPick={setIssue} />}
-            {technicalShown && (
-              <LaunchChip
-                open={launchOpen}
-                onOpenChange={setLaunchOpen}
-                value={envText}
-                error={launchError}
-                onChange={(text) => {
-                  setEnvText(text);
-                  setLaunchError(undefined);
-                }}
-              />
-            )}
-          </ChipRow>
-        )}
+        <ChipRow>
+          {tracked !== undefined && issue === undefined && <IssueChip zone={tracked} task={task} onPick={setIssue} />}
+          <LaunchChip
+            open={launchOpen}
+            onOpenChange={setLaunchOpen}
+            value={envText}
+            error={launchError}
+            onChange={(text) => {
+              setEnvText(text);
+              setLaunchError(undefined);
+            }}
+          />
+        </ChipRow>
       </ChipLock>
       {checkoutWarning !== undefined && (
         <Hint className="ui-hint-warning" data-testid="checkout-warning">

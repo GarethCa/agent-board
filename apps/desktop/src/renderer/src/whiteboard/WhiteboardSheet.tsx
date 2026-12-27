@@ -9,7 +9,7 @@ import { shownItems } from './mermaid-shapes';
 import { SectionNames } from './SectionTabs';
 import { authorInks, sectionsOf } from './sections';
 import { SheetCanvas } from './SheetCanvas';
-import { fittedItems, sheetEdges, sheetNodes, withFit, type Fitted } from './sheet-nodes';
+import { fittedItems, hasDrawing, sheetEdges, sheetNodes, withFit, type Fitted } from './sheet-nodes';
 import { FIT_SIGNED, LOOKED_AT } from './sheet-view';
 import { useOpenLink } from './use-sheet-editing';
 import type { SheetState } from './whiteboard-store';
@@ -17,15 +17,19 @@ import { WhiteboardStoreContext } from './whiteboards';
 
 interface WhiteboardSheetProps {
   id: string;
-  /** The agents on the board, which its agent chips name. */
+  /** The agents its chips name, and that can be asked to draw. */
   agents: readonly Agent[];
+  /** The board it is on, for one in no huddle: only its agents are asked to draw. */
+  boardId?: string | undefined;
   onOpenAgent(agent: Agent): void;
   /** A live picture of it, as a tile expanded on the board draws it: it neither pans nor zooms, and a double-click opens it. */
   onOpen?: (() => void) | undefined;
   /** For a live picture: whether it says who drew it, and what was kept after it was deleted. */
   marks?: boolean;
-  /** For a live picture: how something gets onto it, said while it is blank. */
-  blank?: string;
+  /** For a live picture: how something gets onto it, said while it is blank; null says nothing. */
+  blank?: string | null;
+  /** For a live picture: hears whether nothing is drawn on it, once it is read and as that changes. */
+  onBlank?(blank: boolean): void;
 }
 
 /**
@@ -75,7 +79,7 @@ export function WhiteboardSheet(props: WhiteboardSheetProps) {
 }
 
 /** Only looked at, as it is now. */
-function SheetPreview({ view, agents, onOpenAgent, marks = true, blank = 'Open it to draw on it, or ask an agent in this huddle to.' }: WhiteboardSheetProps & { view: WhiteboardView }) {
+function SheetPreview({ view, agents, onOpenAgent, marks = true, blank = 'Open it to draw on it, or ask an agent in this huddle to.', onBlank }: WhiteboardSheetProps & { view: WhiteboardView }) {
   const [fitted, setFitted] = useState<Fitted>(new Map());
   const items = useMemo(() => shownItems(fittedItems(view.items, fitted)), [view.items, fitted]);
   const nodes = useMemo(() => sheetNodes(items), [items]);
@@ -103,6 +107,8 @@ function SheetPreview({ view, agents, onOpenAgent, marks = true, blank = 'Open i
     framed.current = false;
   }, [nodes]);
   const inks = useMemo(() => authorInks(view.items), [view.items]);
+  const isBlank = !hasDrawing(items);
+  useEffect(() => onBlank?.(isBlank), [onBlank, isBlank]);
   const sections = useMemo(() => sectionsOf(view.items), [view.items]);
   return (
     <SheetCanvas

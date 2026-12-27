@@ -20,7 +20,6 @@ const phone: SimulatorDevice = {
   streamUrl: 'http://127.0.0.1:4000/helper/PHONE-1/stream.mjpeg',
   viewOnly: null,
   deviceHub: null,
-  bootedHere: false,
 };
 
 /** The tile, drawn with `device` as the daemon lists it. */

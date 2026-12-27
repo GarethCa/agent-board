@@ -1,14 +1,13 @@
 import { createContext, memo, useContext, useEffect, useState } from 'react';
 import { NodeToolbar, Position, useStore, type NodeProps } from '@xyflow/react';
-import { Trash2 } from 'lucide-react';
 import type { Agent, PlanCardData } from '@agent-board/daemon/protocol';
 import { useBoardCommands } from '../commands';
 import { HarnessMark } from '../HarnessMark';
 import { tileNodeId } from '../tiles';
-import { Button, IconButton, Kbd, Popover } from '../../ui';
-import { keyText } from '../../keys/registry';
+import { Button, Popover } from '../../ui';
 import { PlanDecisionBar } from '../../plan/PlanTab';
 import { planCardMeta, planCardStamp } from '../../plan/plan-view';
+import { DeleteButton } from './DeleteButton';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 
 /** What a plan card reads of the board: its agent as it is now, and how to open the agent's Plan tab. */
@@ -63,18 +62,7 @@ export const PlanNode = memo(function PlanNode({ data, selected: picked, draggin
       }}
     >
       <NodeToolbar isVisible={selected && !dragging} position={Position.Top} className="sticky-toolbar">
-        <IconButton
-          icon={<Trash2 />}
-          size="sm"
-          aria-label="Take it off the board"
-          tooltip={
-            <>
-              Take it off the board; the plan stays in its agent’s Plan tab
-              <Kbd>{keyText('edit.delete')}</Kbd>
-            </>
-          }
-          onClick={() => remove(item.id)}
-        />
+        <DeleteButton label="Take it off the board" tip="Take it off the board; the plan stays in its agent’s Plan tab" onClick={() => remove(item.id)} />
       </NodeToolbar>
       <div className="doc-card-head">
         <span className="doc-card-type plan-card-type">PLAN</span>

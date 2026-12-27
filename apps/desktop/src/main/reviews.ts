@@ -15,6 +15,6 @@ export function registerReviewIpc(daemon: DaemonLink): void {
   passthrough(daemon, REVIEW_IPC.dismiss, 'review.dismiss', (id: string) => ({ id }));
   passthrough(daemon, REVIEW_IPC.merge, 'review.merge', (id: string) => ({ id }));
   passthrough(daemon, REVIEW_IPC.setCap, 'review.setCap', (sessionId: string, cap: number) => ({ sessionId, cap }));
-  passthrough(daemon, REVIEW_IPC.pages, 'reviewPage.read', (sessionId?: string) => (sessionId === undefined ? undefined : { sessionId }));
+  passthrough(daemon, REVIEW_IPC.pages, 'reviewPage.read', (sessionId?: string) => ({ sessionId }));
   passthrough(daemon, REVIEW_IPC.press, 'reviewPage.press', (params: ReviewPressParams) => params);
 }

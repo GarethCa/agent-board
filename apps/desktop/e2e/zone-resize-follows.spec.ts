@@ -1,28 +1,16 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { zoneGrid } from '@agent-board/daemon/board-layout';
-import { boardZoom, settledBox, viewSettled } from './board-helpers.ts';
-import { launch, sessionWindow, setClickOpens, SHELL_ENV } from './agent-helpers.ts';
+import { boardZoom, settledBox, storedZone, viewSettled } from './board-helpers.ts';
+import { launch, setClickOpens, SHELL_ENV, shellsInZone } from './agent-helpers.ts';
 import { test, addEmptyZone, removeDataDir, tempDataDir } from './launch.ts';
 
 type Point = { x: number; y: number };
-
-/** The zone's size as the daemon stores it. */
-const storedZone = (page: Page) =>
-  page.evaluate(async () => {
-    const [zone] = await window.agentBoard.zones.list();
-    return { width: zone!.width, height: zone!.height, spacing: zone!.spacing };
-  });
 
 /** Adds the group `name` and `count` shells in it, each made through its tab and its session window closed. */
 async function zoneWithShells(page: Page, name: string, count: number): Promise<Locator> {
   await addEmptyZone(page, name);
   const zone = page.getByTestId('zone');
-  for (let made = 1; made <= count; made++) {
-    await zone.getByRole('button', { name: 'New shell in zone' }).click();
-    await expect(sessionWindow(page)).toHaveAttribute('data-state', 'attached');
-    await page.getByRole('button', { name: 'Close session window' }).click();
-    await expect(page.getByTestId('shell-tile')).toHaveCount(made);
-  }
+  await shellsInZone(page, count);
   return zone;
 }
 

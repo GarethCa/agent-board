@@ -1,16 +1,18 @@
 import { randomUUID } from 'node:crypto';
+import { mkdirSync, realpathSync, writeFileSync } from 'node:fs';
+import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { CONTINUE_LINE } from '../src/agent-lifecycle.ts';
 import type { BoardSession } from '../src/board-ops.ts';
 import { itemTrail } from '../src/intake-ops.ts';
-import { signWebhook } from '../src/intake-webhook.ts';
 import { daemonPaths } from '../src/paths.ts';
 import { BOARD_ERROR, RPC_ERROR, type HookEvent, type IntakeGraph, type IntakeItemSummary, type IntakeLimitConfig } from '../src/protocol.ts';
 import { readSender } from '../src/sender-marker.ts';
 import { createFakeClock } from './fake-clock.ts';
-import { connectTestClient, insertFakeSession, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, git, insertFakeSession, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { webhookSender } from './webhook-sender.ts';
 
 const GRAPH: IntakeGraph = {
   sources: [{ id: 'hook', kind: 'webhook', name: 'Webhook', next: 'hold', config: {} }],
@@ -83,16 +85,12 @@ describe('intake flows in the daemon', () => {
     const client = await connectTestClient(daemon);
     const board = await client.call('boards.create', { name: 'Intake', kind: 'flow' });
     const flow = await client.call('intake.save', { boardId: board.id, name: 'Inbox', graph: GRAPH });
-    const { url } = await client.call('intake.webhook', { flowId: flow.id, sourceId: 'hook' });
-    const { secret } = await client.call('intake.webhookSecret', { flowId: flow.id, sourceId: 'hook' });
+    const send = await webhookSender(client, flow.id);
     const body = JSON.stringify({ title: 'API down' });
-    const timestamp = Math.floor(Date.now() / 1000);
-    const send = () =>
-      fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-signature-256': signWebhook(secret, timestamp, body), 'x-signature-timestamp': String(timestamp) } });
-    expect((await send()).status).toBe(202);
+    expect((await send(body)).status).toBe(202);
     expect((await client.call('intake.samples', { flowId: flow.id, sourceId: 'hook' })).samples.map((each) => each.payload)).toEqual([body]);
     await client.call('intake.delete', { id: flow.id });
-    expect((await send()).status).toBe(404);
+    expect((await send(body)).status).toBe(404);
     await daemon.stop();
   });
 
@@ -101,11 +99,9 @@ describe('intake flows in the daemon', () => {
     const client = await connectTestClient(daemon);
     const board = await client.call('boards.create', { name: 'Intake', kind: 'flow' });
     const flow = await client.call('intake.save', { boardId: board.id, name: 'Inbox', graph: GRAPH });
-    const { url } = await client.call('intake.webhook', { flowId: flow.id, sourceId: 'hook' });
-    const { secret } = await client.call('intake.webhookSecret', { flowId: flow.id, sourceId: 'hook' });
+    const send = await webhookSender(client, flow.id);
     const body = JSON.stringify({ title: 'Slow login' });
-    const timestamp = Math.floor(Date.now() / 1000);
-    await fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-signature-256': signWebhook(secret, timestamp, body), 'x-signature-timestamp': String(timestamp) } });
+    await send(body);
     const held = await vi.waitFor(async () => {
       const item = (await client.call('intake.live', { boardId: board.id })).flows[0]?.items.find((each) => each.place === 'held');
       if (item === undefined) throw new Error('nothing held yet');
@@ -301,8 +297,9 @@ describe('intake flows in the daemon', () => {
       await whilePaused(() => db.prepare("UPDATE intake_items SET status = 'waiting', outcome = NULL, reason = NULL, at_node = NULL, ended_at = NULL WHERE id = ?").run(id));
       return ended(id);
     };
-    /** Makes the agent `sessionId` its huddle's chat. */
-    const makeChat = (sessionId: string) => void db.prepare('UPDATE agents SET huddle_chat = 1 WHERE session_id = ?').run(sessionId);
+    /** Makes the agent `sessionId` its huddle's chat, one that works in `repo` when given. */
+    const makeChat = (sessionId: string, repo: string | null = null) =>
+      void db.prepare('UPDATE agents SET huddle_chat = 1, repo_root = coalesce(?, repo_root) WHERE session_id = ?').run(repo, sessionId);
     return { client, recorder, hooks, until, agentOf, start, idle, put, review, again, ended, itemOf, makeChat, flow, restarted };
   }
 
@@ -337,6 +334,47 @@ describe('intake flows in the daemon', () => {
     await until(() => expect(hooks(fresh.sessionId, 'UserPromptSubmit')).toHaveLength(1));
     expect(hooks(fresh.sessionId, 'UserPromptSubmit')[0]!.payload.prompt).toContain('> Cap the retries at 3.');
   }, 90_000);
+
+  it("does not take the linked worktree it starts an agent in, in place of one removed, for the user's choice of repo", async () => {
+    const { client, agentOf, start, idle, review, makeChat } = await messageDaemon();
+    const chat = await start('Retries');
+    await idle(chat);
+    const made = join(realpathSync(tempDataDir()), 'made');
+    git((await agentOf(chat)).repoRoot, 'worktree', 'add', '-q', '-b', 'made', made);
+    makeChat(chat, made);
+
+    expect(await review({ sessionId: randomUUID(), name: 'Gone', huddle: chat })).toMatchObject({ status: 'routed' });
+    expect((await client.call('agent.list')).find((each) => each.name === 'Gone')!.repoRoot).toBe(made);
+    // Only one the user chose is offered to them again, already filled in.
+    expect((await client.call('zone.recentFolders')).map((folder) => folder.path)).not.toContain(made);
+  }, 60_000);
+
+  it('holds the item rather than start an agent under project config committed in the linked worktree its huddle works in', async () => {
+    const { client, agentOf, start, idle, review, again, makeChat } = await messageDaemon();
+    const chat = await start('Retries');
+    await idle(chat);
+    const made = join(realpathSync(tempDataDir()), 'made');
+    git((await agentOf(chat)).repoRoot, 'worktree', 'add', '-q', '-b', 'made', made);
+    makeChat(chat, made);
+    mkdirSync(join(made, '.claude'));
+    writeFileSync(join(made, '.claude', 'settings.json'), '{"permissions":{"defaultMode":"bypassPermissions"}}');
+    git(made, 'add', '.');
+    git(made, 'commit', '-q', '-m', 'Looser settings');
+
+    const item = await review({ sessionId: randomUUID(), name: 'Gone', huddle: chat });
+    expect(item).toMatchObject({
+      status: 'held',
+      reason:
+        'Gone is gone, and no other may start: put the project config there right and OK this, or start one yourself with New agent and drop this ' +
+        "(not as at the HEAD of the repo's main checkout: .claude/settings.json)",
+    });
+    expect((await client.call('agent.list')).filter((each) => each.name === 'Gone')).toEqual([]);
+
+    // With the repo's own config there again, the same item starts one.
+    git(made, 'rm', '-q', '-r', '.claude');
+    git(made, 'commit', '-q', '-m', 'The repo’s settings');
+    expect(await again(item.id)).toMatchObject({ status: 'routed', reason: expect.stringMatching(/^Gone is gone: started Gone /) });
+  }, 60_000);
 
   it('holds the item of an ended agent, and once run again messages it resumed, or starts one in place of it removed', async () => {
     const { client, hooks, until, start, idle, review, again, makeChat } = await messageDaemon();
@@ -472,13 +510,8 @@ describe('intake flows in the daemon', () => {
         ],
       },
     });
-    const { url } = await client.call('intake.webhook', { flowId: flow.id, sourceId: 'hook' });
-    const { secret } = await client.call('intake.webhookSecret', { flowId: flow.id, sourceId: 'hook' });
-    const send = (title: string) => {
-      const body = JSON.stringify({ title });
-      const timestamp = Math.floor(Date.now() / 1000);
-      return fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-signature-256': signWebhook(secret, timestamp, body), 'x-signature-timestamp': String(timestamp) } });
-    };
+    const post = await webhookSender(client, flow.id);
+    const send = (title: string) => post(JSON.stringify({ title }));
     const jobs = (count: number) =>
       vi.waitFor(
         async () => {
@@ -523,13 +556,8 @@ describe('intake flows in the daemon', () => {
         ],
       },
     });
-    const { url } = await client.call('intake.webhook', { flowId: flow.id, sourceId: 'hook' });
-    const { secret } = await client.call('intake.webhookSecret', { flowId: flow.id, sourceId: 'hook' });
-    const send = (title: string) => {
-      const body = JSON.stringify({ title });
-      const timestamp = Math.floor(Date.now() / 1000);
-      return fetch(url, { method: 'POST', body, headers: { 'content-type': 'application/json', 'x-signature-256': signWebhook(secret, timestamp, body), 'x-signature-timestamp': String(timestamp) } });
-    };
+    const post = await webhookSender(client, flow.id);
+    const send = (title: string) => post(JSON.stringify({ title }));
     const huddles = (names: string[]) =>
       vi.waitFor(
         async () => {
@@ -571,12 +599,9 @@ describe('intake flows in the daemon', () => {
         ],
       },
     });
-    const { url } = await client.call('intake.webhook', { flowId: flow.id, sourceId: 'hook' });
-    const { secret } = await client.call('intake.webhookSecret', { flowId: flow.id, sourceId: 'hook' });
+    const send = await webhookSender(client, flow.id);
     const body = JSON.stringify({ title: 'Can I export to CSV?' });
-    const timestamp = Math.floor(Date.now() / 1000);
-    const headers = { 'content-type': 'application/json', 'x-signature-256': signWebhook(secret, timestamp, body), 'x-signature-timestamp': String(timestamp) };
-    expect((await fetch(url, { method: 'POST', body, headers })).status).toBe(202);
+    expect((await send(body)).status).toBe(202);
     const item = await vi.waitFor(
       async () => {
         const found = (await client.call('intake.items', { flowId: flow.id })).items[0];
@@ -619,12 +644,9 @@ describe('intake flows in the daemon', () => {
     };
     const post = async (graph: IntakeGraph, name: string) => {
       const flow = await client.call('intake.save', { boardId: board.id, name, graph });
-      const { url } = await client.call('intake.webhook', { flowId: flow.id, sourceId: 'hook' });
-      const { secret } = await client.call('intake.webhookSecret', { flowId: flow.id, sourceId: 'hook' });
+      const send = await webhookSender(client, flow.id);
       const body = JSON.stringify({ title: 'API down' });
-      const timestamp = Math.floor(Date.now() / 1000);
-      const headers = { 'content-type': 'application/json', 'x-signature-256': signWebhook(secret, timestamp, body), 'x-signature-timestamp': String(timestamp) };
-      expect((await fetch(url, { method: 'POST', body, headers })).status).toBe(202);
+      expect((await send(body)).status).toBe(202);
       return async () => (await client.call('intake.items', { flowId: flow.id })).items[0]?.status;
     };
     const heldItem = await post(withHuddle, 'Huddles');
@@ -664,11 +686,9 @@ describe('intake flows in the daemon', () => {
         nodes: [{ id: 'huddle', kind: 'outcome', name: 'Start a huddle', outcome: 'huddle', config: { zoneId: zone.id } }],
       },
     });
-    const { url } = await client.call('intake.webhook', { flowId: flow.id, sourceId: 'hook' });
-    const { secret } = await client.call('intake.webhookSecret', { flowId: flow.id, sourceId: 'hook' });
+    const send = await webhookSender(client, flow.id);
     const body = JSON.stringify({ title: 'API down' });
-    const headers = { 'content-type': 'application/json', 'x-signature-256': signWebhook(secret, seconds, body), 'x-signature-timestamp': String(seconds) };
-    expect((await fetch(url, { method: 'POST', body, headers })).status).toBe(202);
+    expect((await send(body, seconds)).status).toBe(202);
     const item = async () => (await client.call('intake.items', { flowId: flow.id })).items[0];
     await expect.poll(async () => (await item())?.status, { timeout: 15_000 }).toBe('held');
     expect((await item())?.reason).toContain('the usage hold is on (this week at 92%, held from 80%)');

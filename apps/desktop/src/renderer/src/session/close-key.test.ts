@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { createCloseKey, pressOwnTab, type CloseKeyDeps, type CloseKeyEvent } from './close-key';
+import { createCloseKey, closeTarget, pressOwnTab, type CloseKeyDeps, type CloseKeyEvent } from './close-key';
 
 const cmdW = (more: Partial<CloseKeyEvent> = {}): CloseKeyEvent & { prevented: boolean; stopped: boolean } => {
   const event = {
@@ -130,5 +130,34 @@ describe("⌘W on a tab that can't be closed", () => {
     pressOwnTab('agent', true, undefined, notice);
     pressOwnTab('shell', false, undefined, notice);
     expect(notice).toHaveBeenCalledTimes(2);
+  });
+});
+
+describe('what ⌘W closes', () => {
+  const review = { close: () => {} };
+  const board = { close: undefined };
+
+  it("closes the pane's tab, or keeps one that can't be closed", () => {
+    expect(closeTarget(undefined, true)).toBe('tab');
+    expect(closeTarget(undefined, false)).toBe('kept');
+  });
+
+  it('closes a view with an × and never the tab hidden under it', () => {
+    expect(closeTarget(review, true)).toBe('view');
+    expect(closeTarget(review, false)).toBe('view');
+  });
+
+  it("keeps a view with no ×, a huddle's Board, and the tab hidden under it", () => {
+    expect(closeTarget(board, true)).toBe('kept');
+  });
+
+  it("closes the window shown on the board from a view that can't be closed, and says why anywhere else", () => {
+    const closeWindow = vi.fn();
+    const notice = vi.fn();
+    pressOwnTab('view', false, closeWindow, notice);
+    expect(closeWindow).toHaveBeenCalledOnce();
+    expect(notice).not.toHaveBeenCalled();
+    pressOwnTab('view', false, undefined, notice);
+    expect(notice).toHaveBeenCalledOnce();
   });
 });

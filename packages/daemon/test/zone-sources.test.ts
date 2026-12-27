@@ -2,6 +2,7 @@ import { chmodSync, existsSync, mkdirSync, readdirSync, realpathSync, renameSync
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { gitHubRepoOf, isSafeRepo, scanForCopies, shortFailure } from '../src/zone-sources.ts';
+import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { createGitHubTracker } from '@agent-board/tracker';
 import {
@@ -435,7 +436,9 @@ describe('cloning a GitHub repo into a new zone', () => {
     const removed = await events.waitFor(zoneRemoved(zone.id));
     expect(removed.cloneFailed).toMatch(/could not clone acme\/ops/i);
     expect(await client.call('zone.list')).toEqual([]);
-    expect(existsSync(join(reposDir, 'acme', 'ops'))).toBe(false);
+    // The owner's folder it made goes too, once nothing else is in it.
+    expect(existsSync(join(reposDir, 'acme'))).toBe(false);
+    expect(existsSync(reposDir)).toBe(true);
   });
 
   it('keeps a failed clone\'s zone, unbound, when sessions were moved into it meanwhile', async () => {
@@ -464,7 +467,7 @@ describe('cloning a GitHub repo into a new zone', () => {
 
   it('cancels a clone the daemon was stopped during, and clears one a crashed daemon left', async () => {
     const first = await sourcesDaemon({ cloneDelayMs: 30_000 });
-    const zone = await first.client.call('zone.clone', { repo: 'acme/app', ...at });
+    await first.client.call('zone.clone', { repo: 'acme/app', ...at });
     await first.daemon.stop();
     expect(existsSync(join(first.reposDir, 'acme', 'app'))).toBe(false);
 
@@ -480,7 +483,6 @@ describe('cloning a GitHub repo into a new zone', () => {
     db.close();
 
     const second = await sourcesDaemon({}, { dataDir: first.dataDir, reposDir: first.reposDir });
-    expect((await second.client.call('zone.list')).map((z) => z.id)).not.toContain(zone.id);
     expect(await second.client.call('zone.list')).toEqual([]);
     expect(existsSync(left)).toBe(false);
   });
@@ -512,15 +514,6 @@ describe('cloning a GitHub repo into a new zone', () => {
     await events.waitFor(zoneRemoved(zone.id));
     expect(existsSync(theirs)).toBe(true);
     expect(readdirSync(theirs)).toEqual([]);
-  });
-
-  it("removes the owner's folder it made for a failed clone, once nothing else is in it", async () => {
-    const { client, reposDir } = await sourcesDaemon();
-    const events = recordEvents(client);
-    const zone = await client.call('zone.clone', { repo: 'acme/ops', ...at });
-    await events.waitFor(zoneRemoved(zone.id));
-    expect(existsSync(join(reposDir, 'acme'))).toBe(false);
-    expect(existsSync(reposDir)).toBe(true);
   });
 
   it("binds the zone to another tracker when asked, such as a Linear team's", async () => {
@@ -556,8 +549,8 @@ describe('isSafeRepo and shortFailure', () => {
 });
 
 describe('deleting a zone made from a GitHub clone', () => {
-  async function clonedZone() {
-    const world = await sourcesDaemon();
+  async function clonedZone(options: Partial<DaemonOptions> = {}) {
+    const world = await sourcesDaemon({}, options);
     const events = recordEvents(world.client);
     const zone = await world.client.call('zone.clone', { repo: 'acme/app', ...at });
     const done = await events.waitFor(zoneCloned(zone.id));
@@ -588,6 +581,20 @@ describe('deleting a zone made from a GitHub clone', () => {
     expect(existsSync(reposDir)).toBe(true);
   });
 
+  it('deletes the clone though an agent that ran in it was just deleted and could still be put back', async () => {
+    const { client, zone, path } = await clonedZone({ agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir(), idleNotifyMs: 200 }) });
+    const { sessionId, ownsWorktree } = await client.call('agent.spawn', { zoneId: zone.id, role: 'orchestrator', checkout: 'main', prompt: 'Plan it', cols: 100, rows: 30 });
+    expect(ownsWorktree).toBe(false);
+    await client.call('agent.stop', { sessionId });
+    const held = await client.call('agent.delete', { sessionId, undoable: true });
+    expect(held).not.toBeNull();
+
+    expect(await client.call('zone.dissolve', { id: zone.id, deleteClone: true })).toEqual({ cloneError: null });
+
+    expect(existsSync(path)).toBe(false);
+    await expect(client.call('tile.undoDelete', { undo: held!.undo })).rejects.toThrow('its ten seconds are up');
+  });
+
   it('keeps the clone while a worktree with its own branch is linked to it, as a kept one is, and deletes it once that is gone', async () => {
     const { client, zone, path } = await clonedZone();
     const kept = join(tempDataDir(), 'kept-worktree');
@@ -615,7 +622,7 @@ describe('deleting a zone made from a GitHub clone', () => {
   it('keeps the clone when git cannot say what worktrees it has', async () => {
     const { client, zone, path } = await clonedZone();
     writeFileSync(join(path, '.git', 'HEAD'), 'garbage\n');
-    await expect(client.call('zone.dissolve', { id: zone.id, deleteClone: true })).rejects.toThrow(/could not list the worktrees|worktree/);
+    await expect(client.call('zone.dissolve', { id: zone.id, deleteClone: true })).rejects.toThrow(/could not list the worktrees/);
     expect(existsSync(path)).toBe(true);
     expect(await client.call('zone.list')).toHaveLength(1);
   });

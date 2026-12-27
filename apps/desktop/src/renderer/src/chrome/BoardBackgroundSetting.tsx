@@ -46,7 +46,7 @@ export function BoardBackgroundSetting() {
           </button>
         ))}
       </div>
-      <Hint>{BOARD_BACKGROUND_LABELS[picked].hint} Every theme and both designs keep it quiet behind the tiles.</Hint>
+      <Hint>{BOARD_BACKGROUND_LABELS[picked].hint} Every theme keeps it quiet behind the tiles.</Hint>
     </Fieldset>
   );
 }

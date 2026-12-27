@@ -2,54 +2,37 @@ import { expect, type Page } from '@playwright/test';
 import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testing';
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { settledBox, viewTransform } from './board-helpers.ts';
-import { agents, launch, sessionWindow, setClickOpens, spawnAgent, tile, TURN_MS, windowKey } from './agent-helpers.ts';
-import { browseForZone, classicOnly, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
+import { dragBy, settledBox, viewTransform } from './board-helpers.ts';
+import { runRow, agents, launch, sessionWindow, setClickOpens, spawnAgent, tile, TURN_MS, windowKey } from './agent-helpers.ts';
+import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
-// An agent's sidebar, its shelves: under the Simplified design at the window's leading edge, opening on the agent's page
-// (the board's Now until it writes one) with Made, Crew and Setup a tab away, resized on the handle after it and collapsed
-// to a rail (⌘I) whose icons open a shelf as a peek; under Classic too, where shells keep the details strip.
+// An agent's sidebar, its shelves: at the window's leading edge, opening on the agent's page (the board's Now until it
+// writes one) with Made, Crew and Setup a tab away, resized on the handle after it and collapsed to a rail (⌘I) whose
+// icons open a shelf as a peek. Shells keep the details strip.
 
 const shelves = (window: Page) => sessionWindow(window).getByTestId('agent-shelves');
 const rail = (window: Page) => sessionWindow(window).getByTestId('agent-shelves-rail');
 const peek = (window: Page) => sessionWindow(window).getByTestId('agent-shelves-peek');
 const tabs = (window: Page) => shelves(window).getByRole('tablist', { name: 'Shelves' });
 const handle = (window: Page) => sessionWindow(window).getByTestId('details-handle');
-/** The header's shelves toggle, which neither design draws now: the rail brings the shelves back. */
-const toggle = (window: Page) => sessionWindow(window).locator('.session-window-head').getByRole('button', { name: /^(Show|Collapse) the shelves$/ });
 const width = async (window: Page) => Math.round((await shelves(window).boundingBox())!.width);
-
-/** Turns Show technical details on or off, as its Settings switch does. */
-const setTechnical = (page: Page, on: boolean) => page.evaluate((value) => window.agentBoard.technical.set(value), on);
 
 /** How many pins the board's one agent has recorded. */
 const pinCount = (page: Page) => page.evaluate(() => window.agentBoard.agents.list().then(([agent]) => agent?.records.filter((record) => record.kind === 'pin').length));
 
-async function dragHandle(window: Page, dx: number): Promise<void> {
-  const box = (await handle(window).boundingBox())!;
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await window.mouse.move(x, y);
-  await window.mouse.down();
-  await window.mouse.move(x + dx / 2, y, { steps: 4 });
-  await window.mouse.move(x + dx, y, { steps: 4 });
-  await window.mouse.up();
-}
-
 test("an agent's shelves open at the window's leading edge, resize on their handle, collapse to a rail whose icons peek, and are remembered", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, env, [], { design: 'simplified' });
+  const { app, window } = await launch(dataDir, env);
   try {
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Pick a database');
     await tile(window).dblclick();
 
-    // Open at first, with its handle and none of Classic's details strip: at the leading edge, on the board's Now: who
-    // started it, and what the page is for. One header for both designs, with no toggle: the rail brings them back.
-    await expect(toggle(window)).toHaveCount(0);
+    // Open at first, with its handle and no details strip: at the leading edge, on the board's Now: who started it, and
+    // what the page is for.
     await expect(handle(window)).toBeVisible();
     await expect(sessionWindow(window).locator('.session-details')).toHaveCount(0);
     await expect(shelves(window)).toBeVisible();
@@ -59,13 +42,12 @@ test("an agent's shelves open at the window's leading edge, resize on their hand
     await expect(shelves(window).getByTestId('page-status-line')).toContainText('started by you');
     await expect(shelves(window).getByTestId('page-status-line')).toContainText('Its last message asks you', { timeout: TURN_MS });
     await expect(shelves(window).getByTestId('page-invite')).toBeVisible();
-    // It has made nothing and started no one, and its Setup waits for the technical switch: with the page the one
-    // shelf, there is no tab row.
-    await expect(tabs(window)).toHaveCount(0);
+    // It has made nothing and started no one: its page and Setup have the tab row to themselves.
+    await expect(tabs(window).getByRole('tab')).toHaveCount(2);
     await expect.poll(() => width(window)).toBe(316);
 
     // Dragged right it widens, and the right arrow widens it too: the handle is on its trailing edge.
-    await dragHandle(window, 80);
+    await dragBy(window, handle(window), 80, 0);
     await expect.poll(() => width(window)).toBe(396);
     await handle(window).focus();
     await window.keyboard.press('ArrowRight');
@@ -77,7 +59,7 @@ test("an agent's shelves open at the window's leading edge, resize on their hand
     await expect.poll(() => width(window)).toBe(316);
 
     // Pulled below its minimum it collapses to the rail; ⌘I opens it again at its width.
-    await dragHandle(window, -2000);
+    await dragBy(window, handle(window), -2000, 0);
     await expect(shelves(window)).toHaveCount(0);
     await expect(rail(window)).toBeVisible();
     await window.keyboard.press(windowKey('i'));
@@ -86,19 +68,19 @@ test("an agent's shelves open at the window's leading edge, resize on their hand
 
     // The rail keeps the handle at its trailing edge. A click or a short drag leaves it on the rail; dragged out past
     // its least it opens, and goes on resizing as the drag goes on.
-    await dragHandle(window, -2000);
+    await dragBy(window, handle(window), -2000, 0);
     await expect(rail(window)).toBeVisible();
     await expect(handle(window)).toHaveAttribute('aria-valuenow', '54');
     await handle(window).click();
-    await dragHandle(window, 40);
+    await dragBy(window, handle(window), 40, 0);
     await expect(rail(window)).toBeVisible();
     await expect(shelves(window)).toHaveCount(0);
-    await dragHandle(window, 300);
+    await dragBy(window, handle(window), 300, 0);
     await expect(shelves(window)).toBeVisible();
     await expect.poll(() => width(window)).toBe(354);
 
     // Stepped below its minimum from the keyboard it collapses too, keeping the focus, and the right arrow opens it again.
-    await dragHandle(window, -154);
+    await dragBy(window, handle(window), -154, 0);
     await expect.poll(() => width(window)).toBe(200);
     await handle(window).focus();
     await window.keyboard.press('ArrowLeft');
@@ -117,22 +99,19 @@ test("an agent's shelves open at the window's leading edge, resize on their hand
     await expect.poll(() => width(window)).toBe(316);
 
     // Open when the window closes, it is open when the next one opens.
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
     await tile(window).dblclick();
     await expect(shelves(window)).toBeVisible();
 
-    // Show technical details gives Setup its tab, and with it a tab row: where it works, its branch, folder and AI, open;
-    // and the workspace footer on every shelf, in plain words until then.
-    await expect(shelves(window).getByTestId('shelves-footer')).toContainText('Working in its own copy');
-    await setTechnical(window, true);
+    // Setup says where it works, its branch, folder and AI, open; and the workspace footer is on every shelf.
     await expect(shelves(window).getByTestId('shelves-footer')).toContainText('Claude');
     await tabs(window).getByRole('tab', { name: 'Setup' }).click();
-    const technical = shelves(window).getByRole('region', { name: 'Where it works' });
-    await expect(technical).toContainText('Claude');
+    const where = shelves(window).getByRole('region', { name: 'Where it works' });
+    await expect(where).toContainText('Claude');
 
     // Its folder row copies the folder's path.
-    const folderRow = technical.getByTestId('setup-folder');
+    const folderRow = where.getByTestId('setup-folder');
     const path = (await folderRow.getAttribute('title'))!;
     await folderRow.getByRole('button', { name: 'Copy folder' }).click();
     await expect.poll(() => app.evaluate(({ clipboard }) => clipboard.readText())).toBe(path);
@@ -163,7 +142,7 @@ test("an agent's shelves open at the window's leading edge, resize on their hand
 
     // Collapsed when the window closes, it is collapsed when the next one opens; and a peek's first button opens the
     // shelves on its shelf.
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
     await tile(window).dblclick();
     await expect(rail(window)).toBeVisible();
@@ -181,7 +160,7 @@ test("an agent's shelves open at the window's leading edge, resize on their hand
 test("an agent's pins are a block of its page, deleted with Undo, and what it showed is in Made, counted on its tab, each opening where it belongs", async () => {
   const { dir, repo, env } = scratch('ask-plan');
   const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, env, [], { design: 'simplified' });
+  const { app, window } = await launch(dataDir, env);
   try {
     await pickFolderNext(app, repo);
     await browseForZone(window);
@@ -215,12 +194,11 @@ test("an agent's pins are a block of its page, deleted with Undo, and what it sh
     await document.getByRole('button').click();
     await expect(sessionWindow(window).getByTestId('document-view')).toBeVisible();
 
-    // On the rail: an icon for each shelf with something in it, none for Setup with the technical layer off, and Made's
-    // count; and a window open beside the one that collapsed it follows.
+    // On the rail: an icon for each shelf with something in it, none for Crew, and Made's count; and a window open beside the one that collapsed it follows.
     await window.keyboard.press(windowKey('i'));
     await expect(rail(window).getByRole('button', { name: /^Made/ }).locator('.agent-shelves-rail-badge')).toHaveText('1');
-    await expect(rail(window).getByRole('button', { name: 'Setup' })).toHaveCount(0);
-    await expect(rail(window).locator('.agent-shelves-rail-item')).toHaveCount(2);
+    await expect(rail(window).getByRole('button', { name: /^Crew/ })).toHaveCount(0);
+    await expect(rail(window).locator('.agent-shelves-rail-item')).toHaveCount(3);
     await window.evaluate(() => {
       localStorage.removeItem('agent-board.shelves-rail');
       globalThis.dispatchEvent(new StorageEvent('storage', { key: 'agent-board.shelves-rail' }));
@@ -238,7 +216,7 @@ test("Made's open pull request is a card whose x shows on hover, clear of its ti
   const { dir, repo, env } = scratch('ask-plan');
   execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git']);
   const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_GH: github.gh, AGENT_BOARD_PULL_REQUEST_POLL_MS: '200' }, [], { design: 'simplified' });
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_GH: github.gh, AGENT_BOARD_PULL_REQUEST_POLL_MS: '200' });
   try {
     await pickFolderNext(app, repo);
     await browseForZone(window);
@@ -280,8 +258,7 @@ test("Made's open pull request is a card whose x shows on hover, clear of its ti
   }
 });
 
-test("Classic opens agents on the shelves rather than the details strip, which resize on their handle, and a saved Full reads as the shelves after a restart", async () => {
-  classicOnly();
+test("agents open on the shelves rather than the details strip, which resize on their handle, and a saved Full reads as the shelves after a restart", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   let { app, window } = await launch(dataDir, env);
@@ -291,29 +268,27 @@ test("Classic opens agents on the shelves rather than the details strip, which r
     await spawnAgent(window, 'monorepo', 'Pick a database');
     await tile(window).dblclick();
 
-    // The shelves, shown, with where it works in Setup, and the agent's controls in the header's ⋯, Stop session
+    // The shelves, shown, with where it works in Setup, and the agent's controls in the header's ⋯, End session
     // among them. No details strip.
     await expect(shelves(window)).toBeVisible();
     await expect(sessionWindow(window).locator('.session-details')).toHaveCount(0);
-    // Its rail brings it back, so Classic's header needs no toggle.
-    await expect(toggle(window)).toHaveCount(0);
     await expect(shelves(window).getByTestId('page-now')).toBeVisible();
     await tabs(window).getByRole('tab', { name: 'Setup' }).click();
     await expect(shelves(window).getByRole('region', { name: 'Where it works' })).toBeVisible();
     const head = sessionWindow(window).locator('.session-window-head');
     const more = head.getByRole('button', { name: 'More', exact: true });
     await more.click();
-    await expect(window.getByRole('menuitem', { name: /^Stop session/ })).toBeEnabled();
+    await expect(await runRow(window, 'End session')).toBeEnabled();
     await window.keyboard.press('Escape');
     // Paused from its ⋯, the header's one button is Wake.
     await expect(tile(window)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
     await more.click();
-    await window.getByRole('menuitem', { name: /^Pause/ }).click();
+    await (await runRow(window, 'Pause')).click();
     await expect(head.getByRole('button', { name: 'Wake' })).toBeVisible({ timeout: TURN_MS });
 
-    // It resizes on its handle as the Simplified design's does, and collapses to its rail.
+    // It resizes on its handle, and collapses to its rail.
     await expect.poll(() => width(window)).toBe(316);
-    await dragHandle(window, 80);
+    await dragBy(window, handle(window), 80, 0);
     await expect.poll(() => width(window)).toBe(396);
     await handle(window).dblclick();
     await expect.poll(() => width(window)).toBe(316);
@@ -337,7 +312,7 @@ test("Classic opens agents on the shelves rather than the details strip, which r
   }
 });
 
-// An agent expanded in place on the board has the same sidebar as its window: the shelves, under either design, with their state button and ⋯ in the tile's header. The tile is a node of the board,
+// An agent expanded in place on the board has the same sidebar as its window: the shelves, with their state button and ⋯ in the tile's header. The tile is a node of the board,
 // so what is dragged or scrolled in it must not move the board.
 const expanded = (window: Page) => window.getByTestId('expanded-tile');
 const tileShelves = (window: Page) => expanded(window).getByTestId('agent-shelves');
@@ -345,21 +320,10 @@ const tileRail = (window: Page) => expanded(window).getByTestId('agent-shelves-r
 const tileHandle = (window: Page) => expanded(window).getByTestId('details-handle');
 const tileWidth = async (window: Page) => Math.round((await tileShelves(window).boundingBox())!.width);
 
-async function dragTileHandle(window: Page, dx: number): Promise<void> {
-  const box = (await tileHandle(window).boundingBox())!;
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await window.mouse.move(x, y);
-  await window.mouse.down();
-  await window.mouse.move(x + dx / 2, y, { steps: 4 });
-  await window.mouse.move(x + dx, y, { steps: 4 });
-  await window.mouse.up();
-}
-
-test("an expanded tile shows the shelves under Simplified: icons only when narrow, a rail, and nothing in them moves the board or takes the terminal's keys", async () => {
+test("an expanded tile shows the shelves: icons only when narrow, a rail, and nothing in them moves the board or takes the terminal's keys", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, env, [], { design: 'simplified' });
+  const { app, window } = await launch(dataDir, env);
   try {
     await pickFolderNext(app, repo);
     await browseForZone(window);
@@ -373,7 +337,7 @@ test("an expanded tile shows the shelves under Simplified: icons only when narro
     await expect(expanded(window).locator('.session-details')).toHaveCount(0);
     await expect(tileShelves(window).getByTestId('page-status-line')).toContainText('started by you');
     await expanded(window).locator('.expanded-tile-head').getByRole('button', { name: 'More', exact: true }).click();
-    await expect(window.getByRole('menuitem', { name: /^Stop/ })).toBeEnabled();
+    await expect(await runRow(window, 'End session')).toBeEnabled();
     await window.keyboard.press('Escape');
     await expect(expanded(window)).toBeVisible();
 
@@ -381,7 +345,7 @@ test("an expanded tile shows the shelves under Simplified: icons only when narro
     const board = await viewTransform(window);
     const placed = await settledBox(expanded(window));
     await expect.poll(() => tileWidth(window)).toBe(316);
-    await dragTileHandle(window, 80);
+    await dragBy(window, tileHandle(window), 80, 0);
     await expect.poll(() => tileWidth(window)).toBe(396);
     await tileShelves(window).hover();
     await window.mouse.wheel(0, 240);
@@ -398,12 +362,11 @@ test("an expanded tile shows the shelves under Simplified: icons only when narro
     await expect(tileShelves(window)).toBeVisible();
 
     // Narrow, as the strip is at its least, the tabs show their icons only; stepped below that it is the rail.
-    await setTechnical(window, true);
     await expect(tileShelves(window).getByRole('tablist', { name: 'Shelves' })).toBeVisible();
     await tileHandle(window).dblclick();
     await expect.poll(() => tileWidth(window)).toBe(316);
     await expect(tileShelves(window)).not.toHaveAttribute('data-icons-only');
-    await dragTileHandle(window, -116);
+    await dragBy(window, tileHandle(window), -116, 0);
     await expect.poll(() => tileWidth(window)).toBe(200);
     await expect(tileShelves(window)).toHaveAttribute('data-icons-only', 'true');
     await expect(tileShelves(window).locator('.agent-shelves-tab-label')).toHaveCount(0);
@@ -448,8 +411,7 @@ test("an expanded tile shows the shelves under Simplified: icons only when narro
   }
 });
 
-test("Classic's expanded tile opens on the shelves too", async () => {
-  classicOnly();
+test("an expanded tile opens on the shelves too", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -481,14 +443,12 @@ test("Classic's expanded tile opens on the shelves too", async () => {
 test("a section of the shelves folds to its heading by mouse or keyboard, and stays folded in every window and expanded tile, as it was left", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, env, [], { design: 'simplified' });
+  const { app, window } = await launch(dataDir, env);
   try {
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await setClickOpens(window, 'Expand in place');
     await spawnAgent(window, 'monorepo', 'Pick a database');
-    // Setup's sections wait for the technical switch.
-    await setTechnical(window, true);
     await tile(window).dblclick();
     await tileShelves(window).getByRole('tablist', { name: 'Shelves' }).getByRole('tab', { name: 'Setup' }).click();
     const where = tileShelves(window).getByTestId('setup-where');
@@ -509,7 +469,7 @@ test("a section of the shelves folds to its heading by mouse or keyboard, and st
     await tileRail(window).getByRole('button', { name: 'Show the shelves' }).click();
     await tileShelves(window).getByRole('tab', { name: 'Setup' }).click();
     await expect(head).toHaveAttribute('aria-expanded', 'false');
-    await expanded(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expanded(window).getByRole('button', { name: 'Back to its tile' }).click();
     await tile(window).dblclick();
     await tileShelves(window).getByRole('tab', { name: 'Setup' }).click();
     await expect(head).toHaveAttribute('aria-expanded', 'false');
@@ -523,7 +483,7 @@ test("a section of the shelves folds to its heading by mouse or keyboard, and st
     await windowHead.click();
     await expect(windowHead).toHaveAttribute('aria-expanded', 'true');
     await expect(inWindow.getByTestId('setup-folder')).toBeVisible();
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
   } finally {
     await app.close();
@@ -535,12 +495,11 @@ test("a section of the shelves folds to its heading by mouse or keyboard, and st
 test("an expanded tile too narrow for the shelves opens them on the rail without changing every other's choice", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, env, [], { design: 'simplified' });
+  const { app, window } = await launch(dataDir, env);
   try {
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await setClickOpens(window, 'Expand in place');
-    await setTechnical(window, true);
     await spawnAgent(window, 'monorepo', 'Pick a database');
     await tile(window).dblclick();
 
@@ -549,15 +508,36 @@ test("an expanded tile too narrow for the shelves opens them on the rail without
     await expect(tileShelves(window).getByTestId('shelves-footer')).toBeVisible();
     await expect(expanded(window).locator('.expanded-tile-head .session-window-where')).toHaveCount(0);
 
+    // 800 px wide it opens on its rail, and at 801 its shelves are open.
+    const resizeBy = async (dx: number) => {
+      const edge = (await settledBox(expanded(window).locator('.expanded-tile-resize.line.right')))!;
+      await window.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
+      await window.mouse.down();
+      await window.mouse.move(edge.x + dx / 2, edge.y + edge.height / 2, { steps: 6 });
+      await window.mouse.move(edge.x + edge.width / 2 + dx, edge.y + edge.height / 2, { steps: 6 });
+      await window.mouse.up();
+    };
+    const reopen = async () => {
+      await expanded(window).getByRole('button', { name: 'Back to its tile' }).click();
+      await tile(window).dblclick();
+    };
+
+    await resizeBy(-160);
+    expect((await settledBox(expanded(window))).width).toBe(800);
+    await reopen();
+    await expect(tileRail(window)).toBeVisible();
+    await expect(tileShelves(window)).toHaveCount(0);
+
+    await resizeBy(1);
+    expect((await settledBox(expanded(window))).width).toBe(801);
+    await reopen();
+    await expect(tileShelves(window)).toBeVisible();
+    await expect(tileRail(window)).toHaveCount(0);
+
     // Resized to its least width, collapsed and expanded again at that size, it opens on its rail.
-    const edge = (await settledBox(expanded(window).locator('.expanded-tile-resize.line.right')))!;
-    await window.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
-    await window.mouse.down();
-    await window.mouse.move(edge.x - 150, edge.y + edge.height / 2, { steps: 8 });
-    await window.mouse.move(edge.x - 400, edge.y + edge.height / 2, { steps: 8 });
-    await window.mouse.up();
+    await resizeBy(-400);
     expect((await settledBox(expanded(window))).width).toBe(640);
-    await expanded(window).getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expanded(window).getByRole('button', { name: 'Back to its tile' }).click();
     await tile(window).dblclick();
     await expect(tileRail(window)).toBeVisible();
     await expect(tileShelves(window)).toHaveCount(0);
@@ -577,7 +557,7 @@ test("an expanded tile too narrow for the shelves opens them on the rail without
 
 test("a folded section wears a dot for what needs you or has failed, and none while it is open", async () => {
   const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, {}, [], { design: 'simplified' });
+  const { app, window } = await launch(dataDir, {});
   const showGallery = (folded: boolean) =>
     window.evaluate((fold) => {
       if (fold) localStorage.setItem('agent-board.shelves.folded', JSON.stringify(['made-shown', 'made-handoff', 'crew-agents', 'crew-subagents', 'setup-where', 'setup-around']));
@@ -605,48 +585,5 @@ test("a folded section wears a dot for what needs you or has failed, and none wh
   } finally {
     await app.close();
     await removeDataDir(dataDir);
-  }
-});
-
-test("an expanded tile 800 px wide opens its shelves on the rail, and one 801 px wide opens them", async () => {
-  const { dir, repo, env } = scratch('waiting');
-  const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, env, [], { design: 'simplified' });
-  try {
-    await pickFolderNext(app, repo);
-    await browseForZone(window);
-    await setClickOpens(window, 'Expand in place');
-    await spawnAgent(window, 'monorepo', 'Pick a database');
-    await tile(window).dblclick();
-    await expect(tileShelves(window)).toBeVisible();
-
-    const resizeBy = async (dx: number) => {
-      const edge = (await settledBox(expanded(window).locator('.expanded-tile-resize.line.right')))!;
-      await window.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
-      await window.mouse.down();
-      await window.mouse.move(edge.x + dx / 2, edge.y + edge.height / 2, { steps: 6 });
-      await window.mouse.move(edge.x + edge.width / 2 + dx, edge.y + edge.height / 2, { steps: 6 });
-      await window.mouse.up();
-    };
-    const reopen = async () => {
-      await expanded(window).getByRole('button', { name: 'Collapse', exact: true }).click();
-      await tile(window).dblclick();
-    };
-
-    await resizeBy(-160);
-    expect((await settledBox(expanded(window))).width).toBe(800);
-    await reopen();
-    await expect(tileRail(window)).toBeVisible();
-    await expect(tileShelves(window)).toHaveCount(0);
-
-    await resizeBy(1);
-    expect((await settledBox(expanded(window))).width).toBe(801);
-    await reopen();
-    await expect(tileShelves(window)).toBeVisible();
-    await expect(tileRail(window)).toHaveCount(0);
-  } finally {
-    await app.close();
-    await removeDataDir(dataDir);
-    rmSync(dir, { recursive: true, force: true });
   }
 });

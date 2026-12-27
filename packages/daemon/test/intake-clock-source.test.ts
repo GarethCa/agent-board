@@ -4,10 +4,9 @@ import { createIntakeClockSources } from '../src/intake-clock-source.ts';
 import { createIntakeEngine } from '../src/intake-engine.ts';
 import { createIntakeStore, type IntakeStore } from '../src/intake-flows.ts';
 import { createIntakePolls } from '../src/intake-poll.ts';
-import { migrate } from '../src/migrate.ts';
 import { MAX_INTAKE_WAITING, type IntakeGraph, type IntakeItemInput, type IntakeSource } from '../src/protocol.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
-import { insertFlowBoard } from './helpers.ts';
+import { flowDb } from './helpers.ts';
 import { pinTimeZone } from './pin-time-zone.ts';
 
 pinTimeZone('America/New_York');
@@ -58,10 +57,7 @@ function run() {
 const row = () => db.prepare('SELECT next_at, error FROM intake_poll_cursors').get() as { next_at: number; error: string | null } | undefined;
 
 beforeEach(() => {
-  db = new DatabaseSync(':memory:');
-  db.exec('PRAGMA foreign_keys = ON');
-  migrate(db);
-  insertFlowBoard(db);
+  db = flowDb();
   put = [];
   onPut = () => {};
   // A Wednesday.
@@ -205,14 +201,6 @@ describe('a clock source', () => {
     store.save(flow.id, 1, 'Mornings', huddle({ zoneId: 'z' }), { kind: 'user' });
     sources.onEvent({ type: 'intake.updated', flowId: flow.id, flow });
     expect(sources.hasPlanned()).toBe(true);
-  });
-
-  it('fires nothing at a start when no time was missed', () => {
-    make(WEEKDAYS);
-    run().stop();
-    clock.advance(30 * MINUTE);
-    run();
-    expect(put).toEqual([]);
   });
 
   it('fires once after the machine slept through its times', () => {

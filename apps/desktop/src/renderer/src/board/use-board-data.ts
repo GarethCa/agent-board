@@ -4,6 +4,7 @@ import type { Agent, Connector, ExternalSession, Shell } from '@agent-board/daem
 import type { ItemChange, ShellChange, ZoneChange } from '../../../preload/api';
 import { VIEW_KEYS } from '../../../shared/view-saver';
 import { useToast } from '../ui';
+import { upsertBy } from '../upsert';
 import { changeBacklog } from './change-backlog';
 import { clickOpensFrom, type ClickOpens } from './click-opens';
 import { connectorsAfterLoad, withConnectorChange, type ConnectorLoadChange } from './connectors/endpoints';
@@ -22,12 +23,6 @@ import { zoneNode } from './ZoneNode';
 
 /** How many times the board lists agents again when changes keep landing while the list is in flight. */
 const MAX_AGENT_LIST_ATTEMPTS = 5;
-
-/** `items` with `item` added, or replacing the one with the same key. */
-function upsertBy<T>(items: T[], item: T, key: (item: T) => string): T[] {
-  const index = items.findIndex((known) => key(known) === key(item));
-  return index < 0 ? [...items, item] : items.with(index, item);
-}
 
 const upsertAgent = (agents: Agent[], agent: Agent) => upsertBy(agents, agent, (known) => known.sessionId);
 /** `shells` with a heard change applied. */
@@ -53,6 +48,27 @@ export interface SavedView {
   connections: ConnectionsView;
   agentNoteLook: AgentNoteLook;
 }
+
+/** Where each part of the view state is saved, and how it is read back. */
+const SAVED_VIEW: { [Part in keyof SavedView]: { key: string; from(saved: unknown): SavedView[Part] } } = {
+  expanded: { key: VIEW_KEYS.expanded, from: expandedFrom },
+  hiddenExpanded: { key: VIEW_KEYS.hiddenExpanded, from: expandedFrom },
+  expandedSizes: { key: VIEW_KEYS.expandedSizes, from: sizesFrom },
+  tileSizes: { key: VIEW_KEYS.tileSizes, from: tileSizesFrom },
+  unfolded: { key: VIEW_KEYS.unfolded, from: unfoldedFrom },
+  overlapsAllowed: { key: VIEW_KEYS.expandedOverlaps, from: overlapsFrom },
+  putDown: { key: VIEW_KEYS.putDown, from: putDownFrom },
+  huddleViews: { key: VIEW_KEYS.huddleViews, from: huddleViewsFrom },
+  clickOpens: { key: VIEW_KEYS.clickOpens, from: clickOpensFrom },
+  connections: { key: VIEW_KEYS.connections, from: connectionsViewFrom },
+  agentNoteLook: { key: VIEW_KEYS.agentNoteLook, from: agentNoteLookFrom },
+};
+
+/** The view state as saved. A part that can't be read is as if never saved. */
+const readView = async (): Promise<SavedView> => {
+  const parts = Object.entries(SAVED_VIEW).map(async ([part, { key, from }]) => [part, from(await window.agentBoard.view.get(key).catch(() => null))]);
+  return Object.fromEntries(await Promise.all(parts)) as SavedView;
+};
 
 interface BoardDataOptions {
   setNodes: Dispatch<SetStateAction<BoardNode[]>>;
@@ -203,22 +219,9 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
       window.agentBoard.items.list(),
       window.agentBoard.shells.list(),
       window.agentBoard.connectors.list(),
-      // A view that can't be read opens the board fitted.
-      Promise.all([
-        window.agentBoard.view.get(VIEW_KEYS.expanded),
-        window.agentBoard.view.get(VIEW_KEYS.clickOpens),
-        window.agentBoard.view.get(VIEW_KEYS.expandedSizes),
-        window.agentBoard.view.get(VIEW_KEYS.expandedOverlaps),
-        window.agentBoard.view.get(VIEW_KEYS.tileSizes),
-        window.agentBoard.view.get(VIEW_KEYS.connections),
-        window.agentBoard.view.get(VIEW_KEYS.agentNoteLook),
-        window.agentBoard.view.get(VIEW_KEYS.unfolded),
-        window.agentBoard.view.get(VIEW_KEYS.hiddenExpanded),
-        window.agentBoard.view.get(VIEW_KEYS.huddleViews),
-        window.agentBoard.view.get(VIEW_KEYS.putDown),
-      ]).catch(() => [null, null, null, null, null, null, null, null, null, null, null] as const),
+      readView(),
     ]).then(
-      ([zones, loadedAgents, loadedExternals, items, listedShells, listedConnectors, [savedExpanded, savedClickOpens, savedSizes, savedOverlaps, savedTileSizes, savedConnections, savedAgentNoteLook, savedUnfolded, savedHidden, savedHuddleViews, savedPutDown]]) => {
+      ([zones, loadedAgents, loadedExternals, items, listedShells, listedConnectors, savedView]) => {
         if (cancelled) return;
         const search = window.location.search;
         // Items after zones: a child node needs its parent first.
@@ -232,19 +235,7 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
         setNodes(loadedNodes);
         setAgents(loadedAgents);
         setExternals(loadedExternals);
-        restoreView({
-          expanded: expandedFrom(savedExpanded),
-          hiddenExpanded: expandedFrom(savedHidden),
-          expandedSizes: sizesFrom(savedSizes),
-          tileSizes: tileSizesFrom(savedTileSizes),
-          unfolded: unfoldedFrom(savedUnfolded),
-          overlapsAllowed: overlapsFrom(savedOverlaps),
-          putDown: putDownFrom(savedPutDown),
-          huddleViews: huddleViewsFrom(savedHuddleViews),
-          clickOpens: clickOpensFrom(savedClickOpens),
-          connections: connectionsViewFrom(savedConnections),
-          agentNoteLook: agentNoteLookFrom(savedAgentNoteLook),
-        });
+        restoreView(savedView);
         const held = loadedNodes.length + loadedAgents.length + loadedExternals.length + listedShells.length;
         setLoadedEmpty(held === 0);
         setShells(shellBacklog.replayOver(listedShells, applyShellChange));
@@ -271,10 +262,8 @@ export function useBoardData({ setNodes, report, setNotice, onShellChange, resto
       /** Takes in the place an agent's move was saved at (`withSavedPlace`): `asked` is the agent as the move was asked. */
       agentPlaced: (asked: Agent, saved: Place) =>
         setAgents((current) => current.map((agent) => (agent.sessionId === asked.sessionId ? withSavedPlace(agent, asked, saved) : agent))),
-      /** Takes in a shell as a call returned it, before its event arrives: the first, if the shells aren't listed yet. */
-      shellHeard: (shell: Shell) => setShells((current) => applyShellChange(current ?? [], { type: 'shell.updated', shell })),
       /** Takes in shells as a call returned them, before their events arrive: the first of the list, if it isn't listed yet. */
-      shellsHeard: (taken: readonly Shell[]) =>
+      shellHeard: (...taken: readonly Shell[]) =>
         setShells((current) => taken.reduce((all, shell) => applyShellChange(all, { type: 'shell.updated', shell }), current ?? [])),
       /** Takes in the place a shell's move was saved at, as `agentPlaced` does. */
       shellPlaced: (asked: Shell, saved: Place) =>

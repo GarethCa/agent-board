@@ -128,10 +128,9 @@ describe('flowBoardLayout', () => {
     // The rule is placed exactly where the app would put the queue, so the queue has to go below it.
     const placed = flow('a', triage, { places: { issues: { x: 0, y: 0 }, bug: { x: 660, y: 0 } } });
     const nodes = byId(flowBoardLayout([placed], '#3b5bdb').lanes[0]!.nodes);
-    expect(nodes.get('bug')).toMatchObject({ x: 660, y: 0, placed: true });
-    expect(nodes.get('issues')).toMatchObject({ x: 0, y: 0, placed: true });
+    expect(nodes.get('bug')).toMatchObject({ x: 660, y: 0 });
+    expect(nodes.get('issues')).toMatchObject({ x: 0, y: 0 });
     const queue = nodes.get('fix')!;
-    expect(queue.placed).toBe(false);
     expect(queue.x).toBe(660);
     expect(queue.y).toBeGreaterThanOrEqual(nodes.get('bug')!.y + nodes.get('bug')!.height);
   });
@@ -165,33 +164,26 @@ describe('flowBoardLayout', () => {
     for (const line of lines) expect(line.path).toMatch(/^M/);
   });
 
+  /** Its first step leads to the last both directly and round the second, so one line skips a column. */
+  const skipping: IntakeGraph = {
+    sources: [{ id: 'in', kind: 'webhook', name: 'Hook', next: 'first', config: {} }],
+    nodes: [
+      { id: 'first', kind: 'rule', name: 'First', config: {}, next: { a: 'second', b: 'last' } },
+      { id: 'second', kind: 'quickAgent', name: 'Second', config: {}, next: { yes: 'last', no: 'gone' } },
+      { id: 'last', kind: 'function', name: 'Last', config: {}, next: { ok: 'gone' } },
+      { id: 'gone', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
+    ],
+  };
+
   it('puts a step one more column right than the furthest step that leads to it', () => {
-    const graph: IntakeGraph = {
-      sources: [{ id: 'in', kind: 'webhook', name: 'Hook', next: 'first', config: {} }],
-      nodes: [
-        { id: 'first', kind: 'rule', name: 'First', config: {}, next: { a: 'second', b: 'last' } },
-        { id: 'second', kind: 'quickAgent', name: 'Second', config: {}, next: { yes: 'last', no: 'gone' } },
-        { id: 'last', kind: 'function', name: 'Last', config: {}, next: { ok: 'gone' } },
-        { id: 'gone', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
-      ],
-    };
-    const nodes = byId(flowBoardLayout([flow('a', graph)], '#3b5bdb').lanes[0]!.nodes);
+    const nodes = byId(flowBoardLayout([flow('a', skipping)], '#3b5bdb').lanes[0]!.nodes);
     expect(nodes.get('second')!.x).toBeGreaterThan(nodes.get('first')!.x);
     expect(nodes.get('last')!.x).toBeGreaterThan(nodes.get('second')!.x);
     expect(nodes.get('gone')!.x).toBeGreaterThan(nodes.get('last')!.x);
   });
 
   it('takes a line that skips a column round the steps in between, never behind one', () => {
-    const graph: IntakeGraph = {
-      sources: [{ id: 'in', kind: 'webhook', name: 'Hook', next: 'first', config: {} }],
-      nodes: [
-        { id: 'first', kind: 'rule', name: 'First', config: {}, next: { a: 'second', b: 'last' } },
-        { id: 'second', kind: 'quickAgent', name: 'Second', config: {}, next: { yes: 'last', no: 'gone' } },
-        { id: 'last', kind: 'function', name: 'Last', config: {}, next: { ok: 'gone' } },
-        { id: 'gone', kind: 'outcome', name: 'Drop', outcome: 'drop', config: {} },
-      ],
-    };
-    const { nodes, lines } = flowBoardLayout([flow('a', graph)], '#3b5bdb').lanes[0]!;
+    const { nodes, lines } = flowBoardLayout([flow('a', skipping)], '#3b5bdb').lanes[0]!;
     for (const line of lines) {
       const others = nodes.filter((node) => node.id !== line.from && node.id !== line.to);
       expect(crossesAny(samplePath(line.path), others), `${line.from} → ${line.to}`).toBe(false);
@@ -470,10 +462,9 @@ describe('flowBoardLayout', () => {
     };
     const layout = flowBoardLayout([flow('a', triage)], '#3b5bdb', { graph: loose, places: { in: { x: -500, y: -400 }, sort: { x: 900, y: 40 } } });
     const nodes = byId(layout.loose);
-    expect(nodes.get('in')).toMatchObject({ flowId: '', kind: 'source', x: -500, y: -400, placed: true });
-    expect(nodes.get('sort')).toMatchObject({ flowId: '', kind: 'rule', x: 900, y: 40, placed: true });
+    expect(nodes.get('in')).toMatchObject({ flowId: '', kind: 'source', x: -500, y: -400 });
+    expect(nodes.get('sort')).toMatchObject({ flowId: '', kind: 'rule', x: 900, y: 40 });
     const lane = layout.lanes[0]!;
-    expect(nodes.get('end')).toMatchObject({ placed: false });
     expect(nodes.get('end')!.y).toBeGreaterThan(lane.y + lane.height);
     expect(lane.nodes.map((node) => node.id)).not.toContain('in');
     expect(layout.bounds).toMatchObject({ x: -500, y: -400 });

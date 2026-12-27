@@ -118,7 +118,7 @@ describe('the history of a tile moved by hand', () => {
   });
 });
 
-describe('a Clean up of a zone', () => {
+describe('a tidy of a zone', () => {
   it('has the daemon clean a Spine zone up', () => {
     expect(zoneTidy({ layoutMode: 'free', layoutRule: 'spine' })).toEqual({ kind: 'cleanUp' });
   });
@@ -133,7 +133,7 @@ describe('a Clean up of a zone', () => {
     expect(zoneTidy({ layoutMode: 'clusters', layoutRule: 'off' })).toEqual({ kind: 'clusters' });
   });
 
-  it('says what it did', () => expect(cleanUpMessage('Crew', 3, 1)).toBe('Cleaned up Crew · 3 moved · 1 to Done'));
+  it('says what it did', () => expect(cleanUpMessage('Crew', 3, 1)).toBe('Tidied Crew · 3 moved · 1 to Done'));
   it('says where a ticket moved to Done by hand went', () => expect(movedToDoneMessage('Crew')).toBe("Moved to Crew's Done line"));
 });
 

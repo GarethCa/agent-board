@@ -197,27 +197,33 @@ async function proxy(socketPath: string, target: string, see: (request: Request,
   return server;
 }
 
+/** A daemon with one agent, `alpha`, waiting at its prompt. */
+async function waitingAgent() {
+  const daemon = await startTestDaemon({
+    worktreesDir: tempDataDir(),
+    agentEnv: fakeHarnessEnv({ scenario: 'waiting', home: tempDataDir(), idleNotifyMs: 200 }),
+  });
+  const client = await connectTestClient(daemon);
+  const recorder = recordEvents(client);
+  const agent = await client.call('agent.spawn', {
+    zoneId: null,
+    repo: { path: tempRepo('web') },
+    position: { x: 0, y: 0 },
+    prompt: 'Wait',
+    name: 'alpha',
+    cols: 100,
+    rows: 30,
+  });
+  await recorder.waitFor(
+    (event: DaemonEvent): event is AgentUpdatedEvent => event.type === 'agent.updated' && event.agent.sessionId === agent.sessionId && event.agent.state === 'waiting',
+  );
+  return { daemon, client, recorder, agent };
+}
+
 describe('send', () => {
   it('gives each send one key, and a send whose connection dropped is made again with it and delivered', async () => {
-    const daemon = await startTestDaemon({
-      worktreesDir: tempDataDir(),
-      agentEnv: fakeHarnessEnv({ scenario: 'waiting', home: tempDataDir(), idleNotifyMs: 200 }),
-    });
-    const client = await connectTestClient(daemon);
-    const recorder = recordEvents(client);
-    const agent = await client.call('agent.spawn', {
-      zoneId: null,
-      repo: { path: tempRepo('web') },
-      position: { x: 0, y: 0 },
-      prompt: 'Wait',
-      name: 'alpha',
-      cols: 100,
-      rows: 30,
-    });
+    const { daemon, client, recorder, agent } = await waitingAgent();
     await client.call('session.attach', { sessionId: agent.sessionId });
-    await recorder.waitFor(
-      (event: DaemonEvent): event is AgentUpdatedEvent => event.type === 'agent.updated' && event.agent.sessionId === agent.sessionId && event.agent.state === 'waiting',
-    );
     const keys: unknown[] = [];
     const socketPath = socketIn(tempDataDir());
     await proxy(socketPath, daemon.socketPath, (request) => {
@@ -245,24 +251,7 @@ describe('send', () => {
 
 describe('wake', () => {
   it('gives each wake one key, and a wake whose connection dropped is made again with it, waking the agent once', async () => {
-    const daemon = await startTestDaemon({
-      worktreesDir: tempDataDir(),
-      agentEnv: fakeHarnessEnv({ scenario: 'waiting', home: tempDataDir(), idleNotifyMs: 200 }),
-    });
-    const client = await connectTestClient(daemon);
-    const recorder = recordEvents(client);
-    const agent = await client.call('agent.spawn', {
-      zoneId: null,
-      repo: { path: tempRepo('web') },
-      position: { x: 0, y: 0 },
-      prompt: 'Wait',
-      name: 'alpha',
-      cols: 100,
-      rows: 30,
-    });
-    await recorder.waitFor(
-      (event: DaemonEvent): event is AgentUpdatedEvent => event.type === 'agent.updated' && event.agent.sessionId === agent.sessionId && event.agent.state === 'waiting',
-    );
+    const { daemon, client, recorder, agent } = await waitingAgent();
     await client.call('agent.pause', { sessionId: agent.sessionId });
     const before = recorder.events.length;
     const keys: unknown[] = [];

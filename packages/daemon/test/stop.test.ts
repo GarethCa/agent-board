@@ -1,12 +1,13 @@
 import { spawn } from 'node:child_process';
 import { once } from 'node:events';
-import { fileURLToPath } from 'node:url';
+import { writeFileSync } from 'node:fs';
+import { createServer } from 'node:net';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { connectDaemon } from '../src/client.ts';
 import { runAgentBoardCli } from '../src/cli.ts';
+import { readLockPid } from '../src/lock.ts';
 import { daemonPaths } from '../src/paths.ts';
-import { describeBuild, sameBuild } from '../src/protocol.ts';
-import { isProcessAlive } from '../src/pid.ts';
+import { describeBuild, lineSplitter, sameBuild } from '../src/protocol.ts';
 import { stopDaemon } from '../src/stop.ts';
 import { connectTestClient, startTestDaemon, tempDataDir } from './helpers.ts';
 
@@ -80,46 +81,33 @@ describe('stopDaemon', () => {
     await expect(stopDaemon(dataDir)).resolves.toEqual({ status: 'sessions-live', liveSessions: 1 });
     await expect(stopDaemon(dataDir, { force: true })).resolves.toMatchObject({ status: 'stopped' });
   });
-});
-
-/** Starts test/fixtures/old-daemon.ts on `dataDir` as a child process, and returns its pid once it listens. */
-async function startOldDaemon(dataDir: string, liveSessions: number, mode?: 'leave-lock'): Promise<number> {
-  const paths = daemonPaths(dataDir);
-  const fixture = fileURLToPath(new URL('./fixtures/old-daemon.ts', import.meta.url));
-  const child = spawn(process.execPath, [fixture, paths.socket, paths.lock, String(liveSessions), ...(mode ? [mode] : [])], {
-    stdio: ['ignore', 'pipe', 'inherit'],
-  });
-  onTestFinished(() => {
-    child.kill('SIGKILL');
-  });
-  await once(child.stdout, 'data');
-  return child.pid!;
-}
-
-describe('stopDaemon with a daemon from before daemon.stop', () => {
-  it('stops it with SIGTERM', async () => {
-    const dataDir = tempDataDir();
-    const pid = await startOldDaemon(dataDir, 0);
-
-    await expect(stopDaemon(dataDir)).resolves.toEqual({ status: 'stopped', pid });
-    await vi.waitFor(() => expect(isProcessAlive(pid)).toBe(false));
-  });
-
-  it('leaves it running while it reports live sessions, unless forced', async () => {
-    const dataDir = tempDataDir();
-    const pid = await startOldDaemon(dataDir, 2);
-
-    await expect(stopDaemon(dataDir)).resolves.toEqual({ status: 'sessions-live', liveSessions: 2 });
-    expect(isProcessAlive(pid)).toBe(true);
-
-    await expect(stopDaemon(dataDir, { force: true })).resolves.toEqual({ status: 'stopped', pid });
-  });
 
   it('stops waiting once the daemon has died, even if it left its lock behind', async () => {
     const dataDir = tempDataDir();
-    const pid = await startOldDaemon(dataDir, 0, 'leave-lock');
+    const paths = daemonPaths(dataDir);
+    const dying = spawn(process.execPath, ['-e', 'setInterval(() => {}, 1000)'], { stdio: 'ignore' });
+    onTestFinished(() => {
+      dying.kill('SIGKILL');
+    });
+    const pid = dying.pid!;
+    writeFileSync(paths.lock, String(pid));
+    const server = createServer((socket) => {
+      const feed = lineSplitter((line) => {
+        const { id, method } = JSON.parse(line) as { id: number; method: string };
+        if (method === 'daemon.stop') dying.kill('SIGKILL');
+        const result = method === 'daemon.stop' ? { stopped: true, liveSessions: 0 } : { pid };
+        socket.write(`${JSON.stringify({ jsonrpc: '2.0', id, result })}\n`);
+      });
+      socket.setEncoding('utf8').on('data', feed);
+    });
+    onTestFinished(() => {
+      server.close();
+    });
+    server.listen(paths.socket);
+    await once(server, 'listening');
 
     await expect(stopDaemon(dataDir, { timeoutMs: 60_000 })).resolves.toEqual({ status: 'stopped', pid });
+    expect(readLockPid(paths.lock)).toBe(pid);
   }, 5_000);
 });
 

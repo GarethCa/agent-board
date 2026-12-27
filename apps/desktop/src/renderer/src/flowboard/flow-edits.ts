@@ -5,6 +5,7 @@
 import type { IntakeFlow, IntakeGraph } from '@agent-board/daemon/protocol';
 import { forgetFlow, historyMoved, historyStep, NO_HISTORY, recorded, type Aside, type EditHistory, type HistoryEntry } from './flow-board-edit';
 import { asideLine, problemLine, saveProblem, type SaveProblem } from './flow-board-problems';
+import { errorMessage } from '../../../shared/errors';
 
 /** A change to a flow that wasn't saved: the graph it would have, why it was refused, and the version it was made to. */
 export interface UnsavedEdit {
@@ -97,7 +98,7 @@ export class FlowEdits {
         if (!emptied && !theirs) this.record({ flowId: flow.id, before: empty, after: flow.graph });
         const left = emptied ? 'was made empty' : theirs ? 'holds a copy of each, and someone else has changed it since' : 'holds a copy of each: undo empties it';
         // Told last, over what the emptying said: the one toast shows the newest.
-        this.ports.fail(`The steps weren't joined, and are still in no flow. ${asideLine(error instanceof Error ? error.message : String(error))} The new flow, ${flow.name}, ${left}.`);
+        this.ports.fail(`The steps weren't joined, and are still in no flow. ${asideLine(errorMessage(error))} The new flow, ${flow.name}, ${left}.`);
       }
     });
     return flow;
@@ -120,7 +121,7 @@ export class FlowEdits {
       this.made(flow);
       return flow;
     } catch (error) {
-      this.ports.fail(`The flow wasn't made: ${problemLine(saveProblem(error instanceof Error ? error.message : String(error), graph))}`);
+      this.ports.fail(`The flow wasn't made: ${problemLine(saveProblem(errorMessage(error), graph))}`);
       return undefined;
     }
   }
@@ -183,7 +184,7 @@ export class FlowEdits {
       await step();
       return true;
     } catch (error) {
-      this.ports.fail(`The change wasn't saved. ${asideLine(error instanceof Error ? error.message : String(error))}`);
+      this.ports.fail(`The change wasn't saved. ${asideLine(errorMessage(error))}`);
       return false;
     }
   }
@@ -257,7 +258,7 @@ export class FlowEdits {
       this.setUnsaved(flow.id, null);
       return after;
     } catch (error) {
-      const problem = saveProblem(error instanceof Error ? error.message : String(error), graph);
+      const problem = saveProblem(errorMessage(error), graph);
       if (problem.conflict) {
         // Theirs is shown as it comes; undo would take back their change, not this window's.
         this.saved.delete(flow.id);

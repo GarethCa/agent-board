@@ -4,6 +4,7 @@ import type { Agent, Finding, ReviewBlock, ReviewButton, ReviewPage, ReviewPageU
 import { MESSAGE_RULES, planMessage, sendTargetOf } from '@agent-board/daemon/message-plan';
 import type { ReviewPageSurface } from '@agent-board/daemon/window-layout';
 import { isGitHubRepo, pullRequestKey, type PullRequestRef } from '@agent-board/tracker/pull-request-ref';
+import { upsertBy } from '../upsert';
 import type { ReviewButtonState } from './blocks/ReviewButton';
 
 /** The pull request a page is on, from its key (`owner/repo#n`). */
@@ -131,10 +132,8 @@ const pageKey = (page: Pick<ReviewPage, 'sessionId' | 'pr'>) => `${page.sessionI
 
 /** The pages with one change taken: a page new or written again, or one cleared. */
 export function withPageChange(pages: readonly ReviewPage[], change: ReviewPageUpdatedEvent): ReviewPage[] {
-  const key = pageKey(change);
-  if (change.review === null) return pages.filter((page) => pageKey(page) !== key);
-  const review = change.review;
-  return pages.some((page) => pageKey(page) === key) ? pages.map((page) => (pageKey(page) === key ? review : page)) : [...pages, review];
+  if (change.review === null) return pages.filter((page) => pageKey(page) !== pageKey(change));
+  return upsertBy(pages, change.review, pageKey);
 }
 
 /** The page a tab shows. */

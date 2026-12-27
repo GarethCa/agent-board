@@ -12,7 +12,6 @@ import { BoardMenu, type BoardMenuState } from './BoardMenu';
 import { CreateToolbar, type CreateToolbarProps } from './CreateToolbar';
 import { EmptyBoard } from './EmptyBoard';
 import { NeedsYou } from './NeedsYou';
-import type { PaneSide } from '../master/use-master-panel';
 import { BoardSpotlight } from './BoardSpotlight';
 import { BoardSettingsDialog } from './BoardSettingsDialog';
 import { NewBoardDialog } from './NewBoardDialog';
@@ -23,7 +22,6 @@ import { PauseBoardDialog } from './PauseBoardDialog';
 import { PausedBar } from './PausedBar';
 import { useBoardActions } from './board-entries';
 import { useToast } from '../ui';
-import { BoardsHint, useBoardsHint } from './BoardsHint';
 import type { SpotlightHandle } from './Spotlight';
 import { Onboarding } from '../onboarding/Onboarding';
 import { onboardingState, shouldOpenOnboarding, type OnboardingState } from '../onboarding/first-run';
@@ -55,10 +53,9 @@ export interface BoardChromeProps extends CreateToolbarProps {
   zones: readonly Zone[];
   agents: readonly Agent[];
   /** The Captain's panel: whether it is open, and the Captain button's toggle. */
-  /** Which side the docked pane shows, or undefined while it is shut. */
-  pane: PaneSide | undefined;
+  /** Whether the Captain's panel is open. */
+  masterOpen: boolean;
   onMaster(): void;
-  onNeedsYou(): void;
   /** Opens the Settings window, or brings it forward, on the pane it last showed. */
   onSettings(): void;
   /** Undefined until the board has listed them. */
@@ -91,6 +88,8 @@ export interface BoardChromeProps extends CreateToolbarProps {
   onCloseWindow(id: string): void;
   /** The board shown, named in the board menu's island. */
   board?: Board;
+  /** Changes each time the board itself is asked for, from another window: the Boards home over it closes. */
+  boardAsked?: number;
   /** Every board, for the board menu's Boards section and ⌘1–9. */
   boards: readonly Board[];
   /** Every zone, of every board: ⌘K places each agent and shell on its board by them. */
@@ -109,14 +108,11 @@ export interface BoardChromeProps extends CreateToolbarProps {
  * right. On macOS the traffic lights sit left of the board menu, and the window drags by the thin strip along the top
  * and the board menu's empty space (DecU, U2).
  */
-export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onStartCrew, loaded, zoomedIn = false, empty, loadedEmpty, zones, agents, pane, onMaster, onNeedsYou, onSettings, shells, onAddZone, onCrewLibrary, onArrangeBoard, onJump, currentZone, onKeyboardHelp, gettingStarted, onGettingStartedEnd, onOpenAgent, onOpenShell, onError, minimap, grid, onGrid, onRunInShell, onCloseWindow, ...toolbar }: BoardChromeProps) {
+export function BoardChrome({ board, boardAsked, boards, allZones, needs, onOpenBoard, onStartCrew, loaded, zoomedIn = false, empty, loadedEmpty, zones, agents, masterOpen, onMaster, onSettings, shells, onAddZone, onCrewLibrary, onArrangeBoard, onJump, currentZone, onKeyboardHelp, gettingStarted, onGettingStartedEnd, onOpenAgent, onOpenShell, onError, minimap, grid, onGrid, onRunInShell, onCloseWindow, ...toolbar }: BoardChromeProps) {
   const status = useDaemonStatus();
   const [menu, setMenu] = useState<BoardMenuState>({ open: false });
   const onboarding = useOnboarding(loaded, loadedEmpty, onError);
   useImperativeHandle(gettingStarted, () => onboarding.reopen, [onboarding.reopen]);
-  const hint = useBoardsHint(loaded, boards.length);
-  /** Counts the hint's Rename this one presses: the board menu renames in its island at each. */
-  const [renameAsked, setRenameAsked] = useState(0);
   const { connections, tethers, whiteboardMarks } = useViewSettings();
 
   const spotlight = useRef<SpotlightHandle>(null);
@@ -131,6 +127,7 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onSta
     if ((picked.pausedAt === null) === (wanted === 'pause')) pauseOrResume(picked);
   };
   const [home, setHome] = useState(false);
+  useEffect(() => setHome(false), [boardAsked]);
   const toasts = useToast();
   /** New board or New flow board, from the board menu, the Boards home or ⌘K: its dialog makes the board and shows it. */
   const [makingBoard, setMakingBoard] = useState<BoardKind | null>(null);
@@ -219,12 +216,7 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onSta
         onNewFlowBoard={newFlowBoard}
         flowBoards={flowBoards}
         onBoardsHome={() => setHome(true)}
-        pulse={hint.shown}
-        renameAsked={renameAsked}
       />
-      {loaded && hint.shown && !onboarding.open && (
-        <BoardsHint onRename={() => setRenameAsked((count) => count + 1)} onShowMe={() => setMenu({ open: true })} onDismiss={hint.dismiss} />
-      )}
       {home && (
         <BoardsHome
           boards={ordered}
@@ -271,7 +263,7 @@ export function BoardChrome({ board, boards, allZones, needs, onOpenBoard, onSta
         <>
           {!zoomedIn && <CreateToolbar {...toolbar} />}
           {board !== undefined && board.pausedAt !== null && <PausedBar board={board} agents={agents} onResume={resume} />}
-          <NeedsYou agents={agents} needs={needs} onOpen={onOpenAgent} onOpenBoard={onOpenBoard} onSettings={onSettings} onMaster={onMaster} onNeedsYou={onNeedsYou} pane={pane} />
+          <NeedsYou agents={agents} needs={needs} onOpen={onOpenAgent} onOpenBoard={onOpenBoard} onSettings={onSettings} onMaster={onMaster} masterOpen={masterOpen} />
           {!zoomedIn && (
             <>
               <ZoneJump zones={zones} current={currentZone} onJump={onJump} onKeyboardHelp={onKeyboardHelp} />

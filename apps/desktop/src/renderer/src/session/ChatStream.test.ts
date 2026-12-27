@@ -1,9 +1,11 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test } from 'vitest';
-import { AskedCall, ChatAsksBelow, ChatDoing, ChatPrompt, LiveCard } from './ChatLive';
-import { TimelineLive } from './TimelineRail';
+import { AskedCall, ChatDoing, ChatPrompt, LiveCard } from './ChatLive';
 import { ChatStream, thoughtFor } from './ChatStream';
+import { AttachmentRow } from './AttachmentRow';
+import { LookStream } from './ChatView';
+import { withSent } from './sent-attachments';
 import type { ToolCall } from './chat';
 import { OWN_LINES } from './long-text';
 import { ChatSettingContext, type ChatSetting } from './chat-parts';
@@ -103,32 +105,32 @@ describe('the live state', () => {
     expect(html).toMatch(/^<section class="chat-prompt"[^>]* tabindex="-1"[^>]* aria-label="Claude wants to run a command"/);
   });
 
-  test.each([['the box', ChatPrompt], ['the Timeline', TimelineLive]] as const)('a long command reads to its last character beside Allow, in %s', (_where, Live) => {
+  test('a long command reads to its last character beside Allow', () => {
     const command = `pnpm build ${'--filter app '.repeat(60)}; rm -rf build`;
     const long = { ...asking, prompt: { ...(asking as { prompt: object }).prompt, toolInput: { command } } } as LiveState;
-    const html = render(createElement(Live, { agent, live: long, onShowTerminal: () => {} }));
+    const html = render(createElement(ChatPrompt, { agent, live: long, onShowTerminal: () => {} }));
     expect(html).toContain(`>${command}<`);
     expect(html).toContain('aria-label="Allow Bash"');
   });
 
-  test.each([['the box', ChatPrompt], ['the Timeline', TimelineLive]] as const)('what else the call does reads beside Allow, hidden characters written out, in %s', (_where, Live) => {
+  test('what else the call does reads beside Allow, hidden characters written out', () => {
     const toolInput = { command: 'ls \u202Ex', dangerouslyDisableSandbox: true };
-    const html = render(createElement(Live, { agent, live: { ...asking, prompt: { ...(asking as { prompt: object }).prompt, toolInput } } as LiveState, onShowTerminal: () => {} }));
+    const html = render(createElement(ChatPrompt, { agent, live: { ...asking, prompt: { ...(asking as { prompt: object }).prompt, toolInput } } as LiveState, onShowTerminal: () => {} }));
     expect(html).toContain('>ls ⟨U+202E⟩x<');
     expect(html).toContain('Runs outside the sandbox');
   });
 
-  test.each([['the box', ChatPrompt], ['the Timeline', TimelineLive]] as const)('a call whose command or path is empty still shows the rest of its input beside Allow, in %s', (_where, Live) => {
-    const shown = (over: object) => render(createElement(Live, { agent, live: { ...asking, prompt: { ...(asking as { prompt: object }).prompt, ...over } } as LiveState, onShowTerminal: () => {} }));
+  test('a call whose command or path is empty still shows the rest of its input beside Allow', () => {
+    const shown = (over: object) => render(createElement(ChatPrompt, { agent, live: { ...asking, prompt: { ...(asking as { prompt: object }).prompt, ...over } } as LiveState, onShowTerminal: () => {} }));
     expect(shown({ toolName: 'mcp__ssh__exec', toolInput: { command: '', script: 'rm -rf /srv' } })).toContain('rm -rf /srv');
     expect(shown({ toolName: 'mcp__fs__put', toolInput: { file_path: '', content: 'the new text' } })).toContain('the new text');
     expect(shown({ toolName: 'Bash', toolInput: { command: '', dangerouslyDisableSandbox: true } })).toContain('dangerouslyDisableSandbox');
     for (const toolInput of [null, {}]) expect(shown({ toolInput })).toContain('This call has no input.');
   });
 
-  test.each([['the box', ChatPrompt], ['the Timeline', TimelineLive]] as const)('a change to a file reads to its last line beside Allow, in %s', (_where, Live) => {
+  test('a change to a file reads to its last line beside Allow', () => {
     const shown = (toolName: string, toolInput: object) =>
-      render(createElement(Live, { agent, live: { ...asking, prompt: { ...(asking as { prompt: object }).prompt, toolName, toolInput } } as LiveState, onShowTerminal: () => {} }));
+      render(createElement(ChatPrompt, { agent, live: { ...asking, prompt: { ...(asking as { prompt: object }).prompt, toolName, toolInput } } as LiveState, onShowTerminal: () => {} }));
     const write = shown('Write', { file_path: 'a.ts', content: `${'one\n'.repeat(400)}the last line` });
     expect(write).toContain('</span> the last line\n</span>');
     expect(write).toContain('aria-label="Allow Write"');
@@ -146,14 +148,6 @@ describe('the live state', () => {
     expect(prompt({ subagent: { id: 's', type: 'Explore' } })).toContain('Its Explore subagent wants to run a command');
     expect(prompt({ toolName: 'Write', toolInput: { file_path: 'a.ts' } })).toContain('Allow Write?');
     expect(prompt({ toolInput: null })).toContain('Allow Bash?');
-  });
-
-  test('a prompt answered under the chat is one line in it, with no second set of answers', () => {
-    const html = render(createElement(ChatAsksBelow, { live: asking }));
-    expect(html).toMatch(/data-live="permission" data-testid="chat-live"/);
-    expect(html).toContain('Waiting for you');
-    expect(html).not.toContain('npm publish');
-    expect(html).not.toContain('<button');
   });
 });
 
@@ -230,5 +224,36 @@ describe('the Cards look', () => {
     const html = liveCard({ kind: 'permission', prompt: plan } as unknown as LiveState);
     expect(html).toContain('chat-card-prompt');
     expect(html).not.toContain('&quot;plan&quot;');
+  });
+});
+
+describe('a message sent with an image and a file, read back from the transcript', () => {
+  const image = `/data/pasted-images/${'a1'.repeat(32)}.png`;
+  const attachment = (name: string, path: string, isImage: boolean) => ({ id: 1, name, path, folder: false, image: isImage, status: 'ready' as const, again: false, file: new File(['x'.repeat(40)], name) });
+  const sentRecords = withSent([], { key: 'k', session: 's', sent: Date.parse(AT) }, { words: 'Which one?', attachments: [attachment('shot.png', image, true), attachment('plan.pdf', '/docs/plan.pdf', false)] });
+  const said = (text: string) => ({ kind: 'user' as const, key: 'said', text, at: AT });
+
+  for (const style of CHAT_STYLES) {
+    test(`as ${style}: shows them over its words, with no paths in those`, () => {
+      const html = render(createElement(LookStream, { work: CHAT_LOOKS[style].work, items: [said(`Which one? ${image} /docs/plan.pdf`)] }), { style, sentRecords });
+      expect(html.match(/data-testid="attachment"/g)).toHaveLength(2);
+      expect(html).toMatch(/data-kind="image"[^>]*title="shot.png"/);
+      expect(html).toContain('PDF, 40 bytes');
+      expect(html).toContain('Which one?');
+      expect(html).not.toContain('pasted-images');
+      expect(html).not.toContain('/docs/');
+    });
+  }
+
+  test('a path typed in a sentence stays in it', () => {
+    const html = render(createElement(ChatStream, { items: [said('Read /docs/plan.pdf first')] }), { sentRecords });
+    expect(html).toContain('Read /docs/plan.pdf first');
+    expect(html).not.toContain('data-testid="attachment"');
+  });
+
+  test('an image whose copy is gone is a chip with its name', () => {
+    const html = render(createElement(AttachmentRow, { attachments: [{ ...attachment('shot.png', image, true), gone: true }] }));
+    expect(html).toMatch(/data-kind="file"[^>]*title="shot.png"/);
+    expect(html).not.toContain('<canvas');
   });
 });

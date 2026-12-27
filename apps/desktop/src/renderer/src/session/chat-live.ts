@@ -31,18 +31,18 @@ export function liveState(agent: LiveFacts, items: readonly ChatItem[], entries:
   // A permission comes before questions: it is what Needs you lists the agent for.
   const prompt = permissionPrompt(agent) ?? questionPrompt(agent);
   // A prompt's call is the latest one waiting with its tool; a subagent's call isn't in this transcript.
-  if (prompt !== undefined) return { kind: 'permission', prompt, ...callOf(prompt.subagent === null ? pending.findLast((call) => call.name === prompt.toolName) : undefined) };
-  if (agent.ask !== null) return { kind: 'ask', ask: agent.ask, ...callOf(pending.findLast((call) => toolKind(call.name) === 'ask')) };
-  if (planPending(agent) && !agent.plan.left) return { kind: 'plan', plan: agent.plan, ...callOf(pending.findLast((call) => toolKind(call.name) === 'plan')) };
+  if (prompt !== undefined) return { kind: 'permission', prompt, call: prompt.subagent === null ? pending.findLast((call) => call.name === prompt.toolName) : undefined };
+  if (agent.ask !== null) return { kind: 'ask', ask: agent.ask, call: pending.findLast((call) => toolKind(call.name) === 'ask') };
+  if (planPending(agent) && !agent.plan.left) return { kind: 'plan', plan: agent.plan, call: pending.findLast((call) => toolKind(call.name) === 'plan') };
   if (agent.endedAt === null && agent.state === 'rate-limited') return { kind: 'rate-limited' };
   if (agent.endedAt === null && agent.compactingSince !== null) return { kind: 'compacting', since: agent.compactingSince };
   if (agent.state === 'failed') return { kind: 'failed', text: agent.notice ?? 'The turn failed.' };
   const last = items.at(-1);
   if (agentAtWork(agent)) {
     const running = pending.at(-1);
-    if (running !== undefined) return { kind: 'tool', call: running, ...sinceOf(running.at) };
+    if (running !== undefined) return { kind: 'tool', call: running, since: running.at };
     // Thinking since the transcript last heard from it: a prompt, a tool's result, a background task's notification.
-    return { kind: 'thinking', ...sinceOf(latestAt(entries)) };
+    return { kind: 'thinking', since: latestAt(entries) };
   }
   if (last === undefined) return undefined;
   if (last.kind === 'interrupted') return { kind: 'interrupted' };
@@ -89,12 +89,4 @@ function pendingCalls(items: readonly ChatItem[]): ToolCall[] {
   const last = items.at(-1);
   if (last?.kind !== 'tools') return [];
   return last.rows.filter((row): row is ToolCall => row.kind === 'call' && row.result === undefined);
-}
-
-function callOf(call: ToolCall | undefined): { call?: ToolCall } {
-  return call === undefined ? {} : { call };
-}
-
-function sinceOf(at: string | undefined): { since?: string } {
-  return at === undefined ? {} : { since: at };
 }

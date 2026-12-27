@@ -1,9 +1,10 @@
 import { realpathSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { isProcessAlive } from '../src/pid.ts';
 import { daemonPaths } from '../src/paths.ts';
 import { RPC_ERROR, type DaemonEvent, type SessionExitedEvent, type SessionSnapshotEvent } from '../src/protocol.ts';
+import { utf8Locale } from '../src/utf8-language.ts';
 import { connectTestClient, recordEvents, startTestDaemon, tempDataDir } from './helpers.ts';
 
 const SIZE = { cols: 80, rows: 24 };
@@ -21,7 +22,7 @@ async function daemonWithClient(options: Parameters<typeof startTestDaemon>[0] =
 function sessionRow(dataDir: string, id: string) {
   const db = new DatabaseSync(daemonPaths(dataDir).database);
   try {
-    return db.prepare('SELECT harness, cwd, ended_at, exit_code FROM sessions WHERE id = ?').get(id);
+    return db.prepare('SELECT harness, cwd, last_cwd, ended_at, exit_code FROM sessions WHERE id = ?').get(id);
   } finally {
     db.close();
   }
@@ -72,18 +73,10 @@ describe('shell sessions', () => {
     await recorder.waitForText(session.id, `${realpathSync(cwd)}\r\n`);
   });
 
-  it('refuses a working directory that does not exist', async () => {
-    const { client } = await daemonWithClient();
-    await expect(client.call('session.createShell', { ...SIZE, cwd: '/no/such/dir' })).rejects.toThrow(/directory/);
-  });
-
-  it('refuses a relative working directory', async () => {
-    const { client } = await daemonWithClient();
-    await expect(client.call('session.createShell', { ...SIZE, cwd: '.' })).rejects.toThrow(/absolute/);
-  });
-
   it('refuses bad params', async () => {
     const { client } = await daemonWithClient();
+    await expect(client.call('session.createShell', { ...SIZE, cwd: '/no/such/dir' })).rejects.toThrow(/directory/);
+    await expect(client.call('session.createShell', { ...SIZE, cwd: '.' })).rejects.toThrow(/absolute/);
     await expect(client.call('session.createShell', { cols: -1, rows: 24 })).rejects.toMatchObject({
       code: RPC_ERROR.invalidParams,
       message: expect.stringMatching(/cols/),
@@ -101,6 +94,22 @@ describe('shell sessions', () => {
     await client.call('session.write', { sessionId: session.id, data: 'echo "[${ELECTRON_RUN_AS_NODE-un}${ELECTRON_RUN_AS_NODE-set}]"\r' });
 
     await recorder.waitForText(session.id, '[unset]');
+  });
+
+  it.each([
+    { does: 'gives a shell a UTF-8 language where the daemon has none', lang: undefined, expected: `[${utf8Locale() ?? ''}|]` },
+    { does: 'keeps the language the person set for a shell', lang: 'C', expected: '[|C]' },
+  ])('$does', async ({ lang, expected }) => {
+    onTestFinished(() => void vi.unstubAllEnvs());
+    for (const name of ['LC_ALL', 'LC_CTYPE']) vi.stubEnv(name, undefined);
+    vi.stubEnv('LANG', lang);
+    const { client, recorder } = await daemonWithClient();
+    const session = await client.call('session.createShell', SIZE);
+    await client.call('session.attach', { sessionId: session.id });
+
+    await client.call('session.write', { sessionId: session.id, data: 'echo "[$LC_CTYPE|$LANG]"\r' });
+
+    await recorder.waitForText(session.id, expected);
   });
 
   it('streams output to an attached client and takes its input', async () => {
@@ -166,6 +175,8 @@ describe('shell sessions', () => {
   });
 
   it('lays out an emoji as two cells in its snapshot, as the TUIs draw it', async () => {
+    onTestFinished(() => void vi.unstubAllEnvs());
+    for (const name of ['LC_ALL', 'LC_CTYPE', 'LANG']) vi.stubEnv(name, undefined);
     const { daemon, client, recorder } = await daemonWithClient();
     const session = await client.call('session.createShell', SIZE);
     await client.call('session.attach', { sessionId: session.id });
@@ -235,13 +246,16 @@ describe('shell sessions', () => {
   });
 
   it.skipIf(process.platform === 'win32')('says where a session is now: after a cd while it runs, and where it was last seen once it has ended', async () => {
-    const { client } = await daemonWithClient();
+    const { dataDir, client } = await daemonWithClient();
     const elsewhere = realpathSync(tempDataDir());
     const session = await client.call('session.createShell', SIZE);
-    client.call('session.write', { sessionId: session.id, data: `cd ${elsewhere}\r` });
+    await client.call('session.write', { sessionId: session.id, data: `cd ${elsewhere}\r` });
     await vi.waitFor(async () => expect((await client.call('session.cwd', { sessionId: session.id })).cwd).toBe(elsewhere), { timeout: 5_000 });
+    // Its folder is noted a moment after its output goes quiet.
+    await vi.waitFor(() => expect(sessionRow(dataDir, session.id)).toMatchObject({ last_cwd: elsewhere }), { timeout: 5_000 });
 
     await client.call('session.kill', { sessionId: session.id });
+    expect(await client.call('session.cwd', { sessionId: session.id })).toEqual({ cwd: elsewhere });
     await expect(client.call('session.cwd', { sessionId: 'nope' })).rejects.toThrow(/no session/);
   });
 

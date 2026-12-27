@@ -11,10 +11,12 @@ import type { BoardSubject } from './spotlight-results';
 export type BoardContext = { kind: 'board' } | { kind: 'window'; id: string } | { kind: 'expanded'; nodeId: string; id: string } | { kind: 'popup'; id: string };
 
 /**
- * ⌘K on the board: ↵ shows the tile picked and ⇧↵ (or ⌘↵) opens its view; a pull request, page or session opens beside
+ * ⌘K on the board: ↵ (or ⌘↵) opens the view of the tile picked, as a double-click on it does, and ⇧↵ shows the tile
+ * and opens nothing. It was the other way round once: ↵ opens a setting or a page, so it opens a session too, and one
+ * key does one thing down the list. A pull request, page or session opens beside
  * the agent selected as `opensBeside` says.
  */
-export const boardPlace = (opensBeside: (surface: Surface) => boolean): SpotlightPlace<BoardContext> => ({ context: { kind: 'board' }, mode: 'show', shiftOpens: true, opensBeside });
+export const boardPlace = (opensBeside: (surface: Surface) => boolean): SpotlightPlace<BoardContext> => ({ context: { kind: 'board' }, mode: 'show', enterOpens: true, opensBeside });
 
 /**
  * ⌘K in the pop-up: ↵ opens the agent picked in the pop-up, in its place, and picking its own agent only closes the
@@ -31,7 +33,7 @@ export const popUpPick = (subject: BoardSubject, windowed: boolean): string | un
   !windowed && subject.kind === 'agent' ? subject.agent.sessionId : undefined;
 
 /**
- * ⌘K in an expanded tile: ↵ shows the tile picked on the board, as on the board itself, and picking the tile's own
+ * ⌘K in an expanded tile: ↵ shows the tile picked on the board, ⌘↵ opens it, and picking the tile's own
  * session only closes the switcher. With nothing to say what opens beside, every pull request, page or session does,
  * in the tile.
  */
@@ -50,7 +52,7 @@ export type AgentPickLands = 'board' | 'popup' | 'switch' | 'window';
 /**
  * Where a pick in ⌘K lands, under the click setting, from where ⌘K was pressed, and whether it is taken as a row of the
  * Windows group (`windowed`), which brings its window back. An agent picked on the board or in an expanded tile lands
- * on the board (↵ shows its tile, ⌘↵ opens it as a double-click does); in the pop-up, in the pop-up, switched to it; in
+ * on the board, its tile shown or opened as a double-click does, by the keys held (`enterAsks`); in the pop-up, in the pop-up, switched to it; in
  * the session window shown on the board, in that window, switched to it, under every setting (one out in an OS window of
  * its own is brought forward there instead). Under the pop-up setting a Windows group row of an agent is the agent's own
  * row: a pick off a session window never opens the agent's window.
@@ -83,6 +85,19 @@ export function boardToPickOn(home: string | undefined, shown: string | undefine
   if (home === undefined || home === shown || windowed) return undefined;
   return boards.some((board) => board.id === home) ? home : undefined;
 }
+
+/**
+ * Whether a pick on another board opens the session once that board is shown: when the keys ask it to, and from the
+ * pop-up or the session window, whose ↵ and ⇧↵ both ask for the session itself. That view stays behind, so the session
+ * opens there as ↵ on the board opens it; with ⇧↵, beside the agent selected there, if one is.
+ */
+export const opensOnOtherBoard = (context: BoardContext['kind'], open: boolean): boolean => open || context === 'popup' || context === 'window';
+
+/**
+ * Whether a pick brings back the window of a Windows group row: not when the board is asked only to show the tile (⇧↵),
+ * which opens nothing.
+ */
+export const takesWindowRow = (context: BoardContext['kind'], windowedRow: boolean, open: boolean): boolean => windowedRow && (open || context !== 'board');
 
 /** How long a pick on another board waits, in ms, for that board to be shown and its tile drawn, before it gives up. */
 export const SWITCH_WAIT_MS = 3000;

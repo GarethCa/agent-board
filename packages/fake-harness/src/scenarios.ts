@@ -5,7 +5,7 @@ import { selectionOf } from './selection.ts';
 import { PLAN_TOOL, type FakeSession } from './session.ts';
 
 /** The scripted runs every fake harness can replay. Pick one with FAKE_HARNESS_SCENARIO. */
-export const SCENARIOS = ['output', 'waiting', 'permission', 'two-permissions', 'long-permission', 'edit-permission', 'subagent', 'subagent-permission', 'subagent-ask', 'subagents-working', 'review', 'board', 'ask-plan', 'orchestrate', 'crash', 'rate-limit', 'markdown', 'emoji-link', 'ask-selection', 'ask-questions', 'plan-mode', 'background', 'busy', 'demo-plan', 'demo-implement', 'demo-review', 'demo-codex', 'demo-migration', 'demo-ask', 'demo-work'] as const;
+export const SCENARIOS = ['output', 'waiting', 'permission', 'two-permissions', 'long-permission', 'edit-permission', 'patch-permission', 'patch-beside-subagent', 'subagent', 'subagent-permission', 'subagent-ask', 'subagents-working', 'review', 'board', 'ask-plan', 'orchestrate', 'crash', 'rate-limit', 'markdown', 'emoji-link', 'ask-selection', 'ask-questions', 'plan-mode', 'background', 'workflow', 'busy', 'demo-plan', 'demo-implement', 'demo-review', 'demo-codex', 'demo-migration', 'demo-ask', 'demo-work'] as const;
 export type FakeScenario = (typeof SCENARIOS)[number];
 
 export function isScenario(name: string): name is FakeScenario {
@@ -223,6 +223,36 @@ const scripts: Record<FakeScenario, Script> = {
   },
 
   /**
+   * Needs permission for three edits as Codex asks for one (`apply_patch`, its patch as the call's `command`): two of
+   * `src/deploy.ts`, then one of `src/notes.ts`. Allowed for the session at the first, Codex asks about only the third.
+   */
+  async 'patch-permission'(session, prompt) {
+    await session.submit(prompt);
+    await session.say('I need to change two files.');
+    const edit = (path: string, to: string) =>
+      session.runTool('apply_patch', { command: `*** Begin Patch\n*** Update File: ${path}\n@@\n-old\n+${to}\n*** End Patch` }, 'Success', true);
+    const made = [await edit('src/deploy.ts', 'first'), await edit('src/deploy.ts', 'second'), await edit('src/notes.ts', 'third')];
+    await session.say(`Edits made: ${made.filter(Boolean).length} of ${made.length}.`);
+    await session.stop();
+  },
+
+  /** For Codex: needs permission for one edit of `src/deploy.ts` while a subagent needs it for a command. */
+  async 'patch-beside-subagent'(session, prompt) {
+    await session.submit(prompt);
+    await session.say('I need to change a file while a subagent cleans up.');
+    const command = '*** Begin Patch\n*** Update File: src/deploy.ts\n@@\n-old\n+new\n*** End Patch';
+    await Promise.all([
+      session.spawnSubagent('general-purpose', 'Remove dist', async (inside) => {
+        const ran = await session.runTool(session.shellTool, { command: 'rm -rf dist' }, '', true, inside);
+        return ran ? 'Removed dist.' : 'Left dist alone.';
+      }),
+      session.runTool('apply_patch', { command }, 'Success', true),
+    ]);
+    await session.say('Both are done.');
+    await session.stop();
+  },
+
+  /**
    * Leaves the prompt, a shell command, running in the background and ends its turn, with its idle prompt after
    * `FAKE_HARNESS_IDLE_NOTIFY_MS`. Claude takes
    * up a turn of its own when the command ends, which its report in the transcript starts, firing no hook for its first
@@ -243,6 +273,38 @@ const scripts: Record<FakeScenario, Script> = {
     // A moment to read the result before its first hook, as the model takes.
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     await session.say('The command finished.');
+    await session.stop();
+  },
+
+  /**
+   * Launches a workflow and ends its turn at once, with its idle prompt after `FAKE_HARNESS_IDLE_NOTIFY_MS`. The workflow
+   * runs until a file `done` or `failed` is in the agent's folder, or 30 s pass; two seconds later a turn takes up its
+   * end. Claude's alone: Codex says it has none.
+   */
+  async workflow(session, prompt) {
+    await session.submit(prompt);
+    const run = await session.launchWorkflow('review-cart');
+    if (run === undefined) {
+      await session.say('I have no workflows.');
+      return session.stop();
+    }
+    await session.say('The workflow is running in the background.');
+    await session.stop();
+    const status = (async () => {
+      for (let waited = 0; waited < 30_000; waited += 50) {
+        if (existsSync(join(session.cwd, 'done'))) return 'completed';
+        if (existsSync(join(session.cwd, 'failed'))) return 'failed';
+        await new Promise((resolve) => setTimeout(resolve, 50));
+      }
+      return 'completed';
+    })();
+    await new Promise((resolve) => setTimeout(resolve, session.idleNotifyMs));
+    await session.idlePrompt();
+    const { takeUp } = run.end(await status);
+    await new Promise((resolve) => setTimeout(resolve, 2_000));
+    session.resume();
+    takeUp();
+    await session.say('The workflow finished.');
     await session.stop();
   },
 
@@ -368,7 +430,7 @@ const scripts: Record<FakeScenario, Script> = {
     await session.callMcpTool('agent-board', 'whoami', {});
     await session.callMcpTool('agent-board', 'set_status', { summary, progress: 10 });
     await session.runShell('agent-board identify');
-    await session.runShell(`agent-board status set --progress 20 -- '${summary.replaceAll("'", `'\\''`)}'`);
+    await session.runShell(`agent-board status set --progress 20 -- ${shellQuoted(summary)}`);
     await session.runShell('echo "hook env: ${AGENT_BOARD_HOOK_TOKEN:-none} ${AGENT_BOARD_HOOK_URL:-none}"');
     await session.say('I know where I am.');
     await session.stop();
@@ -537,6 +599,7 @@ const scripts: Record<FakeScenario, Script> = {
    * `Arrange a messy crew in columns` the same, with `--layout columns`.
    * `Arrange by itself, then start three` turns auto-arrange on and ends its turn; its next prompt starts workers `one`,
    * `two` and `three` with the CLI, ending on `Started three.`.
+   * `Workflow` launches a workflow that runs on in the background, and ends its turn;
    * `Rest: <line>` (`Rest by CLI: <line>`) rests with that line by the MCP tool (the CLI) and ends its turn on what it was told;
    * `Rest, then flag: <line>` rests, then flags its lead or the user, and `Rest, then status: <line>` rests, then sets its status line.
    * `Finish: <summary>` sets that status with `--done` and ends on `Finished.`; `Ask to remove: <a>, <b>` asks the user to remove those agents with `ask_to_remove`, which returns at once, and says the answer when it comes to its prompt.
@@ -597,7 +660,7 @@ const scripts: Record<FakeScenario, Script> = {
     if (lead !== undefined) {
       const plain = process.env.FAKE_HARNESS_PLAIN_CREW === '1';
       await session.callMcpTool('agent-board', 'new_agent', { prompt: lead, name: 'worker one', ...(plain ? { solo: true } : {}) });
-      await session.runShell(`agent-board new${plain ? ' --solo' : ''} --name 'worker two' -- '${lead.replaceAll("'", `'\\''`)}'`);
+      await session.runShell(`agent-board new${plain ? ' --solo' : ''} --name 'worker two' -- ${shellQuoted(lead)}`);
       await session.say('Two workers started.');
       return session.stop();
     }
@@ -613,7 +676,7 @@ const scripts: Record<FakeScenario, Script> = {
       const [, how, line = ''] = rest;
       const told =
         how === ' by CLI'
-          ? (await session.runShell(`agent-board rest -- '${line.replaceAll("'", `'\\''`)}'`))
+          ? (await session.runShell(`agent-board rest -- ${shellQuoted(line)}`))
           : (await session.callMcpTool('agent-board', 'rest', { line }))?.text;
       if (how === ', then flag') await session.callMcpTool('agent-board', 'needs_you', { reason: 'Decision needed on the cache' });
       if (how === ', then status') await session.callMcpTool('agent-board', 'set_status', { summary: 'Now fixing lint' });
@@ -623,7 +686,7 @@ const scripts: Record<FakeScenario, Script> = {
     // A worker that says its work is finished, so a remove ask lists it as one that goes on Allow.
     const finish = /^Finish: (.*)/.exec(prompt)?.[1];
     if (finish !== undefined) {
-      await session.runShell(`agent-board status set --done -- '${finish.replaceAll("'", `'\\''`)}'`);
+      await session.runShell(`agent-board status set --done -- ${shellQuoted(finish)}`);
       await session.say('Finished.');
       return session.stop();
     }
@@ -664,7 +727,7 @@ const scripts: Record<FakeScenario, Script> = {
     if (handoff !== null) {
       const [, to, cli, text] = handoff as unknown as [string, string | undefined, string | undefined, string];
       const path = '.agent-board/handover.md';
-      await session.runShell(`mkdir -p .agent-board && printf '# Handover\\n\\n%s\\n' '${text.replaceAll("'", `'\\''`)}' > ${path}`);
+      await session.runShell(`mkdir -p .agent-board && printf '# Handover\\n\\n%s\\n' ${shellQuoted(text)} > ${path}`);
       if (cli === undefined) await session.callMcpTool('agent-board', 'handoff', { handover_path: path, ...(to === undefined ? {} : { to }) });
       else await session.runShell(`agent-board handoff --handover ${path}${to === undefined ? '' : ` --to ${to}`}`);
       await session.say('Handed off.');
@@ -708,6 +771,12 @@ const scripts: Record<FakeScenario, Script> = {
     if (background !== undefined) {
       await session.runInBackground(background);
       await session.say('The command is running in the background.');
+      return session.stop();
+    }
+    // Launches a workflow that never ends, and ends its turn at once.
+    if (prompt === 'Workflow') {
+      await session.launchWorkflow('review-cart');
+      await session.say('The workflow is running in the background.');
       return session.stop();
     }
     // Leaves a command running in the background and works on until it has ended, taking its report in the same turn.

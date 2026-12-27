@@ -7,8 +7,9 @@ import type { AgentRecordStore } from './agent-records.ts';
 import { createAgentStarts, type AgentStarts, type NewStart, type StartProgress } from './agent-starts.ts';
 import type { FolderPlace, SpawnUsed, AgentHost, AgentHostOptions, AgentRow, BranchReviewRow, ZoneRow } from './agent-types.ts';
 export type { FolderPlace, SpawnUsed };
-import { checkBaseConfig } from './base-config.ts';
+import { checkBaseConfig, type ConfigHead } from './base-config.ts';
 import { BOARD_SESSION_ENV, BOARD_SOCKET_ENV, BOARD_TOKEN_ENV, BOARD_ZONE_ENV } from './board-env.ts';
+import { createChosenRepos } from './chosen-repos.ts';
 import { CLAUDE_HOOK_EVENTS } from './claude-state.ts';
 import { carryClaudeTranscript } from './claude-transcript.ts';
 import { projectCodexConfig } from './codex-config-guard.ts';
@@ -50,7 +51,7 @@ import { RpcMethodError } from './rpc.ts';
 import { ownLeadingMark } from './sender-marker.ts';
 import { sessionEnv, type SessionHost } from './sessions.ts';
 import { shellQuote } from './shell-words.ts';
-import { oneLine } from './terminal-input.ts';
+import { promptLine } from './terminal-input.ts';
 import { isHuddleChatKind } from './huddles.ts';
 import { broughtReviews, leftReview } from './review-files.ts';
 import { frontZ } from './tile-position.ts';
@@ -65,11 +66,13 @@ import {
   freeBranchName,
   freeTypedBranch,
   freeWorktreePath,
+  isLinkedWorktree,
   localBaseBranch,
   removeWorktree,
 } from './worktrees.ts';
 import { nameSlug } from './work-units.ts';
 import { groupFolder, inGroupFolder, initProject, resolveZoneFolder, zoneFolder } from './zones.ts';
+import { errorMessage } from './text-words.ts';
 
 /** A tracker call that failed because its tracker has no credential yet. */
 const notConnected = (error: unknown): boolean => error instanceof RpcMethodError && error.code === TRACKER_ERROR.notConnected;
@@ -92,7 +95,7 @@ const ticketLabel = (issue: string): string => {
 
 /** An issue no linked tracker could read, handed to the agent as typed for it to look up with its own tools. */
 const typedIssuePrompt = (issue: string): string =>
-  `Your ticket is ${oneLine(issue)}. The board has no linked tracker that can read it: look it up with your own tools (a Linear or GitHub MCP server, or \`gh\`) before you start.`;
+  `Your ticket is ${promptLine(issue)}. The board has no linked tracker that can read it: look it up with your own tools (a Linear or GitHub MCP server, or \`gh\`) before you start.`;
 
 /** Where a new agent's issue is read from: a zone's tracker, by the zone's id, or the tracker its key names. */
 type IssueSource = string | IssueKeyTracker;
@@ -185,6 +188,7 @@ interface AgentSpawnOptions
     | 'scratchDir'
     | 'groupsDir'
     | 'launchSettingsDir'
+    | 'configCheckoutsDir'
     | 'launchSettings'
     | 'rememberFolder'
     | 'harnessPaths'
@@ -317,7 +321,7 @@ function projectConfigNote(from: string, branch: string, paths: string[], folder
  */
 export function createAgentSpawns(
   options: AgentSpawnOptions,
-): Pick<AgentHost, 'nextName' | 'spawn' | 'start' | 'starts' | 'spawnReviewer' | 'adopt'> & {
+): Pick<AgentHost, 'spawn' | 'start' | 'starts' | 'spawnReviewer' | 'adopt'> & {
   launch(spec: LaunchSpec): boolean;
   /** The agents being started, before they are agents. */
   pending: Pick<AgentStarts, 'has' | 'retry' | 'update' | 'dismiss' | 'dismissIn'>;
@@ -404,10 +408,6 @@ export function createAgentSpawns(
   const setHuddle = db.prepare('UPDATE agents SET huddle = ?, huddle_chat = ?, huddle_lead = ?, new_agents_on = ?, reports_to_starter = ? WHERE session_id = ?');
   const selectBranchReviews = db.prepare('SELECT * FROM branch_reviews WHERE repo_root = ? AND branch = ? ORDER BY id');
   const insertBranchReview = db.prepare('INSERT INTO branch_reviews (repo_root, branch, head, session_id) VALUES (?, ?, ?, ?)');
-  /** One deeper than the agent that started it; its crew depth is kept even if that agent is deleted later. */
-  const setCrewDepth = db.prepare(
-    'UPDATE agents SET crew_depth = COALESCE((SELECT crew_depth FROM agents WHERE session_id = ?), 0) + 1 WHERE session_id = ?',
-  );
 
   /**
    * Whether an agent of `repoRoot` whose tile is in `zoneId` starts Codex with the hook-trust bypass: its repo's zone's
@@ -428,6 +428,16 @@ export function createAgentSpawns(
     await options.harnessPaths.pending(harness);
     if (options.harnessPaths.path(harness) === undefined && (await options.harnessPaths.refresh(harness)) === undefined) {
       throw invalidParams(options.harnessPaths.notFound(harness));
+    }
+  };
+
+  /** Codex runs its hooks through a launcher: written now, or the start is refused. */
+  const requireHookShim = (harness: Harness) => {
+    if (harness !== 'codex') return;
+    try {
+      options.ensureHookShim();
+    } catch (error) {
+      throw invalidParams(`can't write the Codex hook launcher ${options.hookShimPath}: ${(error as Error).message}`);
     }
   };
 
@@ -718,21 +728,68 @@ export function createAgentSpawns(
 
   /**
    * What a start another agent asks for is cut from, so it never runs under project config a branch chose
-   * (`checkBaseConfig`): its base branch, checked, and for a reviewer the commit whose config it gets instead. A reviewer
-   * given no base has the branch checked out in the repo. Checked before its tile is on the board, so a refusal leaves
-   * nothing behind. Undefined when there is no branch to check, or `begin` refuses it for what it is.
+   * (`checkBaseConfig`): its base branch and the commit checked, and for a reviewer the commit whose config it gets instead. A reviewer
+   * given no base has the branch checked out in the repo. In a linked worktree it names as the repo, unless the user
+   * chose it (`userChose`), the config is compared with another HEAD (`configHead`), and what is checked out there is a base too.
+   * Checked before its tile is on the board, so a refusal leaves nothing behind, and again, in the repo `cutIn`, as its
+   * worktree is cut: by then, on a retry above all, the branch may have moved. Undefined when there is nothing to check,
+   * or `begin` refuses it for what it is.
    */
-  const underRepoConfig = async (params: SpawnAgentParams, spawnedBy: string | undefined): Promise<{ baseBranch: string; configFrom?: string } | undefined> => {
+  const underRepoConfig = async (
+    params: SpawnAgentParams,
+    spawnedBy: string | undefined,
+    used: SpawnUsed | undefined,
+    cutIn?: { repoRoot: string; folder: string },
+  ): Promise<{ baseBranch?: string; commit?: string; configFrom?: string } | undefined> => {
+    if (spawnedBy === undefined && used?.repoConfig !== true) return undefined;
     const reviewer = typeof params.role === 'string' && REVIEWER_ROLES.includes(roleChoice(params.role).role);
-    if (!reviewer && params.baseBranch === undefined) return undefined;
+    if (!reviewer && params.baseBranch === undefined && params.repo === undefined) return undefined;
     if (params.checkout === 'main' || (params.repo !== undefined && 'scratch' in params.repo)) return undefined;
     const zoneId = startZoneId(params, reviewer);
     const zone = zoneId === null ? undefined : getZone(zoneId);
     if (zoneId !== null && zone === undefined) return undefined;
     if (params.repo === undefined && zone !== undefined && hasNoRepo(zone)) return undefined;
-    const at = await agentRepo(params, zone, params.name ?? '', boardFor({ boardId: params.boardId, zoneId, agentId: spawnedBy }));
-    const { name, configFrom } = await checkBaseConfig(at, params.baseBranch ?? (await checkedOutBranch(at.repoRoot).catch(wrapInvalid)), reviewer);
-    return { baseBranch: name, ...(configFrom === undefined ? {} : { configFrom }) };
+    const at = cutIn ?? (await agentRepo(params, zone, params.name ?? '', boardFor({ boardId: params.boardId, zoneId, agentId: spawnedBy })));
+    // A repo named on the user's own command is theirs to choose; the daemon's own starts name the one an agent works in.
+    const named = params.repo !== undefined && (spawnedBy !== undefined || used?.agentsRepo === true);
+    const against = named ? await configHead(at.repoRoot) : undefined;
+    const branch = params.baseBranch ?? (reviewer ? await checkedOutBranch(at.repoRoot).catch(wrapInvalid) : undefined);
+    if (branch === undefined && against === undefined) return undefined;
+    const { name, commit, configFrom } = await checkBaseConfig({ ...at, against }, branch === undefined ? 'HEAD' : { branch }, reviewer);
+    return { ...(name === null ? {} : { baseBranch: name }), ...(commit === undefined ? {} : { commit }), ...(configFrom === undefined ? {} : { configFrom }) };
+  };
+
+  const chosenRepos = createChosenRepos(db);
+  const selectUserPlace = db.prepare(
+    'SELECT 1 WHERE EXISTS (SELECT 1 FROM zones WHERE repo_root = :root OR default_repo = :root) OR EXISTS (SELECT 1 FROM boards WHERE default_repo = :root)',
+  );
+  const selectDefaultsInside = db.prepare("SELECT DISTINCT default_repo AS path FROM zones WHERE substr(default_repo, 1, length(:root) + 1) = :root || '/'");
+  const selectCutFrom = db.prepare('SELECT repo_root FROM agents WHERE worktree = ? AND repo_root <> worktree');
+  /**
+   * Whether the user chose the linked worktree at `root`: for a zone or a board, a folder in it included, or for an agent
+   * they started (`chosenRepos`). Never one the app made for an agent on the board, whoever picked it since: what is
+   * committed there is that agent's.
+   */
+  const userChose = async (root: string): Promise<boolean> => {
+    if (selectCutFrom.get(root) !== undefined) return false;
+    if (selectUserPlace.get({ root }) !== undefined || chosenRepos.has(root)) return true;
+    for (const { path } of selectDefaultsInside.all({ root }) as { path: string }[]) {
+      // A folder of another repo inside it, or one that is gone, chooses nothing.
+      if ((await resolveZoneFolder(path).catch(() => undefined))?.repoRoot === root) return true;
+    }
+    return false;
+  };
+  /**
+   * The HEAD that project config in `root`, a repo an agent named, is compared with, when not its own: in a linked
+   * worktree the user didn't choose, that is the HEAD of the checkout the app cut it from, if the user chose that one,
+   * else of the repo's main checkout.
+   */
+  const configHead = async (root: string): Promise<ConfigHead | undefined> => {
+    if (!(await isLinkedWorktree(root).catch(wrapInvalid)) || (await userChose(root))) return undefined;
+    const from = (selectCutFrom.get(root) as { repo_root: string } | undefined)?.repo_root;
+    if (from !== undefined && existsSync(from) && (await userChose(from))) return { dir: from, rev: 'HEAD', name: `the HEAD of ${from}` };
+    // Git reads `main-worktree/` as the main checkout's (a bare repo's own) before any branch or tag of that name.
+    return { dir: root, rev: 'main-worktree/HEAD', name: "the HEAD of the repo's main checkout" };
   };
 
   /**
@@ -808,10 +865,6 @@ export function createAgentSpawns(
     if (mainCheckout && spawnedBy !== undefined) throw invalidParams("an orchestrator's agents each work in a worktree of their own");
     if (mainCheckout && (reviewer || params.branch !== undefined || params.baseBranch !== undefined)) {
       throw invalidParams("an agent in the repo's own checkout takes no branch, base branch or reviewer role: it works on the branch checked out there");
-    }
-    // Only a reviewer's own detached checkout of its base can have another commit's project config put in it.
-    if (used?.configFrom !== undefined && (!reviewer || params.baseBranch === undefined || at !== undefined || mainCheckout)) {
-      throw invalidParams("only a reviewer of a base branch, in a worktree of its own, starts under the repo's own project config");
     }
     const fromZone = issueId === undefined ? undefined : issueZone({ ...params, issueId }, zone, spawnedBy);
     const id = used?.sessionId ?? randomUUID();
@@ -890,13 +943,7 @@ export function createAgentSpawns(
       const typedBranch = params.branch === undefined ? undefined : await within(checkedBranchName(params.branch), 'checking its branch name').catch(wrapInvalid);
       // Its base reaches git only as `refs/heads/<base>`; checked all the same, so no name is ever read as an option.
       if (params.baseBranch !== undefined) await within(checkedBranchName(params.baseBranch), 'checking its base branch').catch(wrapInvalid);
-      if (harness === 'codex') {
-        try {
-          options.ensureHookShim();
-        } catch (error) {
-          throw invalidParams(`can't write the Codex hook launcher ${options.hookShimPath}: ${(error as Error).message}`);
-        }
-      }
+      requireHookShim(harness);
       stillWanted();
       // Started from an issue: the issue comes first in its prompt, and names its branch.
       if (fromZone !== undefined) progress.step('issue', 'now');
@@ -909,7 +956,7 @@ export function createAgentSpawns(
         const provider = typeof fromZone === 'string' ? options.trackers.zoneTracker(fromZone)?.provider : fromZone?.provider;
         if (error instanceof RpcMethodError || provider === undefined || TRACKER_PROVIDERS[provider].auth !== 'apiKey') throw error;
         if (await options.trackers.connected(provider).then(() => true, () => false)) throw error;
-        options.log(`starting on ${issueId} as typed: ${TRACKER_PROVIDERS[provider].name}'s key can't be read: ${error instanceof Error ? error.message : String(error)}`);
+        options.log(`starting on ${issueId} as typed: ${TRACKER_PROVIDERS[provider].name}'s key can't be read: ${errorMessage(error)}`);
         return undefined;
       };
       const fromIssue = params.issueAsTyped === true ? await read?.catch(asTyped) : await read;
@@ -946,6 +993,12 @@ export function createAgentSpawns(
           : { repoRoot: place.repoRoot, folder: '', undo: undefined };
       if (undoRepo !== undefined) undo.unshift(undoRepo);
       stillWanted();
+      // Whether it is given a linked worktree as its repo, and by the user's own choice: a reviewer goes where the work is.
+      const linked = place === undefined && params.repo !== undefined && 'path' in params.repo && (await within(isLinkedWorktree(repoRoot), 'reading the repo').catch(wrapInvalid));
+      const byUser = used?.byUser === true && !reviewer;
+      const chosen = linked && byUser && selectCutFrom.get(repoRoot) === undefined;
+      // One only agents chose isn't: the app fills in the latest, and starting there would make it the user's choice.
+      const offered = !linked || byUser || (await userChose(repoRoot));
       // The review files a reviewer's checkout came with, noted before it starts: none is its own.
       let brought: string | undefined;
       // The project config a reviewer starts under, which its later starts are checked against.
@@ -955,15 +1008,19 @@ export function createAgentSpawns(
       // Timed inside the repo's queue, so a step that gives up frees it for the next start in the repo. `owns` is whether
       // a worktree and branch were made for it, which deleting it removes.
       const { branch, worktree, baseCommit, reviews, owns } = place !== undefined ? { branch: '', worktree: place.cwd, baseCommit: null, reviews: null, owns: false } : mainCheckout ? { ...(await within(inMainCheckout(repoRoot), 'reading the checkout')), owns: false } : await inRepoQueue(repoRoot, () => within((async () => {
+        const under = await underRepoConfig(params, spawnedBy, used, { repoRoot, folder });
         // A base on a remote only (`origin/<branch>`) is made a local branch first.
-        const baseBranch = params.baseBranch === undefined ? undefined : await localBaseBranch(repoRoot, params.baseBranch).catch(wrapInvalid);
+        const baseBranch = under?.baseBranch ?? (params.baseBranch === undefined ? undefined : await localBaseBranch(repoRoot, params.baseBranch).catch(wrapInvalid));
+        // The commit just checked, where there was a check: never what its branch has moved to since.
+        const base = under?.commit === undefined ? baseBranch : { commit: under.commit };
         if (reviewer) {
           const reviewed = baseBranch ?? (await checkedOutBranch(repoRoot).catch(wrapInvalid));
           const worktree = freeWorktreePath(agentWorktreePath(options.worktreesDir, repoRoot, `${reviewed}-review`));
-          const made = await addDetachedWorktree(repoRoot, worktree, reviewed, used?.configFrom, folder).catch(wrapInvalid);
+          const configFrom = under?.configFrom;
+          const made = await addDetachedWorktree(repoRoot, worktree, base ?? reviewed, configFrom === undefined ? undefined : { from: configFrom, folder, privateDir: options.configCheckoutsDir }).catch(wrapInvalid);
           brought = broughtReviews(worktree);
           configRecord = made.configRecord ?? BRANCH_CONFIG;
-          if (made.configPutBack.length > 0) configNote = projectConfigNote(used!.configFrom!, reviewed, made.configPutBack, folder);
+          if (made.configPutBack.length > 0) configNote = projectConfigNote(configFrom!, reviewed, made.configPutBack, folder);
           return { branch: '', worktree, baseCommit: made.commit, reviews: { branch: reviewed, head: made.commit }, owns: true };
         }
         const branch =
@@ -975,7 +1032,7 @@ export function createAgentSpawns(
         const worktree = agentWorktreePath(options.worktreesDir, repoRoot, branch);
         // A repo with no commits yet, and a git too old to branch a worktree from none: it works in the repo's own
         // checkout instead, as an orchestrator in the main checkout does (ADR-0011). Nothing is committed for it.
-        if (!(await addWorktree(repoRoot, worktree, branch, baseBranch).catch(wrapInvalid))) {
+        if (!(await addWorktree(repoRoot, worktree, branch, base).catch(wrapInvalid))) {
           // A branch asked for by name can't be had there: said so, rather than dropped.
           if (typedBranch !== undefined) {
             throw invalidParams(`${basename(repoRoot)} has no commits yet, and this git is too old (before 2.42) to start ${typedBranch} with none: update git, or start the agent without a branch`);
@@ -985,8 +1042,8 @@ export function createAgentSpawns(
         // What its work is reviewed against: the commit it started from, or, on a branch begun with no commit
         // before it, the empty tree, as all of the branch is its work.
         const head = await runGit(worktree, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
-        const base = head.ok ? head : await runGit(worktree, ['hash-object', '-t', 'tree', '/dev/null']);
-        return { branch, worktree, baseCommit: base.ok ? base.stdout : null, reviews: null, owns: true };
+        const start = head.ok ? head : await runGit(worktree, ['hash-object', '-t', 'tree', '/dev/null']);
+        return { branch, worktree, baseCommit: start.ok ? start.stdout : null, reviews: null, owns: true };
       })(), 'creating the worktree', async (made) => {
         if (made.owns) await removeWorktree(repoRoot, made.worktree, made.branch);
       }));
@@ -1082,7 +1139,7 @@ export function createAgentSpawns(
         options.promptQueued(id);
       }
       // What it is for, as `setStatus` keeps it: one line, cut to the cap.
-      const purpose = cutPurpose(oneLine(params.purpose ?? ''));
+      const purpose = cutPurpose(promptLine(params.purpose ?? ''));
       if (purpose !== '') setPurpose.run(purpose, id);
       const names = launchSettingNamesColumn(launchSettings);
       if (names !== null) setLaunchSettings.run(names, id);
@@ -1097,12 +1154,12 @@ export function createAgentSpawns(
         setHuddle.run(huddle.huddle, huddle.huddleChat ? 1 : 0, huddle.lead ? 1 : 0, newAgentsOn, huddle.reportsToStarter === true ? 1 : 0, id);
       }
       if (spawnedBy !== undefined) {
-        setCrewDepth.run(spawnedBy, id);
         options.records.put(spawnedBy, { kind: 'crew', key: id });
       }
       if (reviews !== null) insertBranchReview.run(repoRoot, reviews.branch, reviews.head, id);
+      if (chosen) chosenRepos.add(repoRoot);
       // A repo it was given is offered again, once it has an agent in it.
-      if (params.repo !== undefined && 'path' in params.repo) options.rememberFolder(folderPath(repoRoot, folder));
+      if (offered && params.repo !== undefined && 'path' in params.repo) options.rememberFolder(folderPath(repoRoot, folder));
       const agent = get(id)!;
       options.log(`spawned ${harness} agent ${id} on ${branch} in ${worktree}${bypassed ? ` with ${CODEX_BYPASS_FLAG}` : ''}`);
       // Its tile turns into the agent's: the agent first, so the board never shows neither.
@@ -1123,19 +1180,13 @@ export function createAgentSpawns(
   return {
     launch,
 
-    nextName: freeAgentName,
-
     async spawn(params, spawnedBy, place, used) {
-      const under = place === undefined && (spawnedBy !== undefined || used?.repoConfig === true) ? await underRepoConfig(params, spawnedBy) : undefined;
-      if (under === undefined) return begin(params, spawnedBy, place, used).done;
-      // The same `used`, which its caller reads the template from.
-      const given = used ?? { template: null };
-      given.configFrom = under.configFrom;
-      return begin({ ...params, baseBranch: under.baseBranch }, spawnedBy, place, given).done;
+      const under = place === undefined ? await underRepoConfig(params, spawnedBy, used) : undefined;
+      return begin({ ...params, ...(under?.baseBranch === undefined ? {} : { baseBranch: under.baseBranch }) }, spawnedBy, place, used).done;
     },
 
-    async start(params) {
-      const { sessionId, done } = begin(params);
+    async start(params, used) {
+      const { sessionId, done } = begin(params, undefined, undefined, used);
       // Whatever fails from here on stays on its tile.
       done.catch(() => {});
       return { sessionId };
@@ -1169,9 +1220,7 @@ export function createAgentSpawns(
       const { branch, worktree } = await inRepoQueue(repoRoot, async () => {
         const branch = await freeBranchName(repoRoot, wanted);
         const worktree = agentWorktreePath(options.worktreesDir, repoRoot, branch);
-        await addWorktree(repoRoot, worktree, branch, implementer.branch).catch((error: Error) => {
-          throw invalidParams(error.message);
-        });
+        await addWorktree(repoRoot, worktree, branch, implementer.branch).catch(wrapInvalid);
         return { branch, worktree };
       });
       const loose = implementer.zone_id === null && implementer.x !== null && implementer.y !== null;
@@ -1233,13 +1282,7 @@ export function createAgentSpawns(
     async adopt({ sessionId, harness, name, description, zoneId, position, transcriptPath, place, size }) {
       if (getRow(sessionId) !== undefined) throw invalidParams(`${name} is already an agent`);
       await requireHarness(harness);
-      if (harness === 'codex') {
-        try {
-          options.ensureHookShim();
-        } catch (error) {
-          throw invalidParams(`can't write the Codex hook launcher ${options.hookShimPath}: ${(error as Error).message}`);
-        }
-      }
+      requireHookShim(harness);
       let undo: (() => Promise<void>) | undefined;
       let at: { cwd: string; worktree: string; repoRoot: string; branch: string; ownsWorktree: boolean };
       if (place.kind === 'in-place') {

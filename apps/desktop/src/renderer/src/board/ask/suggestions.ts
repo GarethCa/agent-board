@@ -1,7 +1,7 @@
 // An Ask Claude answer's suggested edits: what each draws as a ghost on the diagram, and what accepting it makes.
-import type { ConnectorEnd, ConnectorEndType, ConnectorSide, ShapeType, SuggestedEdit, SuggestedEnd } from '@agent-board/daemon/protocol';
+import type { ConnectorEnd, ConnectorEndType, ShapeType, SuggestedEdit, SuggestedEnd } from '@agent-board/daemon/protocol';
 import type { Rect } from '../../geometry';
-import { autoSides } from '../connectors/endpoints';
+import { autoSides, sidePoint } from '../connectors/endpoints';
 
 /** What a suggestion makes once accepted, or draws while it waits: its shapes on the board, and its arrows' ends. */
 export interface SuggestionPlan {
@@ -48,12 +48,6 @@ export function suggestionPlan(
   return { shapes: shapes.map(({ id, shape, text, rect }) => ({ id, shape, text, rect })), connectors };
 }
 
-/** The middle of `side` of `rect`, where a ghost arrow leaves or arrives. */
-export function sideMiddle(rect: Rect, side: ConnectorSide): { x: number; y: number } {
-  if (side === 'top' || side === 'bottom') return { x: rect.x + rect.width / 2, y: side === 'top' ? rect.y : rect.y + rect.height };
-  return { x: side === 'left' ? rect.x : rect.x + rect.width, y: rect.y + rect.height / 2 };
-}
-
 /** The note's suggestions once `ids` have been accepted or dismissed. */
 export const withoutSuggestions = (suggestions: readonly SuggestedEdit[], ids: ReadonlySet<string>): SuggestedEdit[] =>
   suggestions.filter((suggestion) => !ids.has(suggestion.id));
@@ -67,7 +61,7 @@ export function chipAt(plan: SuggestionPlan): { x: number; y: number } | undefin
   if (shape !== undefined) return { x: shape.rect.x + shape.rect.width + CHIP_GAP, y: shape.rect.y + shape.rect.height / 2 };
   const [arrow] = plan.connectors;
   if (arrow === undefined) return undefined;
-  const a = sideMiddle(arrow.fromRect, arrow.from.side);
-  const b = sideMiddle(arrow.toRect, arrow.to.side);
+  const a = sidePoint(arrow.fromRect, arrow.from.side, 0.5);
+  const b = sidePoint(arrow.toRect, arrow.to.side, 0.5);
   return { x: (a.x + b.x) / 2 + CHIP_GAP, y: (a.y + b.y) / 2 };
 }

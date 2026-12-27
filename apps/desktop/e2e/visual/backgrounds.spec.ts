@@ -4,9 +4,9 @@ import { launch, listFinishedTurns, spawnAgent, tile, TURN_MS } from '../agent-h
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from '../launch.ts';
 import { scratch } from '../scratch.ts';
 import { viewTransform } from '../board-helpers.ts';
-import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinRandomText, settle } from '../render.ts';
+import { RENDER_ARGS, RENDER_ENV, VIEWPORT, pinFonts, pinRandomText } from '../render.ts';
 import { BOARD_BACKGROUND_LABELS, BOARD_BACKGROUNDS } from '../../src/renderer/src/board/board-background.ts';
-import { SHOT, THEMES, needsBaselines, openSettingsForShot } from './shared.ts';
+import { THEMES, needsBaselines, openSettingsForShot, shootAtRest } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -15,15 +15,14 @@ test.use({ viewport: null });
 // quiet behind them.
 
 /** The file a background's shot is saved as. */
-const shotName = (background: string, suffix: string, design = '') => `board-background-${design}${background}${suffix}`;
+const shotName = (background: string, suffix: string) => `board-background-${background}${suffix}`;
 
 for (const { theme, suffix } of THEMES) {
-  const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
   test(`every board background, and the picker for them, ${theme}`, async () => {
     needsBaselines('board-background-picker' + suffix, ...BOARD_BACKGROUNDS.map((each) => shotName(each, suffix)));
     const { dir, repo, env } = scratch('waiting');
     const dataDir = tempDataDir();
-    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, ...appearance }, RENDER_ARGS);
+    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme }, RENDER_ARGS);
     await listFinishedTurns(window);
     try {
       await window.setViewportSize(VIEWPORT);
@@ -50,49 +49,19 @@ for (const { theme, suffix } of THEMES) {
       const picker = settings.getByRole('group', { name: 'Board background' }).first();
       await expect(picker.getByRole('radio')).toHaveCount(BOARD_BACKGROUNDS.length);
       await expect(picker.getByRole('radio', { name: 'Standard' })).toHaveAttribute('aria-checked', 'true');
-      let restorePointer = await ignorePointer(settings);
-      await settle(settings);
-      await expect.soft(picker).toHaveScreenshot(`board-background-picker${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(settings, picker, `board-background-picker${suffix}.png`);
 
       for (const background of BOARD_BACKGROUNDS) {
         await picker.getByRole('radio', { name: BOARD_BACKGROUND_LABELS[background].name }).click();
         // The board hears the change from the other window.
         await expect(window.locator('.board').locator('[data-board-background], .react-flow__background')).toHaveCount(1);
         if (background !== 'standard') await expect(window.locator('.board [data-board-background]')).toHaveAttribute('data-board-background', background);
-        restorePointer = await ignorePointer(window);
-        await settle(window);
-        await expect.soft(window.locator('.board')).toHaveScreenshot(`${shotName(background, suffix)}.png`, SHOT);
-        await restorePointer();
+        await shootAtRest(window, window.locator('.board'), `${shotName(background, suffix)}.png`);
       }
     } finally {
       await app.close().catch(() => {});
       await removeDataDir(dataDir);
       rmSync(dir, { recursive: true, force: true });
-    }
-  });
-
-  // The Simplified design draws its desk plain; a chosen pattern still shows over it.
-  test(`a board background under the Simplified design, ${theme}`, async () => {
-    needsBaselines(shotName('lines', suffix, 'simplified-'));
-    const dataDir = tempDataDir();
-    const { app, window } = await launch(dataDir, { ...RENDER_ENV, ...appearance }, RENDER_ARGS, { design: 'simplified' });
-    try {
-      await window.setViewportSize(VIEWPORT);
-      await window.emulateMedia({ colorScheme: theme });
-      await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
-      await expect.poll(() => window.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
-      await pinFonts(window);
-      const settings = await openSettingsForShot(window, 'general.appearance');
-      await settings.getByRole('radio', { name: 'Lines' }).click();
-      await expect(window.locator('.board [data-board-background="lines"]')).toHaveCount(1);
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('.board')).toHaveScreenshot(`${shotName('lines', suffix, 'simplified-')}.png`, SHOT);
-      await restorePointer();
-    } finally {
-      await app.close().catch(() => {});
-      await removeDataDir(dataDir);
     }
   });
 }

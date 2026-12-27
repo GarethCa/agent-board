@@ -178,6 +178,13 @@ function linesTaken(items: FooterItem[], available: number, gap: number): number
   return lines;
 }
 
+/** The row with its `folded` lowest ranked badges gone, and the "+N" in their place if one brings it. */
+function rowWith({ items, plusShown, plusFrom = 0 }: FooterFit, folded: number): FooterItem[] {
+  const gone = items.filter((item): item is Extract<FooterItem, { kind: 'badge' }> => item.kind === 'badge').sort((a, b) => a.rank - b.rank).slice(0, folded);
+  const plus = plusShown || gone.some((badge) => badge.rank >= plusFrom);
+  return items.filter((item) => !(gone as FooterItem[]).includes(item) && (item.kind !== 'plus' || plus));
+}
+
 /**
  * How many of the footer's badges fold into the "+N" to keep it to `maxLines`: the lowest `rank`s go first, and the "+N"
  * takes its place once one ranked `plusFrom` or above has (`plusShown` when pull requests past the second are already in
@@ -185,15 +192,10 @@ function linesTaken(items: FooterItem[], available: number, gap: number): number
  * shows a "+N" only for its pull request. `items` are in the order the footer draws them. When even the fixed ones need more lines,
  * every badge folds.
  */
-export function foldCount({ items, available, gap, maxLines, plusShown, plusFrom = 0 }: FooterFit): number {
-  const badges = items.filter((item): item is Extract<FooterItem, { kind: 'badge' }> => item.kind === 'badge').sort((a, b) => a.rank - b.rank);
-  for (let folded = 0; folded < badges.length; folded++) {
-    const gone = new Set<FooterItem>(badges.slice(0, folded));
-    const plus = plusShown || badges.slice(0, folded).some((badge) => badge.rank >= plusFrom);
-    const kept = items.filter((item) => !gone.has(item) && (item.kind !== 'plus' || plus));
-    if (linesTaken(kept, available, gap) <= maxLines) return folded;
-  }
-  return badges.length;
+export function foldCount(fit: FooterFit): number {
+  const badges = fit.items.filter((item) => item.kind === 'badge').length;
+  for (let folded = 0; folded < badges; folded++) if (linesTaken(rowWith(fit, folded), fit.available, fit.gap) <= fit.maxLines) return folded;
+  return badges;
 }
 
 /**
@@ -214,11 +216,9 @@ export function foldsPlus(fit: FooterFit, folded: number, detail: number): boole
 }
 
 /** Whether the row takes more than its lines with its `folded` badges gone, and the "+N" in their place if one brings it. */
-function staysTooLong({ items, available, gap, maxLines, plusShown, plusFrom = 0 }: FooterFit, folded: number): boolean {
-  const badges = items.filter((item): item is Extract<FooterItem, { kind: 'badge' }> => item.kind === 'badge').sort((a, b) => a.rank - b.rank);
-  const gone = new Set<FooterItem>(badges.slice(0, folded));
-  const plus = plusShown || badges.slice(0, folded).some((badge) => badge.rank >= plusFrom);
-  return linesTaken(items.filter((item) => !gone.has(item) && (item.kind !== 'plus' || plus) && item.kind !== 'hover'), available, gap) > maxLines;
+function staysTooLong(fit: FooterFit, folded: number): boolean {
+  const row = rowWith(fit, folded).filter((item) => item.kind !== 'hover');
+  return linesTaken(row, fit.available, fit.gap) > fit.maxLines;
 }
 
 /** A footer to fit: its items as measured, its room and gap, its lines, and when its "+N" shows (see `foldCount`). */
@@ -229,7 +229,6 @@ export function setupText(badge: Extract<TileBadge, { kind: 'setup' }>): string 
   const effort = badge.effort === null && badge.pending === null ? null : `${badge.effort === null ? 'Default' : EFFORT_LABELS[badge.effort]}${badge.pending === null ? '' : '…'}`;
   return [...(badge.model === null ? [] : [modelLabel(badge.model)]), ...(effort === null ? [] : [effort])].join(' · ');
 }
-
 
 /**
  * How the footer keeps to `maxLines`: whether its buttons shown only on hover give way, and how many badges then fold

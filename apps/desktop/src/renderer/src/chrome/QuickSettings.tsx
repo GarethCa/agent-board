@@ -1,5 +1,3 @@
-import { useSimplified } from '../design';
-import { useTechnicalDetails } from '../technical';
 import { Section, Segmented, Switch } from '../ui';
 import { useMenuSectionOpen } from './board-menu-fold';
 import { CharacterMotionControl, CharacterStyleChoices } from './CharactersSetting';
@@ -11,14 +9,10 @@ const report = (action: string) => (error: unknown) => console.error(`Could not 
 
 /**
  * The board menu's Quick settings: the few settings worth a click away, each the same setting as its row in the Settings
- * window (Appearance's mode, the Simplified design, Show technical details, Characters and their motion, Show usage on the board), live in every
- * window. Show technical details is there only while the Simplified design is on, as in Settings.
+ * window (Appearance's mode, Characters and their motion, Show usage on the board), live in every window.
  */
 export function QuickSettings() {
   const { appearance, pick } = useAppearance(report);
-  const simplified = useSimplified();
-  // `useTechnicalDetails()` is true under Classic, which has no switch: the switch is on only under the Simplified design.
-  const shown = useTechnicalDetails();
   const [usageOnBoard, setUsageOnBoard] = useUsageOnBoard();
   const [open, setOpen] = useMenuSectionOpen('quick-settings');
 
@@ -35,18 +29,6 @@ export function QuickSettings() {
             onChange={(mode) => pick({ mode })}
           />
         </div>
-        <Switch
-          label="Simplified design"
-          checked={simplified}
-          onChange={(event) => void window.agentBoard.design.set(event.target.checked ? 'simplified' : 'classic').catch(report('change the design'))}
-        />
-        {simplified && (
-          <Switch
-            label="Show technical details"
-            checked={shown}
-            onChange={(event) => void window.agentBoard.technical.set(event.target.checked).catch(report('change Show technical details'))}
-          />
-        )}
         <div className="quick-setting quick-setting-characters">
           <span className="quick-setting-label">Characters</span>
           <CharacterStyleChoices />

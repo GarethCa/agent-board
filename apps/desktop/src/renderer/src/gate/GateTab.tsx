@@ -2,11 +2,11 @@ import { useEffect, useRef, useState } from 'react';
 import { Check, CircleDashed, ClipboardPaste, LoaderCircle, Minus, Play, RotateCw, Square, X } from 'lucide-react';
 import type { Agent, GateStep } from '@agent-board/daemon/protocol';
 import { noGateCommand, shortCommit, stepTime } from '@agent-board/daemon/gate-rules';
-import { errorMessage } from '../../../shared/errors';
 import { useNow } from '../inbox/use-now';
 import { composerBlock } from '../session/composer-block';
 import { requestTab } from '../session/tab-request';
 import { Button, ErrorText } from '../ui';
+import { useAction } from '../use-action';
 import { shortWhen } from '../when';
 import { gateHeadline, gateTone, shownStep, staleNote } from './gate-view';
 import { useGateRun } from './GatesProvider';
@@ -16,9 +16,6 @@ import { useGateStatus } from './use-gate-status';
 const STEP_ICONS: Record<GateStep['status'], typeof Check> = { passed: Check, failed: X, running: LoaderCircle, waiting: CircleDashed, stopped: Minus };
 
 const STEP_RESULTS: Record<GateStep['status'], string> = { passed: 'pass', failed: 'FAIL', running: 'running', waiting: 'waiting', stopped: 'stopped' };
-
-/** Starts the agent's gate, saying why when it can't. */
-const runGate = (sessionId: string): Promise<unknown> => window.agentBoard.gates.run(sessionId);
 
 /**
  * The Gate tab: an agent's latest merge gate run. Its step table on top; pick a row and its log streams
@@ -30,23 +27,11 @@ export function GateTab({ sessionId, agent, visible }: { sessionId: string; agen
   const run = useGateRun(sessionId);
   const { status } = useGateStatus(sessionId, visible, agent?.state);
   const [picked, setPicked] = useState<string>();
-  const [problem, setProblem] = useState<string>();
-  const [busy, setBusy] = useState(false);
+  const { busy, error: problem, run: act } = useAction();
   const now = useNow(visible && run?.status === 'running');
   const step = run === undefined ? undefined : shownStep(run, picked);
   // With no steps yet, the whole output.
   const log = useGateLog(run, run !== undefined && run.steps.length > 0 ? step : undefined, visible);
-  const act = (action: () => Promise<unknown>) => {
-    setBusy(true);
-    setProblem(undefined);
-    action().then(
-      () => setBusy(false),
-      (failure: unknown) => {
-        setBusy(false);
-        setProblem(errorMessage(failure));
-      },
-    );
-  };
   const name = agent?.name ?? 'the agent';
   // Pasted at its prompt by the daemon, which checks the agent as it writes (never into a permission prompt), and not
   // sent: shown in its own tab, for the user to read and send.
@@ -64,7 +49,7 @@ export function GateTab({ sessionId, agent, visible }: { sessionId: string; agen
           {status?.command === null ? (
             <p className="pr-quiet">{noGateCommand(undefined)}</p>
           ) : (
-            <Button size="sm" variant="primary" icon={<Play />} disabled={busy} onClick={() => act(() => runGate(sessionId))} data-testid="gate-run">
+            <Button size="sm" variant="primary" icon={<Play />} disabled={busy} onClick={() => act(() => window.agentBoard.gates.run(sessionId))} data-testid="gate-run">
               Run gate{status?.command ? <code className="gate-command-inline">{status.command}</code> : null}
             </Button>
           )}
@@ -108,7 +93,7 @@ export function GateTab({ sessionId, agent, visible }: { sessionId: string; agen
                     Send failure to {name}
                   </Button>
                 )}
-                <Button size="xs" variant="ghost" icon={<RotateCw />} disabled={busy} onClick={() => act(() => runGate(sessionId))} data-testid="gate-run-again">
+                <Button size="xs" variant="ghost" icon={<RotateCw />} disabled={busy} onClick={() => act(() => window.agentBoard.gates.run(sessionId))} data-testid="gate-run-again">
                   Run again
                 </Button>
               </>
@@ -133,7 +118,7 @@ export function GateTab({ sessionId, agent, visible }: { sessionId: string; agen
               {run.status !== 'running' && (
                 <>
                   {' · '}
-                  <button type="button" className="gate-link" disabled={busy} onClick={() => act(() => runGate(sessionId))}>
+                  <button type="button" className="gate-link" disabled={busy} onClick={() => act(() => window.agentBoard.gates.run(sessionId))}>
                     Run again
                   </button>
                 </>

@@ -5,16 +5,13 @@ import { AGENT_TILE_SIZE, SPACING_GAPS } from '@agent-board/daemon/board-layout'
 import { STICKY_SIZE, type BoardItem } from '@agent-board/daemon/protocol';
 import { topRowGap } from '@agent-board/daemon/zone-top-row';
 import { agents, launch, openSubmenu, spawnAgent, tile, zoneNamed, zones } from './agent-helpers.ts';
-import { drag, tokenOf, untilStill, withDaemon } from './board-helpers.ts';
+import { drag, overlap, type Rect, tokenOf, untilStill, withDaemon } from './board-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 // Arrange tidies every item in the zone where its kind's placement says: a pick in the zone's menu is kept as the
 // zone's, and an item the user drags stays where they put it.
 
-type Rect = { x: number; y: number; width: number; height: number };
-
-const overlap = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 /** The pairs of `places` that overlap, by name. */
 const overlapping = (places: Record<string, Rect>): string[] => {
   const named = Object.entries(places);
@@ -76,13 +73,14 @@ test("arrange places a zone's to-do down the side as its menu says, the agent's 
     ids.file = (await window.evaluate(() => globalThis.window.agentBoard.items.list())).find((item: BoardItem) => item.kind === 'document')!.id;
     const before = await placesIn(window, zone!.id, ids);
 
-    // The zone's menu: Arrange items › To-dos › Down the side, kept as the zone's. The zone grows round the new items
+    // The zone's menu: Tidy settings › Where each kind goes › To-dos › Down the side, kept as the zone's. The zone grows round the new items
     // first: its menus hang from it, and one that moves between a click's aim and its press sends the click to the page,
-    // which closes them. So the menu opens once the zone is still, and the rows two menus down are picked with keys.
+    // which closes them. So the menu opens once the zone is still, and the rows three menus down are picked with keys.
     const monorepo = zoneNamed(window, 'monorepo');
     await untilStill(async () => JSON.stringify(await monorepo.boundingBox()));
     await monorepo.getByRole('button', { name: 'Zone options' }).click();
-    await openSubmenu(window, 'Arrange items');
+    await openSubmenu(window, 'Tidy settings');
+    await openSubmenu(window, 'Where each kind goes');
     await window.getByRole('menuitem', { name: /^To-dos/ }).press('ArrowRight');
     const todos = window.getByRole('menu', { name: /^To-dos/ });
     await expect(todos).toBeInViewport();

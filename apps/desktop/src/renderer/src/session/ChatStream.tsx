@@ -1,16 +1,20 @@
-import { memo, useMemo, type ReactNode } from 'react';
+import { memo, useMemo, type ComponentType, type ReactNode } from 'react';
 import { Asterisk, Bot, ChevronRight, CircleX, RefreshCw, Square } from 'lucide-react';
+import { plural } from '@agent-board/daemon/text-words';
 import { HarnessMark } from '../board/HarnessMark';
 import { Button } from '../ui';
 import { AgentMessage, HiddenAgents } from './AgentMessage';
 import { PressMessage } from './PressMessage';
 import { Markdown } from './Markdown';
 import { chatItems, duration, msBetween, toolKind, toolLine, toolWhole, type ChatItem, type SubagentMessage, type ToolCall } from './chat';
+import { workRuns, type WorkRun } from './chat-chips';
 import { CHAT_LOOKS } from './chat-looks';
 import { callName, callStatus, CallOutcome, ChatSettingContext, ToolBody, ToolIcon, useChatSetting, useOpen, type CallStatus, type StateTone } from './chat-parts';
-import { counted } from './chat-turns';
 import { LongText } from './LongText';
+import { ShellBadge, ShellChips, useCallShell } from './ShellBadge';
 import { isShort, OWN_LINES } from './long-text';
+import { SentAttachments } from './SentAttachments';
+import { attachmentsIn, type SentRecord } from './sent-attachments';
 import { runParts, runSummary } from './run-summary';
 import { useTranscript } from './use-transcript';
 
@@ -24,6 +28,16 @@ export const ChatStream = memo(function ChatStream({ items }: { items: ChatItem[
   const Item = CHAT_LOOKS[style].work === 'cards' ? CardItem : StreamItem;
   return items.map((item, index) => <Item key={item.key} item={item} last={index === items.length - 1} />);
 });
+
+/** The items with each stretch of work between the words drawn by `Run`, `going` while it is the last and the agent is at work. */
+export function WorkRunStream({ items, Run }: { items: ChatItem[]; Run: ComponentType<{ run: WorkRun; going: boolean }> }) {
+  const { atWork } = useChatSetting();
+  const runs = useMemo(() => workRuns(items), [items]);
+  return runs.map((run, index) => {
+    const last = index === runs.length - 1;
+    return run.kind === 'work' ? <Run key={run.key} run={run} going={atWork && last} /> : <StreamItem key={run.key} item={run} last={last} />;
+  });
+}
 
 /** What a piece of the stream is, which says how much air is round it. */
 type Part = 'user' | 'agent' | 'said' | 'act' | 'note' | 'live';
@@ -96,10 +110,16 @@ export function StreamItem({ item, last }: { item: ChatItem; last: boolean }) {
 
 // Each message and call carries its `at` as `data-at`, which a search hit names it by (`findJumpTarget`).
 
+const NO_RECORDS: readonly SentRecord[] = [];
+
+/** A message of the user's own: its images and files over its words, as when it was sent. */
 function UserMessage({ text, at }: { text: string; at?: string }) {
+  const { sessionId, sentRecords = NO_RECORDS } = useChatSetting();
+  const { words, attachments } = useMemo(() => attachmentsIn({ session: sessionId, text, at }, sentRecords) ?? { words: text, attachments: [] }, [sessionId, text, at, sentRecords]);
   return (
-    <div className="chat-user" data-testid="chat-user" data-short={isShort(text)} data-at={at}>
-      <OwnWords text={text} />
+    <div className="chat-user" data-testid="chat-user" data-short={isShort(words)} data-at={at}>
+      {attachments.length > 0 && <SentAttachments attachments={attachments} />}
+      {words !== '' && <OwnWords text={words} />}
     </div>
   );
 }
@@ -110,7 +130,7 @@ export function OwnWords({ text }: { text: string }) {
 }
 
 /** A message the user typed, or one another agent sent, drawn apart. */
-export function SaidMessage({ item }: { item: Extract<ChatItem, { kind: 'user' }> }) {
+function SaidMessage({ item }: { item: Extract<ChatItem, { kind: 'user' }> }) {
   if (item.from !== undefined) return <AgentMessage text={item.text} from={item.from} at={item.at} />;
   return item.press === undefined ? <UserMessage text={item.text} at={item.at} /> : <PressMessage press={item.press} at={item.at} />;
 }
@@ -128,10 +148,10 @@ function AssistantMessage({ text, at }: { text: string; at?: string }) {
 export const thoughtFor = (ms: number | undefined) => (ms === undefined ? 'Thought' : `Thought for ${duration(ms).replace('.0s', 's')}`);
 
 /** What a compaction left, in a few words. */
-export const COMPACTED = 'earlier turns summarised';
+const COMPACTED = 'earlier turns summarised';
 
 /** What an interruption stopped, if it cut a call short. */
-export const stoppedText = (stopped: ToolCall | undefined) => (stopped === undefined ? 'what should it do instead?' : `${toolLine(stopped).detail || stopped.name} stopped`);
+const stoppedText = (stopped: ToolCall | undefined) => (stopped === undefined ? 'what should it do instead?' : `${toolLine(stopped).detail || stopped.name} stopped`);
 
 export function Thinking({ item }: { item: Extract<ChatItem, { kind: 'thinking' }> }) {
   const [open, setOpen] = useOpen(item.key, false);
@@ -151,9 +171,6 @@ export function Thinking({ item }: { item: Extract<ChatItem, { kind: 'thinking' 
     </div>
   );
 }
-
-/** The tone of a call's dot on the Simplified rail: as it went. */
-export const callTone = (status: CallStatus): StateTone => (status === 'failed' || status === 'stopped' ? 'danger' : 'run');
 
 /** The times of the calls, for one element that stands for them all: `data-at~=` finds any. */
 export const timesOf = (calls: readonly ToolCall[]) => calls.flatMap((call) => (call.at === undefined ? [] : [call.at])).join(' ') || undefined;
@@ -215,11 +232,12 @@ function RunFold({ id, rows, going }: { id: string; rows: readonly Row[]; going:
   const statuses = calls.map((call) => callStatus(call, going));
   const [open, setOpen] = useOpen(id, holdsOpened(rows, toggled));
   const summary = runSummary(calls);
-  const said = [calls.length > 0 && summary.sentence, messages > 0 && `${counted(messages, 'message')} between agents`].filter(Boolean).join(', ');
+  const said = [calls.length > 0 && summary.sentence, messages > 0 && `${plural(messages, 'message')} between agents`].filter(Boolean).join(', ');
   return (
     // The `at` of each call: the one a hit names is in it.
     <div data-testid="chat-tool-run" data-at={timesOf(calls)}>
       <FoldLine open={open} onOpen={setOpen} said={said} statuses={statuses} ms={summary.ms} />
+      {!open && <ShellChips calls={calls} foldedIn={id} />}
       {open && (
         <ul className="chat-calls">
           {rows.map((row) => (
@@ -240,6 +258,7 @@ function RunFold({ id, rows, going }: { id: string; rows: readonly Row[]; going:
 function CallRow({ call, status }: { call: ToolCall; status: CallStatus }) {
   const { onOpenPlan, style } = useChatSetting();
   const [open, setOpen] = useOpen(call.id, false);
+  const shell = useCallShell(call.id);
   const kind = toolKind(call.name);
   const took = msBetween(call.at, call.result?.at);
   const { detail } = toolLine(call);
@@ -260,9 +279,15 @@ function CallRow({ call, status }: { call: ToolCall; status: CallStatus }) {
             </span>
           )}
           {status === 'failed' && <CircleX className="chat-call-failed" aria-hidden />}
-          <CallOutcome call={call} status={status} />
-          <span className="chat-call-time">{took === undefined ? '' : duration(took)}</span>
+          {/* A command left running is told of by its badge: the call itself only started it. */}
+          {shell === undefined && (
+            <>
+              <CallOutcome call={call} status={status} />
+              <span className="chat-call-time">{took === undefined ? '' : duration(took)}</span>
+            </>
+          )}
         </button>
+        {shell && <ShellBadge shell={shell} />}
         {kind === 'plan' && onOpenPlan && (
           <Button size="xs" onClick={onOpenPlan}>
             Open plan
@@ -327,7 +352,7 @@ function SubagentThread({ call, detailed }: { call: ToolCall; detailed: boolean 
 }
 
 /** A message between Codex agents: a task handed on (encrypted in the rollout) or an answer. */
-export function SubagentMessageRow({ message }: { message: SubagentMessage }) {
+function SubagentMessageRow({ message }: { message: SubagentMessage }) {
   return (
     <p className="chat-subagent-message" data-testid="chat-subagent-message">
       <Bot className="chat-tool-icon" aria-hidden />
@@ -431,18 +456,24 @@ function ThinkingCard({ item }: { item: Extract<ChatItem, { kind: 'thinking' }> 
 function CallCard({ call, status }: { call: ToolCall; status: CallStatus }) {
   const { onOpenPlan } = useChatSetting();
   const [open, setOpen] = useOpen(call.id, status === 'running');
+  const shell = useCallShell(call.id);
   const kind = toolKind(call.name);
   const { label, detail } = toolLine(call);
   const name = kind === 'plan' ? 'Plan' : kind === 'ask' ? 'Question' : label;
   return (
-    <div className="chat-card" data-testid="chat-tool" data-kind={kind} data-tone={kind === 'plan' ? 'think' : callTone(status)} data-status={status} data-open={open} data-at={call.at}>
+    <div className="chat-card" data-testid="chat-tool" data-kind={kind} data-status={status} data-tone={kind === 'plan' ? 'think' : undefined} data-open={open} data-call={call.id} data-at={call.at}>
       <button type="button" className="chat-card-head chat-tool-line" aria-expanded={open} data-testid="chat-tool-line" onClick={() => setOpen(!open)}>
         <ToolIcon name={call.name} />
         <b>{name}</b>
         <span className="chat-tool-detail">{detail}</span>
-        <CallOutcome call={call} status={status} />
+        {shell === undefined && <CallOutcome call={call} status={status} />}
         <ChevronRight className="chat-tool-chevron" aria-hidden />
       </button>
+      {shell && (
+        <span className="chat-card-head-action">
+          <ShellBadge shell={shell} />
+        </span>
+      )}
       {kind === 'plan' && onOpenPlan && (
         <span className="chat-card-head-action">
           <Button size="xs" onClick={onOpenPlan}>

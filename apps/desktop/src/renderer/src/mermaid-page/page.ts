@@ -5,6 +5,7 @@ import type { MermaidLook } from '../../../shared/mermaid';
 import { mermaidConfig } from './config';
 import { pictureOf } from './picture';
 import { plainError } from './plain-error';
+import { errorMessage } from '../../../shared/errors';
 
 async function drawMermaid(source: string, look: MermaidLook) {
   try {
@@ -12,7 +13,7 @@ async function drawMermaid(source: string, look: MermaidLook) {
     mermaid.initialize(mermaidConfig(look, getComputedStyle(document.body).fontFamily));
     return pictureOf((await mermaid.render('drawing', source)).svg);
   } catch (error) {
-    return plainError(error instanceof Error ? error.message : String(error));
+    return plainError(errorMessage(error));
   } finally {
     document.body.replaceChildren();
   }

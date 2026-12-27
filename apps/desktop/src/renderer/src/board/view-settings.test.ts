@@ -64,16 +64,9 @@ describe('the board view settings', () => {
     expect(viewSettings()).toMatchObject({ clickOpens: 'expand', agentNoteLook: 'document', tethers: false });
   });
 
-  it('ignore an agent sidebar saved before the shelves were the only one: Full, or Simple, reads as nothing', () => {
-    restoreViewSettings({ agentSidebar: 'full' } as never);
-    expect(viewSettings()).toEqual(DEFAULT_VIEW_SETTINGS);
-    restoreViewSettings({ agentSidebar: 'simple' } as never);
-    expect(viewSettings()).toEqual(DEFAULT_VIEW_SETTINGS);
-  });
-
-  it('ignore a crew look saved by an older version', () => {
-    restoreViewSettings({ crewLook: 'chips' } as never);
-    expect(viewSettings()).toEqual(DEFAULT_VIEW_SETTINGS);
+  it('drop a stored key they do not know, keeping the ones they do', () => {
+    restoreViewSettings({ agentSidebar: 'full', crewLook: 'chips', clickOpens: 'expand' } as never);
+    expect(viewSettings()).toEqual({ ...DEFAULT_VIEW_SETTINGS, clickOpens: 'expand' });
   });
 
   it('are read as a window follows them, and a change another window makes is heard', async () => {

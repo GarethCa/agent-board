@@ -1,9 +1,8 @@
 import { setTimeout as sleep } from 'node:timers/promises';
-import { connectDaemon, DaemonRpcError, type DaemonClient } from './client.ts';
+import { connectDaemon, type DaemonClient } from './client.ts';
 import { readLockPid } from './lock.ts';
 import { daemonPaths } from './paths.ts';
 import { isProcessAlive } from './pid.ts';
-import { RPC_ERROR } from './protocol.ts';
 
 export type StopDaemonResult =
   | { status: 'not-running' }
@@ -32,9 +31,8 @@ export async function stopDaemon(dataDir: string, options: StopDaemonOptions = {
   }
   let pid: number;
   try {
-    const health = await client.call('daemon.health');
-    pid = health.pid;
-    const { stopped, liveSessions } = await askToStop(client, pid, health.liveSessions, options.force === true);
+    ({ pid } = await client.call('daemon.health'));
+    const { stopped, liveSessions } = await client.call('daemon.stop', { force: options.force === true });
     if (!stopped) return { status: 'sessions-live', liveSessions };
   } finally {
     client.close();
@@ -46,21 +44,4 @@ export async function stopDaemon(dataDir: string, options: StopDaemonOptions = {
     await sleep(25);
   }
   return { status: 'stopped', pid };
-}
-
-/** `daemon.stop`, or SIGTERM for a daemon from before that method existed. */
-async function askToStop(
-  client: DaemonClient,
-  pid: number,
-  liveSessions: number,
-  force: boolean,
-): Promise<{ stopped: boolean; liveSessions: number }> {
-  try {
-    return await client.call('daemon.stop', { force });
-  } catch (error) {
-    if (!(error instanceof DaemonRpcError && error.code === RPC_ERROR.methodNotFound)) throw error;
-  }
-  if (liveSessions > 0 && !force) return { stopped: false, liveSessions };
-  if (isProcessAlive(pid)) process.kill(pid, 'SIGTERM');
-  return { stopped: true, liveSessions };
 }

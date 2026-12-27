@@ -10,7 +10,8 @@ function setup(env: NodeJS.ProcessEnv = {}) {
   onTestFinished(() => db.close());
   const settings = createSettings(db, () => {}, env);
   const set = (params: object) => (settings.handlers<null>()['settings.set'] as (params: object, context: null) => unknown)(params, null);
-  return { settings, set };
+  const reopen = () => createSettings(db, () => {}, env);
+  return { settings, set, reopen };
 }
 
 describe('the spacing new zones take', () => {
@@ -26,16 +27,12 @@ describe('the spacing new zones take', () => {
 
 describe('how zones in clusters draw them', () => {
   it('is islands until it is changed, keeps grid rows, and outlasts a restart', () => {
-    const db = new DatabaseSync(':memory:');
-    migrate(db);
-    onTestFinished(() => db.close());
-    const settings = createSettings(db, () => {}, {});
-    const set = (params: object) => (settings.handlers<null>()['settings.set'] as (params: object, context: null) => unknown)(params, null);
+    const { settings, set, reopen } = setup();
     expect(settings.get().clusterLayout).toBe('islands');
     set({ clusterLayout: 'grid' });
     expect(settings.get().clusterLayout).toBe('grid');
     expect(() => set({ clusterLayout: 'stacks' })).toThrow(/clusterLayout must be one of islands, grid/);
-    expect(createSettings(db, () => {}, {}).get().clusterLayout).toBe('grid');
+    expect(reopen().get().clusterLayout).toBe('grid');
   });
 });
 
@@ -118,14 +115,10 @@ describe('the stuck watch', () => {
   });
 
   it('changes only the kinds and fields given, and keeps them past a restart', () => {
-    const db = new DatabaseSync(':memory:');
-    migrate(db);
-    onTestFinished(() => db.close());
-    const settings = createSettings(db, () => {}, {});
-    const set = (params: object) => (settings.handlers<null>()['settings.set'] as (params: object, context: null) => unknown)(params, null);
+    const { set, reopen } = setup();
     set({ stuckWatch: { notMoving: { minutes: 45 }, promptWaiting: { on: false } } });
     set({ stuckWatch: { runEnded: { on: false } } });
-    expect(createSettings(db, () => {}, {}).get().stuckWatch).toEqual({
+    expect(reopen().get().stuckWatch).toEqual({
       notMoving: { on: true, minutes: 45 },
       promptWaiting: { on: false, minutes: 15 },
       runEnded: { on: false, minutes: 5 },
@@ -148,81 +141,24 @@ describe('the stuck watch', () => {
   });
 });
 
-describe('the clickable links setting', () => {
-  it('is on until it is turned off, and stays as it was set', () => {
+describe('the settings that are on or off', () => {
+  it.each([
+    ['clickable links', 'clickableLinks', true, 'no'],
+    ['keep web logins', 'keepWebLogins', true, 1],
+    ['put docs agents show on the board', 'placeDocTiles', false, 'yes'],
+    ["remove merged agents' worktrees", 'cleanUpWorktrees', false, 'yes'],
+    ['fold the cards along the top of zones', 'foldRowCards', false, 'yes'],
+    ['show simulators agents start', 'placeSimulatorTiles', true, 'no'],
+    ['let ⌘K search what was said in conversations', 'searchChats', true, 'no'],
+  ] as const)('%s: keeps what it was set to, and refuses anything but a boolean', (_label, key, byDefault, junk) => {
     const { settings, set } = setup();
-    expect(settings.get().clickableLinks).toBe(true);
-    set({ clickableLinks: false });
-    expect(settings.get().clickableLinks).toBe(false);
-    set({ clickableLinks: true });
-    expect(settings.get().clickableLinks).toBe(true);
-  });
-
-  it('refuses anything but a boolean', () => {
-    const { settings, set } = setup();
-    expect(() => set({ clickableLinks: 'no' })).toThrow();
-    expect(settings.get().clickableLinks).toBe(true);
-  });
-});
-
-describe('the keep web logins setting', () => {
-  it('is on until it is turned off, and stays as it was set', () => {
-    const { settings, set } = setup();
-    expect(settings.get().keepWebLogins).toBe(true);
-    set({ keepWebLogins: false });
-    expect(settings.get().keepWebLogins).toBe(false);
-    set({ keepWebLogins: true });
-    expect(settings.get().keepWebLogins).toBe(true);
-  });
-
-  it('refuses anything but a boolean', () => {
-    const { settings, set } = setup();
-    expect(() => set({ keepWebLogins: 1 })).toThrow();
-    expect(settings.get().keepWebLogins).toBe(true);
-  });
-});
-
-describe('the setting that puts docs agents show on the board', () => {
-  it('is off until it is turned on, and stays as it was set', () => {
-    const { settings, set } = setup();
-    expect(settings.get().placeDocTiles).toBe(false);
-    set({ placeDocTiles: true });
-    expect(settings.get().placeDocTiles).toBe(true);
-    expect(() => set({ placeDocTiles: 'yes' })).toThrow();
-    expect(settings.get().placeDocTiles).toBe(true);
-  });
-});
-
-describe("the setting that removes merged agents' worktrees", () => {
-  it('is off until it is turned on, and stays as it was set', () => {
-    const { settings, set } = setup();
-    expect(settings.get().cleanUpWorktrees).toBe(false);
-    set({ cleanUpWorktrees: true });
-    expect(settings.get().cleanUpWorktrees).toBe(true);
-    expect(() => set({ cleanUpWorktrees: 'yes' })).toThrow();
-    expect(settings.get().cleanUpWorktrees).toBe(true);
-  });
-});
-
-describe('the setting that shows simulators agents start', () => {
-  it('is on until it is turned off, and stays as it was set', () => {
-    const { settings, set } = setup();
-    expect(settings.get().placeSimulatorTiles).toBe(true);
-    set({ placeSimulatorTiles: false });
-    expect(settings.get().placeSimulatorTiles).toBe(false);
-    expect(() => set({ placeSimulatorTiles: 'no' })).toThrow();
-    expect(settings.get().placeSimulatorTiles).toBe(false);
-  });
-});
-
-describe('the setting that lets ⌘K search what was said in conversations', () => {
-  it('is on until it is turned off, and stays as it was set', () => {
-    const { settings, set } = setup();
-    expect(settings.get().searchChats).toBe(true);
-    set({ searchChats: false });
-    expect(settings.get().searchChats).toBe(false);
-    expect(() => set({ searchChats: 'no' })).toThrow();
-    expect(settings.get().searchChats).toBe(false);
+    expect(settings.get()[key]).toBe(byDefault);
+    set({ [key]: !byDefault });
+    expect(settings.get()[key]).toBe(!byDefault);
+    expect(() => set({ [key]: junk })).toThrow();
+    expect(settings.get()[key]).toBe(!byDefault);
+    set({ [key]: byDefault });
+    expect(settings.get()[key]).toBe(byDefault);
   });
 });
 
@@ -291,16 +227,12 @@ describe('the reasoning effort new agents start at', () => {
 
 describe('usage pacing', () => {
   it('is off until it is set, changes only the fields given, and outlasts a restart', () => {
-    const db = new DatabaseSync(':memory:');
-    migrate(db);
-    onTestFinished(() => db.close());
-    const settings = createSettings(db, () => {}, {});
-    const set = (params: object) => (settings.handlers<null>()['settings.set'] as (params: object, context: null) => unknown)(params, null);
+    const { settings, set, reopen } = setup();
     expect(settings.get().usagePacing).toEqual({ fiveHour: null, week: null, boards: {} });
     set({ usagePacing: { fiveHour: 90 } });
     set({ usagePacing: { week: 80, boards: { brd_a: { fiveHour: 50 }, brd_b: { fiveHour: null, week: null } } } });
     set({ usagePacing: { boards: { brd_a: { week: null } } } });
-    expect(createSettings(db, () => {}, {}).get().usagePacing).toEqual({
+    expect(reopen().get().usagePacing).toEqual({
       fiveHour: 90,
       week: 80,
       boards: { brd_a: { fiveHour: 50, week: null }, brd_b: { fiveHour: null, week: null } },

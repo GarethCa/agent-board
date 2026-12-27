@@ -1,6 +1,6 @@
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { agents, clickPopOut, launch, sessionWindow, SHELL_ENV, showTerminalView, spawnAgent, TURN_MS, windowKey } from './agent-helpers.ts';
+import { agents, clickPopOut, launch, sessionWindow, SHELL_ENV, spawnAgent, tabNamedIn, TURN_MS, windowKey } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test, newShellInZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { serveWebPages } from './web-server.ts';
@@ -19,7 +19,6 @@ const OFF_EVERY_WINDOW = { x: -40_000, y: -40_000 };
 
 const agentTile = (page: Page, id: string) => page.locator(`[data-testid="agent-tile"][data-session-id="${id}"]`);
 const tabsOf = (scope: Locator) => scope.getByTestId('session-tab');
-const tabNamed = (scope: Locator, name: string) => tabsOf(scope).filter({ has: scope.page().getByRole('tab', { name, exact: true }) });
 const shellTiles = (page: Page) => page.getByTestId('shell-tile');
 const shownTab = (scope: Locator) => scope.locator('[data-testid="session-tab-view"]:not([hidden])');
 
@@ -158,6 +157,20 @@ async function dropOnBoard(from: Page, board: Page, point: { x: number; y: numbe
   await endDrag(from, 'move');
 }
 
+/** Opens a web tab on `url` in `tileWindow` and returns the host it is named by. */
+async function openWebTab(tileWindow: Locator, url: string): Promise<string> {
+  await tileWindow.getByRole('button', { name: 'New tab' }).click();
+  await tileWindow.page().getByRole('menuitem', { name: /^Web page…/ }).click();
+  // A new tab has no page and its address bar is focused: the URL typed there loads.
+  const address = tileWindow.page().getByTestId('web-address');
+  await expect(address).toBeFocused();
+  await address.fill(url);
+  await address.press('Enter');
+  const { host } = new URL(url);
+  await expect(tabNamedIn(tileWindow, host)).toHaveAttribute('data-active', 'true');
+  return host;
+}
+
 // Shell tabs drag between windows from the board's session window, an agent's pop-up and its popped-out window (the
 // same pop-up, in a window of its own), and shell and tab windows.
 test('a shell tab drags out of the board\'s session window to a window of its own, and ⌘Z on the board puts it back, the shell never restarting', async () => {
@@ -175,7 +188,6 @@ test('a shell tab drags out of the board\'s session window to a window of its ow
     await agentTile(window, impl!.sessionId).dblclick();
     const implWindow = sessionWindow(window);
     await expect(implWindow).toBeVisible();
-    await showTerminalView(window);
     await window.keyboard.press(windowKey('t'));
     await expect(tabsOf(implWindow)).toHaveCount(2);
     await shownTab(implWindow).getByTestId('session-terminal').click();
@@ -185,7 +197,7 @@ test('a shell tab drags out of the board\'s session window to a window of its ow
     const pane = JSON.stringify((await shells(window)).find((shell) => shell.owner?.id === impl!.sessionId)!.layout).match(/"sessionId":"([^"]+)"/)![1]!;
 
     // Out of every window: a shell tile beside the agent's, whose window is out on its own, the same shell running.
-    const tilePopped = await dragOut(app, tabNamed(implWindow, 'Shell'));
+    const tilePopped = await dragOut(app, tabNamedIn(implWindow, 'Shell'));
     await expect(sessionWindow(tilePopped).locator('.xterm-rows')).toContainText('moved-42');
     // Alone again, the agent has no row.
     await expect(tabsOf(implWindow)).toHaveCount(0);
@@ -223,7 +235,7 @@ test("a shell tab drags out of an agent's pop-up and its popped-out window to a 
     await agentTile(window, impl!.sessionId).dblclick();
     await expect(popup).toHaveAttribute('data-session-id', impl!.sessionId);
     await popup.getByTestId('agent-popup-plus').click();
-    await window.getByRole('menuitem', { name: /^New shell in this worktree/ }).click();
+    await window.getByRole('menuitem', { name: /^New shell/ }).click();
     await expect(tabsOf(popup)).toHaveCount(2);
     await shownTab(popup).getByTestId('session-terminal').click();
     await window.keyboard.type('echo moved-$((6 * 7))');
@@ -232,7 +244,7 @@ test("a shell tab drags out of an agent's pop-up and its popped-out window to a 
     const pane = JSON.stringify((await shells(window)).find((shell) => shell.owner?.id === impl!.sessionId)!.layout).match(/"sessionId":"([^"]+)"/)![1]!;
 
     // Out of the pop-up and every window: a window of its own, the same shell running; ⌘Z puts it back in the pop-up.
-    const tilePopped = await dragOut(app, tabNamed(popup, 'Shell'));
+    const tilePopped = await dragOut(app, tabNamedIn(popup, 'Shell'));
     await expect(sessionWindow(tilePopped).locator('.xterm-rows')).toContainText('moved-42');
     await expect(tabsOf(popup)).toHaveCount(0);
     expect(await ownerOf(window, pane)).toBeNull();
@@ -242,7 +254,7 @@ test("a shell tab drags out of an agent's pop-up and its popped-out window to a 
 
     // Out of the pop-up onto the board round it: a shell tile, and ⌘Z puts it back.
     const box = (await window.getByTestId('agent-popup-scrim').boundingBox())!;
-    await dropOnBoard(window, window, { x: box.x + 8, y: box.y + box.height / 2 }, await startDrag(tabNamed(popup, 'Shell')));
+    await dropOnBoard(window, window, { x: box.x + 8, y: box.y + box.height / 2 }, await startDrag(tabNamedIn(popup, 'Shell')));
     await expect(shellTiles(window)).toHaveCount(1);
     expect(await ownerOf(window, pane)).toBeNull();
     await undoOffTerminal(window);
@@ -263,7 +275,7 @@ test("a shell tab drags out of an agent's pop-up and its popped-out window to a 
     // Any window that opens from here on: none should, the drop taken.
     const poppedOut = app.waitForEvent('window', { timeout: 2000 }).then(() => true, () => false);
     // Alone, it has no row: the drop lands on its header, the pop-up taking a tab for its agent anywhere on it.
-    const json = await startDrag(tabNamed(implPopped, 'Shell'));
+    const json = await startDrag(tabNamedIn(implPopped, 'Shell'));
     const header = await middleOf(popup.getByTestId('agent-popup-switch'));
     await holdOver(window, header, json);
     // Held over it, the pop-up shows it would take it, as a tile does.
@@ -284,12 +296,11 @@ test("a shell tab drags out of an agent's pop-up and its popped-out window to a 
     await expect(tabsOf(popup)).toHaveCount(2);
 
     // From the reviewer's pop-up onto the body of the popped-out window, which takes it; ⌘Z on the board undoes it.
-    await showTerminalView(implPage);
-    await dragAcross(tabNamed(popup, 'Shell'), implPopped.getByTestId('session-terminal').first(), implPopped.getByTestId('window-pane-drop'), { attribute: 'data-zone', value: 'center' });
+    await dragAcross(tabNamedIn(popup, 'Shell'), implPopped.getByTestId('session-terminal').first(), implPopped.getByTestId('window-pane-drop'), { attribute: 'data-zone', value: 'center' });
     await expect(tabsOf(implPopped)).toHaveCount(2);
     await expect(tabsOf(popup)).toHaveCount(0);
     expect(await ownerOf(window, pane)).toEqual({ kind: 'agent', id: impl!.sessionId });
-    await tabNamed(implPopped, 'Shell').getByRole('tab').click();
+    await tabNamedIn(implPopped, 'Shell').getByRole('tab').click();
     await expect(shownTab(implPopped).locator('.xterm-rows')).toContainText('moved-42');
     await undoOffTerminal(window);
     await expect(tabsOf(popup)).toHaveCount(2);
@@ -299,7 +310,7 @@ test("a shell tab drags out of an agent's pop-up and its popped-out window to a 
     // From the popped-out window onto bare board: a shell tile there, and ⌘Z in the popped-out window takes it back.
     await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
     await expect(popup).toHaveCount(0);
-    await dropOnBoard(implPage, window, await bareBoard(window), await startDrag(tabNamed(implPopped, 'Shell')));
+    await dropOnBoard(implPage, window, await bareBoard(window), await startDrag(tabNamedIn(implPopped, 'Shell')));
     await expect(shellTiles(window)).toHaveCount(1);
     await expect(tabsOf(implPopped)).toHaveCount(0);
     expect(await ownerOf(window, pane)).toBeNull();
@@ -359,22 +370,14 @@ test("a web tab pops out into a tab window and back with its page as it was, nev
     // Two shell tiles: the second's window is the one on the board, a web tab in it.
     await newShellInZone(window);
     await expect(shellTiles(window)).toHaveCount(1);
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await newShellInZone(window);
     await expect(shellTiles(window)).toHaveCount(2);
     const tileWindow = sessionWindow(window);
     await expect(tileWindow).toBeVisible();
     const tileId = (await tileWindow.getAttribute('data-shell-id'))!;
     const otherId = (await shells(window)).find((shell) => shell.owner === null && shell.id !== tileId)!.id;
-    await tileWindow.getByRole('button', { name: 'New tab' }).click();
-    await window.getByRole('menuitem', { name: /^Web…/ }).click();
-    // A new tab has no page and its address bar is focused: the URL typed there loads.
-    const address = window.getByTestId('web-address');
-    await expect(address).toBeFocused();
-    await address.fill(server.url);
-    await address.press('Enter');
-    const host = new URL(server.url).host;
-    await expect(tabNamed(tileWindow, host)).toHaveAttribute('data-active', 'true');
+    const host = await openWebTab(tileWindow, server.url);
     const page = app.windows().find((each) => each.url().startsWith(server.url)) ?? (await app.waitForEvent('window'));
     await expect(page.locator('h1')).toHaveText('Dev home');
     // Something only this load of the page has, which a reload would lose; and a cookie, which clearing its partition would.
@@ -393,38 +396,39 @@ test("a web tab pops out into a tab window and back with its page as it was, nev
     };
 
     // Out of every window: a tab window of its own, showing the page as it was.
-    const tabWindow = await dragOut(app, tabNamed(tileWindow, host));
-    await expect(tabNamed(sessionWindow(tabWindow), host)).toHaveAttribute('data-active', 'true');
-    await expect(tabNamed(tileWindow, host)).toHaveCount(0);
+    const tabWindow = await dragOut(app, tabNamedIn(tileWindow, host));
+    await expect(tabNamedIn(sessionWindow(tabWindow), host)).toHaveAttribute('data-active', 'true');
+    await expect(tabNamedIn(tileWindow, host)).toHaveCount(0);
     await pageStill();
     await expect.poll(() => app.evaluate(({ BrowserWindow }, url) => BrowserWindow.getAllWindows().filter((each) => each.contentView.children.some((view) => (view as Electron.WebContentsView).webContents.getURL().startsWith(url))).length, server.url)).toBe(1);
 
     // ⌘Z on the board: back in the tile's window, the tab window closed with its last tab; ⇧⌘Z out again.
     await Promise.all([tabWindow.waitForEvent('close'), undoIn(window)]);
-    await expect(tabNamed(tileWindow, host)).toHaveCount(1);
+    await expect(tabNamedIn(tileWindow, host)).toHaveCount(1);
     await pageStill();
     const [again] = await Promise.all([app.waitForEvent('window'), undoIn(window, true)]);
-    await expect(tabNamed(sessionWindow(again), host)).toHaveCount(1);
+    await expect(tabNamedIn(sessionWindow(again), host)).toHaveCount(1);
     await pageStill();
 
     // Dragged from the tab window onto the tile's tab strip: its last tab gone, the tab window closes.
-    await Promise.all([again.waitForEvent('close'), dragAcross(tabNamed(sessionWindow(again), host), tileWindow.getByTestId('session-tabs'))]);
-    await expect(tabNamed(tileWindow, host)).toHaveCount(1);
+    await Promise.all([again.waitForEvent('close'), dragAcross(tabNamedIn(sessionWindow(again), host), tileWindow.getByTestId('session-tabs'))]);
+    await expect(tabNamedIn(tileWindow, host)).toHaveCount(1);
     await pageStill();
 
     // Another session shown as a tab, let go outside every window: that session's own window pops out. Refused (the tab
     // gone from the window meanwhile), nothing pops out.
     const showOther = async () => {
       await tileWindow.getByRole('button', { name: 'New tab' }).click();
+      await window.getByRole('menuitem', { name: /^Show a session/ }).click();
       await window.getByRole('menuitem', { name: 'Shell 1' }).click();
-      await expect(tabNamed(tileWindow, 'Shell 1')).toHaveAttribute('data-active', 'true');
+      await expect(tabNamedIn(tileWindow, 'Shell 1')).toHaveAttribute('data-active', 'true');
     };
     await showOther();
     // Its drag ends untaken just after the tab left the window some other way: the board's move is refused.
     const other = { kind: 'session', target: { kind: 'shell', id: otherId } } as const;
     const from = { kind: 'shell', id: tileId } as const;
     await window.evaluate(({ surface, from }) => globalThis.window.agentBoard.shells.moveSurface(surface, from, null), { surface: other, from });
-    await expect(tabNamed(tileWindow, 'Shell 1')).toHaveCount(0);
+    await expect(tabNamedIn(tileWindow, 'Shell 1')).toHaveCount(0);
     const windowCount = app.windows().length;
     await pointerAt(app, OFF_EVERY_WINDOW);
     await window.evaluate((drag) => globalThis.window.agentBoard.tabDrags.untaken(drag), { kind: 'surface', surface: other, from } as const);
@@ -432,9 +436,9 @@ test("a web tab pops out into a tab window and back with its page as it was, nev
     await window.waitForTimeout(500);
     expect(app.windows()).toHaveLength(windowCount);
     await showOther();
-    const otherPopped = await dragOut(app, tabNamed(tileWindow, 'Shell 1'));
+    const otherPopped = await dragOut(app, tabNamedIn(tileWindow, 'Shell 1'));
     await expect(sessionWindow(otherPopped)).toHaveAttribute('data-shell-id', otherId);
-    await expect(tabNamed(tileWindow, 'Shell 1')).toHaveCount(0);
+    await expect(tabNamedIn(tileWindow, 'Shell 1')).toHaveCount(0);
 
     // The tile's own tab, with the web tab beside it, let go outside every window: its window pops out, the web tab in it.
     const [tilePopped] = await Promise.all([
@@ -445,12 +449,12 @@ test("a web tab pops out into a tab window and back with its page as it was, nev
       })(),
     ]);
     await expect(sessionWindow(tilePopped)).toHaveAttribute('data-shell-id', tileId);
-    await expect(tabNamed(sessionWindow(tilePopped), host)).toHaveCount(1);
+    await expect(tabNamedIn(sessionWindow(tilePopped), host)).toHaveCount(1);
     // Its web tab's page went with it, as it was.
     await pageStill();
     // And back to the board, the same.
     await Promise.all([tilePopped.waitForEvent('close'), sessionWindow(tilePopped).getByRole('button', { name: 'Back to board' }).click()]);
-    await expect(tabNamed(sessionWindow(window), host)).toHaveCount(1);
+    await expect(tabNamedIn(sessionWindow(window), host)).toHaveCount(1);
     await pageStill();
   } finally {
     await app.close();
@@ -471,21 +475,13 @@ test("a web tab dropped on a tile whose window isn't open keeps its cookies: its
     await browseForZone(window);
     await newShellInZone(window);
     await expect(shellTiles(window)).toHaveCount(1);
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     const closedId = (await shells(window)).find((shell) => shell.owner === null)!.id;
     await newShellInZone(window);
     await expect(shellTiles(window)).toHaveCount(2);
     const tileWindow = sessionWindow(window);
     const tileId = (await tileWindow.getAttribute('data-shell-id'))!;
-    await tileWindow.getByRole('button', { name: 'New tab' }).click();
-    await window.getByRole('menuitem', { name: /^Web…/ }).click();
-    // A new tab has no page and its address bar is focused: the URL typed there loads.
-    const address = window.getByTestId('web-address');
-    await expect(address).toBeFocused();
-    await address.fill(server.url);
-    await address.press('Enter');
-    const host = new URL(server.url).host;
-    await expect(tabNamed(tileWindow, host)).toHaveCount(1);
+    const host = await openWebTab(tileWindow, server.url);
     await expect.poll(() => app.windows().some((each) => each.url().startsWith(server.url))).toBe(true);
     const page = app.windows().find((each) => each.url().startsWith(server.url))!;
     await expect(page.locator('h1')).toHaveText('Dev home');
@@ -502,13 +498,13 @@ test("a web tab dropped on a tile whose window isn't open keeps its cookies: its
         { surface, from: { kind: 'shell', id: tileId } as const, to: { kind: 'shell', id: closedId } as const },
       ),
     ]);
-    await expect(tabNamed(tileWindow, host)).toHaveCount(0);
+    await expect(tabNamedIn(tileWindow, host)).toHaveCount(0);
 
     // Its window opened: the page loads afresh, its cookie kept.
-    await tileWindow.getByRole('button', { name: 'Close session window' }).click();
+    await tileWindow.getByRole('button', { name: 'Back to its tile' }).click();
     await window.locator(`[data-testid="shell-tile"][data-shell-id="${closedId}"]`).dblclick();
-    await expect(tabNamed(sessionWindow(window), host)).toHaveCount(1);
-    await tabNamed(sessionWindow(window), host).getByRole('tab').click();
+    await expect(tabNamedIn(sessionWindow(window), host)).toHaveCount(1);
+    await tabNamedIn(sessionWindow(window), host).getByRole('tab').click();
     await expect.poll(() => app.windows().some((each) => !each.isClosed() && each.url().startsWith(server.url))).toBe(true);
     const again = app.windows().find((each) => !each.isClosed() && each.url().startsWith(server.url))!;
     await expect(again.locator('h1')).toHaveText('Dev home');
@@ -532,24 +528,16 @@ test('a tab window open as the app quits comes back, with its tabs, at the next 
     await browseForZone(window);
     await newShellInZone(window);
     const tileWindow = sessionWindow(window);
-    await tileWindow.getByRole('button', { name: 'New tab' }).click();
-    await window.getByRole('menuitem', { name: /^Web…/ }).click();
-    // A new tab has no page and its address bar is focused: the URL typed there loads.
-    const address = window.getByTestId('web-address');
-    await expect(address).toBeFocused();
-    await address.fill(server.url);
-    await address.press('Enter');
-    const host = new URL(server.url).host;
-    await expect(tabNamed(tileWindow, host)).toHaveCount(1);
-    const tabWindow = await dragOut(app, tabNamed(tileWindow, host));
-    await expect(tabNamed(sessionWindow(tabWindow), host)).toHaveCount(1);
+    const host = await openWebTab(tileWindow, server.url);
+    const tabWindow = await dragOut(app, tabNamedIn(tileWindow, host));
+    await expect(tabNamedIn(sessionWindow(tabWindow), host)).toHaveCount(1);
     const id = (await sessionWindow(tabWindow).getAttribute('data-tab-window-id'))!;
 
     await app.close();
     ({ app, window } = await launch(dataDir, appEnv));
     await expect.poll(() => app.windows().some((page) => page.url().includes(`popOut=${id}`))).toBe(true);
     const again = app.windows().find((page) => page.url().includes(`popOut=${id}`))!;
-    await expect(tabNamed(sessionWindow(again), host)).toHaveCount(1);
+    await expect(tabNamedIn(sessionWindow(again), host)).toHaveCount(1);
   } finally {
     await app.close();
     await server.close();

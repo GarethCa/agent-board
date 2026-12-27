@@ -1,23 +1,8 @@
 import { expect, type Page } from '@playwright/test';
 import { launch, sessionWindow, TURN_MS, windowKey } from './agent-helpers.ts';
-import { removeDataDir, runDesign, tempDataDir, test } from './launch.ts';
+import { removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
-
-/** Starts an agent in `zoneId` through the daemon: a huddle's chat, or one of its helpers. */
-const start = (window: Page, params: { zoneId: string; prompt: string; name?: string; harness?: 'claude' | 'codex'; huddleChat?: boolean; huddle?: string; role?: string }) =>
-  window.evaluate(async (asked) => {
-    const result = await globalThis.window.agentBoard.agents.spawn({ ...asked, cols: 100, rows: 30 });
-    if (result.status !== 'started') throw new Error(result.message);
-    return result.agent;
-  }, params);
-
-/** Adds `repo` as a zone on the main board. */
-const addZone = (window: Page, repo: string) =>
-  window.evaluate(async (path) => {
-    const result = await globalThis.window.agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
-    if (result.status !== 'added') throw new Error(result.message);
-    return result.zone;
-  }, repo);
+import { addRepoZone, startAgent } from './huddle-helpers.ts';
 
 /** Puts a note on the board of the huddle whose chat is `huddle`, at `at`. */
 const addHuddleNote = (window: Page, huddle: string, at: { x: number; y: number }) =>
@@ -66,9 +51,9 @@ test("a huddle's tile zooms into its own board, with its helpers and a note on i
   let second: Awaited<ReturnType<typeof launch>> | undefined;
   try {
     const { app, window } = first;
-    const zone = await addZone(window, repo);
-    const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
-    const helper = await start(window, { zoneId: zone.id, prompt: 'Build the watch settings', huddle: chat.sessionId, role: 'implementer' });
+    const zone = await addRepoZone(window, repo);
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+    const helper = await startAgent(window, { zoneId: zone.id, prompt: 'Build the watch settings', huddle: chat.sessionId, role: 'implementer' });
     await addHuddleNote(window, chat.sessionId, { x: 0, y: 220 });
     // A note on the main board, which the keys pressed on the huddle's board must leave alone.
     await window.evaluate(() =>
@@ -164,9 +149,9 @@ test("a huddle's ⋯ opens its Watches sheet, and Close huddle… asks, then end
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
   try {
-    const zone = await addZone(window, repo);
-    const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
-    const helper = await start(window, { zoneId: zone.id, prompt: 'Build the watch settings', huddle: chat.sessionId, role: 'implementer' });
+    const zone = await addRepoZone(window, repo);
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+    const helper = await startAgent(window, { zoneId: zone.id, prompt: 'Build the watch settings', huddle: chat.sessionId, role: 'implementer' });
     const ended = () =>
       window.evaluate(
         async (ids) => (await globalThis.window.agentBoard.agents.list()).filter((agent) => ids.includes(agent.sessionId) && agent.endedAt !== null).length,
@@ -218,9 +203,9 @@ test("a right-click on a huddle's board arranges its chat and helpers beside its
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
   try {
-    const zone = await addZone(window, repo);
-    const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
-    const helper = await start(window, { zoneId: zone.id, prompt: 'Build the watch settings', huddle: chat.sessionId, role: 'implementer' });
+    const zone = await addRepoZone(window, repo);
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+    const helper = await startAgent(window, { zoneId: zone.id, prompt: 'Build the watch settings', huddle: chat.sessionId, role: 'implementer' });
     await addHuddleNote(window, chat.sessionId, { x: 600, y: 40 });
     const before = await agents(window);
     expect(before.every((agent) => agent.huddlePlace === undefined)).toBe(true);
@@ -251,7 +236,7 @@ test("a right-click on a huddle's board arranges its chat and helpers beside its
   }
 });
 
-test("the whole path on a huddle's board: in from its tile, ⌘K finds a helper there, Needs you answers its question, a right-click arranges it, the breadcrumb zooms out, a relaunch keeps the main board and the arranged places, and a window closed just before a quit stays closed", async () => {
+test("the whole path on a huddle's board: in from its tile, ⌘K finds a helper there, Needs you answers its question, the breadcrumb zooms out, a relaunch lands on the main board with the huddle's note kept, and a window closed just before a quit stays closed", async () => {
   // Three launches of the app, each on the one before's data. The helper asks with Claude's question tool, which needs
   // the user whatever the needs-you setting; the huddle's chat runs on Codex, which has no such tool, so it asks nothing
   // and its tile is still while its menu is used.
@@ -263,9 +248,9 @@ test("the whole path on a huddle's board: in from its tile, ⌘K finds a helper 
   let third: Awaited<ReturnType<typeof launch>> | undefined;
   try {
     const { app, window } = first;
-    const zone = await addZone(window, repo);
-    const chat = await start(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', harness: 'codex', huddleChat: true });
-    const helper = await start(window, { zoneId: zone.id, prompt: 'Set up the build', name: 'Build the watch settings', huddle: chat.sessionId, role: 'implementer' });
+    const zone = await addRepoZone(window, repo);
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', harness: 'codex', huddleChat: true });
+    const helper = await startAgent(window, { zoneId: zone.id, prompt: 'Set up the build', name: 'Build the watch settings', huddle: chat.sessionId, role: 'implementer' });
     await addHuddleNote(window, chat.sessionId, { x: 600, y: 40 });
     const level = (page = window) => page.evaluate(() => globalThis.window.agentBoard.view.get('board.level'));
     const board = window.getByTestId('huddle-board');
@@ -279,10 +264,11 @@ test("the whole path on a huddle's board: in from its tile, ⌘K finds a helper 
     await expect(board.getByText('Make the dot 8 px on dark')).toBeVisible();
     await expect.poll(() => level()).toEqual({ huddle: chat.sessionId });
 
-    // ⌘K on the huddle's board finds the helper and picks it there, where it asks: the board stays in.
+    // ⌘K on the huddle's board finds the helper and ⇧↵ shows it there, where it asks: the board stays in.
     await window.keyboard.press(windowKey('k'));
     await spotlight.getByRole('combobox', { name: 'Jump to a session, zone or setting' }).fill('Build the watch');
-    await spotlight.getByTestId('spotlight-row').filter({ hasText: 'Build the watch settings' }).click();
+    await expect(spotlight.getByTestId('spotlight-row').filter({ hasText: 'Build the watch settings' })).toHaveAttribute('aria-selected', 'true');
+    await window.keyboard.press('Shift+Enter');
     await expect(board).toBeVisible();
     await expect.poll(() => level()).toEqual({ huddle: chat.sessionId });
     await expect(member(helper.sessionId)).toHaveClass(/selected/);
@@ -300,28 +286,15 @@ test("the whole path on a huddle's board: in from its tile, ⌘K finds a helper 
     await expect(board.getByTestId('huddle-board-helper')).not.toHaveAttribute('data-ask');
     await expect(board).toBeVisible();
     await expect.poll(() => level()).toEqual({ huddle: chat.sessionId });
-    // Its window, opened from its tile on the huddle's board, says what it went with. Under the Classic design it opens on
-    // its terminal, under the Simplified on its chat.
+    // Its window, opened from its tile on the huddle's board, says what it went with.
     // Dispatched, not clicked: the Needs you list may still be over it. The main board's terminal tile is mounted under
     // this one, so the terminal is looked for in the window.
     await board.getByTestId('huddle-board-helper').dispatchEvent('dblclick');
     await expect(sessionWindow(window)).toHaveAttribute('data-session-id', helper.sessionId);
-    await expect(runDesign() === 'simplified' ? sessionWindow(window) : sessionWindow(window).locator('.xterm-rows')).toContainText('Going with Redis.', { timeout: TURN_MS });
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await expect(sessionWindow(window).locator('.xterm-rows')).toContainText('Going with Redis.', { timeout: TURN_MS });
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toBeHidden();
     await expect.poll(() => openWindows(window)).not.toContain(helper.sessionId);
-
-    // A right-click on its background arranges the chat and helper beside the note; their main-board places stay.
-    const before = await agents(window);
-    expect(before.every((agent) => agent.huddlePlace === undefined)).toBe(true);
-    const pane = (await board.locator('.react-flow__pane').boundingBox())!;
-    await window.mouse.click(pane.x + pane.width - 40, pane.y + pane.height - 40, { button: 'right' });
-    await window.getByRole('menuitem', { name: /^Arrange/ }).click();
-    await expect.poll(async () => (await agents(window)).every((agent) => agent.huddlePlace !== undefined)).toBe(true);
-    const arranged = await agents(window);
-    expect(arranged.map(({ sessionId, position }) => ({ sessionId, position }))).toEqual(before.map(({ sessionId, position }) => ({ sessionId, position })));
-    const placeOf = (id: string) => arranged.find((agent) => agent.sessionId === id)!.huddlePlace!;
-    expect(placeOf(chat.sessionId).x).toBeLessThan(placeOf(helper.sessionId).x);
 
     // Out by the breadcrumb, back on the main board.
     await window.getByTestId('huddle-board-back').click();
@@ -329,25 +302,21 @@ test("the whole path on a huddle's board: in from its tile, ⌘K finds a helper 
     await expect(window.getByRole('toolbar', { name: 'Create' })).toBeVisible();
     await expect.poll(() => level()).toBeNull();
 
-    // A relaunch on the same data lands on the main board; going in again draws the helper where it was arranged.
+    // A relaunch on the same data lands on the main board; going in again shows the note.
     await app.close();
     second = await launch(dataDir, env);
     const again = second.window;
     await expect(again.getByRole('toolbar', { name: 'Create' })).toBeVisible({ timeout: 30_000 });
     await expect(again.getByTestId('huddle-board')).toBeHidden();
     expect(await level(again)).toBeNull();
-    expect((await agents(again)).find((agent) => agent.sessionId === helper.sessionId)!.huddlePlace).toEqual(placeOf(helper.sessionId));
     await openAsBoard(again, chat.sessionId);
-    const drawn = again.getByTestId('huddle-board').locator(`.react-flow__node[data-id="member:${helper.sessionId}"]`);
-    const { x, y } = placeOf(helper.sessionId);
-    await expect(drawn).toHaveAttribute('style', new RegExp(`translate\\(${x}px, ${y}px\\)`));
     await expect(again.getByTestId('huddle-board').getByText('Make the dot 8 px on dark')).toBeVisible();
     await expect.poll(() => level(again)).toEqual({ huddle: chat.sessionId });
 
     // A session window closed just before the app quits stays closed at the next launch: the quit waits for its save.
     await again.getByTestId('huddle-board').getByTestId('huddle-board-helper').dispatchEvent('dblclick');
     await expect(sessionWindow(again)).toHaveAttribute('data-session-id', helper.sessionId);
-    await again.getByRole('button', { name: 'Close session window' }).click();
+    await again.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(again)).toBeHidden();
     await second.app.close();
     third = await launch(dataDir, env);

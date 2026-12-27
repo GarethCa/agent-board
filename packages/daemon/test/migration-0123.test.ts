@@ -1,20 +1,6 @@
-import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it, onTestFinished } from 'vitest';
-import { MIGRATIONS, migrate } from '../src/migrate.ts';
-
-const FLOW_BOARDS = MIGRATIONS.findIndex((migration) => migration.name === 'flow_boards');
-const BEFORE = MIGRATIONS.slice(0, FLOW_BOARDS);
-/** Up to and through the migration, not past it: later ones rewrite flows too. */
-const THROUGH = MIGRATIONS.slice(0, FLOW_BOARDS + 1);
-
-function open(): DatabaseSync {
-  const db = new DatabaseSync(':memory:');
-  db.exec('PRAGMA foreign_keys = ON');
-  onTestFinished(() => {
-    if (db.isOpen) db.close();
-  });
-  return db;
-}
+import type { DatabaseSync } from 'node:sqlite';
+import { describe, expect, it } from 'vitest';
+import { databaseBefore } from './migration-db.ts';
 
 const all = <T>(db: DatabaseSync, sql: string, ...args: string[]): T[] => db.prepare(sql).all(...args) as T[];
 
@@ -62,21 +48,19 @@ const zonesOf = (text: string) => Object.fromEntries((JSON.parse(text) as Return
 
 describe('the flow boards migration', () => {
   it('makes no flow board where there was no flow, and gives every board the kind board', () => {
-    const db = open();
-    migrate(db, BEFORE);
+    const { db, through } = databaseBefore('flow_boards');
     zoneOn(db, 'work', myBoard(db));
-    migrate(db, THROUGH);
+    through();
     expect(flowBoards(db)).toEqual([]);
     expect(all<{ kind: string }>(db, 'SELECT kind FROM boards')).toEqual([{ kind: 'board' }]);
     expect(all<{ name: string }>(db, 'SELECT name FROM pragma_table_info(?)', 'intake_flows').map((column) => column.name)).toContain('board_id');
   });
 
   it('moves one flow onto a new flow board called Intake, its versions, items, trail, log, draft, proposal and cursor with it', () => {
-    const db = open();
-    migrate(db, BEFORE);
+    const { db, through } = databaseBefore('flow_boards');
     zoneOn(db, 'work', myBoard(db));
     flowIn(db, 'f1', 'work');
-    migrate(db, THROUGH);
+    through();
     const [intake, ...more] = flowBoards(db);
     expect(more).toEqual([]);
     expect(intake).toMatchObject({ name: 'Intake', kind: 'flow', position: 1 });
@@ -98,11 +82,10 @@ describe('the flow boards migration', () => {
   });
 
   it("writes each flow's zone into its huddle and queue outcomes, in every version and proposal, so they land where they did", () => {
-    const db = open();
-    migrate(db, BEFORE);
+    const { db, through } = databaseBefore('flow_boards');
     zoneOn(db, 'work', myBoard(db));
     flowIn(db, 'f1', 'work');
-    migrate(db, THROUGH);
+    through();
     const landed = { huddle: 'work', queue: 'work', drop: null };
     expect(all<{ graph: string }>(db, 'SELECT graph FROM intake_flow_versions ORDER BY version').map((row) => zonesOf(row.graph))).toEqual([landed, landed]);
     expect(all<{ graph: string }>(db, 'SELECT graph FROM intake_proposals').map((row) => zonesOf(row.graph))).toEqual([landed]);
@@ -116,15 +99,14 @@ describe('the flow boards migration', () => {
   });
 
   it('moves flows from zones on several boards onto the one Intake board, each still landing in its own zone', () => {
-    const db = open();
-    migrate(db, BEFORE);
+    const { db, through } = databaseBefore('flow_boards');
     db.exec("INSERT INTO boards (id, name, color, position, created_at, owner) SELECT 'brd_second', 'Second', '#fff', 1, 'now', id FROM install");
     zoneOn(db, 'work', myBoard(db));
     zoneOn(db, 'ops', 'brd_second');
     flowIn(db, 'f1', 'work');
     flowIn(db, 'f2', 'ops');
     flowIn(db, 'f3', 'ops');
-    migrate(db, THROUGH);
+    through();
     const [intake, ...more] = flowBoards(db);
     expect(more).toEqual([]);
     expect(intake!.position).toBe(2);
@@ -138,11 +120,10 @@ describe('the flow boards migration', () => {
   });
 
   it('keeps a flow as its zone is deleted, and deletes it with its flow board', () => {
-    const db = open();
-    migrate(db, BEFORE);
+    const { db, through } = databaseBefore('flow_boards');
     zoneOn(db, 'work', myBoard(db));
     flowIn(db, 'f1', 'work');
-    migrate(db, THROUGH);
+    through();
     db.exec("DELETE FROM zones WHERE id = 'work'");
     expect(all(db, 'SELECT id FROM intake_flows')).toEqual([{ id: 'f1' }]);
     db.prepare('DELETE FROM boards WHERE id = ?').run(flowBoards(db)[0]!.id);
@@ -152,8 +133,8 @@ describe('the flow boards migration', () => {
   });
 
   it('refuses a kind other than board or flow', () => {
-    const db = open();
-    migrate(db, THROUGH);
+    const { db, through } = databaseBefore('flow_boards');
+    through();
     expect(() => db.exec("UPDATE boards SET kind = 'zone'")).toThrow(/CHECK/);
   });
 });

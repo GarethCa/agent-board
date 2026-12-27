@@ -5,7 +5,7 @@ import { resolve } from 'node:path';
 import { agentToken, BoardError, BoardRefs, faceOf, readCards, type BoardSession, type BoardView, type ReadFace } from './board-ops.ts';
 import { isObject } from './json.ts';
 import { plural } from './text-words.ts';
-import { fitting, inReadingOrder, itemRefs, itemText, oneLine, type Names, type Placed } from './whiteboard-lines.ts';
+import { fitting, inReadingOrder, itemRefs, itemText, unbroken, type Names, type Placed } from './whiteboard-lines.ts';
 import {
   MAX_WHITEBOARD_IMAGE_BYTES,
   WHITEBOARD_KEPT_DAYS,
@@ -40,14 +40,14 @@ type WhiteboardPlace = (typeof WHITEBOARD_PLACES)[number];
 export const isWhiteboardPlace = (value: unknown): value is WhiteboardPlace => WHITEBOARD_PLACES.includes(value as WhiteboardPlace);
 
 const refOf = (whiteboard: Whiteboard) => `whiteboard:${whiteboard.id.slice(0, 8)}`;
-const titled = (whiteboard: Whiteboard) => `“${oneLine(whiteboard.title)}” (${refOf(whiteboard)})`;
+const titled = (whiteboard: Whiteboard) => `“${unbroken(whiteboard.title)}” (${refOf(whiteboard)})`;
 const minute = (at: string) => at.slice(0, 16).replace('T', ' ');
 const seenName = (face: ReadFace) => (face === 'mcp' ? '`seen`' : '`--seen`');
 const readHint = (whiteboard: Whiteboard, face: ReadFace) => (face === 'mcp' ? '`whiteboard_read`' : `\`agent-board whiteboard read ${refOf(whiteboard)}\``);
 
 function whoText(refs: BoardRefs, who: WhiteboardWho): string {
   if (who.kind === 'user') return 'the user';
-  return `${agentRef(refs, who.sessionId)} ${oneLine(who.name)}`;
+  return `${agentRef(refs, who.sessionId)} ${unbroken(who.name)}`;
 }
 
 function agentRef(refs: BoardRefs, sessionId: string): string {
@@ -66,7 +66,7 @@ function placeText(session: BoardSession, refs: BoardRefs, { huddle, itemId }: W
 
 function huddleName(refs: BoardRefs, huddle: string): string {
   const chat = refs.board.agents.find((agent) => agent.sessionId === huddle);
-  return `${agentRef(refs, huddle)}${chat === undefined ? '' : ` ${oneLine(chat.name)}`}'s huddle`;
+  return `${agentRef(refs, huddle)}${chat === undefined ? '' : ` ${unbroken(chat.name)}`}'s huddle`;
 }
 
 /** What to do about a whiteboard that is in no place, before it goes. */
@@ -108,7 +108,7 @@ export async function listWhiteboards(session: BoardSession, all: boolean): Prom
   const shown = all ? list : list.slice(0, MAX_LISTED);
   const lines = shown.map((each) => {
     const holds = each.items === 0 ? 'empty' : plural(each.items, 'item');
-    return `${refOf(each)}  “${oneLine(each.title)}”  ${holds}  ${placeText(session, refs, each)}  by ${whoText(refs, each.madeBy)}, last changed ${minute(each.updatedAt)}`;
+    return `${refOf(each)}  “${unbroken(each.title)}”  ${holds}  ${placeText(session, refs, each)}  by ${whoText(refs, each.madeBy)}, last changed ${minute(each.updatedAt)}`;
   });
   if (shown.length < list.length) lines.push(`${list.length - shown.length} more: ${face === 'mcp' ? '`all`' : '`--all`'} lists them.`);
   return { text: lines.join('\n'), json: list };
@@ -204,19 +204,19 @@ async function changedView(session: BoardSession, result: WhiteboardChanged, see
     lines.push(`Change ${change} on ${titled(whiteboard)}${counts.length === 0 ? '' : `: ${counts.join(', ')}`}.`);
   }
   const asNames = Object.entries(added);
-  if (asNames.length > 0) lines.push(`  ${asNames.map(([name, id]) => `${oneLine(name)} = ${names.ref(id)}`).join(', ')}`);
+  if (asNames.length > 0) lines.push(`  ${asNames.map(([name, id]) => `${unbroken(name)} = ${names.ref(id)}`).join(', ')}`);
   for (const id of putBack) lines.push(`Put back ${names.ref(id)}, which someone removed while you were editing it. It is marked, for them to see.`);
   for (const each of kept) {
     lines.push(`Kept ${names.ref(each.id)}, which you were to remove: ${whoText(refs, each.by)} changed it in change ${each.change}, which you had not read. It is marked, for them to see. To remove it all the same, read it and then do it again.`);
   }
-  for (const each of left) lines.push(`Left ${each.id === null ? 'the title' : names.ref(each.id)} as it is: ${oneLine(each.why)}`);
+  for (const each of left) lines.push(`Left ${each.id === null ? 'the title' : names.ref(each.id)} as it is: ${unbroken(each.why)}`);
   if (dropped.changes !== null) lines.push(`To make room, the undo history dropped its oldest steps: changes up to ${dropped.changes} can no longer be undone.`);
   if (dropped.pictures.length > 0) {
     const [first, last] = [dropped.pictures[0]!, dropped.pictures.at(-1)!];
     const of = first === last ? `change ${first} no longer brings its` : `${plural(dropped.pictures.length, 'change')}, ${first} to ${last}, no longer brings their`;
     lines.push(`To make room, the undo history dropped its oldest pictures: undoing ${of} pictures back.`);
   }
-  if (retitledBy !== null) lines.push(`${whoText(refs, retitledBy)} has called it “${oneLine(whiteboard.title)}” since you last read it.`);
+  if (retitledBy !== null) lines.push(`${whoText(refs, retitledBy)} has called it “${unbroken(whiteboard.title)}” since you last read it.`);
 
   const unread = [...new Map([...kept, ...others].map((each) => [each.id, each])).values()];
   const told = unread.map((each) =>
@@ -312,7 +312,7 @@ export async function whiteboardHistory(session: BoardSession, ref: string, befo
 
 function changeLine(refs: BoardRefs, change: WhiteboardChange): string {
   const did = [
-    ...(change.title === null ? [] : [`renamed it “${oneLine(change.title)}”`]),
+    ...(change.title === null ? [] : [`renamed it “${unbroken(change.title)}”`]),
     ...(['added', 'edited', 'removed', 'kept'] as const).filter((what) => change[what] > 0).map((what) => `${change[what]} ${what}`),
   ];
   const onlyKept = change.title === null && change.added + change.edited + change.removed === 0;

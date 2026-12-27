@@ -1,5 +1,75 @@
 # Changelog
 
+## v0.15.0 (2026-12-27)
+
+- Polls in tests of real processes wait 10 s, not 1 s
+- The fake CLIs read keys from the moment a menu is drawn
+- Pictures and files in a sent message still show as such after a restart
+- Tiles stop re-measuring their footers, and an agent's old crew records go when its crew is gone
+- Settings has an Interface size, which draws every window larger
+- README pictures and words match the app for 0.15.0
+- The message box has a + for images and files, a square Send, and no hint line
+- A crew's work is recorded and put back under names the disk takes for one, and past files git overlooks
+- Give shells and agents a UTF-8 character set when no language is set
+- Take direction marks out of what notification channels and banners are sent
+- A selected tile's resize edge leaves the zone bar's buttons their presses
+- A tile's running-command row keeps clear of its footer
+- Menus too tall for their space show that they scroll, and New agent keeps its last rows in view
+- Plan and document controls read clearly in the light theme
+- Show an agent's running workflows in its chat and on its tile
+- The daemon knows an agent's running workflows, how each ended and what it is at
+- Messages with Undo sit under the top bar, not on top of New agent
+- An unsaved document or plan draft comes back when its window was replaced
+- ⌘F opens find after a click on a blank part of a plan or web tab
+- Deleting an ended agent asks when its terminal is running a command, and names it
+- Tighten the plan view's session
+- Remove what the slop audit chose: the Simplified design, repeated code, tests and documents
+- A click beside a session window keeps an unsaved draft, as Minimise does
+- Deleting an ended agent asks when a helper or reviewer still runs, and names who would end
+- A closed tab opens again with ⌘⇧T, and ⌘Z puts back a deleted session (Part 2)
+- One × back to the tile, Minimise in ⋯, the same ⌘Esc and the same split menu
+- A zone's menu is about ten rows with one word for tidying, and its bar ends in ⋯ with no Fold button
+- A session deleted without a question can be put back
+- The kinds of new agent say what you get, and the library is the Crew library everywhere
+- A tab opened over the Board or Review comes to the front, and four design fixes to the new tab menu
+- Right-click a tab to rename it: shells, web pages, whiteboards and agents
+- ⌘[ and ⌘] only move between sessions, and the shortcut sheet shows Simulator keys only for a simulator
+- ⌘K on the board: ↵ opens the session, ⇧↵ shows it on the board
+- The new tab menu is short, with a search field and lists at its side
+- One shape for an agent's menu everywhere, with its stopping rows together in Run
+- A plain click on a claude.ai link in a terminal opens the browser
+- A ⌘-click opens a terminal link though its program redraws the row
+- Starting something is easy to find: right-click, the empty board and New agent's pressed label
+- The board menu keeps Crew library and Settings in view, on one left edge
+- Daemon tests pass on Linux, with an older git and without lsof
+- The shells card opens in the sidebar when it is open beside the chat
+- A crew worktree's changed files are read through no link
+- The full check stops a stuck test run, not a slow one, and a recheck runs only the tests it still owes
+- A crew's lost work is put back through no link swapped in, and over nothing saved meanwhile
+- A crew's merge writes no file through a link swapped in, nor does a branch's upstream, and neither it nor a removal can hang
+- Notifications can go to a webhook, as Slack, Discord or plain JSON
+- Deleting a worktree, and git's writes in the shared .git, follow no link an agent put there
+- Removing a worktree deletes only its own record in .git, and follows no link there
+- The daemon's reads with a repo's filters off run on a copy of its config
+- Stuck items and merges can notify you
+- Keep an idle session's old usage figures from replacing newer ones
+- Start a reviewer where project config is a link, and put its config back as the repo's HEAD has git write it
+- Choose in Settings › Alerts where each event is sent, and add, test, fix and remove an ntfy channel
+- Compare the files behind a project config link, and how git writes the config, before a worker starts
+- Check the project config a flow's replacement agent would run under
+- Check the project config of a worktree an agent names as its repo, and record which ones the user chose
+- Send notifications to ntfy, with its token in the keychain
+- The daemon decides what to notify about, and keeps it until it is sent
+- Main checks a drawn Mermaid picture itself before keeping it
+- Show an agent's running shells in its chat: a badge, a bar and the Shells card
+- Allow a Codex edit's files for the session from the pane's permission prompt
+- Start a blank whiteboard with a card or by asking an agent
+- A setting folds the cards along the top of zones, so the row stays short
+- Retire the per-zone flow tile and link Settings to flow boards
+- Write the user's save in the folder it was read from
+- After an interrupt, a turn that takes up a command's report counts as a turn
+- Keep a Classic zone's flow chip in place while its tab opens on hover, and even out two chip widths
+
 ## v0.14.0 (2026-12-24)
 
 - A flow line's end stays in your hand when the board changes mid-drag

@@ -2,10 +2,12 @@ import { rmSync } from 'node:fs';
 import { open, stat } from 'node:fs/promises';
 import { DatabaseSync } from 'node:sqlite';
 import { setImmediate as yieldToEvents } from 'node:timers/promises';
+import { transaction } from './db-transaction.ts';
 import { keyedQueue } from './keyed-queue.ts';
 import { makePrivateFile } from './private-files.ts';
 import type { ChatEntry, ChatSearchHit, ChatSearchResult, ChatSearchSession, Harness } from './protocol.ts';
 import { createTranscriptParser } from './transcript-adapters.ts';
+import { oneLine } from './text-words.ts';
 
 /**
  * The words of agents' conversations, for ⌘K to find an agent by what was said in its chat. A database of its own
@@ -121,16 +123,7 @@ export function createChatIndex({ path, log, maxSessionBytes = MAX_SESSION_BYTES
   let epoch = 0;
 
   /** Runs `change` as one transaction: thousands of rows written or dropped in one go, not one commit each. */
-  const inTransaction = (change: () => void) => {
-    db.exec('BEGIN');
-    try {
-      change();
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
-  };
+  const inTransaction = (change: () => void) => transaction(db, change);
 
   /** The first and last message id the session's number gives it. */
   const rangeOf = (n: number) => [n * SESSION_SPAN, (n + 1) * SESSION_SPAN - 1] as const;
@@ -401,7 +394,7 @@ function isJson(line: string): boolean {
 /** What of a chat entry is indexed: a message's text and who wrote it, a tool call's input; nothing of the rest. */
 export function messageOf(entry: ChatEntry): Message | undefined {
   const at = entry.at ?? null;
-  const kept = (text: string) => text.replace(/\s+/g, ' ').trim().slice(0, MAX_MESSAGE_CHARS);
+  const kept = (text: string) => oneLine(text).slice(0, MAX_MESSAGE_CHARS);
   if (entry.kind === 'user') {
     const text = kept(entry.text);
     return text === '' ? undefined : { who: entry.from?.name ?? 'you', kind: 'user', at, text };

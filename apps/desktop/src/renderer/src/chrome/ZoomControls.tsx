@@ -4,7 +4,6 @@ import { Grid3x3, Map as MapIcon, Minus, Plus } from 'lucide-react';
 import { expandedTrace } from '../board/expanded-trace';
 import type { MinimapLook } from '../board/minimap';
 import { fitBelowChrome } from '../board/view-follow';
-import { useSimplified } from '../design';
 import { useMenuBarAction } from '../keys/menu-bar-bridge';
 import { Button, Island, IslandSeparator, ToolButton } from '../ui';
 import { useMinimapShown } from './minimap-shown';
@@ -15,7 +14,6 @@ import { ViewPopover, type ViewPopoverProps } from './ViewPopover';
 /**
  * The bottom-right island (chrome C): zoom out, the zoom (a click fits the board), zoom in, snapping to the grid, and
  * the minimap's toggle, with the minimap over it, and the usage pill first when Settings › Usage shows it here. The View button opens the popover of view settings.
- * Under the Simplified design the grid and the minimap move into the View menu, the minimap is off until turned on, and the usage goes to the top right, before Needs you.
  */
 export function ZoomControls({
   look,
@@ -43,8 +41,6 @@ export function ZoomControls({
     expandedTrace.noteView('zoomToFit');
     return fitBelowChrome(flow, store.getState(), options);
   };
-  const simplified = useSimplified();
-  // Shown by default under Classic and hidden under the Simplified design, until it is turned on or off here.
   const [minimap, setMinimap] = useMinimapShown();
   const [usageOnBoard] = useUsageOnBoard();
   // View's zoom, snapping and minimap items do what these do.
@@ -61,20 +57,14 @@ export function ZoomControls({
         <BoardMinimap look={look} label="Minimap" />
       )}
       <Island className="zoom-controls island-bottom-right" role="group" aria-label="Zoom">
-        {usageOnBoard && !simplified && <UsagePill separated />}
+        {usageOnBoard && <UsagePill separated />}
         <ToolButton size="sm" icon={<Minus />} label="Zoom out" onClick={() => void zoomOut()} />
         <ZoomLevel onFit={() => void fitView({ maxZoom: 1 })} />
         <ToolButton size="sm" icon={<Plus />} label="Zoom in" onClick={() => void zoomIn()} />
         <IslandSeparator />
-        {simplified ? (
-          <ViewPopover {...view} toggles={{ grid, onGrid, minimap, onMinimap: () => setMinimap(!minimap) }} />
-        ) : (
-          <>
-            <ViewPopover {...view} />
-            <ToolButton size="sm" icon={<Grid3x3 />} label="Snap to grid" hint={grid ? 'Stop snapping to the grid' : 'Snap what you drag to the grid'} pressed={grid} onClick={onGrid} />
-            <ToolButton size="sm" icon={<MapIcon />} label="Minimap" hint={minimap ? 'Hide the minimap' : 'Show the minimap'} pressed={minimap} onClick={() => setMinimap(!minimap)} />
-          </>
-        )}
+        <ViewPopover {...view} />
+        <ToolButton size="sm" icon={<Grid3x3 />} label="Snap to grid" hint={grid ? 'Stop snapping to the grid' : 'Snap what you drag to the grid'} pressed={grid} onClick={onGrid} />
+        <ToolButton size="sm" icon={<MapIcon />} label="Minimap" hint={minimap ? 'Hide the minimap' : 'Show the minimap'} pressed={minimap} onClick={() => setMinimap(!minimap)} />
       </Island>
     </>
   );

@@ -1,42 +1,15 @@
 import { expect, type Page } from '@playwright/test';
-import type { Agent } from '@agent-board/daemon/protocol';
-import { rmSync } from 'node:fs';
-import { launch, screen, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
-import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
-import { scratch } from './scratch.ts';
+import { screen, sessionWindow, spawnNew, tile, withApp } from './agent-helpers.ts';
+import { test } from './launch.ts';
 
 // Steps cards on the board: an agent's (the fake claude's `Steps: …` puts one up), answered on the card and sent, and
 // one the user makes with K, typed in and ticked.
 
 const card = (window: Page) => window.getByTestId('steps-card');
 
-/** Runs `body` with the app open on a fresh repo zone whose agents run the fake claude's `ask-plan` scenario. */
-async function withApp(body: (window: Page) => Promise<void>): Promise<void> {
-  const setup = scratch('ask-plan');
-  const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, setup.env);
-  try {
-    await pickFolderNext(app, setup.repo);
-    await browseForZone(window);
-    await body(window);
-  } finally {
-    await app.close();
-    await removeDataDir(dataDir);
-    rmSync(setup.dir, { recursive: true, force: true });
-  }
-}
-
-/** Starts an agent in the repo's zone with `prompt`, and returns it. */
-async function spawn(page: Page, prompt: string): Promise<Agent> {
-  const before = await page.evaluate(() => window.agentBoard.agents.list());
-  await spawnAgent(page, 'monorepo', prompt);
-  const after = await page.evaluate(() => window.agentBoard.agents.list());
-  return after.find((agent) => !before.some((known) => known.sessionId === agent.sessionId))!;
-}
-
 test("an agent's steps card is answered on the board by key and click, and Send types the answers at its prompt", async () => {
   await withApp(async (window) => {
-    const agent = await spawn(window, 'Steps: # Release 0.7 ;; ? Ship on Friday? [yes/no] (required) ;; ? Which store? [Redis | SQLite] ;; - [ ] Pin node 22 @user');
+    const agent = await spawnNew(window, 'Steps: # Release 0.7 ;; ? Ship on Friday? [yes/no] (required) ;; ? Which store? [Redis | SQLite] ;; - [ ] Pin node 22 @user');
 
     // At rest: its title, how far along, and the step that is the user's.
     await expect(card(window)).toBeVisible();
@@ -98,7 +71,7 @@ test('K makes a steps card of the user’s, which takes its steps typed one a li
 
 test('a words answer keeps what is typed, ⌘↵ in it sends and esc leaves, and undoing a move keeps the answers', async () => {
   await withApp(async (window) => {
-    await spawn(window, 'Steps: # Notes ;; ? Anything else we should know?');
+    await spawnNew(window, 'Steps: # Notes ;; ? Anything else we should know?');
     await expect(card(window).getByTestId('steps-count')).toHaveText('0/1');
 
     // A move to undo later.

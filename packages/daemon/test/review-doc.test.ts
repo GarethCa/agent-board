@@ -168,5 +168,6 @@ describe('mergeBlocked', () => {
     expect(mergeBlocked(agent(), [noVerdict], noVerdict)).toBe("Round 1 doesn't approve the work.");
     expect(mergeBlocked(agent({ pullRequests: [] }), [approved], approved)).toBe('Coder has no open pull request.');
     expect(mergeBlocked(agent({ pullRequests: [pr({ checks: 'failing' })] }), [approved], approved)).toBe("#41's checks are failing.");
+    expect(mergeBlocked(agent({ pullRequests: [pr({ checks: 'pending' })] }), [approved], approved)).toBe("#41's checks are pending.");
   });
 });

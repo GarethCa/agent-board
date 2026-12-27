@@ -13,50 +13,12 @@ import {
   ticketStage,
   type StageBoardInput,
 } from '../src/stage-board.ts';
-
-const T0 = '2026-01-05T09:00:00.000Z';
-const at = (minutes: number) => new Date(Date.parse(T0) + minutes * 60_000).toISOString();
+import { agent as idleAgent, at, pr } from './shelf-fixtures.ts';
 
 /** An agent in zone `z`, started by an orchestrator, idle and never started, with what a test says. */
-function agent(sessionId: string, fields: Partial<Agent> = {}): Agent {
-  return {
-    sessionId,
-    name: sessionId,
-    zoneId: 'z',
-    repoRoot: '/repo',
-    branch: `${sessionId}-a1b2c3`,
-    reviews: null,
-    reviewOf: null,
-    role: null,
-    roleName: null,
-    master: false,
-    spawnedBy: 'lead',
-    orphanedFrom: null,
-    huddle: null,
-    huddleChat: false,
-    issue: null,
-    state: 'idle',
-    endedAt: null,
-    exitCode: null,
-    shellSessionId: null,
-    shellHarness: null,
-    permissions: [],
-    ask: null,
-    removeAsk: null,
-    plan: null,
-    flag: null,
-    ledBy: null,
-    seen: false,
-    pullRequests: [],
-    finishedAt: null,
-    lastMessage: null,
-    createdAt: T0,
-    ...fields,
-  } as Agent;
-}
+const agent = (sessionId: string, fields: Partial<Agent> = {}) => idleAgent(sessionId, { spawnedBy: 'lead', ...fields });
 
 const lead = agent('lead', { roleName: 'orchestrator', spawnedBy: null, state: 'running' });
-const pr = (state: 'open' | 'draft' | 'merged' | 'closed') => ({ number: 7, title: 'Fix it', url: 'https://example.com/pr/7', state, checks: 'none' as const });
 const issue = (id: string) => ({ id, title: `${id} title`, url: `https://example.com/${id}` }) as Agent['issue'];
 
 function input(agents: readonly Agent[], fields: Partial<StageBoardInput> = {}): StageBoardInput {

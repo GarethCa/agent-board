@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { chromeFor, SAFE_MARGIN, TRAFFIC_LIGHTS, trafficLightsBox, trafficLightsZone, zoneProperties } from './traffic-lights';
+import { chromeFor, SAFE_MARGIN, TRAFFIC_LIGHTS, trafficLightsAt, trafficLightsBox, trafficLightsZone, zoneProperties } from './traffic-lights';
 
 describe('the traffic lights’ safe zone', () => {
   it('tells each window from its query, the board when the query names no other', () => {
@@ -26,5 +26,25 @@ describe('the traffic lights’ safe zone', () => {
 
   it('is the page’s two properties, in pixels', () => {
     expect(zoneProperties({ right: 78, bottom: 52 })).toEqual({ '--traffic-lights-right': '78px', '--traffic-lights-bottom': '52px' });
+  });
+});
+
+describe('trafficLightsAt', () => {
+  const kinds = Object.keys(TRAFFIC_LIGHTS) as (keyof typeof TRAFFIC_LIGHTS)[];
+
+  it('is where they always were at 100%', () => {
+    for (const kind of kinds) expect(trafficLightsAt(kind, 1)).toEqual(TRAFFIC_LIGHTS[kind]);
+  });
+
+  it('keeps them on the midline of a page drawn larger, inside its safe zone', () => {
+    for (const zoom of [1.25, 1.5, 1.75, 2]) {
+      for (const kind of kinds) {
+        const at = trafficLightsAt(kind, zoom);
+        expect(Math.abs(at.y + 7 - (TRAFFIC_LIGHTS[kind].y + 7) * zoom)).toBeLessThanOrEqual(0.5);
+        const zone = trafficLightsZone({ inset: true, fullScreen: false, kind });
+        expect(at.x + 56).toBeLessThanOrEqual(zone.right * zoom);
+        expect(at.y + 16).toBeLessThanOrEqual(zone.bottom * zoom);
+      }
+    }
   });
 });

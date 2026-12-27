@@ -1,7 +1,7 @@
 import { rmSync } from 'node:fs';
 import { expect, type ElectronApplication } from '@playwright/test';
 import { launch, SHELL_ENV, spawnAgent, tile, zoneNamed, zones } from './agent-helpers.ts';
-import { browseForZone, pickFolderNext, removeDataDir, runDesign, tempDataDir, test } from './launch.ts';
+import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 // The menu bar: its items press the board's keys and show what is selected. Electron menus are clicked
@@ -47,17 +47,17 @@ test('File › New Sticky Note puts a note on the board as N does, and the Proje
     await expect.poll(async () => (await menuItem(app, ['Project']))?.rows[0]).toBe('Select a project on the board');
     const zone = await window.evaluate(() => globalThis.window.agentBoard.zones.addUnbound({ name: 'web', x: 200, y: 200, width: 600, height: 400 }));
     await zoneNamed(window, 'web').getByTestId('zone-tab').getByText('web', { exact: true }).click();
-    await expect.poll(async () => (await menuItem(app, ['Project']))?.rows).toContain('Colour');
+    await expect.poll(async () => (await menuItem(app, ['Project']))?.rows).toContain('Colour and fill');
 
     // A row picked in the menu bar runs as it does in the zone's ⋯ menu.
-    await pick(app, ['Project', 'Colour', 'Amber']);
+    await pick(app, ['Project', 'Colour and fill', 'Colour', 'Amber']);
     await expect.poll(async () => (await window.evaluate(() => globalThis.window.agentBoard.zones.list())).find((each) => each.id === zone.id)?.color).toBe('#f59f00');
 
-    // Project › Arrange the Board, with its ⇧L behind Extended shortcuts: a zone on top of another is moved off it.
+    // Project › Tidy the Board, with its ⇧L behind Extended shortcuts: a zone on top of another is moved off it.
     await window.evaluate(() => globalThis.window.agentBoard.zones.addUnbound({ name: 'api', x: 300, y: 300, width: 600, height: 400 }));
     await expect(zoneNamed(window, 'api')).toBeVisible();
-    await expect.poll(() => menuItem(app, ['Project', 'Arrange the Board'])).toMatchObject({ enabled: true });
-    await pick(app, ['Project', 'Arrange the Board']);
+    await expect.poll(() => menuItem(app, ['Project', 'Tidy the Board'])).toMatchObject({ enabled: true });
+    await pick(app, ['Project', 'Tidy the Board']);
     await expect
       .poll(async () => {
         const [a, b] = await zones(window);
@@ -70,7 +70,7 @@ test('File › New Sticky Note puts a note on the board as N does, and the Proje
   }
 });
 
-test('Agent › Settings › Rename opens the selected agent’s name for editing, as its ⋯ menu does', async () => {
+test('Agent › Rename opens the selected agent’s name for editing, as its ⋯ menu does', async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, { ...env, ...SHELL_ENV });
@@ -82,10 +82,8 @@ test('Agent › Settings › Rename opens the selected agent’s name for editin
     expect((await menuItem(app, ['Agent']))?.rows[0]).toBe('Select an agent on the board');
 
     await tile(window).locator('.hybrid-tile-name').click();
-    // Classic's tile menu has Rename under Agent ▸, which the menu bar names Selected agent.
-    const settings = runDesign() === 'simplified' ? ['Agent', 'Settings'] : ['Agent', 'Selected agent'];
-    await expect.poll(async () => (await menuItem(app, settings))?.rows).toContain('Rename');
-    await pick(app, [...settings, 'Rename']);
+    await expect.poll(async () => (await menuItem(app, ['Agent']))?.rows).toContain('Rename');
+    await pick(app, ['Agent', 'Rename']);
     await expect(window.getByTestId('rename-field')).toBeVisible();
   } finally {
     await app.close();

@@ -81,7 +81,7 @@ describe.skipIf(process.platform === 'win32')("the data dir's files", () => {
 describe.skipIf(process.platform === 'win32')('tightening a data dir', () => {
   it("closes agent-board's own files and folders, and goes into none of them", () => {
     const dir = tempDataDir();
-    const files = ['agent-board.db', 'agent-board.db-wal', 'agent-board.db.v12.bak', 'agent-board.db.v13.newer.2', 'search.db-shm', 'daemon.log', 'appearance.json', 'design.json', 'technical.json', 'expanded-tiles.log.1', 'removed-memories-2026-11-02.md'];
+    const files = ['agent-board.db', 'agent-board.db-wal', 'agent-board.db.v12.bak', 'agent-board.db.v13.newer.2', 'search.db-shm', 'daemon.log', 'appearance.json', 'design.json', 'technical.json', 'told-channels.json', 'expanded-tiles.log.1', 'removed-memories-2026-11-02.md'];
     for (const name of files) writeWithMode(join(dir, name), 0o644);
     for (const name of ['reviews', 'groups']) {
       mkdirSync(join(dir, name));

@@ -2,6 +2,7 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { CredentialStore } from '@agent-board/tracker';
 import { keyedQueue } from './keyed-queue.ts';
 import { heldLaunchSettings, isEmptyLaunchSettings, launchSettingNamesColumn, tooLong } from './launch-settings.ts';
+import { limiter } from './limiter.ts';
 import type { LaunchSettings } from './protocol.ts';
 
 /** The keychain account an agent's launch settings are kept under: one item per agent, by its session id. */
@@ -55,22 +56,6 @@ function encode(settings: LaunchSettings): string {
 
 function decode(secret: string): LaunchSettings | undefined {
   return heldLaunchSettings(Buffer.from(secret, 'base64').toString('utf8'));
-}
-
-/** Runs at most `count` of the tasks given it at once, the rest in the order given. */
-function limiter(count: number): <T>(task: () => Promise<T>) => Promise<T> {
-  let running = 0;
-  const waiting: (() => void)[] = [];
-  return async (task) => {
-    if (running >= count) await new Promise<void>((resolve) => waiting.push(resolve));
-    running++;
-    try {
-      return await task();
-    } finally {
-      running--;
-      waiting.shift()?.();
-    }
-  };
 }
 
 export function createLaunchSettingsKeeper({ db, credentials, log, timeoutMs = KEYCHAIN_TIMEOUT_MS }: LaunchSettingsKeeperOptions): LaunchSettingsKeeper {

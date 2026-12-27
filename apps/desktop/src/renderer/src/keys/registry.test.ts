@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { cheatSheet } from './cheat-sheet';
+import { cheatSheet, type SheetContext } from './cheat-sheet';
 import { binding, chordPressed, isActive, keysText, keyText, KEYS, pressed, type KeyBinding } from './registry';
 
 const press = (key: string, code: string, held: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey', boolean>> = {}) => ({
@@ -15,16 +15,22 @@ const press = (key: string, code: string, held: Partial<Record<'metaKey' | 'ctrl
 const MAC = { isMac: true, extended: true };
 const OTHER = { isMac: false, extended: true };
 
+/** Picked from the menus only: they have no key. */
+const NO_KEY = ['edit.forward', 'edit.backward'];
+/** On the sheet only with a card selected that answers to them. */
+const CARD_KEYS = ['tile.full', 'tile.phoneHome', 'tile.phoneRotate', 'tile.phoneScreenshot', 'tile.phoneLetGo'];
+const ON_THE_BOARD = (KEYS as readonly KeyBinding[]).filter((entry) => !NO_KEY.includes(entry.id) && !CARD_KEYS.includes(entry.id));
+
 const ids = (sections: ReturnType<typeof cheatSheet>) => sections.flatMap((section) => section.rows.map((row) => row.id));
 
 describe('the key registry', () => {
-  it('has each id once, each in the form section.action, with a label and a key to write', () => {
+  it('has each id once, each in the form section.action, with a label and a key to write but for the two only the menus have', () => {
     const ids = KEYS.map((entry) => entry.id);
     expect(new Set(ids).size).toBe(ids.length);
     for (const entry of KEYS as readonly KeyBinding[]) {
       expect(entry.id.startsWith(`${entry.section}.`), entry.id).toBe(true);
       expect(entry.label, entry.id).not.toBe('');
-      expect(entry.keys.length, entry.id).toBeGreaterThan(0);
+      expect(entry.keys.length === 0, entry.id).toBe(NO_KEY.includes(entry.id));
       for (const isMac of [true, false]) expect(keysText(entry.id as never, isMac).every((key) => key !== ''), entry.id).toBe(true);
     }
   });
@@ -177,17 +183,10 @@ describe('pressing a key', () => {
 });
 
 describe('the Extended keyboard shortcuts setting', () => {
-  it('turned off, leaves every new key inactive and every other one as it was, under Classic', () => {
+  it('turned off, leaves every new key inactive and every other one as it was', () => {
     for (const entry of KEYS as readonly KeyBinding[]) {
-      expect(isActive(entry, true, false), entry.id).toBe(!entry.simplifiedOnly);
-      expect(isActive(entry, false, false), entry.id).toBe(!entry.simplifiedOnly && entry.status !== 'new');
-    }
-  });
-
-  it('turned off, leaves every new key inactive and every other one as it was, under the Simplified design', () => {
-    for (const entry of KEYS as readonly KeyBinding[]) {
-      expect(isActive(entry, true, true), entry.id).toBe(true);
-      expect(isActive(entry, false, true), entry.id).toBe(entry.status !== 'new');
+      expect(isActive(entry, true), entry.id).toBe(true);
+      expect(isActive(entry, false), entry.id).toBe(entry.status !== 'new');
     }
   });
 
@@ -205,68 +204,23 @@ describe('the Extended keyboard shortcuts setting', () => {
   });
 });
 
-describe('a key of the Simplified design', () => {
-  it('is active only under it, whatever the Extended keyboard shortcuts setting', () => {
-    const terminal = binding('window.terminalView');
-    expect(isActive(terminal, true, false)).toBe(false);
-    expect(isActive(terminal, false, true)).toBe(true);
-    expect(pressed('window.terminalView', press('t', 'KeyT', { metaKey: true, altKey: true }), { isMac: true, extended: false, simplified: true })).toBe(true);
-    expect(pressed('window.terminalView', press('t', 'KeyT', { metaKey: true, altKey: true }), { isMac: true, extended: true, simplified: false })).toBe(false);
-    expect(pressed('window.terminalView', press('t', 'KeyT', { ctrlKey: true, shiftKey: true, altKey: true }), { isMac: false, simplified: true })).toBe(true);
-    expect(pressed('window.terminalView', press('t', 'KeyT', { metaKey: true }), { isMac: true, simplified: true })).toBe(false);
-    expect([keyText('window.terminalView', true), keyText('window.terminalView', false)]).toEqual(['⌘⌥T', 'Ctrl+Shift+Alt+T']);
-    expect([keyText('window.stopStep', true), keyText('window.stopStep', false)]).toEqual(['⌘.', 'Ctrl+Shift+.']);
-    expect(pressed('window.stopStep', press('.', 'Period', { metaKey: true }), { isMac: true, simplified: true })).toBe(true);
-    expect(pressed('window.stopStep', press('.', 'Period', { metaKey: true }), { isMac: true, simplified: false })).toBe(false);
-    expect(pressed('window.decideLater', press('Escape', 'Escape'), { isMac: true, simplified: true })).toBe(true);
-    expect(pressed('window.decideLater', press('Escape', 'Escape'), { isMac: true, simplified: false })).toBe(false);
-    expect([keyText('window.approvePlan', true), keyText('window.approvePlan', false)]).toEqual(['⌘↵', 'Ctrl+Shift+↵']);
-    expect(pressed('window.approvePlan', press('Enter', 'Enter', { metaKey: true }), { isMac: true, simplified: true })).toBe(true);
-    expect(pressed('window.approvePlan', press('Enter', 'Enter'), { isMac: true, simplified: true })).toBe(false);
-    expect(pressed('window.approvePlan', press('Enter', 'Enter', { ctrlKey: true, shiftKey: true }), { isMac: false, simplified: true })).toBe(true);
-  });
-
-  it('is on the cheat sheet only under it', () => {
-    expect(ids(cheatSheet('window', { extended: true, simplified: true }))).toContain('window.terminalView');
-    expect(ids(cheatSheet('window', { extended: true, simplified: false }))).not.toContain('window.terminalView');
-  });
-});
-
 describe('the cheat sheet', () => {
   it("in a pop-up, leaves out a session window's steps to the next session, and keeps the rest of the window's first", () => {
-    const sheet = cheatSheet('pop-up', { extended: true, simplified: false });
+    const sheet = cheatSheet('pop-up', { extended: true });
     expect(sheet[0]?.id).toBe('window');
     expect(ids(sheet)).toContain('window.details');
     expect(ids(sheet)).toContain('window.runGate');
     expect(ids(sheet)).not.toContain('window.next');
     expect(ids(sheet)).not.toContain('window.previous');
     expect(ids(sheet)).toContain('window.newTab');
-    expect(ids(cheatSheet('window', { extended: true, simplified: false }))).toContain('window.details');
+    expect(ids(cheatSheet('window', { extended: true }))).toContain('window.details');
   });
 
-  it('lists every active key once under Classic, its own keys alone, and leaves the new ones out with the setting off', () => {
-    const classic = ids(cheatSheet('board', { extended: true, simplified: false }));
-    expect(classic.toSorted()).toEqual((KEYS as readonly KeyBinding[]).filter((entry) => !entry.simplifiedOnly).map((entry) => entry.id).toSorted());
-    const newOnes = (KEYS as readonly KeyBinding[]).filter((entry) => !entry.simplifiedOnly && entry.status === 'new').length;
-    expect(ids(cheatSheet('board', { extended: false, simplified: false }))).toHaveLength(classic.length - newOnes);
-  });
-
-  it('lists every active key once under the Simplified design, and leaves the new ones out with the setting off', () => {
-    const on = ids(cheatSheet('board', { extended: true, simplified: true }));
-    expect(on.toSorted()).toEqual(KEYS.map((entry) => entry.id).toSorted());
-    const off = ids(cheatSheet('board', { extended: false, simplified: true }));
-    expect(off).not.toContain('move.cheatSheet');
-    expect(off).not.toContain('move.cheatSheetAnywhere');
-    expect(off).not.toContain('move.master');
-    expect(off).not.toContain('window.saveDoc');
-    expect(off).not.toContain('edit.swapDirection');
-    expect(off).not.toContain('edit.arrangeBoard');
-    expect(off).not.toContain('edit.cleanUpZone');
-    expect(off).not.toContain('tile.full');
-    expect(off).not.toContain('move.allBoards');
-    expect(off).not.toContain('tile.phoneHome');
-    expect(off).not.toContain('make.whiteboard');
-    expect(off).toHaveLength(on.length - 30);
+  it('lists every active key once, and leaves the new ones out with the setting off', () => {
+    const on = ids(cheatSheet('board', { extended: true }));
+    expect(on.toSorted()).toEqual(ON_THE_BOARD.map((entry) => entry.id).toSorted());
+    const off = ids(cheatSheet('board', { extended: false }));
+    expect(off.toSorted()).toEqual(ON_THE_BOARD.filter((entry) => entry.status !== 'new').map((entry) => entry.id).toSorted());
   });
 
   it('puts the sections for where it opened first, marked here', () => {
@@ -276,9 +230,54 @@ describe('the cheat sheet', () => {
     expect(at('window')).toEqual(['window*', 'move', 'make', 'edit', 'tile', 'dialog']);
   });
 
-  it("lists the board's ⇧↵ in ⌘K, opening the pick's view, with its keys from the registry", () => {
-    const row = (isMac: boolean, extended = true) => cheatSheet('board', { extended, isMac }).flatMap((section) => section.rows).find((entry) => entry.id === 'dialog.openView');
-    expect(row(true)?.label).toBe('Open the tile picked in its view, from the switcher on the board');
+  it('lists under This tile what the one selected answers to: an agent, a simulator, a queue', () => {
+    const thisTile = (context: SheetContext, extended = true) => {
+      const section = cheatSheet(context, { extended, isMac: true }).find((each) => each.id === 'tile')!;
+      expect(section.here, context).toBe(true);
+      return section.rows.map((row) => [row.label, ...row.keys]);
+    };
+    expect(thisTile('tile')).toEqual([
+      ['Open it', '↵'],
+      ['Rename (or click its name, then pause)', 'F2'],
+      ['Delete or close (asks first if anything would be lost)', '⌫'],
+    ]);
+    expect(thisTile('simulator')).toEqual([
+      ['Open it in full', '⌘↵'],
+      ['Delete', '⌫'],
+      ['Simulator, its screen clicked: press Home', '⌘⇧H'],
+      ['Simulator, its screen clicked: rotate the phone', '⌘→'],
+      ['Simulator, its screen clicked: save a screenshot', '⌘S'],
+      ['Simulator, its screen clicked: give the keyboard back to the board', 'esc'],
+    ]);
+    expect(thisTile('queue')).toEqual([
+      ['Open it in full', '⌘↵'],
+      ['Delete', '⌫'],
+    ]);
+    expect(thisTile('queue', false)).toEqual([['Delete', '⌫']]);
+    expect(thisTile('whiteboard')).toEqual(thisTile('queue'));
+    for (const context of ['todo', 'steps'] as const) expect(thisTile(context), context).toEqual([['Go into it, to type or answer', '↵'], ...thisTile('queue')]);
+  });
+
+  it('lists a card’s keys nowhere else', () => {
+    for (const context of ['board', 'tile', 'window', 'pop-up'] as const) {
+      for (const id of CARD_KEYS) expect(ids(cheatSheet(context, { extended: true })), `${id} on ${context}`).not.toContain(id);
+    }
+  });
+
+  it('gives ⌘[ and ⌘] to the window or whiteboard open, never to restacking', () => {
+    for (const [key, code] of [['[', 'BracketLeft'], [']', 'BracketRight']] as const) {
+      const takers = KEYS.filter((entry) => pressed(entry.id, press(key, code, { metaKey: true }), MAC));
+      expect(takers.map((entry) => entry.section), key).not.toContain('edit');
+      expect(takers.map((entry) => entry.id), key).toContain(key === '[' ? 'window.previous' : 'window.next');
+    }
+    expect(pressed('edit.back', press('[', 'BracketLeft'), MAC)).toBe(true);
+    expect(pressed('edit.front', press(']', 'BracketRight'), MAC)).toBe(true);
+    for (const context of ['board', 'tile'] as const) for (const id of NO_KEY) expect(ids(cheatSheet(context, { extended: true })), id).not.toContain(id);
+  });
+
+  it("lists the board's ⇧↵ in ⌘K, showing the session picked there, with its keys from the registry", () => {
+    const row = (isMac: boolean, extended = true) => cheatSheet('board', { extended, isMac }).flatMap((section) => section.rows).find((entry) => entry.id === 'dialog.showOnBoard');
+    expect(row(true)?.label).toBe('Show the session’s tile on the board and open nothing, from the switcher on the board');
     expect(row(true)?.keys).toEqual(['⇧↵']);
     expect(row(false)?.keys).toEqual(['⇧↵']);
     expect(row(true, false)?.keys).toEqual(['⇧↵']);
@@ -291,7 +290,7 @@ describe('the cheat sheet', () => {
       ['Split beside', ['⌘D']],
       ['Split below', ['⌘⇧D']],
     ]);
-    expect(ids(cheatSheet('board', { extended: true, filter: '⌘⇧', isMac: true }))).toEqual(['move.allBoards', 'move.master', 'move.parkThought', 'move.closeWindow', 'make.askClaude', 'edit.redo', 'tile.phoneHome', 'window.splitBelow', 'window.runGate', 'window.overview', 'window.openLinkBrowser']);
+    expect(ids(cheatSheet('board', { extended: true, filter: '⌘⇧', isMac: true }))).toEqual(['move.allBoards', 'move.master', 'move.parkThought', 'move.closeWindow', 'make.askClaude', 'edit.redo', 'window.reopenTab', 'window.splitBelow', 'window.runGate', 'window.overview', 'window.openLinkBrowser']);
     expect(cheatSheet('board', { extended: true, filter: 'nothing like this' })).toEqual([]);
   });
 });

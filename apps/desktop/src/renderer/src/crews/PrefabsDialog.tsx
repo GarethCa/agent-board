@@ -137,13 +137,13 @@ export function PrefabsDialog({ onClose, onStart, onEdit, onImport, onDescribe, 
               </PrefabCard>
             ))}
           </ul>
-          <h3 className="prefab-cards-head">Library</h3>
+          <h3 className="prefab-cards-head">Crew library</h3>
         </section>
       )}
       {library === undefined ? (
         loadError === undefined ? <Hint>Loading…</Hint> : <ErrorText>{loadError}</ErrorText>
       ) : (
-        <ul className="prefab-cards" aria-label="Library">
+        <ul className="prefab-cards" aria-label="Crew library">
           {yoursFirst(library.prefabs).map((prefab) => (
             <PrefabCard key={prefab.name} prefab={prefab}>
               <Button size="sm" onClick={() => onStart(prefab)}>

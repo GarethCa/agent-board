@@ -7,7 +7,6 @@ import { afterEach, describe, expect, it } from 'vitest';
 import type { Agent, ReviewPage } from '@agent-board/daemon/protocol';
 import { GivenReviewPages } from '../review/ReviewPagesProvider';
 import { GivenReviews } from '../review/ReviewsProvider';
-import { CalmTile } from './CalmTile';
 import { HybridTile } from './HybridTile';
 import { PortholeTile } from './PortholeTile';
 import { ShelfTile } from './ShelfTile';
@@ -29,7 +28,6 @@ const page: ReviewPage = {
 };
 const DESIGNS: [string, ReactElement][] = [
   ['Classic', createElement(HybridTile, { id: 't1', tile: { label: agent.name, harness: agent.harness, agent } } as never)],
-  ['Simplified', createElement(CalmTile, { id: 't1', selected: false, agent } as never)],
   ['Porthole', createElement(PortholeTile, { id: 't1', selected: false, agent } as never)],
   ['Shelf', createElement(ShelfTile, { id: 't1', selected: false, agent } as never)],
 ];
@@ -58,7 +56,7 @@ describe.each(DESIGNS)('a review’s chip on a %s tile', (_design, tile) => {
   });
 });
 
-it.each([DESIGNS[2]!, DESIGNS[3]!])('lets the “+1” of a %s tile give way to it', (_design, tile) => {
+it.each([DESIGNS[1]!, DESIGNS[2]!])('lets the “+1” of a %s tile give way to it', (_design, tile) => {
   expect(/<[^>]*data-folded-chip[^>]*>/.exec(draw(tile, [page]))?.[0]).toContain('data-fold-plus');
 });
 
@@ -73,36 +71,22 @@ it('leaves a long answer’s text out of a full Classic foot, unless the whole c
   expect(draw(DESIGNS[0]![1], [page])).not.toContain('data-fold-detail');
 });
 
-it.each([DESIGNS[0]!, DESIGNS[2]!, DESIGNS[3]!])('comes before the pull request’s chip on a %s tile', (_design, tile) => {
+it.each(DESIGNS)('comes before the pull request’s chip on a %s tile', (_design, tile) => {
   restoreViewSettings({ tileShows: { ...QUIET_TILE, chips: true } });
   const html = draw(tile, [page]);
   expect(html.indexOf('data-testid="tile-verdict"')).toBeGreaterThan(-1);
   expect(html.indexOf('data-testid="tile-verdict"')).toBeLessThan(html.indexOf('data-testid="tile-pr"'));
 });
 
-it.each([DESIGNS[2]!, DESIGNS[3]!])('keeps its place on a %s tile, whose pull request gives way to it, and only to it', (_design, tile) => {
+it.each([DESIGNS[1]!, DESIGNS[2]!])('keeps its place on a %s tile, whose pull request gives way to it, and only to it', (_design, tile) => {
   const chips = (html: string) => ['tile-verdict', 'tile-pr'].map((chip) => new RegExp(`<[^>]*data-testid="${chip}"[^>]*>`).exec(html)?.[0].includes('data-fold-rank'));
   expect(chips(draw(tile, [page]))).toEqual([false, true]);
   expect(chips(draw(tile, []))).toEqual([undefined, false]);
 });
 
-it.each([DESIGNS[2]!, DESIGNS[3]!])('leaves a "+1" for the pull request it folds on a %s tile', (_design, tile) => {
+it.each([DESIGNS[1]!, DESIGNS[2]!])('leaves a "+1" for the pull request it folds on a %s tile', (_design, tile) => {
   expect(draw(tile, [page])).toMatch(/data-testid="tile-folded"[^>]*aria-label="1 more: #7 Retry/);
   expect(draw(tile, [])).not.toContain('data-testid="tile-folded"');
-});
-
-describe('on a Simplified tile', () => {
-  const foot = (html: string) => html.slice(html.indexOf('class="calm-tile-foot"'), html.indexOf('data-testid="tile-technical"'));
-
-  it('has a line of its own above the foot, which says what it said without one', () => {
-    for (const each of [agent, { ...agent, state: 'needs-permission' as const }]) {
-      const tile = createElement(CalmTile, { id: 't1', selected: false, agent: each } as never);
-      const html = draw(tile, [page]);
-      expect(html.indexOf('data-testid="tile-verdict"')).toBeGreaterThan(-1);
-      expect(html.indexOf('data-testid="tile-verdict"')).toBeLessThan(html.indexOf('class="calm-tile-foot"'));
-      expect(foot(html)).toBe(foot(draw(tile, [])));
-    }
-  });
 });
 
 it('sits beside the round of its agent’s own review on a Classic tile, which folds first', () => {

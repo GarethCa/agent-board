@@ -7,7 +7,7 @@ export interface MenuBarKey {
   accelerator?: string;
   /** The key as the registry writes it, such as `⌘D` or `A`. */
   text?: string;
-  /** False while the action is off: an extended key with the setting off, or a Simplified key under Classic. */
+  /** False while the action is off: an extended key with the setting off. */
   enabled: boolean;
 }
 

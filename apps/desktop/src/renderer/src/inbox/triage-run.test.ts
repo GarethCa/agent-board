@@ -13,22 +13,22 @@ const { needsYouEffortSections } = await import('../../../shared/needs-you');
 const { ToastProvider } = await import('../ui');
 const { SECTION_AGENTS } = await import('./NeedsYouSectionsGallery');
 
-const classic = (agents = SECTION_AGENTS) =>
+const needsYouList = (agents = SECTION_AGENTS) =>
   renderToStaticMarkup(createElement(ToastProvider, null, createElement(Inbox, { agents, onOpen: () => undefined, onSettings: () => undefined })));
 const listed = (agents = SECTION_AGENTS) => needsYouEffortSections(agents, 'explicit', new Set());
 
 afterEach(() => resetTriage());
 
-describe('triage in the Classic Needs-you list', () => {
+describe('triage in the Needs-you list', () => {
   it('offers Triage on T in the list head while anything waits', () => {
-    const html = classic();
+    const html = needsYouList();
     expect(html).toMatch(/data-testid="inbox-triage"[^]*Triage[^]*<kbd[^>]*>T<\/kbd>/);
-    expect(classic([])).not.toContain('inbox-triage');
+    expect(needsYouList([])).not.toContain('inbox-triage');
   });
 
   it('draws the run in place of the list: its head, the oldest One click card, and the foot', () => {
     startOrResumeTriage(listed());
-    const html = classic();
+    const html = needsYouList();
     expect(triageActive()).toBe(true);
     expect(html).toContain('data-testid="triage-run"');
     expect(html).not.toContain('data-testid="inbox-item"');
@@ -42,7 +42,7 @@ describe('triage in the Classic Needs-you list', () => {
 
   it('numbers the outside card’s Copy and I’ve done it', () => {
     startOrResumeTriage(listed(SECTION_AGENTS.filter((agent) => agent.sessionId === 'gallery-auth')));
-    const html = classic();
+    const html = needsYouList();
     expect(html).toMatch(/data-answer="1"[^]*Copy[^]*<kbd[^>]*>1<\/kbd>/);
     expect(html).toMatch(/data-testid="triage-done-it"[^]*I&#x27;ve done it[^]*<kbd[^>]*>2<\/kbd>/);
   });
@@ -52,7 +52,7 @@ describe('triage in the Classic Needs-you list', () => {
     startOrResumeTriage(sections);
     updateTriage((run) => skipTriage(run, run.order[0]!));
     leaveTriage(sections);
-    const html = classic();
+    const html = needsYouList();
     expect(triageActive()).toBe(false);
     expect(html).toContain('data-testid="inbox-item"');
     expect(html).toMatch(/data-testid="triage-resume"[^]*Triage paused[^]*2 of 5[^]*next: /);
@@ -63,12 +63,12 @@ describe('triage in the Classic Needs-you list', () => {
     const sections = listed();
     startOrResumeTriage(sections);
     leaveTriage([]);
-    expect(classic()).not.toContain('triage-resume');
+    expect(needsYouList()).not.toContain('triage-resume');
   });
 
   it('ends on All clear when everything was answered', () => {
     startOrResumeTriage(listed());
-    const html = classic([]);
+    const html = needsYouList([]);
     expect(html).toContain('data-testid="triage-all-clear"');
     expect(html).toContain('All clear');
     expect(html).toContain('Nothing waits on you.');

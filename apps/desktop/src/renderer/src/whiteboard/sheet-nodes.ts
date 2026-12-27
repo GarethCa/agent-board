@@ -9,7 +9,7 @@ import { ITEM_NODE_PREFIX, itemNode, type ItemNodeType } from '../board/items/it
 export type SheetOnlyNode = Node<{ item: WhiteboardItem; editing?: boolean }, 'pen' | 'section' | 'agent' | 'block'>;
 export type SheetNode = ItemNodeType | SheetOnlyNode;
 
-const nodeId = (id: string) => `${ITEM_NODE_PREFIX}${id}`;
+export const nodeIdOf = (itemId: string): string => `${ITEM_NODE_PREFIX}${itemId}`;
 
 /** A section sits under everything in it, whenever it was made. */
 const SECTION_Z = 0;
@@ -35,7 +35,7 @@ const asBoardItem = (item: WhiteboardItem, kind: BoardItem['kind']): BoardItem =
 
 function nodeOf(item: WhiteboardItem): SheetNode | undefined {
   const { width, height } = item;
-  const place = { id: nodeId(item.id), position: { x: item.x, y: item.y }, width, height, measured: { width, height } };
+  const place = { id: nodeIdOf(item.id), position: { x: item.x, y: item.y }, width, height, measured: { width, height } };
   switch (item.kind) {
     case 'connector':
       return undefined;
@@ -60,7 +60,7 @@ function edgeOf(item: WhiteboardItem): Edge {
   const { from, to, ...look } = item.data as unknown as WhiteboardConnectorData;
   const ends = { from: { type: 'item', ...from }, to: { type: 'item', ...to } } as const;
   const connector: Connector = { id: item.id, ...look, ...ends, points: [], createdAt: item.madeAt, updatedAt: item.changedAt };
-  return connectorEdges([connector], new Set([nodeId(from.id), nodeId(to.id)]), new Set())[0]!;
+  return connectorEdges([connector], new Set([nodeIdOf(from.id), nodeIdOf(to.id)]), new Set())[0]!;
 }
 
 /** `make`, answering the same for the same item: an unchanged item is then not drawn again. */
@@ -97,7 +97,7 @@ export const sheetNodes = (items: readonly WhiteboardItem[]): SheetNode[] => ite
 
 /** The lines among `items` whose both ends are there too. */
 export function sheetEdges(items: readonly WhiteboardItem[]): Edge[] {
-  const drawn = new Set(items.filter((item) => item.kind !== 'connector').map((item) => nodeId(item.id)));
+  const drawn = new Set(items.filter((item) => item.kind !== 'connector').map((item) => nodeIdOf(item.id)));
   return items.filter((item) => item.kind === 'connector').map(keptEdge).filter((edge) => drawn.has(edge.source) && drawn.has(edge.target));
 }
 

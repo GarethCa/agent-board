@@ -1,12 +1,9 @@
 import type { Agent, AgentAsk, AgentStepsWait, Step, StepsData, StepsWho } from '@agent-board/daemon/protocol';
-import { galleryAgent } from '../board/TileGallery';
 import { StepsStepper, type StepsCardActions } from '../board/items/StepsCard';
 import type { StepsLookup } from '../board/items/steps-view';
 import { Inbox } from './Inbox';
+import { agent, ago } from './NeedsYouSectionsGallery';
 import { GivenStepsCards, StepsWaitBody } from './StepsWaitBody';
-
-/** A time `minutes` before the gallery is drawn, so a row's age always reads the same. */
-const ago = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
 
 const wait = (kind: 'steps' | 'todo', fields: Partial<AgentStepsWait> = {}): AgentStepsWait => ({
   kind,
@@ -25,8 +22,6 @@ const QUESTIONS: AgentAsk['questions'] = [
   { question: 'Anything else I should know?', options: [], freeText: true },
 ];
 const ASK: AgentAsk = { id: 'gallery-ask', question: QUESTIONS[0]!.question, options: QUESTIONS[0]!.options, freeText: false, askedAt: ago(3), expiresAt: ago(-27), onBoard: false, questions: QUESTIONS, answers: [{ option: 0 }, null, null], card: null };
-
-const agent = (sessionId: string, name: string, fields: Partial<Agent>): Agent => ({ ...galleryAgent('idle'), sessionId, name, permissions: [], ask: null, plan: null, flag: null, stepsWait: null, removeAsk: null, seen: false, ...fields });
 
 /** Needs you with a set to answer, a to-do waited on, and an ask of several questions, as the inbox lists them. */
 const AGENTS: Agent[] = [

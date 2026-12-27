@@ -1,13 +1,12 @@
 import { memo, useContext, useLayoutEffect, useRef, useState, type CSSProperties, type MouseEvent, type ReactNode, type Ref } from 'react';
 import { NodeToolbar, Position, useReactFlow, useStore, type NodeProps } from '@xyflow/react';
 import { MAX_AGENT_NOTE_HEIGHT, MAX_STICKY_TEXT, MAX_AGENT_NOTE_SIZE, MIN_AGENT_NOTE_SIZE, type BoardItem } from '@agent-board/daemon/protocol';
-import { Trash2 } from 'lucide-react';
 import { useBoardCommands } from '../commands';
 import { HarnessMark } from '../HarnessMark';
 import { tileNodeId } from '../tiles';
-import { IconButton, Kbd } from '../../ui';
 import { HARNESSES } from '../../harness';
-import { ItemResizer } from './ItemHandles';
+import { DeleteButton } from './DeleteButton';
+import { StickyResizer } from './ItemHandles';
 import { acceptLabel, agentNoteData, agentNoteFooter, lineBudget, noteStamp, noteStampFull } from './agent-note';
 import { useMinute } from '../../inbox/use-minute';
 import { useSuggestionActions } from '../ask/SuggestionGhosts';
@@ -17,7 +16,6 @@ import { parseMarkdown } from './sticky-text';
 import { renderInline, renderMarkdown } from './StickyNode';
 import { useDraftText } from './useDraftText';
 import { useFitResize, useGrowToFit, useWindowFocused } from './grow-to-fit';
-import { keyText } from '../../keys/registry';
 
 /**
  * The heights the notes whose bodies are `bodies`, each as tall as `heights` says, need for their text, shorter or
@@ -181,9 +179,8 @@ export const AgentNoteNode = memo(function AgentNoteNode({ id, data, selected: p
         )
       }
     >
-      <ItemResizer
+      <StickyResizer
         isVisible={selected && !editing}
-        color="var(--sticky-resizer)"
         minWidth={MIN_AGENT_NOTE_SIZE.width}
         minHeight={MIN_AGENT_NOTE_SIZE.height}
         maxWidth={MAX_AGENT_NOTE_SIZE.width}
@@ -192,18 +189,7 @@ export const AgentNoteNode = memo(function AgentNoteNode({ id, data, selected: p
         onResizeEnd={resize.onResizeEnd}
       />
       <NodeToolbar isVisible={selected && !dragging && !editing} position={Position.Top} className="sticky-toolbar">
-        <IconButton
-          icon={<Trash2 />}
-          size="sm"
-          aria-label="Delete note"
-          tooltip={
-            <>
-              Delete note
-              <Kbd>{keyText('edit.delete')}</Kbd>
-            </>
-          }
-          onClick={() => remove(item.id)}
-        />
+        <DeleteButton label="Delete note" onClick={() => remove(item.id)} />
       </NodeToolbar>
     </AgentNoteFace>
   );

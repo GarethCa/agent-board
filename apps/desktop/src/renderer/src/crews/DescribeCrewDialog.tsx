@@ -1,5 +1,5 @@
 import { Pencil } from 'lucide-react';
-import { useState, type KeyboardEvent } from 'react';
+import { useState } from 'react';
 import { MAX_CREW_DESCRIPTION_LENGTH, type Zone } from '@agent-board/daemon/protocol';
 import { Button, Dialog, ErrorText, Field, Hint, Kbd, Select, Textarea } from '../ui';
 import { keyText } from '../keys/registry';
@@ -50,12 +50,6 @@ export function DescribeCrewDialog({ zones, zone: asked, suggested, agents, onCl
       (done) => setSent({ name: done.name, started: done.started }),
     );
   };
-  const submitOnKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      submit();
-    }
-  };
 
   if (sent !== undefined) {
     return (
@@ -72,7 +66,7 @@ export function DescribeCrewDialog({ zones, zone: asked, suggested, agents, onCl
         }
       >
         <p className="describe-crew-sub">
-          {sent.name} is drafting it: about a minute. You can close this: the draft waits in Settings › Prefabs › Drafts until you open or delete it.
+          {sent.name} is drafting it: about a minute. You can close this: the draft waits in Settings › Crew library › Drafts until you open or delete it.
         </p>
       </Dialog>
     );
@@ -89,6 +83,7 @@ export function DescribeCrewDialog({ zones, zone: asked, suggested, agents, onCl
         event.preventDefault();
         submit();
       }}
+      submitKey="body"
       footer={
         <>
           <Button variant="ghost" disabled={busy} onClick={onClose}>
@@ -101,7 +96,7 @@ export function DescribeCrewDialog({ zones, zone: asked, suggested, agents, onCl
         </>
       }
     >
-      <div className="describe-crew" onKeyDown={submitOnKey}>
+      <div className="describe-crew">
         <p className="describe-crew-sub">An agent drafts it; you tweak it and save it.</p>
         <Field label="What should this crew do, and how?">
           <Textarea

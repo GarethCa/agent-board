@@ -3,6 +3,7 @@ import { launch, SHELL_ENV, sessionWindow, spawnAgent, tile } from './agent-help
 import { test, browseForZone, newShell, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings } from './settings-helpers.ts';
+import { centreOf, drag } from './board-helpers.ts';
 import { SAFE_MARGIN, trafficLightsBox, type ChromeFor } from '../src/shared/traffic-lights.ts';
 
 /** The macOS traffic lights' box over the board (shared/traffic-lights.ts). Off macOS the OS frame has them. */
@@ -12,13 +13,8 @@ const headerBox = async (page: Page) => (await sessionWindow(page).locator('head
 
 /** Drags the session window's top edge up past the board's top, restoring it first so it can be resized. */
 async function dragTopEdgeToTop(page: Page): Promise<void> {
-  const box = (await sessionWindow(page).locator('[data-edge="n"]').boundingBox())!;
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x, -200, { steps: 8 });
-  await page.mouse.up();
+  const edge = centreOf((await sessionWindow(page).locator('[data-edge="n"]').boundingBox())!);
+  await drag(page, edge, { x: edge.x, y: -200 }, { steps: 8 });
 }
 
 test('on macOS a session window never reaches under the traffic lights, windowed, and may once full screen hides them', async () => {
@@ -111,92 +107,90 @@ const BOARD_SIZES = [
   { width: 640, height: 480 },
 ];
 
-for (const design of ['classic', 'simplified'] as const) {
-  test(`on macOS nothing to click or read sits under the traffic lights in any window, ${design}`, async () => {
-    test.skip(process.platform !== 'darwin', 'the traffic lights float over the page on macOS only');
-    const { repo, env } = scratch('waiting');
-    const dataDir = tempDataDir();
-    // The app's own default, so a double-click opens the agent's pop-up.
-    const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: '' }, [], { design });
-    /** Sizes `page`'s window to `size`, or to the least it allows, and waits for the page to take it in. */
-    const sizeWindow = async (page: Page, size: { width: number; height: number } | 'least') => {
-      const width = await app.evaluate(({ BrowserWindow }, { url, size }) => {
-        const own = BrowserWindow.getAllWindows().find((each) => each.webContents.getURL() === url)!;
-        if (size === 'least') {
-          const [width, height] = own.getMinimumSize();
-          own.setSize(Math.max(width!, 400), Math.max(height!, 300));
-        } else own.setContentSize(size.width, size.height);
-        return own.getContentSize()[0]!;
-      }, { url: page.url(), size });
-      await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
-    };
-    /** Checks `page` at its own size and at the least it allows. */
-    const atBothSizes = async (page: Page, kind: ChromeFor, what: string) => {
-      expect(await underTheLights(page, kind), what).toEqual([]);
-      await sizeWindow(page, 'least');
-      expect(await underTheLights(page, kind), `${what}, at its least`).toEqual([]);
-    };
-    try {
-      await window.emulateMedia({ reducedMotion: 'reduce' });
-      await pickFolderNext(app, repo);
-      await browseForZone(window);
-      await spawnAgent(window, 'monorepo', 'Pick a database');
-      await spawnAgent(window, 'monorepo', 'Second');
-      const agentTile = tile(window).filter({ hasText: 'Pick a database' });
-      const popup = window.getByTestId('agent-popup');
+test('on macOS nothing to click or read sits under the traffic lights in any window', async () => {
+  test.skip(process.platform !== 'darwin', 'the traffic lights float over the page on macOS only');
+  const { repo, env } = scratch('waiting');
+  const dataDir = tempDataDir();
+  // The app's own default, so a double-click opens the agent's pop-up.
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: '' });
+  /** Sizes `page`'s window to `size`, or to the least it allows, and waits for the page to take it in. */
+  const sizeWindow = async (page: Page, size: { width: number; height: number } | 'least') => {
+    const width = await app.evaluate(({ BrowserWindow }, { url, size }) => {
+      const own = BrowserWindow.getAllWindows().find((each) => each.webContents.getURL() === url)!;
+      if (size === 'least') {
+        const [width, height] = own.getMinimumSize();
+        own.setSize(Math.max(width!, 400), Math.max(height!, 300));
+      } else own.setContentSize(size.width, size.height);
+      return own.getContentSize()[0]!;
+    }, { url: page.url(), size });
+    await expect.poll(() => page.evaluate(() => innerWidth)).toBe(width);
+  };
+  /** Checks `page` at its own size and at the least it allows. */
+  const atBothSizes = async (page: Page, kind: ChromeFor, what: string) => {
+    expect(await underTheLights(page, kind), what).toEqual([]);
+    await sizeWindow(page, 'least');
+    expect(await underTheLights(page, kind), `${what}, at its least`).toEqual([]);
+  };
+  try {
+    await window.emulateMedia({ reducedMotion: 'reduce' });
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await spawnAgent(window, 'monorepo', 'Pick a database');
+    await spawnAgent(window, 'monorepo', 'Second');
+    const agentTile = tile(window).filter({ hasText: 'Pick a database' });
+    const popup = window.getByTestId('agent-popup');
 
-      for (const size of BOARD_SIZES) {
-        await sizeWindow(window, size);
-        // The board has drawn a frame at its new size, so its top row has folded for it (chrome-folds.ts runs on resize,
-        // before the frame is drawn). This waits for the folds on purpose: the toolbar's clamp, which keeps it clear of the
-        // lights before they are measured, is pinned by traffic-lights-zone.test.ts.
-        // The full screen below checks without this wait: there the toolbar stays clear before then too.
-        await window.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
-        expect(await underTheLights(window, 'board'), `the board at ${size.width} wide`).toEqual([]);
+    for (const size of BOARD_SIZES) {
+      await sizeWindow(window, size);
+      // The board has drawn a frame at its new size, so its top row has folded for it (chrome-folds.ts runs on resize,
+      // before the frame is drawn). This waits for the folds on purpose: the toolbar's clamp, which keeps it clear of the
+      // lights before they are measured, is pinned by traffic-lights-zone.test.ts.
+      // The full screen below checks without this wait: there the toolbar stays clear before then too.
+      await window.evaluate(() => new Promise((done) => requestAnimationFrame(() => requestAnimationFrame(done))));
+      expect(await underTheLights(window, 'board'), `the board at ${size.width} wide`).toEqual([]);
 
-        // The agent's pop-up over the board.
-        await agentTile.dblclick();
-        await expect(popup).toBeVisible();
-        expect(await underTheLights(window, 'board'), `the pop-up at ${size.width} wide`).toEqual([]);
-        await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
-        await expect(popup).toHaveCount(0);
-      }
-      await sizeWindow(window, BOARD_SIZES[0]!);
-
-      // Popped out into its own window.
+      // The agent's pop-up over the board.
       await agentTile.dblclick();
-      const [out] = await Promise.all([app.waitForEvent('window'), popup.getByRole('button', { name: 'Pop out', exact: true }).click()]);
-      await expect(out.getByTestId('session-window')).toBeVisible();
-      await atBothSizes(out, 'pop-out', 'the popped-out window');
-
-      // Settings, its sidebar open; there a double-click is set to open the agent's full screen, its session window maximised.
-      const settings = await openSettings(window, 'board.opening');
-      await atBothSizes(settings, 'settings', 'Settings');
-      await settings.getByRole('radio', { name: 'Maximised session window' }).check();
-
-      // The agent's full screen, the other agent's session window filling the board.
-      await tile(window).filter({ hasText: 'Second' }).dblclick();
-      await expect(sessionWindow(window)).toHaveAttribute('data-maximised', 'true');
-      for (const size of BOARD_SIZES) {
-        await sizeWindow(window, size);
-        expect(await underTheLights(window, 'board'), `the agent's full screen at ${size.width} wide`).toEqual([]);
-      }
-
-      // The Overview.
-      const [overview] = await Promise.all([
-        window.context().waitForEvent('page'),
-        app.evaluate(({ Menu }) => {
-          Menu.getApplicationMenu()!
-            .items.flatMap((menu) => menu.submenu?.items ?? [])
-            .find((each) => each.label.endsWith('Overview'))!
-            .click();
-        }),
-      ]);
-      await expect(overview).toHaveTitle('Overview');
-      await atBothSizes(overview, 'overview', 'the Overview');
-    } finally {
-      await app.close();
-      await removeDataDir(dataDir);
+      await expect(popup).toBeVisible();
+      expect(await underTheLights(window, 'board'), `the pop-up at ${size.width} wide`).toEqual([]);
+      await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
+      await expect(popup).toHaveCount(0);
     }
-  });
-}
+    await sizeWindow(window, BOARD_SIZES[0]!);
+
+    // Popped out into its own window.
+    await agentTile.dblclick();
+    const [out] = await Promise.all([app.waitForEvent('window'), popup.getByRole('button', { name: 'Pop out', exact: true }).click()]);
+    await expect(out.getByTestId('session-window')).toBeVisible();
+    await atBothSizes(out, 'pop-out', 'the popped-out window');
+
+    // Settings, its sidebar open; there a double-click is set to open the agent's full screen, its session window maximised.
+    const settings = await openSettings(window, 'board.opening');
+    await atBothSizes(settings, 'settings', 'Settings');
+    await settings.getByRole('radio', { name: 'Maximised session window' }).check();
+
+    // The agent's full screen, the other agent's session window filling the board.
+    await tile(window).filter({ hasText: 'Second' }).dblclick();
+    await expect(sessionWindow(window)).toHaveAttribute('data-maximised', 'true');
+    for (const size of BOARD_SIZES) {
+      await sizeWindow(window, size);
+      expect(await underTheLights(window, 'board'), `the agent's full screen at ${size.width} wide`).toEqual([]);
+    }
+
+    // The Overview.
+    const [overview] = await Promise.all([
+      window.context().waitForEvent('page'),
+      app.evaluate(({ Menu }) => {
+        Menu.getApplicationMenu()!
+          .items.flatMap((menu) => menu.submenu?.items ?? [])
+          .find((each) => each.label.endsWith('Overview'))!
+          .click();
+      }),
+    ]);
+    await expect(overview).toHaveTitle('Overview');
+    await atBothSizes(overview, 'overview', 'the Overview');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});

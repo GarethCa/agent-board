@@ -21,34 +21,15 @@ interface PanelRowProps extends Omit<HTMLAttributes<HTMLElement>, 'children'> {
  * As a button, it highlights under the pointer.
  */
 export function PanelRow({ mark, name, meta, end, quietEnd = false, as = 'div', className, ref, ...rest }: PanelRowProps) {
-  const body = (
-    <>
+  const Tag = as as 'button';
+  return (
+    <Tag type={as === 'button' ? 'button' : undefined} ref={ref as Ref<HTMLButtonElement>} className={cx('ui-row', className)} {...rest}>
       {mark}
       <span className="ui-row-name">
         {name}
         {meta !== undefined && <span className="ui-row-meta">{meta}</span>}
       </span>
       {end !== undefined && <span className={cx('ui-row-end', quietEnd && 'ui-row-meta')}>{end}</span>}
-    </>
-  );
-  const props = { className: cx('ui-row', className), ...rest };
-  if (as === 'button') {
-    return (
-      <button type="button" ref={ref as Ref<HTMLButtonElement>} {...props}>
-        {body}
-      </button>
-    );
-  }
-  if (as === 'li') {
-    return (
-      <li ref={ref as Ref<HTMLLIElement>} {...props}>
-        {body}
-      </li>
-    );
-  }
-  return (
-    <div ref={ref as Ref<HTMLDivElement>} {...props}>
-      {body}
-    </div>
+    </Tag>
   );
 }

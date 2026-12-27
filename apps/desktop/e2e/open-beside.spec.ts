@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { agents, launch, sessionWindow, spawnAgent, tile, tileAction, windowKey } from './agent-helpers.ts';
 import { fillWideScreen, showTileParts } from './settings-helpers.ts';
-import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test, tabText } from './launch.ts';
+import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 const name = 'Jump to a session, zone or setting';
@@ -55,7 +55,7 @@ test("⌘K's pr: rows list the repo's open PRs, review asked of you first; ⇧�
     await window.keyboard.press('Shift+Enter');
     await expect(spotlight(window)).toBeHidden();
     await expect(panes(window)).toHaveCount(2);
-    await expect(panes(window).nth(1).getByTestId('session-tab')).toHaveText([tabText('PR #52')]);
+    await expect(panes(window).nth(1).getByTestId('session-tab')).toHaveText(['PR #52']);
     await expect(divider(window)).toHaveAttribute('data-ratio', '0.5');
 
     // A double-click steps the divider on: the session gets a third.
@@ -69,7 +69,7 @@ test("⌘K's pr: rows list the repo's open PRs, review asked of you first; ⇧�
     await expect(rows.first()).toContainText('Tidy the footer');
     await expect(rows.nth(1)).toContainText('Open the page instead');
     await window.keyboard.press('Enter');
-    await expect(sessionWindow(window).getByRole('tab', { name: tabText('PR #60'), exact: true })).toBeVisible();
+    await expect(sessionWindow(window).getByRole('tab', { name: 'PR #60', exact: true })).toBeVisible();
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -113,8 +113,8 @@ test("on a wide screen ⇧↵ gives the agent's terminal 120 columns beside a PR
     expect(await columns()).toBeLessThanOrEqual(122);
 
     // A review round, and its Review tab's Open PR beside: the findings in the focused pane, the PR in a pane beside them.
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
-    await tileAction(coder, 'Review its work', 'Review & gate');
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
+    await tileAction(coder, 'Review its work', 'Agent');
     await expect.poll(async () => (await window.evaluate(() => globalThis.window.agentBoard.reviews.list()))[0]?.status, { timeout: 30_000 }).toBe('ready');
     await coder.getByTestId('tile-review').click();
     await sessionWindow(window).getByTestId('review-open-pr-beside').click();

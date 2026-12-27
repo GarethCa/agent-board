@@ -1,20 +1,7 @@
-import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it, onTestFinished } from 'vitest';
-import { MIGRATIONS, migrate } from '../src/migrate.ts';
-
-const HUDDLES = MIGRATIONS.findIndex((migration) => migration.name === 'huddles');
-const BEFORE_HUDDLES = MIGRATIONS.slice(0, HUDDLES);
-/** Up to and with the huddles migration: a later one adds to the graphs it renames in. */
-const THROUGH_HUDDLES = MIGRATIONS.slice(0, HUDDLES + 1);
-
-function open(): DatabaseSync {
-  const db = new DatabaseSync(':memory:');
-  db.exec('PRAGMA foreign_keys = ON');
-  onTestFinished(() => {
-    if (db.isOpen) db.close();
-  });
-  return db;
-}
+import type { DatabaseSync } from 'node:sqlite';
+import { describe, expect, it } from 'vitest';
+import { migrate } from '../src/migrate.ts';
+import { databaseBefore } from './migration-db.ts';
 
 const one = <T>(db: DatabaseSync, sql: string): T => db.prepare(sql).get() as T;
 const all = <T>(db: DatabaseSync, sql: string): T[] => db.prepare(sql).all() as T[];
@@ -54,7 +41,6 @@ const REPLAY = {
 
 /** A board at 0116: a ticket chat with a helper placed on its board, an item there, intake and view state by the old names. */
 function populated(db: DatabaseSync): string {
-  migrate(db, BEFORE_HUDDLES);
   const board = one<{ id: string }>(db, 'SELECT id FROM boards').id;
   db.prepare("INSERT INTO zones (id, name, color, x, y, width, height, board_id) VALUES ('zone', 'Work', '#4c6ef5', 0, 0, 800, 600, ?)").run(board);
   db.exec(`INSERT INTO sessions (id, harness, hook_token_sha256) VALUES ('chat', 'claude', 'a'), ('helper', 'claude', 'b')`);
@@ -89,7 +75,7 @@ function populated(db: DatabaseSync): string {
 
 describe('the huddles migration', () => {
   it("renames a ticket tile's columns, keeping each agent's and item's values", () => {
-    const db = open();
+    const { db } = databaseBefore('huddles');
     populated(db);
     migrate(db);
     expect(all(db, "SELECT session_id, huddle, huddle_chat, huddle_lead, huddle_x, huddle_y FROM agents ORDER BY session_id")).toEqual([
@@ -106,7 +92,7 @@ describe('the huddles migration', () => {
   });
 
   it('names the indexes after the new columns, and the indexes still serve them', () => {
-    const db = open();
+    const { db } = databaseBefore('huddles');
     populated(db);
     migrate(db);
     const indexes = all<{ name: string }>(db, "SELECT name FROM sqlite_schema WHERE type = 'index' AND name LIKE '%huddle%' ORDER BY name").map((row) => row.name);
@@ -117,7 +103,7 @@ describe('the huddles migration', () => {
   });
 
   it("keeps a huddle-board item's board on its tile, refusing in the new word", () => {
-    const db = open();
+    const { db } = databaseBefore('huddles');
     const board = populated(db);
     migrate(db);
     expect(() =>
@@ -131,14 +117,14 @@ describe('the huddles migration', () => {
   });
 
   it('still pairs a huddle place: both coordinates or neither', () => {
-    const db = open();
+    const { db } = databaseBefore('huddles');
     populated(db);
     migrate(db);
     expect(() => db.exec("UPDATE agents SET huddle_x = 1, huddle_y = NULL WHERE session_id = 'helper'")).toThrow(/CHECK/);
   });
 
   it("moves the app's huddle view state to its new keys and shapes, its tab orders in the order they were kept", () => {
-    const db = open();
+    const { db } = databaseBefore('huddles');
     populated(db);
     migrate(db);
     expect(view(db, 'ticketTiles.openAs')).toBeUndefined();
@@ -155,8 +141,7 @@ describe('the huddles migration', () => {
   });
 
   it('leaves the main board level and a database with no huddle view state as they were', () => {
-    const db = open();
-    migrate(db, BEFORE_HUDDLES);
+    const { db } = databaseBefore('huddles');
     db.prepare("INSERT INTO view_state (key, value) VALUES ('popUp.tabOrder', ?)").run(JSON.stringify({ 'agent:solo': ['activity'] }));
     migrate(db);
     expect(view(db, 'board.level')).toBeUndefined();
@@ -165,9 +150,9 @@ describe('the huddles migration', () => {
   });
 
   it("renames the intake outcome that starts a huddle in items, trails and every saved graph, and the built-in Ticket prefab it names; a decider's answer stays", () => {
-    const db = open();
+    const { db, through } = databaseBefore('huddles');
     populated(db);
-    migrate(db, THROUGH_HUDDLES);
+    through();
     expect(all(db, 'SELECT id, outcome FROM intake_items ORDER BY id')).toEqual([
       { id: 'queued', outcome: 'queue' },
       { id: 'started', outcome: 'huddle' },
@@ -186,7 +171,7 @@ describe('the huddles migration', () => {
   });
 
   it('renames the outcome in a change an agent proposed: its graph, and the ends its replay names', () => {
-    const db = open();
+    const { db } = databaseBefore('huddles');
     populated(db);
     migrate(db);
     const proposal = one<{ graph: string; replay: string }>(db, "SELECT graph, replay FROM intake_proposals WHERE id = 'change'");
@@ -203,7 +188,7 @@ describe('the huddles migration', () => {
   });
 
   it("renames the orchestrators' arrange of a huddle's board in their log", () => {
-    const db = open();
+    const { db } = databaseBefore('huddles');
     populated(db);
     migrate(db);
     expect(all(db, 'SELECT action FROM orchestrator_activity ORDER BY id')).toEqual([{ action: 'arrange-huddle' }, { action: 'arrange-board' }]);

@@ -1,12 +1,8 @@
 import { createElement, type ReactElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { afterEach, describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import { galleryAgent } from '../board/TileGallery';
 import { AgentStatus, IssueChip, WindowHead, type WindowHeadProps } from './WindowHead';
-
-/** A server render has no window, so it draws Classic: this stands in for the Simplified design's switch. */
-const design = vi.hoisted(() => ({ simplified: false }));
-vi.mock('../design', async (actual) => ({ ...(await actual<typeof import('../design')>()), useSimplified: () => design.simplified }));
 
 const span = (className: string) => createElement('span', { className });
 const draw = (props: Omit<WindowHeadProps, 'children'>, children?: string) => renderToStaticMarkup(createElement(WindowHead, props, children === undefined ? undefined : span(children)));
@@ -62,28 +58,15 @@ describe('a window header', () => {
 });
 
 describe("an agent's status in its header", () => {
-  afterEach(() => {
-    design.simplified = false;
-  });
   const status = (props: Parameters<typeof AgentStatus>[0]) => renderToStaticMarkup(createElement(AgentStatus, props));
   const working = galleryAgent('thinking');
   const paused = galleryAgent('hibernated');
 
-  it('is a pill under Classic, and a mark under Simplified', () => {
+  it('is a pill', () => {
     expect(status({ agent: working })).toContain('ui-pill');
-    design.simplified = true;
-    expect(status({ agent: working })).toContain('data-testid="status-mark"');
-    expect(status({ agent: working })).not.toContain('ui-pill');
   });
 
-  it('stays a pill under Simplified when asked for one', () => {
-    design.simplified = true;
-    const html = status({ agent: working, look: 'pill' });
-    expect(html).toContain('ui-pill');
-    expect(html).not.toContain('status-mark');
-  });
-
-  it('says its status in words on hover too, as a narrow header shows its dot or mark alone', () => {
+  it('says its status in words on hover too, as a narrow header shows its dot alone', () => {
     expect(status({ agent: working })).toMatch(/class="ui-pill"[^>]*title="thinking"/);
     const asleep = galleryAgent('scheduled');
     const scheduled = { ...asleep, schedule: { ...asleep.schedule!, nextRunAt: new Date(2030, 0, 2, 22, 30).toISOString() } };
@@ -96,8 +79,6 @@ describe("an agent's status in its header", () => {
     expect(stopped).toContain('<b class="tile-frost-chip-word">Stopped</b><span class="tile-frost-chip-when"> · by a restart</span>');
     expect(stopped.match(/title="Stopped by a restart: Wake starts it again"/g)).toHaveLength(2);
     expect(status({ agent: paused, frost: true })).toContain('title="Paused: Wake, or a message, starts it again"');
-    design.simplified = true;
-    expect(status({ agent: working })).toMatch(/data-testid="status-mark"[^>]*title="Working"/);
   });
 
   it('puts a paused agent’s frost mark first and its frozen chip in place of its status, only with frost', () => {

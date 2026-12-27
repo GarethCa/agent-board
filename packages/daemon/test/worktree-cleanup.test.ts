@@ -3,9 +3,9 @@ import { once } from 'node:events';
 import { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
-import { agentWorktreePath, moveAside, removalPath, removeLeftover, removeWorktree } from '../src/worktrees.ts';
+import { agentWorktreePath, checkLeftover, moveAside, removalPath, removeLeftover, removeWorktree } from '../src/worktrees.ts';
 import { copyBoardFiles, processesIn, whyKeepFolder, type MergedWork } from '../src/worktree-cleanup.ts';
-import { git, openToOthers, tempDataDir, tempRepo } from './helpers.ts';
+import { git, openToOthers, repoInside, silentPipe, tempDataDir, tempRepo } from './helpers.ts';
 
 /** A repo with an agent's worktree on `fix-login`, one commit in, and the pull request that merged it. */
 function mergedWorktree() {
@@ -82,19 +82,8 @@ describe('whether a merged worktree holds anything unsaved', () => {
 
   it('keeps one with a repo inside it, and runs no filter that repo’s config names', async () => {
     const { repo, worktreesDir, worktree } = mergedWorktree();
-    const marker = join(tempDataDir(), 'ran');
-    const nested = join(worktree, 'vendor');
-    mkdirSync(nested);
-    git(nested, 'init', '-q');
-    writeFileSync(join(nested, '.gitattributes'), '*.ts filter=evil\n');
-    commit(nested, 'lib.ts');
-    git(nested, 'add', '.');
-    git(nested, 'commit', '-q', '-m', 'Attributes');
-    git(worktree, 'add', 'vendor');
-    git(worktree, 'commit', '-q', '-m', 'Vendor');
+    const { ran: marker } = repoInside(worktree);
     const head = git(worktree, 'rev-parse', 'HEAD').trim();
-    git(nested, 'config', 'filter.evil.clean', `touch '${marker}'; cat`);
-    utimesSync(join(nested, 'lib.ts'), 1, 1);
     const why = await whyKeepFolder({ repoRoot: repo, worktreesDir, worktree, branch: 'fix-login', merged: { head, commits: [head] } });
     expect(existsSync(marker)).toBe(false);
     expect(why).toBe('it has another repo inside it, whose commits are not checked');
@@ -403,17 +392,7 @@ describe('the folder a worktree is moved to, to be deleted', () => {
     const { repo, worktreesDir, worktree } = mergedWorktree();
     const left = removalPath(worktreesDir, repo, 'one');
     await moveAside(worktreesDir, repo, worktree, left);
-    const marker = join(tempDataDir(), 'ran');
-    const nested = join(left, 'vendor');
-    mkdirSync(nested);
-    git(nested, 'init', '-q');
-    writeFileSync(join(nested, '.gitattributes'), '*.ts filter=evil\n');
-    commit(nested, 'lib.ts');
-    git(nested, 'add', '.');
-    git(nested, 'commit', '-q', '-m', 'Attributes');
-    git(left, 'add', 'vendor');
-    git(nested, 'config', 'filter.evil.clean', `touch '${marker}'; cat`);
-    utimesSync(join(nested, 'lib.ts'), 1, 1);
+    const { path: nested, ran: marker } = repoInside(left);
     await expect(removeLeftover(worktreesDir, repo, left)).rejects.toThrow('it has another repo inside it');
     expect(existsSync(marker)).toBe(false);
     expect(existsSync(join(nested, 'lib.ts'))).toBe(true);
@@ -466,6 +445,16 @@ describe('the folder a worktree is moved to, to be deleted', () => {
     rmSync(join(left, '.gitignore'), { force: true });
     await removeLeftover(worktreesDir, repo, left);
     expect(existsSync(left)).toBe(false);
+  });
+
+  it('is kept when git does not finish looking at it, as its .gitignore is a pipe', async () => {
+    const { repo, worktreesDir, worktree } = mergedWorktree();
+    const left = removalPath(worktreesDir, repo, 'one');
+    await moveAside(worktreesDir, repo, worktree, left);
+    rmSync(join(left, '.gitignore'), { force: true });
+    silentPipe(join(left, '.gitignore'));
+    await expect(checkLeftover(worktreesDir, repo, left, 1_000)).rejects.toThrow('git could not read it: git had not finished after 1 s');
+    expect(existsSync(join(left, 'login.ts'))).toBe(true);
   });
 
   it('is deleted when nothing but missing files is in it', async () => {

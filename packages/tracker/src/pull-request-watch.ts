@@ -1,6 +1,6 @@
 // What a huddle's watches and a flow's pull request sources read of a pull request: who opened it, its commits, its
 // reviews, conversation comments, approval and merge state and checks, in one `gh pr view` through the user's own login. Lean, as it is read every few minutes.
-import { runGh, type GhOptions } from './gh.ts';
+import { GHOST, runGh, type GhOptions } from './gh.ts';
 import { listOf, objectOf, parseJson } from './shape.ts';
 import { pullRequestUrl, type PullRequestRef } from './pull-request-ref.ts';
 import { checksState, pullRequestState, type ChecksState, type PullRequestState } from './pull-requests.ts';
@@ -67,9 +67,6 @@ export interface PullRequestWatchFacts extends PullRequestRef {
 }
 
 const FIELDS = 'number,url,state,isDraft,author,headRefOid,commits,mergeable,mergeStateStatus,reviewDecision,reviews,comments,statusCheckRollup';
-
-/** A deleted account's login, as GitHub shows it. */
-const GHOST = 'ghost';
 
 /** The author associations of the repo's own people, as GitHub gives them. */
 const TRUSTED = new Set(['OWNER', 'MEMBER', 'COLLABORATOR']);

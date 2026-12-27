@@ -3,9 +3,10 @@ import { open, readdir, readFile, stat } from 'node:fs/promises';
 import { basename, dirname, join } from 'node:path';
 import { isObject } from './json.ts';
 import { keyedQueue } from './keyed-queue.ts';
-import type { ChatEntry, Harness, ShellOutput, TranscriptChunk } from './protocol.ts';
+import type { ChatEntry, Harness, ShellOutput, TranscriptChunk, WorkflowRun } from './protocol.ts';
 import { readShellOutput } from './shell-output.ts';
 import { createTranscriptParser, harnessName, type TranscriptParser, type TranscriptParserOptions } from './transcript-adapters.ts';
+import { readWorkflowRun } from './workflow-run.ts';
 
 /**
  * Reads agents' transcripts for the chat view as they grow. Each session's file is parsed once, from where the
@@ -40,6 +41,8 @@ export interface TranscriptReader {
    * as far back as the transcript is read. One a subagent started is in that subagent's transcript, so it is `unreadable`.
    */
   shellOutput(key: string, harness: Harness, path: string | null, toolUseId: string): Promise<ShellOutput>;
+  /** What the workflow the call `toolUseId` launched is at, or was as it ended; found as a shell's output is. */
+  workflow(key: string, harness: Harness, path: string | null, toolUseId: string, goesOn: boolean): Promise<WorkflowRun>;
   /** Drops what was read of the session's transcript, and stops watching it. */
   forget(key: string): void;
   /** Stops watching every transcript. */
@@ -199,6 +202,12 @@ export function createTranscriptReader(onChange?: (key: string) => void, log?: (
       const file = tail?.parser.shellOutputs.get(toolUseId);
       // Claude names a transcript after its session, as it does the folder its shells' output goes in.
       return tail === undefined || file === undefined ? { status: 'unreadable' } : readShellOutput(file, basename(tail.path, '.jsonl'));
+    },
+
+    async workflow(key, harness, path, toolUseId, goesOn) {
+      const tail = await queue(key, () => upToDate(key, harness, path));
+      const run = tail?.parser.workflows.get(toolUseId);
+      return tail === undefined || run === undefined ? { status: 'unreadable' } : readWorkflowRun(tail.path, run, goesOn);
     },
 
     async readSubagent(harness, path, toolUseId, agentId) {

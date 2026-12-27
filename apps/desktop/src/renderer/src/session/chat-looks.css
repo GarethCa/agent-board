@@ -1,8 +1,7 @@
 /*
  * The chat's looks (`chat-looks.tsx`): what they share, then a block each. A look is the one stream (`ChatStream.tsx`)
  * with its own sizes, set as the `--chat-*` names below, and whatever it draws its own way. Colours are the window's,
- * which the chat's own colours and the Captain's panel point where they need (tokens.css). The Simplified design's
- * timeline has its own sheet (app.css); only a subagent's conversation opened in it is drawn in the look.
+ * which the chat's own colours and the Captain's panel point where they need (tokens.css).
  */
 
 /* What a look may set. */
@@ -870,8 +869,7 @@ button.chat-doing[aria-expanded='true'] > svg {
 }
 
 /* The message box under them, and what the agent asks over it, span the whole pane, inset as every look's box is. */
-.composer[data-chat-look]:where(:not([data-chat-look='cards'])),
-:is(.pane-decision, .pane-decision-later):has(~ .composer[data-chat-look]:where(:not([data-chat-look='cards']))) {
+.composer[data-chat-look]:where(:not([data-chat-look='cards'])) {
   --chat-side: var(--space-3-5);
 }
 
@@ -913,15 +911,8 @@ button.chat-doing[aria-expanded='true'] > svg {
 
 .composer[data-chat-look]:where(:not([data-chat-look='cards'])) {
   gap: var(--space-1-5);
-  container: composer / inline-size;
   padding: var(--space-1) var(--chat-side) var(--space-3-5);
   border-top: 0;
-  background: var(--window-bg);
-}
-
-/* What the agent asks over the Simplified design's message box is as wide as the box. */
-:is(.pane-decision, .pane-decision-later):has(~ .composer[data-chat-look]:where(:not([data-chat-look='cards']))) {
-  padding: var(--space-2-5) var(--chat-side) calc(var(--space-2-5) - var(--space-1));
   background: var(--window-bg);
 }
 
@@ -929,11 +920,6 @@ button.chat-doing[aria-expanded='true'] > svg {
 .composer[data-chat-look]:where(:not([data-chat-look='cards']))[data-across-panes] {
   padding-top: var(--space-2-5);
   border-top: 1px solid var(--window-line);
-}
-
-/* Under a decision the line is the decision's own, above it. */
-:is(.pane-decision, .pane-decision-later) + .composer[data-chat-look]:where(:not([data-chat-look='cards']))[data-across-panes] {
-  border-top: 0;
 }
 
 .composer:is([data-chat-look='column'], [data-chat-look='thread'], [data-chat-look='hover'], [data-chat-look='chips'], [data-chat-look='folded']) .composer-field {
@@ -1223,26 +1209,10 @@ button.chat-chip:hover {
   list-style: none;
 }
 
-.composer[data-chat-look]:where(:not([data-chat-look='cards'])) .composer-prompt {
-  display: none;
-}
-
 .composer[data-chat-look]:where(:not([data-chat-look='cards'])) .ui-input.composer-input,
 .composer[data-chat-look]:where(:not([data-chat-look='cards'])) .ui-input.composer-input:is(:hover, :focus) {
   font-family: inherit;
   font-size: var(--font-size-md-plus);
-}
-
-.composer[data-chat-look]:where(:not([data-chat-look='cards'])) .composer-hint {
-  padding-left: var(--space-2);
-  font-size: var(--font-size-sm);
-}
-
-/* A narrow chat keeps its room for the words. The width is inside the box's sides. */
-@container composer (max-width: 503px) {
-  .composer[data-chat-look]:where(:not([data-chat-look='cards'])) .composer-hint {
-    display: none;
-  }
 }
 
 /* Cards runs the whole pane, unless a width is picked for it: then it keeps to it, centred. */

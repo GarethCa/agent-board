@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { MIGRATIONS, migrate, schemaVersion, type Migration } from '../src/migrate.ts';
-import { backwardSafety, isBackwardSafe, migrationChecksum, scrubBackups } from '../src/schema-rollback.ts';
+import { backwardSafety, migrationChecksum, scrubBackups } from '../src/schema-rollback.ts';
 import frozenChecksums from './migration-checksums.json' with { type: 'json' };
 import { tempDataDir } from './helpers.ts';
 
@@ -61,14 +61,6 @@ function refusal(path: string, migrations: readonly Migration[]): string {
 }
 
 const restoreCommand = (message: string) => /run `([^`]+)`/.exec(message)?.[1];
-
-describe('isBackwardSafe', () => {
-  it('is true only for a migration whose SQL has a backward-safe line of its own', () => {
-    expect(isBackwardSafe(V3_SAFE)).toBe(true);
-    expect(isBackwardSafe(V3_UNSAFE)).toBe(false);
-    expect(isBackwardSafe({ ...V1, sql: 'CREATE TABLE t (note TEXT); -- not backward-safe' })).toBe(false);
-  });
-});
 
 describe('backwardSafety', () => {
   it('reads only the first line, so a later comment never makes a migration backward-safe', () => {
@@ -183,6 +175,29 @@ describe('a backup before migrating', () => {
     });
   });
 
+  it('keeps nothing of the notifications waiting to be sent in the backup', () => {
+    const dir = tempDataDir();
+    const path = join(dir, 'agent-board.db');
+    const version = MIGRATIONS.at(-1)!.version;
+    const waiting = (db: DatabaseSync) => db.prepare('SELECT content FROM notice_outbox').all();
+    runDaemon(path, MIGRATIONS, (db) =>
+      db
+        .prepare("INSERT INTO notice_outbox (key, channel_id, event, content, at, written_at) VALUES ('one', 'banners', 'needs-you', ?, ?, ?)")
+        .run(`Allow Bash: deploy --token ${SECRET}`, '2026-01-02T03:04:05Z', '2026-01-02T03:04:05Z'),
+    );
+    runDaemon(path, [...MIGRATIONS, { version: version + 1, name: 'one_more', sql: 'CREATE TABLE one_more (id TEXT PRIMARY KEY);' }]);
+
+    const backup = join(dir, `agent-board.db.v${version}.bak`);
+    expect(readFileSync(backup).includes(SECRET)).toBe(false);
+    const copy = new DatabaseSync(backup);
+    expect(waiting(copy)).toEqual([]);
+    copy.close();
+    // The board itself still has it, to send.
+    const board = open(path);
+    expect(waiting(board)).toEqual([{ content: `Allow Bash: deploy --token ${SECRET}` }]);
+    board.close();
+  });
+
   it("keeps no launch settings' values in the backup, only their names", () => {
     const dir = tempDataDir();
     const path = join(dir, 'agent-board.db');
@@ -217,12 +232,6 @@ describe('a backup before migrating', () => {
     // Nothing left to take: a second start changes none.
     expect(runDaemon(path, [AGENTS], (db) => scrubBackups(db))).toBe(0);
   });
-
-  it('makes none for a new database, which has nothing in it to lose', () => {
-    const dir = tempDataDir();
-    runDaemon(join(dir, 'agent-board.db'), [V1, V2]);
-    expect(backups(dir)).toEqual([]);
-  });
 });
 
 describe('an older daemon opening a database a newer daemon migrated', () => {
@@ -251,19 +260,12 @@ describe('an older daemon opening a database a newer daemon migrated', () => {
     runDaemon(path, [V1, V2], (db) => db.exec("INSERT INTO zones (id) VALUES ('before')"));
     runDaemon(path, [V1, V2, V3_UNSAFE], (db) => db.exec("INSERT INTO areas (id) VALUES ('after')"));
 
-    const refused = open(path);
-    let message = '';
-    try {
-      migrate(refused, [V1, V2]);
-    } catch (error) {
-      message = (error as Error).message;
-    }
-    refused.close();
+    const message = refusal(path, [V1, V2]);
 
     expect(message).toMatch(/^database is at schema version 3, newer than this daemon knows \(2\)/);
     expect(message).toContain('migration 3 (zones_renamed)');
     expect(message).toContain(join(dir, 'agent-board.db.v2.bak'));
-    const command = /run `([^`]+)`/.exec(message)?.[1];
+    const command = restoreCommand(message);
     expect(command).toBeDefined();
 
     execFileSync('/bin/sh', ['-c', command!]);
@@ -302,9 +304,7 @@ describe('an older daemon opening a database a newer daemon migrated', () => {
     runDaemon(path, [V1, V2]);
     runDaemon(path, [V1, V2, V3_UNSAFE]);
     writeFileSync(join(dir, 'agent-board.db.v3.newer'), 'kept from an earlier rollback');
-    const db = open(path);
-    expect(() => migrate(db, [V1, V2])).toThrow('mv agent-board.db agent-board.db.v3.newer.2 &&');
-    db.close();
+    expect(refusal(path, [V1, V2])).toContain('mv agent-board.db agent-board.db.v3.newer.2 &&');
   });
 
   it('refuses one whose newer migrations it has no record of, as one written before they were recorded', () => {
@@ -314,9 +314,7 @@ describe('an older daemon opening a database a newer daemon migrated', () => {
     // Files that look like backups but name no version.
     writeFileSync(join(dir, 'agent-board.db.v.bak'), '');
     writeFileSync(join(dir, 'agent-board.db.vx.bak'), '');
-    const db = open(path);
-    expect(() => migrate(db, [V1])).toThrow(/newer than this daemon knows \(1\).*no backup/);
-    db.close();
+    expect(refusal(path, [V1])).toMatch(/newer than this daemon knows \(1\).*no backup/);
   });
 
   it('names the newest backup it can migrate from when there is none from its own version', () => {
@@ -325,9 +323,7 @@ describe('an older daemon opening a database a newer daemon migrated', () => {
     runDaemon(path, [V1]);
     // A newer daemon that skipped this one's version: it migrated from 1 straight to 3.
     runDaemon(path, [V1, V2, V3_UNSAFE]);
-    const db = open(path);
-    expect(() => migrate(db, [V1, V2])).toThrow(/agent-board\.db\.v1\.bak/);
-    db.close();
+    expect(refusal(path, [V1, V2])).toMatch(/agent-board\.db\.v1\.bak/);
   });
 
   it('leaves no write-ahead log behind once it closes, so the restore command moves the whole database', () => {

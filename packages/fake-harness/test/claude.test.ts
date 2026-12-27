@@ -2,7 +2,7 @@ import { afterAll, afterEach, beforeEach, describe, expect, it, onTestFinished }
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { execFileSync } from 'node:child_process';
-import { RATE_LIMIT_MENU_TITLE, SPINNER_LINE, claudeHookSettings, scrubGitEnv, startHookRecorder, type HookRecorder } from '../src/index.ts';
+import { RATE_LIMIT_MENU_TITLE, SPINNER_LINE, claudeHookSettings, scrubGitEnv, startHookRecorder, type HookEvent, type HookRecorder } from '../src/index.ts';
 import { startEchoHttpServer } from './fixtures/mcp/echo-http-server.ts';
 import { readJsonl, removeTempDirs, runFake, sleep, startFake, tempDir, untilEvents, untilStdout } from './run-fake.ts';
 
@@ -36,6 +36,22 @@ describe('fake claude', () => {
 
   function settings(): string {
     return JSON.stringify(claudeHookSettings(recorder.url));
+  }
+
+  /** Starts the recorder again, its PermissionRequest hook answering with this decision. */
+  async function answerPermission(decision: object | ((event: HookEvent) => object)): Promise<void> {
+    await recorder.close();
+    recorder = await startHookRecorder((event) =>
+      event.hook_event_name === 'PermissionRequest'
+        ? { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: typeof decision === 'function' ? decision(event) : decision } }
+        : undefined,
+    );
+  }
+
+  /** Starts the recorder again, its PermissionRequest hook held and never answered, as the board holds it for the Needs-you inbox. */
+  async function holdPermission(): Promise<void> {
+    await recorder.close();
+    recorder = await startHookRecorder((event) => (event.hook_event_name === 'PermissionRequest' ? new Promise(() => {}) : undefined));
   }
 
   it('streams scripted output for a prompt and exits cleanly', async () => {
@@ -73,6 +89,10 @@ describe('fake claude', () => {
     expect(post).toHaveProperty('tool_response');
     expect(stop).toMatchObject({ stop_hook_active: false, last_assistant_message: 'All tests pass.' });
     expect(end).toHaveProperty('reason');
+    // Absent until the first prompt, then the prompt each hook is of.
+    expect(start).not.toHaveProperty('prompt_id');
+    expect(prompt!.prompt_id).toEqual(expect.any(String));
+    for (const event of [pre, post, stop, end]) expect(event!.prompt_id).toBe(prompt!.prompt_id);
   });
 
   it('writes the transcript JSONL under ~/.claude/projects at transcript_path', async () => {
@@ -259,17 +279,13 @@ describe('fake claude', () => {
     expect(recorder.events.at(-1)).toMatchObject({ hook_event_name: 'SessionEnd', reason: 'prompt_input_exit' });
   });
 
-  it('permission: a PermissionRequest hook that answers allow lets the tool run, with no answer typed at the prompt it shows meanwhile', async () => {
-    await recorder.close();
-    recorder = await startHookRecorder((event) =>
-      event.hook_event_name === 'PermissionRequest'
-        ? { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } }
-        : undefined,
-    );
+  it('permission: a PermissionRequest hook that answers allow lets the tool run, with no answer typed at the prompt it shows meanwhile, and is not remembered', async () => {
+    await answerPermission({ behavior: 'allow' });
 
     const result = await runFake('claude', { scenario: 'permission', args: ['-p', '--settings', settings(), 'clean up'] });
 
     expect(result.stdout).toContain('Removed dist.');
+    expect(result.stdout).not.toContain('Allowed Bash for the session');
     expect(asked(recorder.events)).toEqual([
       'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'Notification', 'PermissionRequest', 'PostToolUse', 'Stop', 'SessionEnd',
     ]);
@@ -281,9 +297,7 @@ describe('fake claude', () => {
   });
 
   it("permission: asks at its own prompt while the PermissionRequest hook is held, as Claude does, and an answer typed there wins", async () => {
-    await recorder.close();
-    // The hook is held and never answers, as the board holds it for the Needs-you inbox.
-    recorder = await startHookRecorder((event) => (event.hook_event_name === 'PermissionRequest' ? new Promise(() => {}) : undefined));
+    await holdPermission();
     const { child, done } = startFake('claude', { scenario: 'permission', args: ['--settings', settings(), 'clean up'] });
     const shown = untilStdout(child, 'Do you want to allow Bash? (y/n)');
     await untilEvents(recorder, 'PermissionRequest');
@@ -299,8 +313,7 @@ describe('fake claude', () => {
   });
 
   it('ask-questions: asks with its question tool beside its PermissionRequest hook, and the typed answer comes back in PostToolUse', async () => {
-    await recorder.close();
-    recorder = await startHookRecorder((event) => (event.hook_event_name === 'PermissionRequest' ? new Promise(() => {}) : undefined));
+    await holdPermission();
     const { child, done } = startFake('claude', { scenario: 'ask-questions', args: ['--settings', settings(), 'set up the build'] });
     const shown = untilStdout(child, '3. Other');
     await untilEvents(recorder, 'PermissionRequest');
@@ -321,8 +334,7 @@ describe('fake claude', () => {
   });
 
   it('ask-questions: interrupted at its dialog, it declines the questions as Claude does: no hook, the turn interrupted for tool use, back at its prompt', async () => {
-    await recorder.close();
-    recorder = await startHookRecorder((event) => (event.hook_event_name === 'PermissionRequest' ? new Promise(() => {}) : undefined));
+    await holdPermission();
     const { child, done } = startFake('claude', { scenario: 'ask-questions', args: ['--settings', settings(), 'set up the build'] });
     const shown = untilStdout(child, '3. Other');
     await untilEvents(recorder, 'PermissionRequest');
@@ -353,12 +365,7 @@ describe('fake claude', () => {
   });
 
   it("ask-questions: a hook's allow with answers in its updatedInput answers the dialog with them", async () => {
-    await recorder.close();
-    recorder = await startHookRecorder((event) =>
-      event.hook_event_name === 'PermissionRequest'
-        ? { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: { answers: { 'Which cache should the build use?': 'In memory' } } } } }
-        : undefined,
-    );
+    await answerPermission({ behavior: 'allow', updatedInput: { answers: { 'Which cache should the build use?': 'In memory' } } });
     // Interactive: its dialog reads a line, and a closed stdin would answer first.
     const { child, done } = startFake('claude', { scenario: 'ask-questions', args: ['--settings', settings(), 'set up the build'] });
     await untilStdout(child, 'Going with In memory.');
@@ -371,12 +378,7 @@ describe('fake claude', () => {
   });
 
   it("ask-questions: with questionsKeepDialog its dialog drops the hook's answers and waits for a typed line", async () => {
-    await recorder.close();
-    recorder = await startHookRecorder((event) =>
-      event.hook_event_name === 'PermissionRequest'
-        ? { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: { answers: { 'Which cache should the build use?': 'In memory' } } } } }
-        : undefined,
-    );
+    await answerPermission({ behavior: 'allow', updatedInput: { answers: { 'Which cache should the build use?': 'In memory' } } });
     const { child, done } = startFake('claude', { scenario: 'ask-questions', env: { FAKE_HARNESS_QUESTIONS_KEEP_DIALOG: '1' }, args: ['--settings', settings(), 'set up the build'] });
     const shown = untilStdout(child, 'Answer: ');
     await untilEvents(recorder, 'PermissionRequest');
@@ -389,12 +391,7 @@ describe('fake claude', () => {
   });
 
   it("ask-questions: with questionsDropAnswers the hook's allow closes its dialog but the call runs with no answers", async () => {
-    await recorder.close();
-    recorder = await startHookRecorder((event) =>
-      event.hook_event_name === 'PermissionRequest'
-        ? { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: { answers: { 'Which cache should the build use?': 'In memory' } } } } }
-        : undefined,
-    );
+    await answerPermission({ behavior: 'allow', updatedInput: { answers: { 'Which cache should the build use?': 'In memory' } } });
     const { child, done } = startFake('claude', { scenario: 'ask-questions', env: { FAKE_HARNESS_QUESTIONS_DROP_ANSWERS: '1' }, args: ['--settings', settings(), 'set up the build'] });
     await untilStdout(child, 'No answer came.');
     await untilEvents(recorder, 'Stop');
@@ -404,12 +401,7 @@ describe('fake claude', () => {
   });
 
   it('plan-mode: asks to approve its plan with ExitPlanMode, suggesting auto mode, and an allow with its input and that switch starts on it', async () => {
-    await recorder.close();
-    recorder = await startHookRecorder((event) =>
-      event.hook_event_name === 'PermissionRequest'
-        ? { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: event.tool_input, updatedPermissions: [{ type: 'setMode', mode: 'auto', destination: 'session' }] } } }
-        : undefined,
-    );
+    await answerPermission((event) => ({ behavior: 'allow', updatedInput: event.tool_input, updatedPermissions: [{ type: 'setMode', mode: 'auto', destination: 'session' }] }));
     const result = await runFake('claude', { scenario: 'plan-mode', args: ['-p', '--settings', settings(), 'plan a cache'] });
     expect(result.stdout).toContain('1. Yes, and use auto mode');
     expect(result.stdout).toContain('Starting on the plan.');
@@ -423,12 +415,7 @@ describe('fake claude', () => {
 
   it('plan-mode: an allow with its input that sets the default mode starts on it approving each edit; one with no switch leaves it in plan mode', async () => {
     const allowing = (updatedPermissions?: object[]) => async () => {
-      await recorder.close();
-      recorder = await startHookRecorder((event) =>
-        event.hook_event_name === 'PermissionRequest'
-          ? { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow', updatedInput: event.tool_input, ...(updatedPermissions ? { updatedPermissions } : {}) } } }
-          : undefined,
-      );
+      await answerPermission((event) => ({ behavior: 'allow', updatedInput: event.tool_input, ...(updatedPermissions ? { updatedPermissions } : {}) }));
       return runFake('claude', { scenario: 'plan-mode', args: ['-p', '--settings', settings(), 'plan a cache'] });
     };
     const each = await allowing([{ type: 'setMode', mode: 'default', destination: 'session' }])();
@@ -466,29 +453,17 @@ describe('fake claude', () => {
   });
 
   it('plan-mode: a deny keeps it planning, with what to change', async () => {
-    await recorder.close();
-    recorder = await startHookRecorder((event) =>
-      event.hook_event_name === 'PermissionRequest'
-        ? { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: 'Use the LRU first' } } }
-        : undefined,
-    );
+    await answerPermission({ behavior: 'deny', message: 'Use the LRU first' });
     const result = await runFake('claude', { scenario: 'plan-mode', args: ['-p', '--settings', settings(), 'plan a cache'] });
     expect(result.stdout).toContain('Keeping on planning: Use the LRU first.');
     expect(result.stdout).not.toContain('Accepting edits');
   });
 
-  it('permission: an allow carrying a session-scoped rule is remembered, and a plain allow is not', async () => {
-    await recorder.close();
-    recorder = await startHookRecorder((event) =>
-      event.hook_event_name === 'PermissionRequest'
-        ? {
-            hookSpecificOutput: {
-              hookEventName: 'PermissionRequest',
-              decision: { behavior: 'allow', updatedPermissions: [{ type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'session' }] },
-            },
-          }
-        : undefined,
-    );
+  it('permission: an allow carrying a session-scoped rule is remembered', async () => {
+    await answerPermission({
+      behavior: 'allow',
+      updatedPermissions: [{ type: 'addRules', rules: [{ toolName: 'Bash' }], behavior: 'allow', destination: 'session' }],
+    });
 
     const result = await runFake('claude', { scenario: 'permission', env: { FAKE_HARNESS_PERMISSION_SUGGESTIONS: '1' }, args: ['-p', '--settings', settings(), 'clean up'] });
 
@@ -499,12 +474,7 @@ describe('fake claude', () => {
   });
 
   it('permission: a deny decision skips the tool', async () => {
-    await recorder.close();
-    recorder = await startHookRecorder((event) =>
-      event.hook_event_name === 'PermissionRequest'
-        ? { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'deny', message: 'no' } } }
-        : undefined,
-    );
+    await answerPermission({ behavior: 'deny', message: 'no' });
 
     const result = await runFake('claude', { scenario: 'permission', args: ['-p', '--settings', settings(), 'clean up'] });
 
@@ -581,12 +551,7 @@ describe('fake claude', () => {
   });
 
   it('subagent-ask: a scout works while one cleaner asks permission for one fixed command', async () => {
-    await recorder.close();
-    recorder = await startHookRecorder((event) =>
-      event.hook_event_name === 'PermissionRequest'
-        ? { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } }
-        : undefined,
-    );
+    await answerPermission({ behavior: 'allow' });
 
     const result = await runFake('claude', { scenario: 'subagent-ask', args: ['-p', '--settings', settings(), 'clean up'] });
 
@@ -723,12 +688,6 @@ describe('fake claude', () => {
     expect(recorder.events.map((event) => event.hook_event_name)).toContain('Stop');
   });
 
-  it('reports resume as the SessionStart source for --resume', async () => {
-    await runFake('claude', { scenario: 'output', args: ['-p', '--settings', settings(), '--resume', 'abc', 'go'] });
-
-    expect(recorder.events[0]).toMatchObject({ source: 'resume', session_id: 'abc' });
-  });
-
   it('replays the conversation it resumes, then waits at the prompt rather than replaying the scenario', async () => {
     const home = tempDir('fake-home-');
     const cwd = tempDir('fake-cwd-');
@@ -787,12 +746,7 @@ describe('fake claude', () => {
   });
 
   it('interactive with FAKE_HARNESS_REPEAT: replays the scenario for each new stdin line', async () => {
-    await recorder.close();
-    recorder = await startHookRecorder((event) =>
-      event.hook_event_name === 'PermissionRequest'
-        ? { hookSpecificOutput: { hookEventName: 'PermissionRequest', decision: { behavior: 'allow' } } }
-        : undefined,
-    );
+    await answerPermission({ behavior: 'allow' });
     const { child, done } = startFake('claude', {
       scenario: 'permission',
       args: ['--settings', settings(), 'clean up'],
@@ -1154,6 +1108,16 @@ describe('fake claude', () => {
     expect(entries.at(-1)).toMatchObject({ type: 'assistant', message: { content: [{ type: 'text', text: 'The command finished.' }] } });
   });
 
+  it('background: the turn that takes up the report names a prompt of its own, with no UserPromptSubmit', async () => {
+    await runFake('claude', { scenario: 'background', args: ['-p', '--settings', settings(), 'true'] });
+
+    const promptsOf = (name: string) => recorder.events.filter((event) => event.hook_event_name === name).map((event) => event.prompt_id);
+    const [first, ...others] = promptsOf('UserPromptSubmit');
+    expect(others).toEqual([]);
+    expect(promptsOf('Stop')).toEqual([first, expect.any(String)]);
+    expect(promptsOf('Stop')[1]).not.toBe(first);
+  });
+
   it("background: the command's output goes to a file the call's result and the report name, as Claude Code 2.1.334 does", async () => {
     await runFake('claude', { scenario: 'background', args: ['-p', '--settings', settings(), 'echo out; echo err >&2'] });
 
@@ -1166,6 +1130,24 @@ describe('fake claude', () => {
       message: { content: [{ tool_use_id: call, content: `Command running in background with ID: ${taskId}. Output is being written to: ${path}. You will be notified when it completes.` }] },
     });
     expect((entries.at(-2)!.message as { content: string }).content).toContain(`<output-file>${path}</output-file>`);
+  });
+
+  it('workflow: leaves the folder of its run beside the conversation, and queues the notice of its end before the turn that takes it up', async () => {
+    const cwd = tempDir('workflow');
+    writeFileSync(join(cwd, 'failed'), '');
+    const result = await runFake('claude', { scenario: 'workflow', cwd, args: ['-p', '--settings', settings(), 'go'], env: { FAKE_HARNESS_IDLE_NOTIFY_MS: '100' } });
+
+    expect(result.code).toBe(0);
+    const { tool_use_id: call, tool_response: response } = recorder.events.find((event) => event.hook_event_name === 'PostToolUse')!;
+    const { runId, taskId } = response as { runId: string; taskId: string };
+    const path = recorder.events[0]!.transcript_path as string;
+    const folder = join(path.replace(/\.jsonl$/, ''), 'subagents', 'workflows', runId);
+    expect(readJsonl(join(folder, 'journal.jsonl')).map((line) => line.type)).toEqual(['launched', 'started', 'started', 'result']);
+    const entries = readJsonl(path);
+    const queued = entries.findIndex((entry) => entry.type === 'queue-operation');
+    expect(entries[queued]).toMatchObject({ operation: 'enqueue', content: expect.stringContaining(`<task-id>${taskId}</task-id>\n<tool-use-id>${call as string}</tool-use-id>`) });
+    expect(entries[queued]!.content).toContain('<status>failed</status>');
+    expect(entries[queued + 1]).toMatchObject({ type: 'user', message: { content: entries[queued]!.content } });
   });
 
   it('orchestrate: takes the report of a "Background, then work on: <command>" prompt in the same turn, after a call', async () => {

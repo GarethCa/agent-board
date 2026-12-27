@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { agents, launch, screen, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
 import { tokenOf, withDaemon } from './board-helpers.ts';
-import { browseForZone, pickFolderNext, removeDataDir, tabText, tempDataDir, test } from './launch.ts';
+import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 const PR = 'acme/app#41';
@@ -49,16 +49,6 @@ const review = {
   ],
 };
 
-/** The window in light and in dark, for the design review. */
-async function shoot(window: Page, name: string): Promise<void> {
-  for (const colorScheme of ['light', 'dark'] as const) {
-    await window.evaluate((mode) => globalThis.window.agentBoard.appearance.set({ mode, theme: 'agent-board' }), colorScheme);
-    await window.emulateMedia({ colorScheme });
-    await expect(window.locator('html')).toHaveAttribute('data-theme', colorScheme);
-    await window.screenshot({ path: test.info().outputPath(`${name}-${colorScheme}.png`), animations: 'disabled' });
-  }
-}
-
 test("an agent's review page opens beside its pull request, its chip jumps to the line, its buttons send, one after asking, clearing it closes the tab, and it reads on once its agent has ended", async () => {
   const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [] });
   const { dir, repo, env } = scratch('orchestrate');
@@ -97,7 +87,7 @@ test("an agent's review page opens beside its pull request, its chip jumps to th
     const page = showing(window).getByTestId('review-page');
     const pullRequest = showing(window).getByTestId('pr-view');
     await expect(page).toContainText('Retry a failed charge');
-    await expect(sessionWindow(window).getByRole('tab', { name: tabText('Review #41'), exact: true })).toBeVisible();
+    await expect(sessionWindow(window).getByRole('tab', { name: 'Review #41', exact: true })).toBeVisible();
     await expect(sessionWindow(window).getByTestId('window-pane')).toHaveCount(2);
     // Its finding is marked right under its line of the diff.
     const under = pullRequest.locator('tr', { hasText: 'const line88 = 88;' }).locator('xpath=following-sibling::tr[1]');
@@ -109,11 +99,9 @@ test("an agent's review page opens beside its pull request, its chip jumps to th
     await page.locator('.review-block-chip').first().click();
     await expect(line).toContainText('const line88 = 88;');
     await expect(line).toBeInViewport();
-    await shoot(window, 'review-page');
-    await page.getByRole('tab', { name: tabText('Notes') }).click();
+    await page.getByRole('tab', { name: 'Notes' }).click();
     await expect(page).toContainText('Only the retry was read.');
-    await shoot(window, 'review-notes');
-    await page.getByRole('tab', { name: tabText('Findings') }).click();
+    await page.getByRole('tab', { name: 'Findings' }).click();
 
     // A plain button sends at once.
     await page.getByRole('button', { name: 'Check again' }).click();
@@ -125,21 +113,18 @@ test("an agent's review page opens beside its pull request, its chip jumps to th
     const sheet = window.getByTestId('review-press-sheet');
     await expect(sheet).toContainText('One thing first.');
     await sheet.getByRole('textbox').fill('Keep it kind');
-    await shoot(window, 'review-press-sheet');
 
     // Rewritten meanwhile, nothing is sent: the page says so, stacked in a narrow window too, and keeps the note.
     await withDaemon(dataDir, (client) => client.call('board.setReview', { token, ...review } as never));
     await expect(sheet).toBeHidden();
     await expect(page).toContainText('The agent rewrote its review, so nothing was sent.');
     await setSize(900);
-    await shoot(window, 'review-rewritten-narrow');
     // Its tabs stay on one row: the keyboard brings the last into view, with its line and focus ring whole.
     const tabs = window.getByRole('tablist', { name: "The agent's tabs" });
     await tabs.getByRole('tab', { name: 'Findings' }).press('ArrowLeft');
     await expect(tabs.getByRole('tab', { name: 'Draft' })).toBeFocused();
     // Not 1: a tab's width is a fraction of a pixel, and the row scrolls by whole ones.
     await expect(tabs.getByRole('tab', { name: 'Draft' })).toBeInViewport({ ratio: 0.99 });
-    await shoot(window, 'review-narrow-last-tab');
     await tabs.getByRole('tab', { name: 'Draft' }).press('ArrowRight');
     await setSize(1600);
     await page.getByRole('button', { name: 'Request changes' }).click();
@@ -167,7 +152,6 @@ test("an agent's review page opens beside its pull request, its chip jumps to th
     await window.evaluate((id) => globalThis.window.agentBoard.agents.stop(id), agent!.sessionId);
     await expect(page).toContainText('has ended, so its buttons are off.');
     await expect(page.getByRole('button', { name: 'Request changes' })).toBeDisabled();
-    await shoot(window, 'review-ended');
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -197,7 +181,7 @@ test("a review page written while its agent waits on a permission goes in a tab 
 
     // Written meanwhile, it is a tab, not the one shown; its pull request opens in a pane beside the prompt.
     await withDaemon(dataDir, (client) => client.call('board.setReview', { token, ...review } as never));
-    const tab = session.getByRole('tab', { name: tabText('Review #41'), exact: true });
+    const tab = session.getByRole('tab', { name: 'Review #41', exact: true });
     await expect(tab).toBeVisible();
     await expect(tab).toHaveAttribute('aria-selected', 'false');
     await expect(session.getByTestId('window-pane')).toHaveCount(2);
@@ -212,7 +196,7 @@ test("a review page written while its agent waits on a permission goes in a tab 
     await expect(showing(window).getByTestId('review-page')).toContainText('Retry can charge twice');
 
     // Its window closed on the review and a new round written, it opens on the prompt again.
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(session).toBeHidden();
     const chip = tile(window).getByTestId('tile-verdict');
     await expect(chip).toContainText('Changes');
@@ -251,7 +235,6 @@ test("a review page written while the app is closed shows its verdict on the age
     const shown = popup.locator('[data-testid="session-tab-view"]:not([hidden])');
     const part = (name: string) => popup.getByRole('button', { name, exact: true });
     await expect(chip).toContainText('Changes · 1 blocker');
-    await shoot(window, 'review-chip-tile');
     await chip.click();
     await expect(shown.getByTestId('review-page')).toContainText('Retry can charge twice');
 
@@ -268,7 +251,6 @@ test("a review page written while the app is closed shows its verdict on the age
     await expect(popup).toHaveCount(0);
     await tile(window).dblclick();
     await expect(part('Review')).toHaveAttribute('aria-pressed', 'true');
-    await shoot(window, 'review-chip-popup');
 
     // Pressed, the chip says so until its agent answers, then what was done.
     await shown.getByRole('button', { name: 'Check again' }).click();
@@ -372,23 +354,19 @@ test("the pop-up's header keeps the picked tab's word as it narrows, clipping an
       }
     };
 
-    for (const design of ['classic', 'simplified'] as const) {
-      await window.evaluate((to) => globalThis.window.agentBoard.design.set(to), design);
-      const tabs = design === 'classic' ? ['Chat', 'Terminal', 'Review', 'PR'] : ['Chat', 'Timeline', 'Terminal', 'Review', 'PR'];
-      await expect(head.locator('.agent-popup-switch button')).toHaveCount(tabs.length);
-      for (const width of [1120, 1000, 870, 850]) {
-        await headerAt(width);
-        for (const tab of tabs) {
-          await head.getByRole('button', { name: tab, exact: true }).click();
-          await expect(head.getByRole('button', { name: tab, exact: true })).toHaveAttribute('aria-pressed', 'true');
-          const numbers = await head.evaluate(headerNumbers);
-          console.log(JSON.stringify({ design, width, tab, ...numbers }));
-          expect.soft(numbers, `${design} ${width} ${tab}`).toMatchObject({ header: width, spill: 0, words: width > 860 ? [tab] : [], outside: [], overlapping: [], cut: [] });
-          expect.soft(numbers.name, `${design} ${width} ${tab}: the name's room`).toBeGreaterThanOrEqual(80);
-        }
-        await head.getByRole('button', { name: 'Review', exact: true }).click();
-        await shoot(window, `switch-${design}-${width}`);
+    const tabs = ['Chat', 'Terminal', 'Review', 'PR'];
+    await expect(head.locator('.agent-popup-switch button')).toHaveCount(tabs.length);
+    for (const width of [1120, 1000, 870, 850]) {
+      await headerAt(width);
+      for (const tab of tabs) {
+        await head.getByRole('button', { name: tab, exact: true }).click();
+        await expect(head.getByRole('button', { name: tab, exact: true })).toHaveAttribute('aria-pressed', 'true');
+        const numbers = await head.evaluate(headerNumbers);
+        console.log(JSON.stringify({ width, tab, ...numbers }));
+        expect.soft(numbers, `${width} ${tab}`).toMatchObject({ header: width, spill: 0, words: width > 860 ? [tab] : [], outside: [], overlapping: [], cut: [] });
+        expect.soft(numbers.name, `${width} ${tab}: the name's room`).toBeGreaterThanOrEqual(80);
       }
+      await head.getByRole('button', { name: 'Review', exact: true }).click();
     }
   } finally {
     await app.close();

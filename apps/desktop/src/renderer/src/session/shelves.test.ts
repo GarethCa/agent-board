@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, AgentPage, AgentRecord, GateRun, NeedsYouShows, PullRequest } from '@agent-board/daemon/protocol';
-import { clockMeta, crewNeedingYou, crewStatus, folderMeta, gateWords, madeCount, pageProgress, startedBy, statusLine, nowCard, planMeta, foldCue, pullRequestsToWatch, shelfShown, shelfTabs, shortFolder, subagentStatus } from './shelves';
+import { clockMeta, crewNeedingYou, crewStatus, folderMeta, gateWords, madeHeld, pageProgress, startedBy, statusLine, nowCard, planMeta, foldCue, pullRequestsToWatch, shelfShown, shelfTabs, shortFolder, subagentStatus } from './shelves';
 
 const agent = (overrides: Partial<Agent> = {}): Agent =>
   ({
@@ -38,7 +38,6 @@ const pr = (number: number, overrides: Partial<PullRequest> = {}): PullRequest =
 const record = (overrides: Partial<AgentRecord>): AgentRecord => ({ recordedAt: '2026-10-30T09:00:00Z', deletedAt: null, from: null, ...overrides }) as AgentRecord;
 
 const shows: NeedsYouShows = 'explicit';
-const SETUP = { technical: true };
 
 const page: AgentPage = {
   name: 'Export',
@@ -52,14 +51,14 @@ const page: AgentPage = {
 
 describe('the shelves that have a tab', () => {
   it('are the board’s Now and Setup for an agent that has made nothing and started no one', () => {
-    expect(shelfTabs(agent(), [], shows, SETUP)).toEqual([
+    expect(shelfTabs(agent(), [], shows)).toEqual([
       { id: 'page', label: 'Now' },
       { id: 'setup', label: 'Setup' },
     ]);
   });
 
   it('name the page’s tab with the name and icon the agent picked', () => {
-    expect(shelfTabs(agent({ page }), [], shows, SETUP)[0]).toEqual({ id: 'page', label: 'Export', icon: 'route' });
+    expect(shelfTabs(agent({ page }), [], shows)[0]).toEqual({ id: 'page', label: 'Export', icon: 'route' });
   });
 
   it('add Made with its count once it has a pull request, a document or a hand-off doc, whatever its checks say', () => {
@@ -68,45 +67,38 @@ describe('the shelves that have a tab', () => {
       docs: [{ id: 'd', title: 'Spec', version: 2, shownAt: '2026-10-30T09:48:00Z', path: '/wt/spec.md' }] as unknown as Agent['docs'],
       guessedDoc: '/wt/.agent-board/handover.md',
     });
-    expect(shelfTabs(made, [], shows, SETUP)).toContainEqual({ id: 'made', label: 'Made', count: 4 });
-    expect(madeCount(made)).toBe(4);
+    expect(shelfTabs(made, [], shows)).toContainEqual({ id: 'made', label: 'Made', count: 4 });
+    expect(madeHeld(made).count).toBe(4);
   });
 
   it('leave its pins out of Made, on its page now, and leave out of its count a record the user deleted', () => {
     const url = 'https://github.com/o/r/pull/9';
     const pinned = agent({ records: [record({ kind: 'pin', key: 'note:Logins', target: { kind: 'note', text: 'ann' }, label: 'Logins' } as Partial<AgentRecord>)] });
-    expect(shelfTabs(pinned, [], shows, SETUP).map((tab) => tab.id)).toEqual(['page', 'setup']);
-    expect(madeCount(agent({ records: [record({ kind: 'pr', key: 'o/r#9', url, title: null, deletedAt: '2026-10-30T10:00:00Z' } as Partial<AgentRecord>)] }))).toBe(0);
+    expect(shelfTabs(pinned, [], shows).map((tab) => tab.id)).toEqual(['page', 'setup']);
+    expect(madeHeld(agent({ records: [record({ kind: 'pr', key: 'o/r#9', url, title: null, deletedAt: '2026-10-30T10:00:00Z' } as Partial<AgentRecord>)] })).count).toBe(0);
   });
 
   it('keep Made while all it holds is deleted, so its Show can bring them back', () => {
     const url = 'https://github.com/o/r/pull/9';
     const deleted = agent({ records: [record({ kind: 'pr', key: 'o/r#9', url, title: null, deletedAt: '2026-10-30T10:00:00Z' } as Partial<AgentRecord>)] });
-    expect(shelfTabs(deleted, [], shows, SETUP)).toContainEqual({ id: 'made', label: 'Made', count: 0 });
-  });
-
-  it('give Setup a tab with the technical layer, or for a linked issue or a schedule, which are no technical detail', () => {
-    const off = { technical: false };
-    expect(shelfTabs(agent(), [], shows, off)).toEqual([{ id: 'page', label: 'Now' }]);
-    expect(shelfTabs(agent({ issue: { provider: 'linear', id: 'A-1', title: 'T', url: '' } }), [], shows, off).map((tab) => tab.id)).toEqual(['page', 'setup']);
-    expect(shelfTabs(agent({ schedule: { cron: '0 9 * * *' } as Agent['schedule'] }), [], shows, off).map((tab) => tab.id)).toEqual(['page', 'setup']);
+    expect(shelfTabs(deleted, [], shows)).toContainEqual({ id: 'made', label: 'Made', count: 0 });
   });
 
   it('add Crew once it starts an agent or has a subagent, an orange dot while one of its crew needs you', () => {
     const lead = agent();
     const working = agent({ sessionId: 'w', name: 'Docs', spawnedBy: 'a' });
     const asking = agent({ sessionId: 'q', name: 'Review', spawnedBy: 'a', state: 'needs-permission', permissions: [{ id: 'p' }] as unknown as Agent['permissions'] });
-    expect(shelfTabs(lead, [lead, working], shows, SETUP)).toContainEqual({ id: 'crew', label: 'Crew', count: 1 });
-    expect(shelfTabs(lead, [lead, working, asking], shows, SETUP)).toContainEqual({ id: 'crew', label: 'Crew', count: 2, needsYou: true });
+    expect(shelfTabs(lead, [lead, working], shows)).toContainEqual({ id: 'crew', label: 'Crew', count: 1 });
+    expect(shelfTabs(lead, [lead, working, asking], shows)).toContainEqual({ id: 'crew', label: 'Crew', count: 2, needsYou: true });
     expect(crewNeedingYou(lead, [lead, working, asking], shows).map((each) => each.name)).toEqual(['Review']);
     const subagents = agent({ subagents: [{ id: 's', type: 'Explore', state: 'running' }] as unknown as Agent['subagents'] });
-    expect(shelfTabs(subagents, [], shows, SETUP).map((tab) => tab.id)).toEqual(['page', 'crew', 'setup']);
+    expect(shelfTabs(subagents, [], shows).map((tab) => tab.id)).toEqual(['page', 'crew', 'setup']);
   });
 });
 
 describe('the shelf shown', () => {
   it('is the one asked for while it has a tab, else the page', () => {
-    const tabs = shelfTabs(agent({ pullRequests: [pr(1)] }), [], shows, SETUP);
+    const tabs = shelfTabs(agent({ pullRequests: [pr(1)] }), [], shows);
     expect(shelfShown('made', tabs)).toBe('made');
     expect(shelfShown('crew', tabs)).toBe('page');
   });
@@ -154,7 +146,7 @@ describe('a crew member’s status', () => {
     const lead = agent();
     const flagged = ended({ name: 'Flagged', state: 'done', flag: { id: 1, reason: 'Look', at: '', to: 'user', via: null } });
     expect(crewNeedingYou(lead, [lead, flagged], shows).map((each) => each.name)).toEqual(['Flagged']);
-    expect(shelfTabs(lead, [lead, flagged], shows, SETUP)).toContainEqual({ id: 'crew', label: 'Crew', count: 1, needsYou: true });
+    expect(shelfTabs(lead, [lead, flagged], shows)).toContainEqual({ id: 'crew', label: 'Crew', count: 1, needsYou: true });
     expect(crewNeedingYou(lead, [lead, ended({ state: 'stopped-by-restart' })], shows)).toEqual([]);
     expect(crewNeedingYou(lead, [lead, ended({ state: 'done', pullRequests: [pr(1)] })], shows)).toEqual([]);
     const asking = agent({ sessionId: 'q', spawnedBy: 'a', state: 'waiting', lastMessage: 'Shall I re-run the suite?', ledBy: null });

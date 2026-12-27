@@ -1,8 +1,9 @@
 // Where an item's chip goes: on the step that works on it, or along its line where it covers no step, else as a dot. Pure,
 // so it is unit-tested; LiveChips draws it.
 import type { IntakeLiveItem } from '@agent-board/daemon/protocol';
-import { samplePath } from '../board/connectors/geometry';
-import { overlaps, type Rect } from './flow-board-layout';
+import { lengthOf, samplePath } from '../board/connectors/geometry';
+import type { Rect } from '../geometry';
+import { overlaps } from './flow-board-layout';
 
 /** A chip as flowboard.css draws it: a character's width, its padding and border, its height, and `--size-flow-item-chip`. */
 const CHAR = 7;
@@ -41,11 +42,15 @@ export function itemsAtRest(items: readonly IntakeLiveItem[], going: ReadonlySet
 
 /** The longest part of the line `path` that `title`'s chip can go along without covering one of `steps`; as a dot, all of it. */
 export function goingChip(path: string, title: string, steps: readonly Rect[]): GoingChip {
-  const clear = new Set(clearShares(path, title, steps));
+  const width = Math.min(WIDEST, title.length * CHAR + EDGES);
+  const points = samplePath(path);
+  const length = lengthOf(points);
   let best = { from: 0, to: 0 };
   let from: number | null = null;
-  for (const share of sharesOf(lengthOf(samplePath(path)))) {
-    if (!clear.has(share)) from = null;
+  for (const share of sharesOf(length)) {
+    const { x, y } = pointAt(points, share * length);
+    const chip = { x: x - width / 2, y: y - HEIGHT / 2, width, height: HEIGHT };
+    if (steps.some((step) => overlaps(chip, step, 0))) from = null;
     else {
       from ??= share;
       if (share - from > best.to - best.from) best = { from, to: share };
@@ -56,25 +61,11 @@ export function goingChip(path: string, title: string, steps: readonly Rect[]): 
 
 type Point = Pick<Rect, 'x' | 'y'>;
 
-const lengthOf = (points: readonly Point[]): number => points.slice(1).reduce((sum, to, index) => sum + Math.hypot(to.x - points[index]!.x, to.y - points[index]!.y), 0);
-
 /** The places tried on a line `length` long, as shares of it, in order. */
 const sharesOf = (length: number): number[] => {
   const count = Math.max(1, Math.ceil(length / EVERY));
   return Array.from({ length: count + 1 }, (_, index) => index / count);
 };
-
-/** The places on the line `path` where `title`'s chip covers none of `kept`. */
-function clearShares(path: string, title: string, kept: readonly Rect[]): number[] {
-  const width = Math.min(WIDEST, title.length * CHAR + EDGES);
-  const points = samplePath(path);
-  const length = lengthOf(points);
-  return sharesOf(length).filter((share) => {
-    const { x, y } = pointAt(points, share * length);
-    const chip = { x: x - width / 2, y: y - HEIGHT / 2, width, height: HEIGHT };
-    return !kept.some((each) => overlaps(chip, each, 0));
-  });
-}
 
 /** The point `along` the line through `points`. */
 function pointAt(points: readonly Point[], along: number): Point {

@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { ArrowRightFromLine, Clock, Inbox, Info, LayoutGrid, Mail, Reply, type LucideIcon } from 'lucide-react';
 import type { MessageKind, MessageSender } from '@agent-board/daemon/protocol';
-import { Captain, Sender } from '../board/Character';
+import { Sender } from '../board/Character';
 import { agentMessageParts, CLAMP_LINES, fromNoAgent, messageKindLabel, senderHead, senderTone, type SenderTone } from './agent-message';
 import { useChatSetting } from './chat-parts';
 import { LongText } from './LongText';
@@ -15,11 +15,10 @@ function useSenderTone(from: MessageSender): SenderTone {
 }
 
 /**
- * The sender's character, standing: the Captain in its tricorn where the chat dresses it, else its harness's. A clock,
- * an intake flow or the board has no character: its kind's icon stands in.
+ * The sender's character, standing: its harness's. A clock, an intake flow or the board has no character: its kind's
+ * icon stands in.
  */
 function SenderFigure({ tone, Kind }: { tone: SenderTone; Kind: LucideIcon }) {
-  const { captainHat } = useChatSetting();
   if (tone === 'board') {
     return (
       <span className="chat-agent-figure chat-agent-badge" data-testid="sender-badge" aria-hidden>
@@ -29,7 +28,7 @@ function SenderFigure({ tone, Kind }: { tone: SenderTone; Kind: LucideIcon }) {
   }
   return (
     <span className="chat-agent-figure" aria-hidden>
-      {tone === 'captain' && captainHat ? <Captain size="avatar" /> : <Sender harness={tone === 'codex' ? 'codex' : 'claude'} />}
+      <Sender harness={tone === 'codex' ? 'codex' : 'claude'} />
     </span>
   );
 }

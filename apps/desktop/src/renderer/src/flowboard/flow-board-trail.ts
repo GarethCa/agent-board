@@ -2,11 +2,12 @@
 // it and as it is copied. Pure, so it is unit-tested; TrailSheet draws it.
 import type { IntakeFlow, IntakeTestFire, IntakeTrailStep } from '@agent-board/daemon/protocol';
 import type { Viewport } from '@xyflow/react';
-import { boundsOf } from '../board/editing/snap';
+import { boundsOf, type Rect } from '../geometry';
 import type { Sides } from '../crews/prefab-board';
-import { stepName, type FlowLane, type Rect } from './flow-board-layout';
+import { stepName, type FlowLane } from './flow-board-layout';
 import { lineKey, stepKey } from './flow-board-paths';
-import { centsWords } from './sheets/sheet-edits';
+import { centsWords } from './flow-board-words';
+import { upperFirst } from '../upper-first';
 
 /** The tokens of the steps and lines an item went by. */
 export interface TrailKeys {
@@ -85,8 +86,6 @@ function after(at: string, before: string): string {
   return clock(at);
 }
 
-const capital = (words: string) => words.charAt(0).toUpperCase() + words.slice(1);
-
 export function trailRows(trail: readonly IntakeTrailStep[]): TrailRow[] {
   return trail.map(({ seq, kind, name, answer, reason, at, cost }, index) => {
     const before = trail[index - 1];
@@ -99,7 +98,7 @@ export function trailRows(trail: readonly IntakeTrailStep[]): TrailRow[] {
       ...(answer === null && DECIDES.has(kind) && { failed: true as const }),
       title: stepName(name),
       time: [before === undefined ? clock(at) : after(at, before.at), cost === null ? '' : centsWords(cost)].filter(Boolean).join(' · '),
-      line: said ? [answer, reason].filter(Boolean).join(' · ') : capital(reason),
+      line: said ? [answer, reason].filter(Boolean).join(' · ') : upperFirst(reason),
     };
   });
 }

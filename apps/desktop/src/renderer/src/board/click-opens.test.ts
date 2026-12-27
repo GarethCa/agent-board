@@ -53,27 +53,28 @@ describe('what opening a tile does', () => {
   });
 });
 
-describe("opening an agent's tile", () => {
+/** Board actions that write down each call made of them. */
+const recorder = () => {
   const calls: string[] = [];
   const actions = {
-    popUp: (agent: { sessionId: string }) => calls.push(`popUp ${agent.sessionId}`),
+    popUp: (agent: { sessionId: string }, _path?: undefined, on?: string) => calls.push(on === undefined ? `popUp ${agent.sessionId}` : `popUp ${agent.sessionId} on ${on}`),
     openAgent: (agent: { sessionId: string }) => calls.push(`openAgent ${agent.sessionId}`),
     expand: (nodeId: string) => calls.push(`expand ${nodeId}`),
+    openHuddleBoard: (sessionId: string) => calls.push(`board ${sessionId}`),
   };
+  return { calls, actions };
+};
 
-  it('does what the setting says, once', () => {
-    calls.length = 0;
-    const agent = { sessionId: 's1' };
-    openAgentTile('popup', actions, 'agent:s1', agent);
-    openAgentTile('window', actions, 'agent:s1', agent);
-    openAgentTile('maximised', actions, 'agent:s1', agent);
-    openAgentTile('expand', actions, 'agent:s1', agent);
-    expect(calls).toEqual(['popUp s1', 'openAgent s1', 'openAgent s1', 'expand agent:s1']);
-  });
-
-  it('says what it opened, for a caller with a tab or a Review to ask of it', () => {
-    const agent = { sessionId: 's1' };
-    expect((['popup', 'window', 'maximised', 'expand'] as const).map((setting) => openAgentTile(setting, actions, 'agent:s1', agent))).toEqual(['popup', 'window', 'window', 'expand']);
+describe("opening an agent's tile", () => {
+  it.each([
+    ['popup', 'popUp s1', 'popup'],
+    ['window', 'openAgent s1', 'window'],
+    ['maximised', 'openAgent s1', 'window'],
+    ['expand', 'expand agent:s1', 'expand'],
+  ] as const)('does what the %s setting says, once, and says what it opened, for a caller with a tab or a Review to ask of it', (setting, call, opened) => {
+    const { calls, actions } = recorder();
+    expect(openAgentTile(setting, actions, 'agent:s1', { sessionId: 's1' })).toBe(opened);
+    expect(calls).toEqual([call]);
   });
 
   it('brings a tile pinned expanded forward, not into its window or pop-up, when opening it (Enter, ⌘K ⌘↵, a notification)', () => {
@@ -82,22 +83,14 @@ describe("opening an agent's tile", () => {
 });
 
 describe("a double-click on an agent's tile", () => {
-  const calls: string[] = [];
-  const actions = {
-    popUp: (agent: { sessionId: string }) => calls.push(`popUp ${agent.sessionId}`),
-    openAgent: (agent: { sessionId: string }) => calls.push(`openAgent ${agent.sessionId}`),
-    expand: (nodeId: string) => calls.push(`expand ${nodeId}`),
-    openHuddleBoard: (sessionId: string) => calls.push(`board ${sessionId}`),
-  };
-
   it("takes the user into a huddle's board while the huddle shows as one", () => {
-    calls.length = 0;
+    const { calls, actions } = recorder();
     doubleClickAgentTile('popup', actions, 'agent:s1', { sessionId: 's1' }, { huddle: true, view: 'board' });
     expect(calls).toEqual(['board s1']);
   });
 
   it('opens it as the setting says otherwise: any agent, or a huddle shown as a card or a terminal', () => {
-    calls.length = 0;
+    const { calls, actions } = recorder();
     doubleClickAgentTile('popup', actions, 'agent:s1', { sessionId: 's1' }, { huddle: false, view: 'board' });
     doubleClickAgentTile('expand', actions, 'agent:s1', { sessionId: 's1' }, { huddle: true, view: 'card' });
     doubleClickAgentTile('window', actions, 'agent:s1', { sessionId: 's1' }, { huddle: true, view: 'terminal' });
@@ -121,29 +114,23 @@ describe("a double-click on a member of a huddle's board", () => {
 });
 
 describe("a huddle's Answer", () => {
-  const calls: string[] = [];
-  const actions = {
-    popUp: (agent: { sessionId: string }, _path?: undefined, on?: string) => calls.push(on === undefined ? `popUp ${agent.sessionId}` : `popUp ${agent.sessionId} on ${on}`),
-    openAgent: (agent: { sessionId: string }) => calls.push(`openAgent ${agent.sessionId}`),
-    expand: (nodeId: string) => calls.push(`expand ${nodeId}`),
-  };
   const chat = { sessionId: 'chat' };
   const helper = { sessionId: 'builder' };
 
   it('opens the pop-up on the helper that asks, under the pop-up setting', () => {
-    calls.length = 0;
+    const { calls, actions } = recorder();
     answerHuddle('popup', actions, 'agent:chat', chat, helper);
     expect(calls).toEqual(['popUp chat on builder']);
   });
 
   it('opens the pop-up on its chat when the chat is the one that asks', () => {
-    calls.length = 0;
+    const { calls, actions } = recorder();
     answerHuddle('popup', actions, 'agent:chat', chat, chat);
     expect(calls).toEqual(['popUp chat']);
   });
 
   it("opens the asker's session window under the window settings, and expands the huddle under the expand one", () => {
-    calls.length = 0;
+    const { calls, actions } = recorder();
     answerHuddle('window', actions, 'agent:chat', chat, helper);
     answerHuddle('maximised', actions, 'agent:chat', chat, helper);
     answerHuddle('expand', actions, 'agent:chat', chat, helper);

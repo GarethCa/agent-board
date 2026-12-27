@@ -1,4 +1,4 @@
-// The prefab drafts agents made for the user, as Settings › Prefabs › Drafts lists them and the board opens them. A
+// The prefab drafts agents made for the user, as Settings › Crew library › Drafts lists them and the board opens them. A
 // draft is read from the daemon once, and kept current as agents draft and the user deletes. Opening one never saves it.
 import { useSyncExternalStore } from 'react';
 import type { PrefabDraft } from '@agent-board/daemon/protocol';

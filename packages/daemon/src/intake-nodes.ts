@@ -7,8 +7,10 @@ import { isDeepStrictEqual } from 'node:util';
 import { createQuickAgentDecider, type QuickAgentOptions } from './intake-quick-agent.ts';
 import type { IntakeDecider, IntakeDeciders, IntakeDecision } from './intake-engine.ts';
 import { decideScript, scriptOf } from './intake-function.ts';
-import { INSTRUCTION_TAG } from './protocol.ts';
-import type { IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeItem, IntakeNode, IntakeSource } from './protocol.ts';
+import { freeIds } from './prefab-graph.ts';
+import { INSTRUCTION_TAG, INTAKE_RULE_TESTS } from './protocol.ts';
+import type { IntakeDeciderNode, IntakeFieldTest, IntakeFlow, IntakeGraph, IntakeItem, IntakeNode, IntakeRuleTest, IntakeSource } from './protocol.ts';
+import { isObject } from './json.ts';
 
 /** What Dedupe and Rate window read of a flow's past items. */
 export interface IntakeHistory {
@@ -25,22 +27,6 @@ export interface IntakeHistory {
 export const INTAKE_BUILTINS = ['looksLikeInstructions', 'dedupe', 'rateWindow', 'lookupTable', 'jsonPathMatch', 'textMatch'] as const;
 export type IntakeBuiltin = (typeof INTAKE_BUILTINS)[number];
 
-/** The ways a rule tests a field. Every comparison ignores case. */
-export const INTAKE_RULE_TESTS = ['is', 'isAnyOf', 'has', 'hasAnyOf', 'matches', 'endsWith', 'exists'] as const;
-export type IntakeRuleTest = (typeof INTAKE_RULE_TESTS)[number];
-
-/**
- * One test of one field: `field` is `title`, `body`, `from`, `link`, `text` (title and body), `source` (the kind of
- * source it came from) or a path into the item's fields (`labels`, `monitor.name`). `value` is one text or a list;
- * `matches` takes a pattern where `*` stands for any run of characters. `not` turns the answer round.
- */
-export interface IntakeFieldTest {
-  field: string;
-  test: IntakeRuleTest;
-  value?: string | string[];
-  not?: boolean;
-}
-
 /** Tests joined: all must hold (and), or any (or). */
 export type IntakeCondition = IntakeFieldTest | { all: IntakeCondition[] } | { any: IntakeCondition[] };
 
@@ -56,7 +42,6 @@ const DEDUPE_MINUTES = 30;
 /** The longest a condition nests: a config deeper than this is refused rather than walked. */
 const MAX_DEPTH = 8;
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const lower = (text: string) => text.toLowerCase();
 
 /** Zero-width and joining characters that hide a phrase from a plain match, dropped before matching. */
@@ -456,13 +441,7 @@ function checkedFirst(graph: IntakeGraph, source: IntakeSource): boolean {
 function guardSources(graph: IntakeGraph, guard: (source: IntakeSource) => boolean): IntakeGraph {
   const unguarded = graph.sources.filter((source) => guard(source) && !checkedFirst(graph, source));
   if (unguarded.length === 0) return graph;
-  const taken = new Set([...graph.sources.map((source) => source.id), ...graph.nodes.map((node) => node.id)]);
-  const freeId = (base: string) => {
-    let id = base;
-    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
-    taken.add(id);
-    return id;
-  };
+  const freeId = freeIds([...graph.sources, ...graph.nodes].map((part) => part.id));
   const tagged = graph.nodes.find((node) => node.kind === 'outcome' && node.outcome === 'hold' && node.config.tag === INSTRUCTION_TAG);
   const hold = tagged?.id ?? freeId('instruction-hold');
   const checks = new Map<string, string>();

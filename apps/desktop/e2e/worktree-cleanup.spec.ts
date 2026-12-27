@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { existsSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { launch, spawnAgent, TURN_MS } from './agent-helpers.ts';
-import { browseForZone, pickFolderNext, removeDataDir, runDesign, tempDataDir, test } from './launch.ts';
+import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings } from './settings-helpers.ts';
 
@@ -53,18 +53,15 @@ test('with cleaning up turned on, a merged worktree goes and its tile says so, a
     const cleanTile = window.locator(`[data-testid="agent-tile"][data-session-id="${clean!.sessionId}"]`);
     await expect(cleanTile).toHaveAttribute('title', /worktree cleaned up/, { timeout: TURN_MS });
     await expect(cleanTile).toHaveAttribute('data-folded');
-    if (runDesign() !== 'simplified') await expect(cleanTile.locator('.ui-pill')).toHaveText('cleaned up');
-    await window.screenshot({ path: test.info().outputPath('chip.png') });
+    await expect(cleanTile.locator('.ui-pill')).toHaveText('cleaned up');
     await cleanTile.click();
     await expect(cleanTile.getByTestId('tile-cleaned-up')).toHaveText('worktree cleaned up');
     expect(existsSync(join(unsaved!.worktree, 'notes.txt'))).toBe(true);
-    await window.screenshot({ path: test.info().outputPath('tile.png') });
 
     const settings = await openSettings(window, 'advanced.worktrees');
     await expect(settings.getByTestId('clean-up-worktrees')).toBeChecked();
     await expect(settings.getByTestId('worktree-kept')).toContainText('it has 1 uncommitted file', { timeout: TURN_MS });
     await expect(settings.getByTestId('worktree-cleaned')).toHaveCount(1);
-    await settings.screenshot({ path: test.info().outputPath('settings.png') });
   } finally {
     await app.close().catch(() => {});
     await removeDataDir(dataDir);

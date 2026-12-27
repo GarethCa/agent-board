@@ -21,7 +21,7 @@ interface Rung {
 }
 
 /** The ladder, innermost first. */
-export const ESC_LADDER: readonly Rung[] = [
+const ESC_LADDER: readonly Rung[] = [
   { rung: 'handOff', phase: 'capture', yields: false },
   { rung: 'connect', phase: 'capture', yields: false },
   // As before the ladder, the armed tool goes down even with a menu or field taking the same press.

@@ -6,7 +6,7 @@ import { errorMessage } from '../../../shared/errors';
 import { usePrefabs } from '../crews/prefab-store';
 import { folderLabel } from '../board/folders';
 import { useRecentFolders } from '../board/RecentFolders';
-import { useHomeDir } from '../session/SessionDetails';
+import { useHomeDir } from '../session/use-home-dir';
 import { Button, Dialog, ErrorText, Field, Fieldset, Hint, IconButton, Input, Menu, Segmented, Select, SwatchRadio, type MenuEntry } from '../ui';
 import { BoardDot } from './BoardDot';
 import { iconFits } from './boards-menu';
@@ -144,7 +144,7 @@ export function NewBoardDialog({ boards, kind = 'board', onMade, onClose, inline
           {draft.start.kind === 'empty' ? (
             <Hint>{picked === undefined ? 'Nothing on it yet.' : 'One zone for the repo.'}</Hint>
           ) : prefabs.length === 0 ? (
-            <Hint>You have no crew prefabs yet. Make one from the crew library.</Hint>
+            <Hint>You have no crew prefabs yet. Make one from the Crew library.</Hint>
           ) : (
             <>
               <Select aria-label="Crew prefab" icon={<LayoutGrid />} value={draft.start.prefab} onChange={(event) => set({ start: { kind: 'prefab', prefab: event.target.value } })} data-testid="new-board-prefab">

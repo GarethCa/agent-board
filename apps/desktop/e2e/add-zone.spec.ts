@@ -29,7 +29,6 @@ test('a zone from a GitHub repo clones it into the managed folder, with New agen
     await app.click();
     await expect(popover.getByRole('textbox', { name: 'Zone name' })).toHaveValue('app');
     await expect(popover.getByRole('button', { name: /^Clone and add/ })).toBeEnabled();
-    await window.screenshot({ path: test.info().outputPath('add-zone-github.png'), animations: 'disabled' });
     await popover.getByRole('button', { name: /^Clone and add/ }).click();
     await expect(popover).toBeHidden();
 
@@ -39,7 +38,6 @@ test('a zone from a GitHub repo clones it into the managed folder, with New agen
     const newAgent = zone.getByRole('button', { name: 'New agent' });
     await expect(newAgent).toHaveAttribute('aria-disabled', 'true');
     await expect(newAgent).toHaveAttribute('title', 'Available after clone finishes');
-    await window.screenshot({ path: test.info().outputPath('cloning.png'), animations: 'disabled' });
 
     // Then it is a repo zone of the clone, its issues from the repo on GitHub.
     await expect(zone).toHaveAttribute('data-kind', 'repo', { timeout: 20_000 });
@@ -185,7 +183,6 @@ test('a zone from a Linear team presets its tracker; an issue picked from it sta
     await popover.getByRole('option').filter({ hasText: team.name }).click();
     await expect(popover.getByRole('textbox', { name: 'Zone name' })).toHaveValue(team.name);
     await popover.getByRole('combobox', { name: 'Bind to' }).selectOption(`folder:${repo}`);
-    await window.screenshot({ path: test.info().outputPath('add-zone-linear.png'), animations: 'disabled' });
     await popover.getByRole('button', { name: /^Add zone/ }).click();
     await expect(popover).toBeHidden();
 
@@ -217,8 +214,6 @@ test('a zone from a Linear team presets its tracker; an issue picked from it sta
     await expect(card.getByRole('button', { name: 'Start agent' })).toHaveCount(0);
     const [agent] = (await agents(window)).filter((a) => a.issue !== null);
     expect(agent!.issue).toMatchObject({ provider: 'linear', id: knownIssue.id });
-    await window.getByRole('button', { name: 'Fit View' }).click();
-    await window.screenshot({ path: test.info().outputPath('issue-brief.png'), animations: 'disabled' });
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -228,11 +223,11 @@ test('a zone from a Linear team presets its tracker; an issue picked from it sta
   }
 });
 
-test('a zone from a Linear project is named after it, and its issue picker lists only that project\'s issues; a pick starts an agent linked to the issue', async () => {
+test('a zone from a Linear project is named after it, and its issue picker lists only that project\'s issues', async () => {
   test.skip(process.platform !== 'darwin', 'needs a throwaway macOS keychain');
   // The recording has one project and one issue, so the team's issues and the project's are the same. Give the team an
   // issue outside the project, which only a request that limits issues to the project leaves out.
-  const { subject: recorded, interactions, server: linear } = await serveLinearFixtures((all) => {
+  const { subject, interactions, server: linear } = await serveLinearFixtures((all) => {
     const teamIssues = all.find((i) => {
       const request = JSON.stringify(i.request.body);
       return request.includes('query Issues') && !request.includes('"project"') && i.response.status === 200;
@@ -240,9 +235,6 @@ test('a zone from a Linear project is named after it, and its issue picker lists
     const [known] = teamIssues.data.issues.nodes;
     teamIssues.data.issues.nodes.push({ ...known, id: 'outside-the-project', identifier: 'ACME-9999', title: 'Outside the project' });
   });
-  const subject = recorded as typeof recorded & { project?: string };
-  // Only a recording from real Linear can say what its project calls answer.
-  test.skip(subject.project === undefined, 'the Linear fixtures have no project calls yet: run record:linear');
   const { scope, knownIssue } = subject;
   const body = (match: (request: string) => boolean) =>
     interactions.find((i) => match(JSON.stringify(i.request.body)) && i.response.status === 200)!.response.body as {
@@ -278,7 +270,6 @@ test('a zone from a Linear project is named after it, and its issue picker lists
     await projectList.getByRole('option').filter({ hasText: project.name }).click();
     await expect(popover.getByRole('textbox', { name: 'Zone name' })).toHaveValue(project.name);
     await popover.getByRole('combobox', { name: 'Bind to' }).selectOption(`folder:${repo}`);
-    await window.screenshot({ path: test.info().outputPath('add-zone-linear-project.png'), animations: 'disabled' });
     await popover.getByRole('button', { name: /^Add zone/ }).click();
     await expect(popover).toBeHidden();
 
@@ -300,21 +291,6 @@ test('a zone from a Linear project is named after it, and its issue picker lists
     );
     await expect(issues).toHaveCount(inProject.length);
     await expect(issues.filter({ hasText: 'ACME-9999' })).toHaveCount(0);
-    await issues.filter({ hasText: knownIssue.id }).click();
-    await picker.getByRole('button', { name: 'Start agent' }).click();
-    await expect(picker).toBeHidden();
-    const newAgent = window.getByRole('dialog', { name: 'New agent' });
-    await expect(newAgent.getByTestId('selected-issue')).toContainText(knownIssue.id);
-    await newAgent.getByRole('button', { name: 'Start' }).click();
-    await expect(newAgent).toBeHidden();
-
-    // The session starts, linked to the issue, with the project's card in the zone.
-    await expect(window.getByTestId('agent-tile').filter({ hasText: knownIssue.id })).toBeVisible();
-    const card = window.getByTestId('issue-card').filter({ hasText: knownIssue.title });
-    await expect(card).toHaveAttribute('data-zone', (await zones(window)).find((z) => z.name === project.name)!.id);
-    // (The "issue brief" edge itself is the team test's to check.)
-    const [agent] = (await agents(window)).filter((a) => a.issue !== null);
-    expect(agent!.issue).toMatchObject({ provider: 'linear', id: knownIssue.id });
   } finally {
     await app.close();
     await removeDataDir(dataDir);

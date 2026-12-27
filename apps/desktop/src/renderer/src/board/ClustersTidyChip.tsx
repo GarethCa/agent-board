@@ -9,13 +9,13 @@ import { ZoneBindingContext } from './zone-contexts';
  * A zone in clusters' Tidy (islands) or Re-sort (a grid), on its tab once the user has put anything in it: it forgets
  * where they put things and lays the clusters out afresh, by status. Nothing while nothing is placed.
  */
-export function ClustersTidyChip({ zone, view, className }: { zone: Zone; view: ClusterView | undefined; className: string }) {
+export function ClustersTidyChip({ zone, view }: { zone: Zone; view: ClusterView | undefined }) {
   const binding = useContext(ZoneBindingContext);
   if (view?.arranged !== true) return null;
   const islands = view.style === 'islands';
   return (
     <Chip
-      className={`${className} nodrag`}
+      className="zone-tab-control nodrag"
       data-testid="zone-clusters-tidy"
       icon={<RotateCcw />}
       title={islands ? 'Tidy: lay the clusters out afresh, by status, forgetting where you put them' : 'Re-sort: unpin every cluster and put the rows back in order'}

@@ -48,7 +48,7 @@ export async function busySpineZone(page: Page) {
   const sessionOf = async (name: string) => (await agents(page)).find((agent) => agent.name === name)!.sessionId;
   const [resize, cache, docs] = [await sessionOf('Resize images'), await sessionOf('Pick a cache'), await sessionOf('Write docs')];
 
-  await zoneNamed(page, 'monorepo').getByRole('button', { name: 'Clean up and spacing' }).click();
+  await zoneNamed(page, 'monorepo').getByRole('button', { name: 'Tidy settings' }).click();
   await page.getByRole('menu').getByRole('menuitemradio', { name: /^Spine/ }).click();
   await expect.poll(async () => (await zones(page))[0]!.layoutRule).toBe('spine');
 
@@ -86,10 +86,10 @@ export async function busySpineZone(page: Page) {
   return { zone: zone!, resize, cache, docs, note, sticky };
 }
 
-/** Cleans the zone `monorepo` up from its ⋯ menu, and waits for the toast and for every place to hold. */
+/** Tidies the zone `monorepo` from its ⋯ menu, and waits for the toast and for every place to hold. */
 export async function cleanUpFromMenu(page: Page): Promise<void> {
   await zoneNamed(page, 'monorepo').getByRole('button', { name: 'Zone options' }).click();
-  await page.getByRole('menu').getByRole('menuitem', { name: /^Clean up/ }).first().click();
-  await expect(page.getByLabel('Notifications')).toContainText(/Cleaned up monorepo · \d+ moved · 1 to Done/);
+  await page.getByRole('menu').getByRole('menuitem', { name: /^Tidy this zone/ }).first().click();
+  await expect(page.getByLabel('Notifications')).toContainText(/Tidied monorepo · \d+ moved · 1 to Done/);
   await untilStill(async () => JSON.stringify(await layout(page)));
 }

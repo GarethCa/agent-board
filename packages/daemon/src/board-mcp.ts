@@ -77,6 +77,7 @@ import {
   waitForCrew,
   watchCrew,
   type BoardSession,
+  type BoardView,
 } from './board-ops.ts';
 import { AGENT_FACES, AGENT_POSES, AGENT_PROPS, NO_POSE, parseCharacter, type CharacterSet } from './character.ts';
 import { DaemonRpcError } from './client.ts';
@@ -399,7 +400,7 @@ export const BOARD_MCP_TOOLS: Tool[] = [
     description:
       'Set the one line your tile shows: the change you are making now, not the task you were given. Call it once you ' +
       'understand the work, and again when its direction changes. With done, your work is finished, not only this turn. ' +
-      'With agent, you set the line of an agent in your crew instead; keep your crew\'s lines current. character is a ' +
+      'With agent, you set the line of an agent in your crew instead. character is a ' +
       'pose for your tile\'s character; category is what kind of wait your work is in, for the overview the user reads; ' +
       'description is what you are for (\'\' clears it). When a pose goes, and how a category is set and cleared: ' +
       '`agent-board help status`.',
@@ -453,8 +454,8 @@ export const BOARD_MCP_TOOLS: Tool[] = [
       'and have nothing to do. Your tile says "Resting" with your line, and as your turn ends the board pauses you, ' +
       'freeing what your session holds and keeping your tile, worktree, branch and conversation. A message (send), a ' +
       "hand-off, your clock or the user's Wake wakes you. Refused while the user's answer is pending (a permission " +
-      'prompt, a question, a plan or your needs_you flag), while a command you started in the background runs, or while ' +
-      'a message waits at your prompt.',
+      'prompt, a question, a plan or your needs_you flag), while a command or a workflow you started in the background runs, ' +
+      'or while a message waits at your prompt.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -1231,7 +1232,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
   {
     name: 'send',
     description:
-      "Send an agent its next message once its turn has ended (wait first): any agent but yourself. Never to one that " +
+      "Send an agent its next message: any agent but yourself. Never to one that " +
       "needs the user's permission, and never a harness command. To one still starting or mid-turn it is queued until " +
       "its turn ends. If it was typed but no turn started, it fails saying so: then submit or clear, instead of text. " +
       'The agent reads it headed with your sender mark, `⟨send from <your name> · <your ref>⟩`; the result says how it starts.',
@@ -2040,8 +2041,8 @@ interface ToolResult {
   isError?: boolean;
 }
 
-/** A tool's answer: its text, its content, or content with fields. */
-type ToolAnswer = string | ToolContent[] | { content: ToolContent[]; structuredContent: Record<string, unknown> };
+/** A tool's answer: its text, a view whose text it is, its content, or content with fields. */
+type ToolAnswer = string | BoardView | ToolContent[] | { content: ToolContent[]; structuredContent: Record<string, unknown> };
 
 /** The env and settings args as launch settings, undefined with neither: the daemon checks what they hold. */
 function launchSettingsArgs(args: Record<string, unknown>): LaunchSettings | undefined {
@@ -2260,78 +2261,78 @@ function argumentRefusal(name: string, args: Record<string, unknown>): string | 
 const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, unknown>, cwd: string) => Promise<ToolAnswer>> = {
   whoami: async (session) => {
     const [board, list] = await Promise.all([readBoard(session.client), readBoardList(session)]);
-    return identifyView(new BoardRefs(board), session.caller, session.socketPath, 'mcp', list.boards).text;
+    return identifyView(new BoardRefs(board), session.caller, session.socketPath, 'mcp', list.boards);
   },
   board: async (session, args) => {
     const [board, list] = await Promise.all([readCards(session), readBoardList(session)]);
     const scope = { ...list, all: booleanArg(args, 'all') === true, face: 'mcp' as const };
-    return boardTreeView(new BoardRefs(board), session.caller, scope, stringArg(args, 'zone', true)).text;
+    return boardTreeView(new BoardRefs(board), session.caller, scope, stringArg(args, 'zone', true));
   },
   boards: async (session) => {
     const [board, list] = await Promise.all([readBoard(session.client), readBoardList(session)]);
-    return boardsView(new BoardRefs(board), list).text;
+    return boardsView(new BoardRefs(board), list);
   },
-  usage: async (session) => (await usageView(session)).text,
+  usage: (session) => usageView(session),
   connections: async (session) => {
     const [board, list] = await Promise.all([readBoard(session.client), readBoardList(session)]);
-    return connectionsView(new BoardRefs(board), session.caller, 'mcp', list).text;
+    return connectionsView(new BoardRefs(board), session.caller, 'mcp', list);
   },
-  open_pr: async (session) => (await openOwnPullRequest(session)).text,
+  open_pr: (session) => openOwnPullRequest(session),
   record_pr: async (session, args, cwd) => {
     const title = stringArg(args, 'title', true);
-    return (await recordEntry(session, { kind: 'pr', url: stringArg(args, 'url'), ...(title === undefined ? {} : { title }) }, cwd)).text;
+    return recordEntry(session, { kind: 'pr', url: stringArg(args, 'url'), ...(title === undefined ? {} : { title }) }, cwd);
   },
-  record_doc: async (session, args, cwd) =>
-    (await recordEntry(session, { kind: 'doc', path: stringArg(args, 'path'), forOrchestrator: args.for_orchestrator === true }, cwd)).text,
+  record_doc: (session, args, cwd) =>
+    recordEntry(session, { kind: 'doc', path: stringArg(args, 'path'), forOrchestrator: args.for_orchestrator === true }, cwd),
   pin: async (session, args, cwd) => {
     const given = givenStrings(args, ['path', 'url', 'note', 'label']);
     if (given.note !== undefined && given.label === undefined) throw new BoardError('a note needs a label, which names it on the sidebar');
-    return (await pinEntry(session, { kind: 'pin', ...given, forOrchestrator: args.for_orchestrator === true }, cwd)).text;
+    return pinEntry(session, { kind: 'pin', ...given, forOrchestrator: args.for_orchestrator === true }, cwd);
   },
   unpin: async (session, args, cwd) => {
-    return (await unpinEntry(session, { ...givenStrings(args, ['path', 'url', 'label']), forOrchestrator: args.for_orchestrator === true }, cwd)).text;
+    return unpinEntry(session, { ...givenStrings(args, ['path', 'url', 'label']), forOrchestrator: args.for_orchestrator === true }, cwd);
   },
   set_page: async (session, args, cwd) => {
     if (args.clear === true) {
       if (args.name !== undefined || args.icon !== undefined || args.blocks !== undefined) throw new BoardError('clear takes no name, icon or blocks');
-      return (await setOwnPage(session, null, cwd)).text;
+      return setOwnPage(session, null, cwd);
     }
     const name = stringArg(args, 'name');
     const icon = stringArg(args, 'icon');
     if (!Array.isArray(args.blocks)) throw new BoardError('give blocks, a list of at least one block, or clear');
-    return (await setOwnPage(session, { name, icon, blocks: args.blocks }, cwd)).text;
+    return setOwnPage(session, { name, icon, blocks: args.blocks }, cwd);
   },
   set_review: async (session, args, cwd) => {
     const { pr, verdict, round, tabs, buttons, clear } = args;
     if (pr !== undefined && typeof pr !== 'string') throw new BoardError('pr must be a string: owner/repo#n');
     if (clear === true) {
       if (verdict !== undefined || round !== undefined || tabs !== undefined || buttons !== undefined) throw new BoardError('clear takes only pr');
-      return (await setOwnReview(session, { ...(pr === undefined ? {} : { pr }), clear: true }, cwd)).text;
+      return setOwnReview(session, { ...(pr === undefined ? {} : { pr }), clear: true }, cwd);
     }
     if (!Array.isArray(tabs)) throw new BoardError('give tabs, a list of at least one tab, or clear');
     const review = { pr, verdict, round, tabs, buttons } as ReviewParams;
-    return (await setOwnReview(session, Object.fromEntries(Object.entries(review).filter(([, value]) => value !== undefined)), cwd)).text;
+    return setOwnReview(session, Object.fromEntries(Object.entries(review).filter(([, value]) => value !== undefined)), cwd);
   },
   reviews_read: async (session, args) => {
     const { round } = args;
     if (round !== undefined && !Number.isInteger(round)) throw new BoardError('round must be a whole number');
-    return (await keptReviews(session, stringArg(args, 'of'), round as number | undefined)).text;
+    return keptReviews(session, stringArg(args, 'of'), round as number | undefined);
   },
   review_reply: async (session, args) => {
     const press = stringArg(args, 'press');
     const text = stringArg(args, 'text');
     const link = stringArg(args, 'link', true);
     if (typeof args.ok !== 'boolean') throw new BoardError('give ok: true when you did what the button asks, false when you could not');
-    return (await replyToPress(session, { press, text, ok: args.ok, ...(link === undefined ? {} : { link }) })).text;
+    return replyToPress(session, { press, text, ok: args.ok, ...(link === undefined ? {} : { link }) });
   },
   alert: async (session, { line, link }) => {
     if (typeof line !== 'string') throw new BoardError('give a line: what is done');
     if (link !== undefined && typeof link !== 'string') throw new BoardError('link must be a string');
     return alertLine(await alertUser(session, line, link));
   },
-  subscribe: async (session, { kinds }) => (await changeSubscriptions(session, 'subscribe', eventKinds(kinds))).text,
-  unsubscribe: async (session, { kinds }) => (await changeSubscriptions(session, 'unsubscribe', eventKinds(kinds))).text,
-  rest: async (session, args) => (await restOwn(session, stringArg(args, 'line'))).text,
+  subscribe: (session, { kinds }) => changeSubscriptions(session, 'subscribe', eventKinds(kinds)),
+  unsubscribe: (session, { kinds }) => changeSubscriptions(session, 'unsubscribe', eventKinds(kinds)),
+  rest: (session, args) => restOwn(session, stringArg(args, 'line')),
   needs_you: async (session, { reason, via, run, clear }) => {
     if (clear === true) {
       if (run !== undefined) throw new BoardError('clear takes no run');
@@ -2360,7 +2361,7 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     }
     if (crewMember !== undefined && typeof crewMember !== 'string') throw new BoardError('agent must be a ref or name');
     if (done !== undefined && typeof done !== 'boolean') throw new BoardError('done must be true or false');
-    const answer = await setStatus(session, {
+    return setStatus(session, {
         ...(summary === undefined ? {} : { summary }),
         ...(progress === undefined ? {} : { progress }),
         ...(done === undefined ? {} : { done }),
@@ -2369,7 +2370,6 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
         ...(description === undefined ? {} : { description }),
         ...(crewMember === undefined ? {} : { agent: crewMember }),
     });
-    return answer.text;
   },
   new_agent: async (session, args) => {
     const prefab = stringArg(args, 'prefab', true);
@@ -2380,49 +2380,45 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     );
     if (prefab !== undefined) {
       if (args.board !== undefined) throw new BoardError('a prefab starts in a zone: give `zone`, not `board`');
-      return (
-        await startPrefab(session, {
-          name: prefab,
-          prompt: stringArg(args, 'prompt'),
-          zone: stringArg(args, 'zone', true),
-          repo: stringArg(args, 'repo', true),
-          issue: stringArg(args, 'issue', true),
-          description: stringArg(args, 'description', true),
-          agentName: stringArg(args, 'name', true),
-          branch: stringArg(args, 'branch', true),
-          ...(chat === undefined ? {} : { chat }),
-        })
-      ).text;
-    }
-    return (
-      await newAgent(session, {
+      return startPrefab(session, {
+        name: prefab,
         prompt: stringArg(args, 'prompt'),
-        name: stringArg(args, 'name', true),
         zone: stringArg(args, 'zone', true),
-        board: stringArg(args, 'board', true),
-        harness: stringArg(args, 'harness', true),
-        model: stringArg(args, 'model', true),
-        effort: stringArg(args, 'effort', true),
-        role: stringArg(args, 'role', true),
-        noTemplate: args.template === false,
-        solo: args.solo === true,
-        onBoard: args.on_board === true,
         repo: stringArg(args, 'repo', true),
-        branch: stringArg(args, 'branch', true),
-        base: stringArg(args, 'base', true),
-        edges: edgesArg(args),
         issue: stringArg(args, 'issue', true),
         description: stringArg(args, 'description', true),
-        launchSettings: launchSettingsArgs(args),
-      })
-    ).text;
+        agentName: stringArg(args, 'name', true),
+        branch: stringArg(args, 'branch', true),
+        ...(chat === undefined ? {} : { chat }),
+      });
+    }
+    return newAgent(session, {
+      prompt: stringArg(args, 'prompt'),
+      name: stringArg(args, 'name', true),
+      zone: stringArg(args, 'zone', true),
+      board: stringArg(args, 'board', true),
+      harness: stringArg(args, 'harness', true),
+      model: stringArg(args, 'model', true),
+      effort: stringArg(args, 'effort', true),
+      role: stringArg(args, 'role', true),
+      noTemplate: args.template === false,
+      solo: args.solo === true,
+      onBoard: args.on_board === true,
+      repo: stringArg(args, 'repo', true),
+      branch: stringArg(args, 'branch', true),
+      base: stringArg(args, 'base', true),
+      edges: edgesArg(args),
+      issue: stringArg(args, 'issue', true),
+      description: stringArg(args, 'description', true),
+      launchSettings: launchSettingsArgs(args),
+    });
   },
   send: async (session, args) => {
     const draft = args.submit === true ? { submit: true as const } : args.clear === true ? { clear: true as const } : undefined;
     if ((args.submit === true && args.clear === true) || (draft !== undefined && args.text !== undefined)) {
       throw new BoardError('give one of text, submit and clear');
     }
-    return (await sendToAgent(session, stringArg(args, 'agent'), draft ?? { text: stringArg(args, 'text') })).text;
+    return sendToAgent(session, stringArg(args, 'agent'), draft ?? { text: stringArg(args, 'text') });
   },
   wait: async (session, { agents = [], crew, until, any, since, kinds, timeout_seconds: seconds = MCP_WAIT_SECONDS }) => {
     if (!Array.isArray(agents) || !agents.every((ref) => typeof ref === 'string')) throw new BoardError('agents must be a list of agent refs');
@@ -2457,72 +2453,66 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     ].join('\n');
     return { content: [{ type: 'text', text }], structuredContent: { timedOut: news.timedOut } };
   },
-  read: async (session, args) => (await readAgent(session, stringArg(args, 'agent'), stringArg(args, 'path', true))).text,
-  interrupt: async (session, args) => (await interruptAgent(session, stringArg(args, 'agent'))).text,
-  pin_expanded: async (session, args) => (await pinAgentExpanded(session, stringArg(args, 'agent'), booleanArg(args, 'pinned') !== false)).text,
+  read: (session, args) => readAgent(session, stringArg(args, 'agent'), stringArg(args, 'path', true)),
+  interrupt: (session, args) => interruptAgent(session, stringArg(args, 'agent')),
+  pin_expanded: (session, args) => pinAgentExpanded(session, stringArg(args, 'agent'), booleanArg(args, 'pinned') !== false),
   rename: async (session, args) => {
-    return (await renameAgent(session, stringArg(args, 'agent'), { name: stringArg(args, 'name', true), description: stringArg(args, 'description', true) })).text;
+    return renameAgent(session, stringArg(args, 'agent'), { name: stringArg(args, 'name', true), description: stringArg(args, 'description', true) });
   },
-  set_effort: async (session, args) => (await setAgentEffort(session, stringArg(args, 'agent'), stringArg(args, 'effort'))).text,
-  huddle_watches: async (session, args) =>
-    (
-      await huddleWatches(session, stringArg(args, 'agent'), {
-        ...(args.watches === undefined ? {} : { watches: args.watches as HuddleWatchChange['watches'] }),
-        ...(args.every_minutes === undefined ? {} : { everyMinutes: args.every_minutes as HuddleWatchEvery }),
-        ...(args.next_round === undefined ? {} : { nextRound: booleanArg(args, 'next_round') }),
-      })
-    ).text,
+  set_effort: (session, args) => setAgentEffort(session, stringArg(args, 'agent'), stringArg(args, 'effort')),
+  huddle_watches: (session, args) =>
+    huddleWatches(session, stringArg(args, 'agent'), {
+      ...(args.watches === undefined ? {} : { watches: args.watches as HuddleWatchChange['watches'] }),
+      ...(args.every_minutes === undefined ? {} : { everyMinutes: args.every_minutes as HuddleWatchEvery }),
+      ...(args.next_round === undefined ? {} : { nextRound: booleanArg(args, 'next_round') }),
+    }),
   new_agents_on: async (session, args) => {
     const on = stringArg(args, 'on', true);
     if (on !== undefined && !NEW_AGENTS_ON.includes(on as NewAgentsOn)) throw new BoardError(`on is huddle or board, not ${on}`);
-    return (await newAgentsOn(session, stringArg(args, 'agent'), on as NewAgentsOn | undefined)).text;
+    return newAgentsOn(session, stringArg(args, 'agent'), on as NewAgentsOn | undefined);
   },
   give_role: async (session, args) => {
     const role = stringArg(args, 'role', true);
     const clear = booleanArg(args, 'clear') === true;
     if ((role === undefined) === !clear) throw new BoardError('give a role, or clear: true, not both');
     const sendTemplate = booleanArg(args, 'send_template') === true;
-    return (await giveAgentRole(session, stringArg(args, 'agent'), clear ? null : role!, sendTemplate)).text;
+    return giveAgentRole(session, stringArg(args, 'agent'), clear ? null : role!, sendTemplate);
   },
-  continue_on_credits: async (session, args) => (await continueAgent(session, stringArg(args, 'agent'))).text,
+  continue_on_credits: (session, args) => continueAgent(session, stringArg(args, 'agent')),
   restart: async (session, args) => {
     const prompt = stringArg(args, 'prompt', true);
     if (args.fresh !== true && prompt !== undefined && prompt.trim() !== '') throw new BoardError('prompt needs fresh');
     const anew = args.fresh === true ? { prompt: prompt === undefined || prompt.trim() === '' ? undefined : prompt } : undefined;
-    return (await restartAgent(session, stringArg(args, 'agent'), anew, launchSettingsArgs(args))).text;
+    return restartAgent(session, stringArg(args, 'agent'), anew, launchSettingsArgs(args));
   },
-  pause: async (session, args) => (await pauseAgent(session, stringArg(args, 'agent'))).text,
-  wake: async (session, args) => (await wakeAgent(session, stringArg(args, 'agent'))).text,
-  handover: async (session, args) => (await handOver(session, stringArg(args, 'from'), stringArg(args, 'to'))).text,
-  close: async (session, args) => (await closeAgent(session, stringArg(args, 'agent'), args.remove === true)).text,
+  pause: (session, args) => pauseAgent(session, stringArg(args, 'agent')),
+  wake: (session, args) => wakeAgent(session, stringArg(args, 'agent')),
+  handover: (session, args) => handOver(session, stringArg(args, 'from'), stringArg(args, 'to')),
+  close: (session, args) => closeAgent(session, stringArg(args, 'agent'), args.remove === true),
   ask_to_remove: async (session, { agents, timeout_minutes: minutes }) => {
     if (!Array.isArray(agents) || agents.length === 0 || !agents.every((ref) => typeof ref === 'string')) throw new BoardError('agents must be a list of agent refs');
     if (minutes !== undefined && (!Number.isInteger(minutes) || (minutes as number) < 1)) throw new BoardError('timeout_minutes must be a whole number of minutes');
     // Returns at once, so the client's own time limit on a call never ends it: the answer comes as a message.
-    return (await askToRemove(session, agents as string[], minutes === undefined ? undefined : (minutes as number) * 60_000, true)).text;
+    return askToRemove(session, agents as string[], minutes === undefined ? undefined : (minutes as number) * 60_000, true);
   },
-  handoff: async (session, args) =>
-    (
-      await handOff(session, {
-        to: stringArg(args, 'to', true),
-        message: stringArg(args, 'message', true),
-        handoverPath: stringArg(args, 'handover_path', true),
-        json: args.json,
-      })
-    ).text,
+  handoff: (session, args) =>
+    handOff(session, {
+      to: stringArg(args, 'to', true),
+      message: stringArg(args, 'message', true),
+      handoverPath: stringArg(args, 'handover_path', true),
+      json: args.json,
+    }),
   add_edge: async (session, args) => {
     const { conditions = [] } = args;
     if (!Array.isArray(conditions)) throw new BoardError('conditions must be a list');
-    return (
-      await addEdge(session, {
-        from: stringArg(args, 'from'),
-        to: stringArg(args, 'to'),
-        carries: stringArg(args, 'carries'),
-        path: stringArg(args, 'path', true),
-        trigger: stringArg(args, 'trigger', true),
-        conditions,
-      })
-    ).text;
+    return addEdge(session, {
+      from: stringArg(args, 'from'),
+      to: stringArg(args, 'to'),
+      carries: stringArg(args, 'carries'),
+      path: stringArg(args, 'path', true),
+      trigger: stringArg(args, 'trigger', true),
+      conditions,
+    });
   },
   ask: async (session, args) => {
     const { options, free_text: freeText, on_board: onBoard, questions } = args;
@@ -2557,7 +2547,7 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     if (questions !== undefined && (args.question !== undefined || options !== undefined || freeText !== undefined)) {
       throw new BoardError('give question (with options and free_text) or questions (each with its own), not both');
     }
-    return (await askUser(session, { ...asked, ...(onBoard === undefined ? {} : { onBoard: onBoard as boolean }), ...timeoutArg(args) })).text;
+    return askUser(session, { ...asked, ...(onBoard === undefined ? {} : { onBoard: onBoard as boolean }), ...timeoutArg(args) });
   },
   show_doc: async (session, args, cwd) => {
     const path = stringArg(args, 'path');
@@ -2565,40 +2555,38 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     if (args.on_board !== undefined && typeof args.on_board !== 'boolean') throw new BoardError('on_board must be true or false');
     if (args.plan === true) {
       const source = readPlanSource({ path }, cwd, session.fileFolders);
-      return (await presentPlan(session, { title: title ?? documentTitle(path, source.format, source.body), ...source, ...onBoardArg(args), ...timeoutArg(args) })).text;
+      return presentPlan(session, { title: title ?? documentTitle(path, source.format, source.body), ...source, ...onBoardArg(args), ...timeoutArg(args) });
     }
     if (args.timeout_minutes !== undefined) throw new BoardError('timeout_minutes is for a plan: give plan too');
-    return (await showDoc(session, { path, title, onBoard: args.on_board === true }, cwd)).text;
+    return showDoc(session, { path, title, onBoard: args.on_board === true }, cwd);
   },
   list_edges: async (session, args) => {
     const [board, list] = await Promise.all([readBoard(session.client), readBoardList(session)]);
     const scope = { ...list, all: booleanArg(args, 'all') === true, face: 'mcp' as const };
-    return perBoard(new BoardRefs(board), scope, (refs) => edgesView(refs), (refs) => refs.board.edges.length).text;
+    return perBoard(new BoardRefs(board), scope, (refs) => edgesView(refs), (refs) => refs.board.edges.length);
   },
-  remove_edge: async (session, args) => (await removeEdge(session, stringArg(args, 'edge'))).text,
+  remove_edge: (session, args) => removeEdge(session, stringArg(args, 'edge')),
   move: async (session, args) => {
     const undo = stringArg(args, 'undo', true);
     if (undo !== undefined) {
       if (Object.keys(args).some((name) => name !== 'undo')) throw new BoardError('undo takes nothing else: it puts back the move that gave it');
-      return (await undoMoveToBoard(session, undo)).text;
+      return undoMoveToBoard(session, undo);
     }
     const board = stringArg(args, 'board', true);
     const place = placeArgs(args);
-    if (board === undefined) return (await moveTile(session, stringArg(args, 'tile'), place)).text;
+    if (board === undefined) return moveTile(session, stringArg(args, 'tile'), place);
     if (Object.values(place).some((value) => value !== undefined)) throw new BoardError('board takes no to, at, near or side: it places what moves clear of what is there');
-    return (await moveToBoard(session, stringArg(args, 'tile'), board, 'mcp')).text;
+    return moveToBoard(session, stringArg(args, 'tile'), board, 'mcp');
   },
-  arrange: async (session, args) =>
-    (
-      await arrangeZone(session, stringArg(args, 'zone', true), {
-        by: stringArg(args, 'by', true),
-        layout: stringArg(args, 'layout', true),
-        ...autoArg(args),
-        ...placementsArg(args),
-        ...flagArg(args, 'once'),
-        ...flagArg(args, 'all'),
-      })
-    ).text,
+  arrange: (session, args) =>
+    arrangeZone(session, stringArg(args, 'zone', true), {
+      by: stringArg(args, 'by', true),
+      layout: stringArg(args, 'layout', true),
+      ...autoArg(args),
+      ...placementsArg(args),
+      ...flagArg(args, 'once'),
+      ...flagArg(args, 'all'),
+    }),
   zone_screenshot: async (session, args) => {
     const { shot, caption } = await zoneScreenshot(session, stringArg(args, 'zone', true), givenStrings(args, ['style']));
     return [
@@ -2606,108 +2594,100 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
       { type: 'text', text: caption },
     ];
   },
-  zone_layout: async (session, args) => (await setZoneLayout(session, stringArg(args, 'layout'), stringArg(args, 'zone', true))).text,
-  map: async (session, args) => (await zoneMap(session, stringArg(args, 'zone', true), { boxes: args.boxes === true, sections: args.sections === true, face: 'mcp' })).text,
-  add_note: async (session, args) =>
-    (
-      await addNote(session, {
-        text: stringArg(args, 'text'),
-        kind: stringArg(args, 'kind', true),
-        color: stringArg(args, 'color', true),
-        ...linesArgOf(args),
-        ...placeArgs(args),
-      })
-    ).text,
+  zone_layout: (session, args) => setZoneLayout(session, stringArg(args, 'layout'), stringArg(args, 'zone', true)),
+  map: (session, args) => zoneMap(session, stringArg(args, 'zone', true), { boxes: args.boxes === true, sections: args.sections === true, face: 'mcp' }),
+  add_note: (session, args) =>
+    addNote(session, {
+      text: stringArg(args, 'text'),
+      kind: stringArg(args, 'kind', true),
+      color: stringArg(args, 'color', true),
+      ...linesArgOf(args),
+      ...placeArgs(args),
+    }),
   edit_note: async (session, args) => {
     const text = stringArg(args, 'text', true);
     const color = stringArg(args, 'color', true);
     const size = stringArg(args, 'size', true);
     const lines = linesArgOf(args);
     if (text === undefined && color === undefined && size === undefined && lines.lines === undefined) throw new BoardError('give the text, the color, the size or the lines');
-    return (await editNote(session, stringArg(args, 'note'), { text, color, size, ...lines })).text;
+    return editNote(session, stringArg(args, 'note'), { text, color, size, ...lines });
   },
-  remove_note: async (session, args) => (await removeNote(session, stringArg(args, 'note'))).text,
+  remove_note: (session, args) => removeNote(session, stringArg(args, 'note')),
   delete_item: async (session, args) => {
     const minutes = args.timeout_minutes;
     if (minutes !== undefined && (!Number.isInteger(minutes) || (minutes as number) < 1)) throw new BoardError('timeout_minutes must be a whole number of minutes');
     if (minutes !== undefined && args.ask !== true) throw new BoardError('timeout_minutes is for ask: it says how long to wait for the user');
-    return (await deleteItem(session, stringArg(args, 'item'), { force: args.force === true, ask: args.ask === true, ...(minutes === undefined ? {} : { timeoutMs: (minutes as number) * 60_000 }) })).text;
+    return deleteItem(session, stringArg(args, 'item'), { force: args.force === true, ask: args.ask === true, ...(minutes === undefined ? {} : { timeoutMs: (minutes as number) * 60_000 }) });
   },
-  pass_note: async (session, args) => (await passNote(session, stringArg(args, 'note'), stringArg(args, 'to'))).text,
-  add_shape: async (session, args) => (await addShape(session, { ...shapeArgs(args), shape: stringArg(args, 'shape'), ...placeArgs(args) })).text,
-  add_diagram: async (session, args) => (await addDiagram(session, stringArg(args, 'mermaid'), placeArgs(args))).text,
-  export_diagram: async (session, args) => (await exportDiagram(session, linesArg(args, 'refs') ?? [])).text,
-  edit_shape: async (session, args) => (await editShape(session, stringArg(args, 'item'), shapeArgs(args))).text,
-  remove_shape: async (session, args) => (await removeShape(session, stringArg(args, 'item'))).text,
-  connect: async (session, args) => (await connectItems(session, stringArg(args, 'from'), stringArg(args, 'to'), connectorArgs(args))).text,
-  edit_connector: async (session, args) => (await editConnector(session, stringArg(args, 'connector'), connectorArgs(args))).text,
-  remove_connector: async (session, args) => (await removeConnector(session, stringArg(args, 'connector'))).text,
-  add_schedule: async (session, args) =>
-    (
-      await addSchedule(session, {
-        cron: stringArg(args, 'cron', true) ?? '',
-        prompt: stringArg(args, 'prompt', true) ?? '',
-        template: stringArg(args, 'template', true),
-        to: stringArg(args, 'to', true),
-        conversation: stringArg(args, 'conversation', true),
-        fresh: args.fresh === true ? true : undefined,
-        zone: stringArg(args, 'zone', true),
-        harness: stringArg(args, 'harness', true),
-        model: stringArg(args, 'model', true),
-        role: stringArg(args, 'role', true),
-        keep: args.keep === true ? true : undefined,
-        result: stringArg(args, 'result', true),
-        handoffTo: stringArg(args, 'handoff_to', true),
-      })
-    ).text,
-  list_schedules: async (session, { full }) => (await listSchedules(session, full === true)).text,
-  save_clock_template: async (session, args) =>
-    (
-      await saveTemplate(session, {
-        name: stringArg(args, 'name'),
-        from: stringArg(args, 'from', true),
-        cron: stringArg(args, 'cron', true) ?? '',
-        prompt: stringArg(args, 'prompt', true) ?? '',
-        after: stringArg(args, 'after', true),
-        harness: stringArg(args, 'harness', true),
-        model: stringArg(args, 'model', true),
-        role: stringArg(args, 'role', true),
-        keep: args.keep === true ? true : undefined,
-        result: stringArg(args, 'result', true),
-      })
-    ).text,
-  list_clock_templates: async (session) => (await listTemplates(session)).text,
-  remove_clock_template: async (session, args) => (await removeTemplate(session, stringArg(args, 'template'))).text,
-  clock_add: async (session, args) =>
-    (
-      await addSchedule(session, {
-        cron: stringArg(args, 'cron', true) ?? '',
-        prompt: stringArg(args, 'prompt', true) ?? '',
-        template: stringArg(args, 'template', true),
-        self: true,
-        after: stringArg(args, 'after', true),
-        conversation: stringArg(args, 'conversation', true),
-      })
-    ).text,
+  pass_note: (session, args) => passNote(session, stringArg(args, 'note'), stringArg(args, 'to')),
+  add_shape: (session, args) => addShape(session, { ...shapeArgs(args), shape: stringArg(args, 'shape'), ...placeArgs(args) }),
+  add_diagram: (session, args) => addDiagram(session, stringArg(args, 'mermaid'), placeArgs(args)),
+  export_diagram: (session, args) => exportDiagram(session, linesArg(args, 'refs') ?? []),
+  edit_shape: (session, args) => editShape(session, stringArg(args, 'item'), shapeArgs(args)),
+  remove_shape: (session, args) => removeShape(session, stringArg(args, 'item')),
+  connect: (session, args) => connectItems(session, stringArg(args, 'from'), stringArg(args, 'to'), connectorArgs(args)),
+  edit_connector: (session, args) => editConnector(session, stringArg(args, 'connector'), connectorArgs(args)),
+  remove_connector: (session, args) => removeConnector(session, stringArg(args, 'connector')),
+  add_schedule: (session, args) =>
+    addSchedule(session, {
+      cron: stringArg(args, 'cron', true) ?? '',
+      prompt: stringArg(args, 'prompt', true) ?? '',
+      template: stringArg(args, 'template', true),
+      to: stringArg(args, 'to', true),
+      conversation: stringArg(args, 'conversation', true),
+      fresh: args.fresh === true ? true : undefined,
+      zone: stringArg(args, 'zone', true),
+      harness: stringArg(args, 'harness', true),
+      model: stringArg(args, 'model', true),
+      role: stringArg(args, 'role', true),
+      keep: args.keep === true ? true : undefined,
+      result: stringArg(args, 'result', true),
+      handoffTo: stringArg(args, 'handoff_to', true),
+    }),
+  list_schedules: (session, { full }) => listSchedules(session, full === true),
+  save_clock_template: (session, args) =>
+    saveTemplate(session, {
+      name: stringArg(args, 'name'),
+      from: stringArg(args, 'from', true),
+      cron: stringArg(args, 'cron', true) ?? '',
+      prompt: stringArg(args, 'prompt', true) ?? '',
+      after: stringArg(args, 'after', true),
+      harness: stringArg(args, 'harness', true),
+      model: stringArg(args, 'model', true),
+      role: stringArg(args, 'role', true),
+      keep: args.keep === true ? true : undefined,
+      result: stringArg(args, 'result', true),
+    }),
+  list_clock_templates: (session) => listTemplates(session),
+  remove_clock_template: (session, args) => removeTemplate(session, stringArg(args, 'template')),
+  clock_add: (session, args) =>
+    addSchedule(session, {
+      cron: stringArg(args, 'cron', true) ?? '',
+      prompt: stringArg(args, 'prompt', true) ?? '',
+      template: stringArg(args, 'template', true),
+      self: true,
+      after: stringArg(args, 'after', true),
+      conversation: stringArg(args, 'conversation', true),
+    }),
   clock_set: async (session, args) => {
     if (args.stop !== undefined && typeof args.stop !== 'boolean') throw new BoardError('stop must be true or false');
     const after = stringArg(args, 'after', true);
     const conversation = stringArg(args, 'conversation', true);
     if ((after === undefined && conversation === undefined) === (args.stop !== true)) throw new BoardError('give after or conversation, or stop: true');
-    return (await setOwnSchedule(session, { ref: stringArg(args, 'schedule', true), after, conversation, stop: args.stop === true ? true : undefined, until: stringArg(args, 'until', true), why: stringArg(args, 'why') })).text;
+    return setOwnSchedule(session, { ref: stringArg(args, 'schedule', true), after, conversation, stop: args.stop === true ? true : undefined, until: stringArg(args, 'until', true), why: stringArg(args, 'why') });
   },
-  steps_new: async (session, args) => (await newSteps(session, { title: stringArg(args, 'title', true), text: stringArg(args, 'steps') })).text,
+  steps_new: (session, args) => newSteps(session, { title: stringArg(args, 'title', true), text: stringArg(args, 'steps') }),
   steps_read: async (session, args) => {
     const card = stringArg(args, 'card', true);
     if (args.mine !== undefined && typeof args.mine !== 'boolean') throw new BoardError('mine must be true or false');
-    if (card === undefined) return (await listSteps(session, { mine: args.mine === true })).text;
+    if (card === undefined) return listSteps(session, { mine: args.mine === true });
     if (args.mine !== undefined) throw new BoardError('mine is for listing: leave out card');
-    return (await readStepsCard(session, card)).text;
+    return readStepsCard(session, card);
   },
-  steps_update: async (session, args) => (await updateSteps(session, stringArg(args, 'card'), stepsUpdateArg(args))).text,
+  steps_update: (session, args) => updateSteps(session, stringArg(args, 'card'), stepsUpdateArg(args)),
   queue_new: async (session, args) => {
     if (args.for_user !== undefined && typeof args.for_user !== 'boolean') throw new BoardError('for_user must be true or false');
-    return (await newQueue(session, stringArg(args, 'title'), args.for_user === true)).text;
+    return newQueue(session, stringArg(args, 'title'), args.for_user === true);
   },
   queue_read: async (session, args) => {
     const queue = stringArg(args, 'queue', true);
@@ -2717,23 +2697,23 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     }
     if (queue === undefined) {
       if (job !== undefined || args.done === true || args.whole === true) throw new BoardError('give `queue`: job, done and whole read one queue');
-      return (await listQueues(session, booleanArg(args, 'all') === true)).text;
+      return listQueues(session, booleanArg(args, 'all') === true);
     }
     if (args.all === true) {
       throw new BoardError('`all` lists the queues of every board: give no `queue`');
     }
     if (args.done === true) {
       if (job !== undefined || args.whole === true) throw new BoardError('give a job or done, not both');
-      return (await readQueue(session, queue, { done: true })).text;
+      return readQueue(session, queue, { done: true });
     }
     if (job === undefined) {
       if (args.whole === true) throw new BoardError('whole goes with a job: its #id');
-      return (await readQueue(session, queue)).text;
+      return readQueue(session, queue);
     }
-    return args.whole === true ? (await readQueue(session, queue, { job })).text : (await queueHistory(session, queue, job)).text;
+    return args.whole === true ? readQueue(session, queue, { job }) : queueHistory(session, queue, job);
   },
-  queue_update: async (session, args) => (await updateQueue(session, stringArg(args, 'queue', true), queueUpdateArg(args))).text,
-  whiteboard_new: async (session, args) => (await newWhiteboard(session, stringArg(args, 'title'), booleanArg(args, 'on_board') === true)).text,
+  queue_update: (session, args) => updateQueue(session, stringArg(args, 'queue', true), queueUpdateArg(args)),
+  whiteboard_new: (session, args) => newWhiteboard(session, stringArg(args, 'title'), booleanArg(args, 'on_board') === true),
   whiteboard_read: async (session, args) => {
     const whiteboard = stringArg(args, 'whiteboard', true);
     const item = stringArg(args, 'item', true);
@@ -2743,12 +2723,12 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     const all = booleanArg(args, 'all') === true;
     if (whiteboard === undefined) {
       if (item !== undefined || from !== undefined || before !== undefined || history) throw new BoardError('give `whiteboard`: item, from, history and before read one');
-      return (await listWhiteboards(session, all)).text;
+      return listWhiteboards(session, all);
     }
     if (all) throw new BoardError('`all` lists every whiteboard: give no `whiteboard`');
     if ([item, from, history ? true : undefined].filter((each) => each !== undefined).length > 1) throw new BoardError('give one of item, from and history');
     if (before !== undefined && !history) throw new BoardError('before goes with history');
-    return (history ? await whiteboardHistory(session, whiteboard, before) : await readWhiteboard(session, whiteboard, { item, from })).text;
+    return history ? whiteboardHistory(session, whiteboard, before) : readWhiteboard(session, whiteboard, { item, from });
   },
   whiteboard_update: async (session, args) => {
     const whiteboard = stringArg(args, 'whiteboard');
@@ -2757,30 +2737,30 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     const seen = wholeNumberArg(args, 'seen', 0);
     if ([ops, undo, place].filter((each) => each !== undefined).length !== 1) throw new BoardError('give one of ops, undo and place');
     if (seen !== undefined && ops === undefined) throw new BoardError('seen goes with ops');
-    if (undo !== undefined) return (await undoWhiteboard(session, whiteboard, undo)).text;
+    if (undo !== undefined) return undoWhiteboard(session, whiteboard, undo);
     if (ops !== undefined) {
       if (!Array.isArray(ops)) throw new BoardError('ops must be a list of steps');
-      return (await changeWhiteboard(session, whiteboard, ops, seen)).text;
+      return changeWhiteboard(session, whiteboard, ops, seen);
     }
     if (!isWhiteboardPlace(place)) throw new BoardError(`place must be ${WHITEBOARD_PLACES.slice(0, -1).join(', ')} or ${WHITEBOARD_PLACES.at(-1)}`);
-    return (await placeWhiteboard(session, whiteboard, place)).text;
+    return placeWhiteboard(session, whiteboard, place);
   },
-  remind: async (session, args) => (await remind(session, [stringArg(args, 'text')])).text,
+  remind: (session, args) => remind(session, [stringArg(args, 'text')]),
   remind_read: async (session, args) => {
     if (args.mine !== undefined && typeof args.mine !== 'boolean') throw new BoardError('mine must be true or false');
-    return (await readTodos(session, args.mine === true)).text;
+    return readTodos(session, args.mine === true);
   },
   remind_update: async (session, args) => {
     const action = stringArg(args, 'action');
     if (action !== 'done' && action !== 'undo' && action !== 'remove') throw new BoardError('action must be done, undo or remove');
     if (typeof args.line !== 'number' || !Number.isInteger(args.line)) throw new BoardError("line must be the line's number");
-    return (await changeTodo(session, action === 'remove' ? 'rm' : action, args.line)).text;
+    return changeTodo(session, action === 'remove' ? 'rm' : action, args.line);
   },
-  remove_schedule: async (session, args) => (await removeSchedule(session, stringArg(args, 'schedule'))).text,
+  remove_schedule: (session, args) => removeSchedule(session, stringArg(args, 'schedule')),
   prefab_draft: async (session, args) => {
     const file = stringArg(args, 'file');
     if (!isAbsolute(file)) throw new BoardError('file must be an absolute path');
-    return (await draftPrefab(session, file, linesArg(args, 'assumed') ?? [])).text;
+    return draftPrefab(session, file, linesArg(args, 'assumed') ?? []);
   },
   intake_read: async (session, args) => {
     const flow = stringArg(args, 'flow', true);
@@ -2788,44 +2768,44 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     const read = stringArg(args, 'read', true);
     if (item !== undefined) {
       if (flow !== undefined || read !== undefined) throw new BoardError('give an item, or a flow: not both');
-      return (await itemTrail(session, item)).text;
+      return itemTrail(session, item);
     }
     if (flow === undefined) {
       if (read !== undefined) throw new BoardError('read goes with a flow');
-      return (await listFlows(session, { board: stringArg(args, 'board', true), zone: stringArg(args, 'zone', true) })).text;
+      return listFlows(session, { board: stringArg(args, 'board', true), zone: stringArg(args, 'zone', true) });
     }
-    if (read === 'items') return (await flowItems(session, flow)).text;
-    if (read === 'log') return (await flowLog(session, flow)).text;
+    if (read === 'items') return flowItems(session, flow);
+    if (read === 'log') return flowLog(session, flow);
     if (read !== undefined && read !== 'flow') throw new BoardError('read must be flow, items or log');
-    return (await showFlow(session, flow)).text;
+    return showFlow(session, flow);
   },
   intake_draft: async (session, args) => {
     const file = stringArg(args, 'file');
     if (!isAbsolute(file)) throw new BoardError('file must be an absolute path');
     const options = { flow: stringArg(args, 'flow', true), board: stringArg(args, 'board', true), zone: stringArg(args, 'zone', true), assumed: linesArg(args, 'assumed') ?? [], why: stringArg(args, 'why', true) };
-    return (await draftFlow(session, file, options)).text;
+    return draftFlow(session, file, options);
   },
   intake_set: async (session, args) => {
     const node = args.node;
     if (node !== undefined && (node === null || typeof node !== 'object' || Array.isArray(node))) throw new BoardError('node must be an object');
     const change = { node: node === undefined ? undefined : JSON.stringify(node), remove: stringArg(args, 'remove', true), why: stringArg(args, 'why', true) };
-    return (await setFlowNode(session, stringArg(args, 'flow'), change)).text;
+    return setFlowNode(session, stringArg(args, 'flow'), change);
   },
   intake_test_fire: async (session, args) => {
     const sample = args.sample;
     if (sample !== undefined && (sample === null || typeof sample !== 'object' || Array.isArray(sample))) throw new BoardError('sample must be an object');
     if (args.version !== undefined && (typeof args.version !== 'number' || !Number.isInteger(args.version))) throw new BoardError('version must be a whole number');
     const from = { item: stringArg(args, 'item', true), sample: sample as Record<string, unknown> | undefined, version: args.version as number | undefined, source: stringArg(args, 'source', true) };
-    return (await testFire(session, stringArg(args, 'flow'), from)).text;
+    return testFire(session, stringArg(args, 'flow'), from);
   },
   prefabs: async (session, args) => {
     const name = stringArg(args, 'name', true);
-    return (name === undefined ? await prefabsView(session) : await prefabView(session, name)).text;
+    return name === undefined ? prefabsView(session) : prefabView(session, name);
   },
-  roles: async (session) => (await defaultRolesView(session)).text,
-  set_role: async (session, args) =>
-    (await setDefaultRole(session, stringArg(args, 'name'), stringArg(args, 'template'), stringArg(args, 'zone', true))).text,
-  remove_role: async (session, args) => (await removeDefaultRole(session, stringArg(args, 'name'), stringArg(args, 'zone', true))).text,
+  roles: (session) => defaultRolesView(session),
+  set_role: (session, args) =>
+    setDefaultRole(session, stringArg(args, 'name'), stringArg(args, 'template'), stringArg(args, 'zone', true)),
+  remove_role: (session, args) => removeDefaultRole(session, stringArg(args, 'name'), stringArg(args, 'zone', true)),
 };
 
 /** A layout tool's place, as `agent-board move` takes it. */
@@ -2954,6 +2934,7 @@ export function boardMcpHandlers(context: BoardMcpContext): RpcHandlers<McpMetho
       try {
         const answer = await callTool(call, args, context, signal);
         if (typeof answer === 'string') return { content: [{ type: 'text', text: answer }] };
+        if ('text' in answer) return { content: [{ type: 'text', text: answer.text }] };
         return Array.isArray(answer) ? { content: answer } : answer;
       } catch (error) {
         // A refusal is the tool's answer, for the model to read; anything else is the server's failure.

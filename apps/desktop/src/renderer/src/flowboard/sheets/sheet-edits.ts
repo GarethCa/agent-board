@@ -1,30 +1,18 @@
 // What a step's sheet changes in its flow's graph: a limit's caps and what frees a slot, a rule's tests, a router's
 // field, rows and where each goes, a quick agent's question, model and caps. Pure, so the rules are unit-tested; the
 // sheet saves each change as a new version of its flow, through the board's edit path.
-import { QUICK_AGENT_DEFAULTS, type IntakeGraph, type IntakeLimitConfig, type IntakeNode } from '@agent-board/daemon/protocol';
+import { INTAKE_RULE_TESTS, QUICK_AGENT_DEFAULTS, type IntakeFieldTest, type IntakeGraph, type IntakeLimitConfig, type IntakeNode, type IntakeRuleTest } from '@agent-board/daemon/protocol';
+import { isObject } from '@agent-board/daemon/json';
 import { freshId, joinSteps, removeLine } from '../flow-board-edit';
-
-/** The ways a rule tests a field, in the order the sheet lists them. */
-export const RULE_TESTS = ['is', 'isAnyOf', 'has', 'hasAnyOf', 'matches', 'endsWith', 'exists'] as const;
-export type RuleTest = (typeof RULE_TESTS)[number];
-
-/** One test of one field, as a rule's config holds it. */
-export interface FieldTest {
-  field: string;
-  test: RuleTest;
-  value?: string | string[];
-  not?: boolean;
-}
 
 /** One answer of a rule: the tests that give it, joined by all or any. */
 export interface RuleGroup {
   answer: string;
   join: 'all' | 'any';
-  tests: FieldTest[];
+  tests: IntakeFieldTest[];
 }
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
-const isTest = (value: unknown): value is FieldTest => isObject(value) && typeof value.field === 'string' && RULE_TESTS.includes(value.test as RuleTest);
+const isTest = (value: unknown): value is IntakeFieldTest => isObject(value) && typeof value.field === 'string' && INTAKE_RULE_TESTS.includes(value.test as IntakeRuleTest);
 export const sameJson = (a: unknown, b: unknown) => JSON.stringify(a) === JSON.stringify(b);
 
 /**
@@ -114,9 +102,9 @@ function changeGroup(graph: IntakeGraph, id: string, index: number, make: (group
 }
 
 /** A new test: it holds when the title is given, so the rule still runs before the user says more. */
-const NEW_TEST: FieldTest = { field: 'title', test: 'exists' };
+const NEW_TEST: IntakeFieldTest = { field: 'title', test: 'exists' };
 
-export const setRuleTest = (graph: IntakeGraph, id: string, index: number, at: number, test: FieldTest) =>
+export const setRuleTest = (graph: IntakeGraph, id: string, index: number, at: number, test: IntakeFieldTest) =>
   changeGroup(graph, id, index, (group) => ({ ...group, tests: group.tests.map((each, n) => (n === at ? test : each)) }));
 export const addRuleTest = (graph: IntakeGraph, id: string, index: number) => changeGroup(graph, id, index, (group) => ({ ...group, tests: [...group.tests, NEW_TEST] }));
 /** Takes a test out; an answer keeps its last one (null). */
@@ -124,12 +112,12 @@ export const removeRuleTest = (graph: IntakeGraph, id: string, index: number, at
 export const setRuleJoin = (graph: IntakeGraph, id: string, index: number, join: RuleGroup['join']) => changeGroup(graph, id, index, (group) => ({ ...group, join }));
 
 /** A test and its not as the one choice the sheet's menu gives: `has`, `not has`. */
-export const testChoice = (test: FieldTest) => `${test.not === true ? 'not ' : ''}${test.test}`;
+export const testChoice = (test: IntakeFieldTest) => `${test.not === true ? 'not ' : ''}${test.test}`;
 
 /** `test` with the test a choice names; a test that takes no value drops its value. */
-export function testOfChoice(test: FieldTest, choice: string): FieldTest {
+export function testOfChoice(test: IntakeFieldTest, choice: string): IntakeFieldTest {
   const not = choice.startsWith('not ');
-  const kind = (not ? choice.slice(4) : choice) as RuleTest;
+  const kind = (not ? choice.slice(4) : choice) as IntakeRuleTest;
   const { value, ...rest } = test;
   delete rest.not;
   return { ...rest, test: kind, ...(kind === 'exists' || value === undefined ? {} : { value }), ...(not ? { not: true } : {}) };
@@ -202,11 +190,7 @@ export function addRouterRow(graph: IntakeGraph, id: string, field: string, valu
 /** `graph` without router `id`'s row for `answer`, and its line out. */
 export function removeRouterRow(graph: IntakeGraph, id: string, answer: string): IntakeGraph | null {
   const changed = changeRouter(graph, id, (router) => ({ ...router, rows: router.rows.filter((row) => row.answer !== answer) }));
-  if (changed === null) return null;
-  return {
-    ...changed,
-    nodes: changed.nodes.map((node) => (node.id === id && node.kind === 'router' ? { ...node, next: Object.fromEntries(Object.entries(node.next).filter(([each]) => each !== answer)) } : node)),
-  };
+  return changed === null ? null : (removeLine(changed, id, answer) ?? changed);
 }
 
 // A quick agent
@@ -236,12 +220,6 @@ export function durationWords(since: string, now: number): string {
   if (hours < 24) return `${hours} h`;
   const days = Math.floor(hours / 24);
   return `${days} day${days === 1 ? '' : 's'}`;
-}
-
-/** A cost in dollars as the sheet says it: in cents under a dollar (`0.4¢`), else in dollars. */
-export function centsWords(dollars: number): string {
-  if (dollars >= 1) return `$${Number(dollars.toFixed(2))}`;
-  return `${Number((dollars * 100).toFixed(1))}¢`;
 }
 
 /** Whether a key's target is in a step's sheet or an item's trail, which keep the board's delete keys to themselves. */

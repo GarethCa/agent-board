@@ -16,7 +16,7 @@ const { startSinceClock } = await import('../../../shared/needs-you');
 const { ToastProvider } = await import('../ui');
 const { SECTION_AGENTS } = await import('./NeedsYouSectionsGallery');
 
-const classic = (agents = SECTION_AGENTS) =>
+const needsYouList = (agents = SECTION_AGENTS) =>
   renderToStaticMarkup(createElement(ToastProvider, null, createElement(Inbox, { agents, onOpen: () => undefined, onSettings: () => undefined })));
 
 /** The rows' agents in each section, in order, as drawn. */
@@ -32,9 +32,9 @@ function rows(html: string): Map<string, string> {
   return new Map(html.split('<li class="inbox-item"').slice(1).map((row) => [/data-session-id="([^"]+)"/.exec(row)![1]!, row.split('</li>')[0]!]));
 }
 
-describe('the Classic Needs-you list in sections by what each request takes', () => {
+describe('the Needs-you list in sections by what each request takes', () => {
   it('draws One click, Read then decide and Outside the app, each oldest first, with its count and oldest wait', () => {
-    const html = classic();
+    const html = needsYouList();
     expect(sections(html)).toEqual([
       ['one', ['gallery-stuck', 'gallery-crashed', 'gallery-limits']],
       ['read', ['gallery-ledger']],
@@ -49,27 +49,27 @@ describe('the Classic Needs-you list in sections by what each request takes', ()
   });
 
   it('hides an empty section', () => {
-    expect(sections(classic(SECTION_AGENTS.filter((agent) => agent.sessionId !== 'gallery-ledger'))).map(([id]) => id)).toEqual(['one', 'out']);
+    expect(sections(needsYouList(SECTION_AGENTS.filter((agent) => agent.sessionId !== 'gallery-ledger'))).map(([id]) => id)).toEqual(['one', 'out']);
   });
 
   it('shows an outside request its command with Copy', () => {
-    const row = rows(classic()).get('gallery-auth')!;
+    const row = rows(needsYouList()).get('gallery-auth')!;
     expect(row).toMatch(/data-testid="inbox-command"><code title="gh auth login">gh auth login<\/code>/);
     expect(row).toContain('aria-label="Copy Release notes&#x27;s command"');
   });
 
   it('offers Dismiss on a flag and a failure only: a question is skipped, a plan has none', () => {
-    const all = rows(classic());
+    const all = rows(needsYouList());
     expect([...all].filter(([, row]) => row.includes('inbox-item-dismiss')).map(([id]) => id)).toEqual(['gallery-stuck', 'gallery-crashed', 'gallery-auth']);
     expect(all.get('gallery-limits')).toContain('inbox-ask-skip');
   });
 
   it("keeps Dismiss's word in a part a narrow row can fold away", () => {
-    expect(rows(classic()).get('gallery-stuck')).toContain('<span class="inbox-item-dismiss-label">Dismiss</span>');
+    expect(rows(needsYouList()).get('gallery-stuck')).toContain('<span class="inbox-item-dismiss-label">Dismiss</span>');
   });
 
   it("names Dismiss and its D key in a tooltip, which shows on focus too, and has no native title to read twice", () => {
-    const row = rows(classic()).get('gallery-stuck')!;
+    const row = rows(needsYouList()).get('gallery-stuck')!;
     expect(row).toMatch(/<span data-tooltip="">Dismiss: not a real request <kbd[^>]*>D<\/kbd><\/span><button[^>]*inbox-item-dismiss/);
     expect(row).not.toMatch(/<button[^>]*inbox-item-dismiss[^>]*title=/);
   });
@@ -118,7 +118,7 @@ describe('the keys on a focused row', () => {
   });
 
   it('moves across sections in list order, and stops at either end', () => {
-    const order = sections(classic()).flatMap(([, ids]) => ids);
+    const order = sections(needsYouList()).flatMap(([, ids]) => ids);
     expect(rowAfter(order, 'gallery-limits', 'next')).toBe('gallery-ledger');
     expect(rowAfter(order, 'gallery-ledger', 'previous')).toBe('gallery-limits');
     expect(rowAfter(order, 'gallery-auth', 'next')).toBeUndefined();
@@ -131,8 +131,8 @@ describe('a row whose dismissal waits', () => {
 
   it('is hidden from its section until Undo', () => {
     dismissLater('gallery-stuck', () => undefined);
-    expect(sections(classic())[0]).toEqual(['one', ['gallery-crashed', 'gallery-limits']]);
+    expect(sections(needsYouList())[0]).toEqual(['one', ['gallery-crashed', 'gallery-limits']]);
     undoDismiss('gallery-stuck');
-    expect(sections(classic())[0]![1]).toContain('gallery-stuck');
+    expect(sections(needsYouList())[0]![1]).toContain('gallery-stuck');
   });
 });

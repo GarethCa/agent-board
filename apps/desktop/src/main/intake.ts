@@ -12,13 +12,9 @@ export function registerIntakeIpc(daemon: DaemonLink): void {
   // Live changes are told only to a connection that read `intake.live`, and nothing is told while there is none.
   daemon.onConnected(() => sendToAllWindows(INTAKE_IPC.reset));
 
-  passthrough(daemon, INTAKE_IPC.list, 'intake.list', (boardId?: string) => (boardId === undefined ? {} : { boardId }));
+  passthrough(daemon, INTAKE_IPC.list, 'intake.list', (boardId?: string) => ({ boardId }));
   passthrough(daemon, INTAKE_IPC.get, 'intake.get', (id: string) => ({ id }));
-  passthrough(daemon, INTAKE_IPC.items, 'intake.items', (flowId: string, status?: IntakeItemStatus, limit?: number) => ({
-    flowId,
-    ...(status === undefined ? {} : { status }),
-    ...(limit === undefined ? {} : { limit }),
-  }));
+  passthrough(daemon, INTAKE_IPC.items, 'intake.items', (flowId: string, status?: IntakeItemStatus, limit?: number) => ({ flowId, status, limit }));
   passthrough(daemon, INTAKE_IPC.trail, 'intake.trail', (itemId: string) => ({ itemId }));
   passthrough(daemon, INTAKE_IPC.origins, 'intake.origins');
   passthrough(daemon, INTAKE_IPC.testFire, 'intake.testFire', (flowId: string, itemId: string) => ({ flowId, itemId }));
@@ -28,8 +24,8 @@ export function registerIntakeIpc(daemon: DaemonLink): void {
   passthroughVoid(daemon, INTAKE_IPC.discard, 'intake.discard', (id: string) => ({ id }));
   passthrough(daemon, INTAKE_IPC.log, 'intake.log', (flowId: string, limit?: number) => ({ flowId, limit }));
   // A replay does nothing and writes nothing: the sheet shows what a change would do before it is saved.
-  passthrough(daemon, INTAKE_IPC.replay, 'intake.replay', (flowId: string, graph: IntakeGraph, nodeId?: string) => ({ flowId, graph, ...(nodeId === undefined ? {} : { nodeId }) }));
-  passthrough(daemon, INTAKE_IPC.answers, 'intake.answers', (flowId: string, nodeId: string, limit?: number) => ({ flowId, nodeId, ...(limit === undefined ? {} : { limit }) }));
+  passthrough(daemon, INTAKE_IPC.replay, 'intake.replay', (flowId: string, graph: IntakeGraph, nodeId?: string) => ({ flowId, graph, nodeId }));
+  passthrough(daemon, INTAKE_IPC.answers, 'intake.answers', (flowId: string, nodeId: string, limit?: number) => ({ flowId, nodeId, limit }));
   // Places and loose steps are no version: the daemon checks them and keeps them beside the flows.
   passthrough(daemon, INTAKE_IPC.arrange, 'intake.arrange', (id: string, places: Record<string, IntakePlace>) => ({ id, places }));
   passthrough(daemon, INTAKE_IPC.loose, 'intake.loose', (boardId: string) => ({ boardId }));

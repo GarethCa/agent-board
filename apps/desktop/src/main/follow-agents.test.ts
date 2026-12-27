@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import type { Agent, AgentState, Board, DaemonEvent, DaemonSettings } from '@agent-board/daemon/protocol';
+import { RPC_ERROR, type Agent, type AgentState, type Board, type DaemonEvent, type DaemonSettings, type NoticeChannel } from '@agent-board/daemon/protocol';
+import { DaemonRpcError } from '@agent-board/daemon/client';
 import type { AgentAlerts } from './alerts';
 import { followAgents, type FollowedLink } from './follow-agents';
 
@@ -13,17 +14,27 @@ const SETTINGS = { needsYouShows: 'explicit', notifications: true, notifyInFront
  * A daemon link whose `agent.list` answers from `listings` in turn (an Error rejects), its `settings.get` with
  * `SETTINGS`, its `boards.list` with `BOARDS`, its `boards.summary` with `shown` the board open, and that connects on a call when it is not connected, as the real link does. `calls` are its listings.
  */
-function fakeLink(listings: (Agent[] | Error)[], shown = { id: 'brd_1' }) {
+function fakeLink(listings: (Agent[] | Error)[], shown = { id: 'brd_1' }, tooOld = false) {
   const events = new Set<(event: DaemonEvent) => void>();
   const connected = new Set<() => void>();
   const disconnected = new Set<() => void>();
   let up = false;
   const calls: string[] = [];
+  /** How each `notices.get` asked for banners. */
+  const asked: unknown[] = [];
+  /** The channels each `notices.get` answers with, and what happens just before it does. */
+  const answers = { channels: [] as NoticeChannel[], before: () => {} };
   const link: FollowedLink = {
-    call: (async (method: string) => {
+    call: (async (method: string, params: unknown) => {
       if (method === 'settings.get') return SETTINGS;
       if (method === 'boards.list') return BOARDS;
       if (method === 'boards.summary') return [{ id: 'brd_1', open: shown.id === 'brd_1' }, { id: 'brd_2', open: shown.id === 'brd_2' }];
+      if (method === 'notices.get') {
+        if (tooOld) throw new DaemonRpcError(RPC_ERROR.methodNotFound, 'unknown method');
+        asked.push((params as { banners?: string }).banners);
+        answers.before();
+        return { channels: answers.channels };
+      }
       calls.push(method);
       if (!up) {
         up = true;
@@ -41,6 +52,8 @@ function fakeLink(listings: (Agent[] | Error)[], shown = { id: 'brd_1' }) {
   return {
     link,
     calls,
+    asked,
+    answers,
     emit: (event: DaemonEvent) => events.forEach((listener) => listener(event)),
     drop() {
       up = false;
@@ -53,18 +66,22 @@ function recordingAlerts() {
   const log: unknown[] = [];
   /** The boards each listing came with. */
   const boards: (readonly Board[] | undefined)[] = [];
+  /** Whether each listing said the daemon decides. */
+  const decides: (boolean | undefined)[] = [];
   const alerts: AgentAlerts = {
-    reset: (agents, settings, listed, boardShown) => {
+    reset: (agents, settings, listed, boardShown, daemonDecides) => {
+      decides.push(daemonDecides);
       boards.push(listed);
       log.push(['reset', agents.map((a) => a.sessionId), settings?.needsYouShows, boardShown]);
     },
+    show: (notification) => log.push(['show', notification.title]),
     updated: (a) => log.push(['updated', a.sessionId]),
     removed: (sessionId) => log.push(['removed', sessionId]),
     settingsChanged: (settings) => log.push(['settings', settings.needsYouShows]),
     boardsChanged: (changed) => log.push(['boards', changed.map((board) => board.name)]),
     boardShownChanged: (boardId) => log.push(['shown', boardId]),
   };
-  return { alerts, log, boards };
+  return { alerts, log, boards, decides };
 }
 
 const RETRY = [100, 200, 400];
@@ -180,5 +197,59 @@ describe('following the agents', () => {
     await vi.advanceTimersByTimeAsync(100 + 200 + 400 + 400 + 400);
 
     expect(calls).toHaveLength(6);
+  });
+
+  it('asks for the daemon\'s banners on every connection, and shows each it sends', async () => {
+    const { link, asked, emit, drop } = fakeLink([[], []]);
+    const { alerts, log, decides } = recordingAlerts();
+
+    followAgents(link, alerts, RETRY);
+    await vi.runAllTimersAsync();
+    emit({ type: 'notice.show', id: 'n1', notification: { sessionId: 'a', kind: 'flagged', name: 'Ada', title: 'Ada needs you', body: 'Look' } });
+    drop();
+    await vi.runAllTimersAsync();
+
+    expect(asked).toEqual(['by-switch', 'by-switch']);
+    expect(decides).toEqual([true, true]);
+    expect(log).toContainEqual(['show', 'Ada needs you']);
+  });
+
+  it('gives what the channels are now on every connection and update, but no answer that an update overtook', async () => {
+    const channels = (...ids: string[]) => ids.map((id) => ({ id }) as NoticeChannel);
+    const updated = (...ids: string[]) => ({ type: 'notices.updated', notices: { channels: channels(...ids) } }) as DaemonEvent;
+    const { link, emit, drop, answers } = fakeLink([[], []]);
+    const seen: string[][] = [];
+    const watch = { seen: (now: readonly NoticeChannel[]) => void seen.push(now.map(({ id }) => id)) };
+
+    answers.channels = channels('a');
+    followAgents(link, recordingAlerts().alerts, RETRY, watch);
+    await vi.runAllTimersAsync();
+    emit(updated('a', 'b'));
+    expect(seen).toEqual([['a'], ['a', 'b']]);
+
+    drop();
+    await vi.advanceTimersByTimeAsync(99);
+    answers.before = () => emit(updated('c'));
+    await vi.runAllTimersAsync();
+    expect(seen).toEqual([['a'], ['a', 'b'], ['c']]);
+  });
+
+  it('asks for them by the switch', async () => {
+    const { link, asked } = fakeLink([[]]);
+
+    followAgents(link, recordingAlerts().alerts, RETRY);
+    await vi.runAllTimersAsync();
+
+    expect(asked).toEqual(['by-switch']);
+  });
+
+  it('leaves the deciding to the app with a daemon too old to do it', async () => {
+    const { link } = fakeLink([[agent('a', 'idle')]], undefined, true);
+    const { alerts, decides } = recordingAlerts();
+
+    followAgents(link, alerts, RETRY);
+    await vi.runAllTimersAsync();
+
+    expect(decides).toEqual([false]);
   });
 });

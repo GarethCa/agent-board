@@ -8,7 +8,7 @@ import { execFile, spawn, spawnSync } from 'node:child_process';
 import { McpClient, type McpServerConfig, type McpToolResult } from './mcp.ts';
 import type { HarnessName } from './paths.ts';
 import type { PrintRequest } from './print.ts';
-import { CODEX_START_SCREENS, codexComposer, codexLoadingComposer, codexStartScreen, isCodexStartScreen } from './codex-screens.ts';
+import { CODEX_START_SCREENS, codexComposer, codexEditPrompt, codexLoadingComposer, codexStartScreen, isCodexStartScreen } from './codex-screens.ts';
 import * as demo from './demo.ts';
 import { drawRateLimitMenu, rateLimitMenuRows, RATE_LIMIT_CONTINUE, RATE_LIMIT_STOP_ROW } from './rate-limit-menu.ts';
 import { SPINNER_LINE, drawPromptBox, drawTrustScreen } from './trust-screen.ts';
@@ -61,16 +61,27 @@ function writeOnStop(): void {
   }
 }
 
+/** Claude's rate-limit menu on screen: its rows, and under a terminal the keys of the pick, already being read. */
+interface RateLimitMenu {
+  rows: string[];
+  keys: Promise<string> | undefined;
+}
+
+/** Gives its terminal the `set` settings, and the `restore` ones as the process exits; nothing without a terminal. */
+function sttyUntilExit(set: string[], restore: string[]): void {
+  if (!process.stdin.isTTY) return;
+  const stty = (settings: string[]) => spawnSync('stty', settings, { stdio: [process.stdin, 'ignore', 'ignore'] });
+  stty(set);
+  process.once('exit', () => stty(restore));
+}
+
 /**
  * Stops the terminal echoing what is typed while the session runs, as the real TUIs (which read their keys raw) don't
  * echo it: a demo's screen shows each prompt once, as its own `>` line, and not the board's typing of it, paste
  * markers and all. Lines are still read whole. Echo comes back as the process exits, for the shell its pane drops into.
  */
 function quietTerminal(): void {
-  if (!process.stdin.isTTY) return;
-  const stty = (setting: string) => spawnSync('stty', [setting], { stdio: [process.stdin, 'ignore', 'ignore'] });
-  stty('-echo');
-  process.once('exit', () => stty('echo'));
+  sttyUntilExit(['-echo'], ['echo']);
 }
 
 /**
@@ -79,10 +90,7 @@ function quietTerminal(): void {
  * still interrupts, as a signal. Line editing comes back as the process exits, for the shell its pane drops into.
  */
 function keysAsTheyCome(): void {
-  if (!process.stdin.isTTY) return;
-  const stty = (setting: string) => spawnSync('stty', [setting], { stdio: [process.stdin, 'ignore', 'ignore'] });
-  stty('-icanon');
-  process.once('exit', () => stty('icanon'));
+  sttyUntilExit(['-icanon'], ['icanon']);
 }
 
 /**
@@ -91,10 +99,7 @@ function keysAsTheyCome(): void {
  * the process exits, for the shell its pane drops into.
  */
 function ownClearKey(): void {
-  if (!process.stdin.isTTY) return;
-  const stty = (...settings: string[]) => spawnSync('stty', settings, { stdio: [process.stdin, 'ignore', 'ignore'] });
-  stty('kill', 'undef');
-  process.once('exit', () => stty('kill', '^U'));
+  sttyUntilExit(['kill', 'undef'], ['kill', '^U']);
 }
 
 /**
@@ -160,6 +165,19 @@ export interface BackgroundRun {
   report(midTurn?: boolean): void;
 }
 
+/** A workflow the session left running in the background (Claude). */
+export interface WorkflowLaunchCall {
+  taskId: string;
+  toolUseId: string;
+  runId: string;
+  name: string;
+}
+
+export interface FakeWorkflowRun {
+  /** Its agents still at work finish, and Claude queues its notice of the end, then starts a turn with it. */
+  end(status: string): { takeUp(): void };
+}
+
 /** Writes the harness's own transcript JSONL format. */
 export interface Transcript {
   readonly path: string;
@@ -185,6 +203,10 @@ export interface Transcript {
   queuedPrompt?(text: string): void;
   /** A background command's report, starting a turn or, `midTurn`, taken at a step of one (Claude's `<task-notification>`). */
   backgroundReport?(report: BackgroundReport, midTurn: boolean): void;
+  /** The folder of a workflow's run, with one of its two agents done (Claude). */
+  workflowStarted?(runId: string): void;
+  /** Queues the notice of a workflow's end, and returns what gives it to the model. */
+  workflowEnded?(launch: WorkflowLaunchCall, status: string): () => void;
   /** The user interrupted the turn at a tool call's dialog (Claude's `[Request interrupted by user for tool use]`). */
   interruptedForToolUse?(): void;
 }
@@ -215,7 +237,7 @@ export interface Dialect {
   interruptEvent: boolean;
   /** Fires `StopFailure` when the API call fails. Claude only. */
   stopFailureEvent: boolean;
-  /** Adds `model` to every hook input and `turn_id` to turn-scoped ones. Codex only. */
+  /** Adds `model` to every hook input and `turn_id` to turn-scoped ones (Codex); else `prompt_id`, once there has been a prompt (Claude). */
   modelAndTurnIdFields: boolean;
   /** Adds `permission_suggestions` to PermissionRequest. Claude only. */
   permissionSuggestions: boolean;
@@ -529,6 +551,11 @@ export class FakeSession {
     this.turnId = randomUUID();
   }
 
+  /** The folder it runs in. */
+  get cwd(): string {
+    return this.dialect.cwd;
+  }
+
   /** How long a session sits at its prompt before its `idle_prompt` (`FAKE_HARNESS_IDLE_NOTIFY_MS`). */
   get idleNotifyMs(): number {
     return this.dialect.idleNotifyMs;
@@ -679,20 +706,11 @@ export class FakeSession {
   private async takeQueued(): Promise<void> {
     const write = this.dialect.transcript.queuedPrompt?.bind(this.dialect.transcript);
     if (!this.queueMidTurn || write === undefined) return;
-    while (await this.lineWaiting()) {
+    while (await this.lineTyped(setImmediate)) {
       const line = await this.readLine();
       if (line === undefined) return;
       if (line.trim() !== '') write(line);
     }
-  }
-
-  /** Whether a line typed at it is there to read now, without waiting for one. */
-  private async lineWaiting(): Promise<boolean> {
-    this.nextLine ??= this.lines.next();
-    let ready = false;
-    void this.nextLine.then(() => (ready = true));
-    await new Promise((resolve) => setImmediate(resolve));
-    return ready;
   }
 
   /**
@@ -739,6 +757,28 @@ export class FakeSession {
     const report = (midTurn = false) =>
       this.dialect.transcript.backgroundReport?.({ taskId, toolUseId: id, command, exitCode: child.exitCode }, midTurn);
     return { ended, report };
+  }
+
+  /**
+   * Launches a workflow of two phases and two agents as Claude's `Workflow` tool does: the call returns at once, and the
+   * run goes on until the scenario ends it. Nothing really runs. Undefined for Codex, which has none.
+   */
+  async launchWorkflow(name: string): Promise<FakeWorkflowRun | undefined> {
+    const { transcript } = this.dialect;
+    if (transcript.workflowStarted === undefined) return undefined;
+    const hex = randomUUID().replaceAll('-', '');
+    const launch: WorkflowLaunchCall = { taskId: `w${hex.slice(0, 8)}`, toolUseId: toolUseId(), runId: `wf_${hex.slice(8, 16)}-${hex.slice(16, 19)}`, name };
+    const script = `export const meta = { name: '${name}', description: 'Two agents.', phases: [{ title: 'Read' }, { title: 'Check' }] }\n`;
+    const { taskId, runId } = launch;
+    const response = { status: 'async_launched', taskId, taskType: 'local_workflow', workflowName: name, runId, summary: 'Two agents.' };
+    transcript.workflowStarted(runId);
+    await this.runTool('Workflow', { script }, response, false, undefined, launch.toolUseId);
+    return {
+      end: (status) => {
+        const takeUp = transcript.workflowEnded?.(launch, status);
+        return { takeUp: () => takeUp?.() };
+      },
+    };
   }
 
   /** Whether a command left running in the background reports back when it ends, starting a turn (Claude). */
@@ -1027,9 +1067,12 @@ export class FakeSession {
   /**
    * Draws what Claude shows once a turn hit its usage limit, by `FAKE_HARNESS_RATE_LIMIT_SCREEN` (`rate-limit-menu.ts`):
    * `prompt` puts `continue` at its prompt, for Enter to submit; `menu` (or `menu-credits-first`, its rows in the other
-   * order) opens its menu, whose rows it returns for `answerRateLimitMenu`. None by default: just the error.
+   * order) opens its menu, which it returns for `answerRateLimitMenu`. None by default: just the error.
+   *
+   * Under a terminal the menu's keys are read from before it is drawn: one pressed while the `StopFailure` hook still
+   * runs would otherwise go to the line reader alone.
    */
-  private drawRateLimitScreen(): string[] | undefined {
+  private drawRateLimitScreen(): RateLimitMenu | undefined {
     const screen = process.env.FAKE_HARNESS_RATE_LIMIT_SCREEN ?? '';
     if (screen === 'prompt') {
       this.prefilled = RATE_LIMIT_CONTINUE;
@@ -1038,16 +1081,17 @@ export class FakeSession {
     }
     if (screen !== 'menu' && screen !== 'menu-credits-first') return undefined;
     const rows = rateLimitMenuRows(screen === 'menu' ? 'stop-first' : 'credits-first');
+    const keys = process.stdin.isTTY ? this.readKeys() : undefined;
     this.print(`${drawRateLimitMenu(rows).join('\n')}\n`);
-    return rows;
+    return { rows, keys };
   }
 
   /**
-   * Reads the arrows and Enter of one pick on the rate-limit menu with `rows`, and closes it, saying what the pick did:
-   * the stop row leaves an empty prompt, any other row opens a page and leaves it too.
+   * Takes the arrows and Enter of one pick on the rate-limit menu, and closes it, saying what the pick did: the stop row
+   * leaves an empty prompt, any other row opens a page and leaves it too.
    */
-  private async answerRateLimitMenu(rows: string[]): Promise<void> {
-    const keys = await this.readKeys();
+  private async answerRateLimitMenu({ rows, keys: pressed }: RateLimitMenu): Promise<void> {
+    const keys = await (pressed ?? this.readKeys());
     // Ink draws over the menu as it closes: here the screen is cleared.
     this.print('\x1b[2J\x1b[H');
     // Escape is its cancel: it picks no row, and leaves an empty prompt (Claude puts `continue` there only while its own
@@ -1071,6 +1115,7 @@ export class FakeSession {
    */
   private async trustScreen(): Promise<void> {
     let on: 'no' | 'yes' = 'no';
+    this.takeKeysRaw();
     this.printLines(drawTrustScreen(this.dialect.cwd, on));
     let held = '';
     for (;;) {
@@ -1081,6 +1126,7 @@ export class FakeSession {
         for (const [arrow] of keys.matchAll(/\x1b\[[AB]/g)) on = arrow.endsWith('B') ? 'yes' : 'no';
       }
       if (/[\r\n]/.test(keys)) break;
+      this.takeKeysRaw();
       this.print('\x1b[2J\x1b[H');
       this.printLines(drawTrustScreen(this.dialect.cwd, on));
     }
@@ -1098,13 +1144,21 @@ export class FakeSession {
   }
 
   /**
+   * Raw mode, before a menu is drawn, as the real TUIs are in by then: on macOS a key typed at a menu already on screen
+   * but not yet raw stays in the terminal's line buffer, and is never read.
+   */
+  private takeKeysRaw(): void {
+    if (process.stdin.isTTY) process.stdin.setRawMode(true);
+  }
+
+  /**
    * The keys of one pick in a menu, as a TUI reads them: under a terminal, raw, so a lone Escape arrives as typed;
    * piped, a line. Each key also reaches the line reader, which holds them until the next line: that line drops them.
    */
   private async readKeys(): Promise<string> {
     const input = process.stdin;
     if (!input.isTTY) return (await this.readRawLine()) ?? '';
-    input.setRawMode(true);
+    this.takeKeysRaw();
     const keys = await new Promise<string>((resolve) => input.once('data', (chunk: Buffer | string) => resolve(chunk.toString())));
     input.setRawMode(false);
     this.heldKeys = keys.replace(/[\r\n]/g, '');
@@ -1172,7 +1226,7 @@ export class FakeSession {
     if (at === undefined) return undefined;
     await new Promise((resolve) => setTimeout(resolve, Math.max(0, at - Date.now())));
     const lines: string[] = [];
-    while (await this.lineTyped()) {
+    while (await this.lineTyped(setTimeout)) {
       const line = await this.readLine();
       if (line === undefined) break;
       if (line.trim() !== '') lines.push(line);
@@ -1182,10 +1236,10 @@ export class FakeSession {
     return lines.join('\n');
   }
 
-  /** Whether a whole line is waiting to be read now: one typed already, its Enter too. */
-  private async lineTyped(): Promise<boolean> {
+  /** Whether a whole line is waiting to be read now, one typed already, its Enter too: there before `timer`, given no delay, fires. */
+  private async lineTyped(timer: (fired: () => void) => unknown): Promise<boolean> {
     this.nextLine ??= this.lines.next();
-    return Promise.race([this.nextLine.then(() => true), new Promise<boolean>((resolve) => setTimeout(() => resolve(false), 0))]);
+    return Promise.race([this.nextLine.then(() => true), new Promise<boolean>((resolve) => timer(() => resolve(false)))]);
   }
 
   /**
@@ -1302,6 +1356,38 @@ export class FakeSession {
   /** Tools the user allowed for the session (an allow carrying `updatedPermissions`), which are not asked about again. */
   private readonly allowedForSession = new Set<string>();
 
+  /** Files the user told Codex not to ask about again, by absolute path. */
+  private readonly filesAllowedForSession = new Set<string>();
+
+  /**
+   * Codex's own prompt over the edit `patch`, for each file it touches: `y` allows it, `a` allows its files for the
+   * session, Enter takes the row its pointer is on (the first); any other key it knows (Escape, `n`) refuses it. Files
+   * all allowed for the session already are not asked about, which it looks at only after its hooks have run.
+   */
+  private async askCodexEdit(patch: string): Promise<boolean> {
+    const files = [...patch.matchAll(/^\*\*\* (?:Add File|Update File|Delete File|Move to): (.+)$/gm)].map(([, path = '']) => resolve(this.dialect.cwd, path));
+    // `FAKE_HARNESS_PATCH_ASKS_AGAIN=1`: it asks all the same, as Codex does to try again an edit its sandbox refused.
+    const allowed = files.every((file) => this.filesAllowedForSession.has(file));
+    if (allowed && process.env.FAKE_HARNESS_PATCH_ASKS_AGAIN !== '1') return true;
+    this.takeKeysRaw();
+    this.printLines(codexEditPrompt(files, allowed ? 'command failed; retry without sandbox?' : undefined));
+    for (;;) {
+      const typed = await this.untilInterrupted(this.readKeys());
+      // Nothing at all is its input closed.
+      if (typed === '') return false;
+      // One read can bring several keys, as one pressed before the prompt was up; an arrow's three characters are one key.
+      // eslint-disable-next-line no-control-regex -- the arrow keys' escape sequences
+      for (const [key] of typed.matchAll(/\x1b\[[\d;]*[A-Za-z~]|[^]/g)) {
+        if (key === 'a') {
+          for (const file of files) this.filesAllowedForSession.add(file);
+          this.print('  ⎿ Allowed these files for the session\n');
+        }
+        if (key === 'a' || key === 'y' || key === '\r') return true;
+        if (key === 'n' || key === '\x1b' || key === '\x03') return false;
+      }
+    }
+  }
+
   private async askPermission(name: string, input: Record<string, unknown>, inside?: SubagentScope): Promise<boolean> {
     if (this.allowedForSession.has(name)) return true;
     const fields: Record<string, unknown> = { ...inside, tool_name: name, tool_input: input };
@@ -1339,6 +1425,7 @@ export class FakeSession {
         this.print(`  ⎿ Allowed ${name} for the session\n`);
       }
       if (decision) return decision === 'allow';
+      if (this.dialect.harness === 'codex' && name === 'apply_patch' && typeof input.command === 'string') return this.askCodexEdit(input.command);
       if (!alongside) await this.showPermissionPrompt(name, input);
     }
     const answer = 'line' in first ? first.line : await this.readLine();
@@ -1405,7 +1492,7 @@ export class FakeSession {
     if (this.dialect.modelAndTurnIdFields) {
       payload.model = this.dialect.model;
       if (this.turnId && !SESSION_SCOPED.has(event)) payload.turn_id = this.turnId;
-    }
+    } else if (this.turnId) payload.prompt_id = this.turnId;
     Object.assign(payload, fields);
     const field = MATCH_FIELD[event];
     const matchValue = field === undefined ? undefined : String(payload[field]);

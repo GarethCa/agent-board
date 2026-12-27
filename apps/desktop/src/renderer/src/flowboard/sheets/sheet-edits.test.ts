@@ -3,7 +3,6 @@ import type { IntakeGraph } from '@agent-board/daemon/protocol';
 import {
   addRouterRow,
   addRuleTest,
-  centsWords,
   changeStep,
   durationWords,
   goesToChoices,
@@ -192,14 +191,6 @@ describe('words', () => {
     expect(durationWords('2026-12-14T09:00:00Z', now)).toBe('3 h');
     expect(durationWords('2026-12-11T12:00:00Z', now)).toBe('3 days');
     expect(durationWords('2026-12-13T12:00:00Z', now)).toBe('1 day');
-  });
-
-  it('says a cost in cents, or dollars from one', () => {
-    expect(centsWords(0.004)).toBe('0.4¢');
-    expect(centsWords(0.02)).toBe('2¢');
-    expect(centsWords(0.125)).toBe('12.5¢');
-    expect(centsWords(1)).toBe('$1');
-    expect(centsWords(0)).toBe('0¢');
   });
 });
 

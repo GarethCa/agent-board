@@ -1,7 +1,8 @@
 import { createHash } from 'node:crypto';
 import { readFile, realpath, stat } from 'node:fs/promises';
-import { isAbsolute, relative, resolve, sep } from 'node:path';
+import { isAbsolute, relative, resolve } from 'node:path';
 import type { FlowCommandPlan } from './protocol.ts';
+import { isInside } from './user-files.ts';
 
 /** The most files a plan hashes, and the biggest it reads: a plan names a script or two, not a tree. */
 const MAX_PLAN_FILES = 5;
@@ -42,8 +43,8 @@ async function namedFiles(text: string, worktree: string): Promise<string[]> {
     if (!/^\.{0,2}\/?[\w.-]+(\/[\w.-]+)*$/.test(path) || !/[/.]/.test(path) || isAbsolute(path)) continue;
     const real = await realpath(resolve(worktree, path)).catch(() => undefined);
     if (real === undefined) continue;
+    if (!isInside(root, real)) continue;
     const within = relative(root, real);
-    if (within === '' || within === '..' || within.startsWith(`..${sep}`) || isAbsolute(within)) continue;
     const stats = await stat(real).catch(() => undefined);
     if (stats?.isFile() !== true || stats.size > MAX_PLAN_FILE_BYTES || found.includes(within)) continue;
     found.push(within);

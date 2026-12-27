@@ -12,8 +12,8 @@ import { deliverSend, HELD_DELIVERIES } from './deliver-send.ts';
 import { MESSAGE_RULES, planMessage, sendTargetOf } from './message-plan.ts';
 import { invalidParams, optionalBooleanParam, optionalStringParam, paramsObject, stringParam } from './params.ts';
 import { pressText } from './press-message.ts';
-import { MAX_PRESS_NOTE, MAX_PRESS_REPLY, type Finding, type PressState, type ReviewButton, type ReviewPage, type ReviewPress } from './protocol.ts';
-import type { ReviewPageStore } from './review-page.ts';
+import { MAX_PRESS_NOTE, MAX_PRESS_REPLY, type PressState, type ReviewButton, type ReviewPage, type ReviewPress } from './protocol.ts';
+import { findingsOf, type ReviewPageStore } from './review-page.ts';
 
 /**
  * How a press reaches its agent: `send`'s way. `send` resolves `sent` once a turn is starting on it (typed at its prompt,
@@ -209,10 +209,6 @@ function buttonOf(page: ReviewPage, buttonId: string, findingId: string | null):
   const button = buttons.find((one) => one.id === buttonId);
   if (button === undefined) throw invalidParams(`the review page of ${page.pr} has no button ${buttonId}${findingId === null ? ' on its tab foot' : ` on finding ${findingId}`}`);
   return button;
-}
-
-function findingsOf(page: ReviewPage): Finding[] {
-  return page.tabs.flatMap((tab) => tab.blocks.flatMap((block) => (block.kind === 'findings' ? block.items : [])));
 }
 
 /** A press's id, as `press:<id>` or bare. */

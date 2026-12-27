@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { READING_WIDTHS, columnFills, readingWidthFrom } from './reading-width';
+import { columnFills, readingWidthFrom } from './reading-width';
 
 describe('the reading width', () => {
   it('is the column unless full width was saved', () => {
@@ -12,9 +12,5 @@ describe('the reading width', () => {
     expect(columnFills(715, 600)).toBe(true);
     expect(columnFills(715, 715.5)).toBe(true);
     expect(columnFills(715, 1200)).toBe(false);
-  });
-
-  it('offers the column and full width, in that order', () => {
-    expect(READING_WIDTHS.map((option) => option.id)).toEqual(['column', 'full']);
   });
 });

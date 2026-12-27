@@ -1,11 +1,10 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
-import { DaemonRpcError } from '../src/client.ts';
 import { readBoard } from '../src/board-ops.ts';
 import { paneIds } from '../src/pane-layout.ts';
 import type { Shell, ShellOwner } from '../src/protocol.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, rejects } from './helpers.ts';
 
 async function setup(options: { dataDir?: string; home?: string } = {}) {
   const dataDir = options.dataDir ?? tempDataDir();
@@ -16,15 +15,6 @@ async function setup(options: { dataDir?: string; home?: string } = {}) {
 
 const ownerOf = (tile: Shell): ShellOwner => ({ kind: 'shell', id: tile.id });
 const tabsOf = (shells: Shell[], tileId: string) => shells.filter((shell) => shell.owner?.kind === 'shell' && shell.owner.id === tileId);
-
-const rejects = async (call: Promise<unknown>, message: RegExp) => {
-  const error = await call.then(
-    () => undefined,
-    (thrown: unknown) => thrown,
-  );
-  expect(error).toBeInstanceOf(DaemonRpcError);
-  expect((error as Error).message).toMatch(message);
-};
 
 describe("a shell tile's tabs", () => {
   it("opens a tab in the tile's folder, owned by the tile and no tile of its own, its first tab the tile's own panes", async () => {

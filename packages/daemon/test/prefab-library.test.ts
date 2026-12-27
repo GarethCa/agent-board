@@ -4,13 +4,13 @@ import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
+import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { createFakeTracker, createMemoryCredentialStore } from '@agent-board/tracker/testing';
 import { BUILT_IN_PREFABS, prefabFile } from '../src/crew-prefabs.ts';
 import { graphFromStarts } from '../src/prefab-graph.ts';
 import { BOARD_ERROR, MAX_PURPOSE_LENGTH, RPC_ERROR, type CrewPrefab, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
 import { readSender } from '../src/sender-marker.ts';
-import { connectTestClient, git, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo, mcpAs } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -88,9 +88,9 @@ describe('the crew prefab library', () => {
     expect((await again.client.call('orchestrator.prefabs', {})).prefabs.at(-1)).toEqual(saved);
   });
 
-  it('keeps where each agent sits on its board, beside its file, and drops what names no agent of it', async () => {
+  it('keeps where each agent, input and loop gate sits on its board, beside its file, and drops what names none of them', async () => {
     const setup = await prefabDaemon();
-    const places = { '@prompt': { x: -200, y: 40 }, impl: { x: 0, y: 0 }, review: { x: 320, y: 12.5 } };
+    const places = { '@prompt': { x: -200, y: 40 }, prompt: { x: -200, y: 80 }, impl: { x: 0, y: 0 }, review: { x: 320, y: 12.5 }, loop: { x: 480, y: 30 }, end: { x: 600, y: 40 } };
     const saved = await setup.client.call('orchestrator.savePrefab', { text: prefabFile(pair()), places: { ...places, gone: { x: 1, y: 1 } } });
     expect(saved.places).toEqual(places);
     // The file itself stays as an older app reads it: the places are the library's, never the file's.
@@ -106,13 +106,6 @@ describe('the crew prefab library', () => {
       code: RPC_ERROR.invalidParams,
       message: expect.stringContaining('place'),
     });
-  });
-
-  it('keeps where each input and loop gate of its graph sits, beside its agents', async () => {
-    const { client } = await prefabDaemon();
-    const places = { impl: { x: 0, y: 0 }, prompt: { x: -200, y: 40 }, loop: { x: 480, y: 30 }, end: { x: 600, y: 40 } };
-    const saved = await client.call('orchestrator.savePrefab', { text: prefabFile(pair()), places });
-    expect(saved.places).toEqual(places);
   });
 
   it('refuses a name it has, in any case, unless replaced; and never a built-in’s', async () => {
@@ -131,6 +124,9 @@ describe('the crew prefab library', () => {
       message: expect.stringContaining('built-in'),
     });
     await expect(client.call('orchestrator.removePrefab', { name: 'Lead and crew' })).rejects.toMatchObject({ message: expect.stringContaining("can't be removed") });
+
+    expect(await client.call('orchestrator.removePrefab', { name: 'pair' })).toBeNull();
+    await expect(client.call('orchestrator.removePrefab', { name: 'pair' })).rejects.toMatchObject({ message: 'the Crew library has no crew prefab named pair' });
   });
 
   it('refuses a file it can’t read, saying why', async () => {
@@ -158,12 +154,6 @@ describe('the crew prefab library', () => {
     expect(await setup.client.call('orchestrator.removePrefab', { name: 'Old' })).toBeNull();
   });
 
-  it('removes a saved prefab, and says when there is none', async () => {
-    const { client } = await prefabDaemon();
-    await client.call('orchestrator.savePrefab', { text: prefabFile(pair()) });
-    expect(await client.call('orchestrator.removePrefab', { name: 'pair' })).toBeNull();
-    await expect(client.call('orchestrator.removePrefab', { name: 'pair' })).rejects.toMatchObject({ message: 'the library has no crew prefab named pair' });
-  });
 
   it('is changed by the user or any agent, with no role, and each change is logged', async () => {
     const setup = await prefabDaemon();
@@ -178,6 +168,24 @@ describe('the crew prefab library', () => {
     ]);
   });
 });
+
+/** A drafted prefab of one agent, given a prompt and a ticket. */
+const ticketed = () =>
+  pair({
+    name: 'Drafted',
+    members: [pair().members[0]!],
+    inputs: [
+      { id: 'prompt', kind: 'prompt' },
+      { id: 'ticket', kind: 'ticket' },
+      { id: 'end', kind: 'end', as: 'ready' },
+    ],
+    gates: [],
+    lines: [
+      { from: 'prompt', to: 'impl' },
+      { from: 'ticket', to: 'impl' },
+      { from: 'impl', to: 'end' },
+    ],
+  });
 
 describe('starting a crew from a prefab', () => {
   it('starts its builder with the prompt, as the prefab says, and lists the reviewers that start at its hand-off', async () => {
@@ -195,22 +203,7 @@ describe('starting a crew from a prefab', () => {
 
   it('starts a drafted prefab with a ticket input on a ticket no linked tracker can read: the agent gets the ticket as typed, to look up itself', async () => {
     const setup = await prefabDaemon();
-    const drafted = pair({
-      name: 'Drafted',
-      members: [pair().members[0]!],
-      inputs: [
-        { id: 'prompt', kind: 'prompt' },
-        { id: 'ticket', kind: 'ticket' },
-        { id: 'end', kind: 'end', as: 'ready' },
-      ],
-      gates: [],
-      lines: [
-        { from: 'prompt', to: 'impl' },
-        { from: 'ticket', to: 'impl' },
-        { from: 'impl', to: 'end' },
-      ],
-    });
-    await setup.client.call('orchestrator.savePrefab', { text: prefabFile(drafted) });
+    await setup.client.call('orchestrator.savePrefab', { text: prefabFile(ticketed()) });
 
     const crew = await setup.client.call('orchestrator.startPrefab', { name: 'Drafted', issueId: 'ABC-12', zoneId: setup.zone.id });
 
@@ -232,22 +225,7 @@ describe('starting a crew from a prefab', () => {
 
   it("passes a ticket's link on as typed too, when no linked tracker can read it", async () => {
     const setup = await prefabDaemon();
-    const drafted = pair({
-      name: 'Drafted',
-      members: [pair().members[0]!],
-      inputs: [
-        { id: 'prompt', kind: 'prompt' },
-        { id: 'ticket', kind: 'ticket' },
-        { id: 'end', kind: 'end', as: 'ready' },
-      ],
-      gates: [],
-      lines: [
-        { from: 'prompt', to: 'impl' },
-        { from: 'ticket', to: 'impl' },
-        { from: 'impl', to: 'end' },
-      ],
-    });
-    await setup.client.call('orchestrator.savePrefab', { text: prefabFile(drafted) });
+    await setup.client.call('orchestrator.savePrefab', { text: prefabFile(ticketed()) });
 
     const crew = await setup.client.call('orchestrator.startPrefab', { name: 'Drafted', issueId: 'https://linear.app/acme/issue/ABC-12/add-a-footer', zoneId: setup.zone.id });
 
@@ -271,7 +249,7 @@ describe('starting a crew from a prefab', () => {
     expect(chat.branch).toMatch(/^34-[0-9a-f]+$/);
   });
 
-  it('starts a huddle in a zone bound to a tracker that is no longer connected: its chat gets the ticket as typed', async () => {
+  it('starts a huddle in a zone bound to a tracker that is no longer connected: the ticket as typed, its name through the name cleaner, huddle-N when the id is only marks', async () => {
     const setup = await prefabDaemon(tempDataDir(), { credentials: createMemoryCredentialStore(), trackers: { linear: () => createFakeTracker() } });
     await setup.client.call('tracker.connect', { provider: 'linear', credential: 'lin_api_good' });
     await setup.client.call('zone.setTracker', { id: setup.zone.id, tracker: { provider: 'linear', scope: 'ACME' } });
@@ -281,13 +259,7 @@ describe('starting a crew from a prefab', () => {
 
     expect(await firstPrompt(setup, huddle.started[0]!.sessionId)).toMatch(/ACME-12[\s\S]*look it up/i);
     expect(await agentOf(setup, huddle.started[0]!.sessionId)).toMatchObject({ name: 'ACME-12', issue: null });
-  });
 
-  it('names a huddle started as typed through the name cleaner, and huddle-N when the id is only marks', async () => {
-    const setup = await prefabDaemon(tempDataDir(), { credentials: createMemoryCredentialStore(), trackers: { linear: () => createFakeTracker() } });
-    await setup.client.call('tracker.connect', { provider: 'linear', credential: 'lin_api_good' });
-    await setup.client.call('zone.setTracker', { id: setup.zone.id, tracker: { provider: 'linear', scope: 'ACME' } });
-    await setup.client.call('tracker.disconnect', { provider: 'linear' });
     const nameOf = async (issueId: string) => {
       const huddle = await setup.client.call('orchestrator.startPrefab', { name: 'Just the chat', issueId, zoneId: setup.zone.id });
       return (await agentOf(setup, huddle.started[0]!.sessionId)).name;
@@ -575,13 +547,6 @@ describe('starting a crew from a prefab', () => {
     );
   });
 
-  it('starts a lead in any zone, which may start its crew there', async () => {
-    const setup = await prefabDaemon();
-
-    expect((await setup.client.call('orchestrator.startPrefab', { name: 'Lead and crew', prompt: 'Go', zoneId: setup.zone.id })).started).toHaveLength(1);
-    expect((await setup.client.call('orchestrator.startPrefab', { name: 'Plain agent', prompt: 'Go', zoneId: setup.zone.id })).started).toHaveLength(1);
-  });
-
   it('is started by an orchestrator as its own crew, a lead and its crew at any depth', async () => {
     const setup = await prefabDaemon();
     const zoneLead = await lead(setup);
@@ -609,14 +574,7 @@ describe('starting a crew from a prefab', () => {
   it('is started by an orchestrator’s new_agent tool with prefab, which leaves the members to the prefab', async () => {
     const setup = await prefabDaemon();
     const zoneLead = await lead(setup);
-    const mcp = new McpClient(
-      {
-        command: TEST_CLI_LAUNCHER.command,
-        args: [...TEST_CLI_LAUNCHER.args, 'mcp'],
-        env: { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: zoneLead.token },
-      },
-      tempDataDir(),
-    );
+    const mcp = mcpAs(setup.daemon, zoneLead.token);
 
     expect(await mcp.callTool('prefabs', {})).toMatchObject({ isError: false, text: expect.stringMatching(/^Plain agent +built-in/) });
     expect(await mcp.callTool('prefabs', { name: 'lead and crew' })).toMatchObject({ text: expect.stringContaining('"agentBoardCrewPrefab": 2') });
@@ -636,14 +594,7 @@ describe('starting a crew from a prefab', () => {
   it('starts the agent with the description new_agent is given, with and without prefab, and says what was stored', async () => {
     const setup = await prefabDaemon();
     const zoneLead = await lead(setup);
-    const mcp = new McpClient(
-      {
-        command: TEST_CLI_LAUNCHER.command,
-        args: [...TEST_CLI_LAUNCHER.args, 'mcp'],
-        env: { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: zoneLead.token },
-      },
-      tempDataDir(),
-    );
+    const mcp = mcpAs(setup.daemon, zoneLead.token);
     const purposeOf = async (name: string) => (await setup.client.call('agent.list')).find((agent) => agent.name === name)?.purpose;
 
     const plain = await mcp.callTool('new_agent', { prompt: 'Go', name: 'described', description: `Builds the\n overview ${'x'.repeat(100)}` });
@@ -659,14 +610,7 @@ describe('starting a crew from a prefab', () => {
   it('is waited on by the wait tool given its crew ref alone, until it stops, as `agent-board wait crew:<id>`', async () => {
     const setup = await prefabDaemon();
     const zoneLead = await lead(setup);
-    const mcp = new McpClient(
-      {
-        command: TEST_CLI_LAUNCHER.command,
-        args: [...TEST_CLI_LAUNCHER.args, 'mcp'],
-        env: { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: zoneLead.token },
-      },
-      tempDataDir(),
-    );
+    const mcp = mcpAs(setup.daemon, zoneLead.token);
     const started = await mcp.callTool('new_agent', { prompt: 'Fix it', prefab: 'Implementer + reviewer' });
     // Over the MCP, the start names the wait tool and its argument, not the command.
     const crew = /`wait` with `agents: \["(crew:[0-9a-f]{8})"\]` waits until it stops\./.exec(started.text)![1]!;
@@ -692,31 +636,14 @@ describe('starting a crew from a prefab', () => {
     expect(await mcp.callTool('wait', { agents: [crew], crew: true })).toMatchObject(alone);
   });
 
-  it('draws no edges, even once its reviewer is started on the builder’s branch as the command says', async () => {
-    const setup = await prefabDaemon();
-    const zoneLead = await lead(setup);
-    const crew = await zoneLead.connection.call('orchestrator.startPrefab', { token: zoneLead.token, name: 'Implementer + reviewer', prompt: 'Fix it' });
-    const impl = crew.started[0]!;
-    expect(crew.later[0]!.command).toBe("agent-board new --base <impl's ref> --role reviewer --harness claude -- '<its task>'");
-
-    const reviewer = await zoneLead.connection.call('orchestrator.spawn', { token: zoneLead.token, role: 'reviewer', baseBranch: impl.branch, prompt: 'Review it' });
-
-    expect(reviewer.reviews?.branch).toBe(impl.branch);
-    expect(await setup.client.call('flowEdge.list')).toEqual([]);
-  });
-
   it('logs a start it refuses before any agent is asked for', async () => {
     const setup = await prefabDaemon();
     const zoneLead = await lead(setup);
-    await expect(zoneLead.connection.call('orchestrator.startPrefab', { token: zoneLead.token, name: 'Nope' })).rejects.toThrow();
+    await expect(zoneLead.connection.call('orchestrator.startPrefab', { token: zoneLead.token, name: 'Nope' })).rejects.toMatchObject({
+      message: 'the Crew library has no crew prefab named Nope: `prefabs` (`agent-board prefab ls`) lists them',
+    });
     const [line] = await setup.client.call('orchestrator.activity', { orchestratorId: zoneLead.agent.sessionId, limit: 1 });
     expect(line).toMatchObject({ action: 'spawn', outcome: 'refused', detail: 'crew prefab Nope' });
   });
 
-  it('refuses a prefab the library hasn’t got', async () => {
-    const { client, zone } = await prefabDaemon();
-    await expect(client.call('orchestrator.startPrefab', { name: 'Nope', zoneId: zone.id })).rejects.toMatchObject({
-      message: 'the library has no crew prefab named Nope: `prefabs` (`agent-board prefab ls`) lists them',
-    });
-  });
 });

@@ -1,11 +1,10 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { launch, screen, sessionItems, sessionWindow, SHELL_ENV, spawnAgent, tile, tileAction, windowKey } from './agent-helpers.ts';
+import { clickPopOut, launch, minimiseWindow, runRow, screen, sessionItems, sessionWindow, SHELL_ENV, spawnAgent, tile, tileAction, windowKey } from './agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone, newShell, placeWithTool } from './launch.ts';
 import { viewSettled } from './board-helpers.ts';
 import { clickClosing } from './windows.ts';
 import { scratch } from './scratch.ts';
-import { clickPopOut } from './agent-helpers';
 
 const dockItem = (page: Page) => page.getByTestId('dock-item');
 
@@ -26,7 +25,7 @@ test('a session window minimises to the dock and restores, pops out into its own
     await expect(screen(window)).toContainText('before-42');
 
     // Minimise: the window goes to the dock, the session keeps running, and restoring shows what it had.
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await expect(sessionWindow(window)).toBeHidden();
     await expect(dockItem(window)).toHaveCount(1);
     await expect(dockItem(window)).toHaveAttribute('data-placement', 'docked');
@@ -100,7 +99,7 @@ test("several session windows wait in the dock, reachable over the shown one, an
     await run(window, 'echo back-$((1 + 1))');
     await expect(screen(window)).toContainText('back-2', { timeout: 5_000 });
 
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await newShell(window);
     await expect(sessionWindow(window)).not.toHaveAttribute('data-shell-id', first);
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
@@ -113,7 +112,7 @@ test("several session windows wait in the dock, reachable over the shown one, an
     await expect(screen(window)).toContainText('back-2');
     await expect(dockItem(window)).toHaveCount(1);
     await expect(dockItem(window)).toHaveAttribute('data-shell-id', second);
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await expect(dockItem(window)).toHaveCount(2);
   } finally {
     await app.close();
@@ -136,13 +135,10 @@ for (const harness of ['Claude', 'Codex'] as const) {
       // Its header has the one button for what it is doing now, Stop while it works; the rest is under its ⋯.
       const head = sessionWindow(window).locator('.session-window-head');
       const stop = head.getByRole('button', { name: 'Stop', exact: true });
-      const more = async (label: RegExp) => {
+      const more = async (name: string) => {
         await head.getByRole('button', { name: 'More', exact: true }).click();
-        return window.getByRole('menuitem', { name: label });
+        return runRow(window, name);
       };
-      // Only controls that work: nothing says "Not built yet", and no Connections placeholder.
-      await expect(sessionWindow(window)).not.toContainText('Not built yet');
-      await expect(sessionWindow(window)).not.toContainText('Flows between agents come with M2');
 
       // Stop mid-turn: the turn stops short and the agent is idle at its prompt. The fake echoes the prompt once its
       // turn is under way; a Ctrl-C before that reaches it at its prompt and is lost, however enabled Stop looks.
@@ -154,9 +150,7 @@ for (const harness of ['Claude', 'Codex'] as const) {
       await expect(screen(window)).not.toContainText('All tests pass.');
       // Between turns the header has no Stop, and its ⋯ has Pause.
       await expect(stop).toHaveCount(0);
-      await expect(await more(/^Pause/)).toBeEnabled();
-      // ⋯ holds only controls that work: no Hand off or Fork.
-      for (const later of [/^Hand off/, /^Fork/]) await expect(window.getByRole('menuitem', { name: later })).toHaveCount(0);
+      await expect(await more('Pause')).toBeEnabled();
       await window.keyboard.press('Escape');
 
       // The composer sends the next message, and another while the agent works on that one, which it takes next.
@@ -176,10 +170,10 @@ for (const harness of ['Claude', 'Codex'] as const) {
       await expect(screen(window)).toContainText('carry on.', { timeout: 30_000 });
       await expect(screen(window)).toContainText('Done: and then this.', { timeout: 30_000 });
 
-      // Stop session asks first, then ends its session as done; its worktree stays, and the exit banner says how to carry on.
-      await (await more(/^Stop session/)).click();
-      const ask = window.getByRole('alertdialog', { name: 'Stop agent?' });
-      await ask.getByRole('button', { name: 'Stop agent' }).click();
+      // End session asks first, then ends it as done; its worktree stays, and the exit banner says how to carry on.
+      await (await more('End session')).click();
+      const ask = window.getByRole('alertdialog', { name: 'End session?' });
+      await ask.getByRole('button', { name: 'End session' }).click();
       await expect(ask).toHaveCount(0);
       await expect(tile(window)).toHaveAttribute('data-state', 'done');
       await expect(sessionWindow(window).getByTestId('agent-exit-banner')).toContainText('Done. Wake carries on this conversation.');
@@ -190,7 +184,7 @@ for (const harness of ['Claude', 'Codex'] as const) {
       await expect(composer).toBeEnabled();
       await expect(composer).toHaveAttribute('placeholder', 'Done. Wake carries on this conversation.');
       await view.getByRole('button', { name: 'Terminal' }).click();
-      await expect(await more(/^Stop session/)).toHaveCount(0);
+      await expect(await more('End session')).toHaveCount(0);
       await window.keyboard.press('Escape');
 
       // Deleting the agent closes its window, popped out or not.
@@ -228,7 +222,7 @@ test('⌘\\ belongs to the text while typing, in a terminal leaving the board me
     await window.keyboard.press('Escape');
     await expect(switcher).toHaveCount(0);
 
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await window.keyboard.press('ControlOrMeta+Backslash');
     await expect(menu).toBeVisible();
     // It opens on its search field.
@@ -296,6 +290,10 @@ test('splitting stops when a pane would be left too small to use, and says why',
     await newShell(window);
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
     const panes = sessionWindow(window).getByTestId('window-pane');
+    // The strip's split icon opens a new shell in a pane beside this one, as ⌘D does.
+    await sessionWindow(window).locator('.session-tab-split').first().click();
+    await window.getByRole('menuitem', { name: /^New shell beside/ }).click();
+    await expect(panes).toHaveCount(2);
     // Split until it refuses: each press adds a pane, or says why it can't.
     const status = sessionWindow(window).getByTestId('session-window-status');
     // The row is drawn only once there is something to say: don't wait for it.
@@ -323,7 +321,7 @@ test('fifteen docked sessions and ten zones share the bottom bar: both scroll si
     for (let count = 0; count < 15; count++) {
       await newShell(window);
       await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-      await window.getByRole('button', { name: 'Minimise session window' }).click();
+      await minimiseWindow(window);
       await expect(dockItem(window)).toHaveCount(count + 1);
     }
     const dock = window.getByTestId('session-dock');
@@ -378,7 +376,7 @@ test('fifteen docked sessions and ten zones share the bottom bar: both scroll si
     await expect(dock).toHaveAttribute('data-more', /^(end|both)$/);
     expect(await box(dock)).toEqual(dockBox);
 
-    // A long name is cut short, its tooltip whole.
+    // Hovered, an item shows its name whole in a tooltip.
     const first = dockItem(window).first().getByRole('button', { name: /^Shell/ });
     await first.hover();
     await expect(window.getByRole('tooltip')).toContainText('Shell');
@@ -476,7 +474,7 @@ test('fifteen docked sessions and ten zones share the bottom bar: both scroll si
   }
 });
 
-test('– is the session window header last button and takes it back to its tile, selected and focused; Minimise is not a –', async () => {
+test('× is the session window header last button and takes it back to its tile, selected and focused; Minimise and Pop out are in ⋯', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, SHELL_ENV);
   try {
@@ -484,23 +482,23 @@ test('– is the session window header last button and takes it back to its tile
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
     const head = sessionWindow(window).locator('.session-window-head');
     const back = head.getByTestId('back-to-tile');
-    await expect(back).toHaveAccessibleName('Close session window');
-    await expect(back.locator('svg')).toHaveClass(/lucide-minus/);
-    // Last in the header, and the only –: Minimise has an icon of its own.
+    await expect(back).toHaveAccessibleName('Back to its tile');
+    await expect(back.locator('svg')).toHaveClass(/lucide-x/);
+    // Last in the header, and the only way out drawn there: Minimise and Pop out are rows of ⋯.
     await expect(head.locator('button').last()).toHaveAttribute('data-testid', 'back-to-tile');
-    await expect(head.getByRole('button', { name: 'Minimise session window' }).locator('svg')).not.toHaveClass(/lucide-minus/);
+    for (const name of [/^Minimise/, /^Pop out/]) await expect(head.getByRole('button', { name })).toHaveCount(0);
 
-    // Opened from its tile, – closes it back to that tile.
+    // Opened from its tile, × closes it back to that tile.
     await back.click();
     await expect(sessionWindow(window)).toHaveCount(0);
     const first = (await window.locator('.react-flow__node.selected').getByTestId('shell-tile').getAttribute('data-shell-id'))!;
 
-    // A window shown from the dock while another tile is selected: – leaves its own tile the one selected, focused.
+    // A window shown from the dock while another tile is selected: × leaves its own tile the one selected, focused.
     const board = await window.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     await placeWithTool(window, 'New shell', { x: board.width - 160, y: board.height - 200 });
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
     const second = (await sessionWindow(window).getAttribute('data-shell-id'))!;
-    await sessionWindow(window).getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await window.locator(`[data-testid="shell-tile"][data-shell-id="${first}"]`).click();
     const selected = window.locator('.react-flow__node.selected');
     await expect(selected.getByTestId('shell-tile')).toHaveAttribute('data-shell-id', first);
@@ -511,7 +509,7 @@ test('– is the session window header last button and takes it back to its tile
     await expect(selected).toHaveCount(1);
     await expect(selected.getByTestId('shell-tile')).toHaveAttribute('data-shell-id', second);
     await expect(selected).toBeFocused();
-    // No tile has a –.
+    // No tile has the way out.
     await expect(window.getByTestId('back-to-tile')).toHaveCount(0);
   } finally {
     await app.close().catch(() => {});

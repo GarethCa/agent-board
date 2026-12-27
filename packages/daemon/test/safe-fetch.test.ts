@@ -4,8 +4,8 @@ import { createServer, type Server } from 'node:https';
 import type { AddressInfo } from 'node:net';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
-import { createNodeDeps, createSafeFetch, isPrivateAddress, type SafeFetchDeps } from '../src/safe-fetch.ts';
+import { afterAll, beforeAll, describe, expect, it, onTestFinished } from 'vitest';
+import { abortable, addressReach, createNodeDeps, createSafeFetch, type SafeFetchDeps } from '../src/safe-fetch.ts';
 
 const init = () => ({ signal: new AbortController().signal, redirect: 'follow' as const, headers: {} });
 
@@ -17,8 +17,8 @@ function fakeNetwork(
   const connections: string[] = [];
   const deps: SafeFetchDeps = {
     resolve: async (host) => dns[host] ?? [],
-    send: async (url, address) => {
-      connections.push(`${url.href} @ ${address}`);
+    send: async (url, addresses) => {
+      connections.push(`${url.href} @ ${addresses.join(', ')}`);
       return pages[url.href]?.() ?? new Response('', { status: 404 });
     },
   };
@@ -28,37 +28,51 @@ function fakeNetwork(
 const redirect = (to: string) => () => new Response(null, { status: 302, headers: { location: to } });
 const ok = (body = 'ok') => () => new Response(body, { status: 200 });
 
-describe('isPrivateAddress', () => {
+describe('addressReach', () => {
   it.each([
-    '127.0.0.1',
-    '10.1.2.3',
-    '172.16.0.1',
-    '172.31.255.255',
-    '192.168.1.1',
-    '169.254.169.254',
-    '100.64.0.1',
-    '0.0.0.0',
-    '224.0.0.1',
-    '::1',
-    '::',
-    '::7f00:1',
-    '::127.0.0.1',
-    'fe80::1',
-    'fd00::1',
-    '::ffff:127.0.0.1',
-    '::ffff:7f00:1',
-    '::ffff:10.0.0.1',
-    'not an address',
-  ])('refuses %s', (address) => {
-    expect(isPrivateAddress(address)).toBe(true);
+    ['this machine', '127.0.0.1'],
+    ['this machine, any of its loopbacks', '127.8.8.8'],
+    ['this machine by its unspecified address', '0.0.0.0'],
+    ['this machine over IPv6', '::1'],
+    ['this machine, IPv4 in IPv6', '::ffff:127.0.0.1'],
+    ['this machine, IPv4 in IPv6 as a URL writes it', '::ffff:7f00:1'],
+    ['this machine through NAT64', '64:ff9b::7f00:1'],
+    ['this machine through 6to4', '2002:7f00:1::'],
+    ['link-local', '169.254.10.1'],
+    ['link-local over IPv6', 'fe80::1'],
+    ['link-local with its interface', 'fe80::1%en0'],
+    ['cloud metadata', '169.254.169.254'],
+    ['cloud metadata in a private range', 'fd00:ec2::254'],
+    ['cloud metadata in the carrier range', '100.100.100.200'],
+    ['multicast', '224.0.0.1'],
+    ['broadcast', '255.255.255.255'],
+    ['no address', 'not an address'],
+    ['the unspecified IPv6 address', '::'],
+    ['this machine in an IPv4-compatible address', '::7f00:1'],
+    ['this machine in an IPv4-compatible address written with dots', '::127.0.0.1'],
+  ])('never reaches %s (%s)', (_what, address) => {
+    expect(addressReach(address)).toBe('never');
   });
 
-  it.each(['93.184.216.34', '1.1.1.1', '172.15.0.1', '172.32.0.1', '2606:2800:220:1:248:1893:25c8:1946', '::ffff:93.184.216.34'])(
-    'allows %s',
-    (address) => {
-      expect(isPrivateAddress(address)).toBe(false);
-    },
-  );
+  it.each(['10.1.2.3', '172.16.0.1', '192.168.1.10', '100.64.0.1', '172.31.255.255', 'fd00::1', 'fd12:3456::1', '::ffff:10.0.0.1', '::ffff:192.168.1.10', '::ffff:c0a8:10a'])('takes %s for the user\'s own network', (address) => {
+    expect(addressReach(address)).toBe('own-network');
+  });
+
+  it.each(['93.184.216.34', '1.1.1.1', '172.15.0.1', '172.32.0.1', '2606:2800:220:1:248:1893:25c8:1946', '::ffff:93.184.216.34'])('takes %s for the open internet', (address) => {
+    expect(addressReach(address)).toBe('public');
+  });
+});
+
+describe('abortable', () => {
+  it('takes care of a promise that fails after its signal had already aborted', async () => {
+    const unhandled: unknown[] = [];
+    const hear = (reason: unknown) => void unhandled.push(reason);
+    process.on('unhandledRejection', hear);
+    onTestFinished(() => void process.off('unhandledRejection', hear));
+    await expect(abortable(Promise.reject(new Error('late')), AbortSignal.abort())).rejects.toThrow('aborted');
+    await new Promise((resolve) => setTimeout(resolve, 10));
+    expect(unhandled).toEqual([]);
+  });
 });
 
 describe('createSafeFetch', () => {
@@ -127,6 +141,8 @@ describe('createSafeFetch over the real transport', () => {
   // A real https server on 127.0.0.1 with its own certificate for `pinned.example.com`, a name nothing resolves: the
   // fake resolver sends it to the server, so the request only arrives if the connection goes to the address checked.
   const NAME = 'pinned.example.com';
+  /** A second name in the certificate, which no kept connection of another test is for. */
+  const UNUSED_NAME = 'unused.example.com';
   let dir: string;
   let server: Server;
   let cert: string;
@@ -137,7 +153,7 @@ describe('createSafeFetch over the real transport', () => {
     dir = mkdtempSync(join(tmpdir(), 'ab-safe-fetch-'));
     execFileSync('openssl', [
       ...['req', '-x509', '-newkey', 'rsa:2048', '-nodes', '-days', '1', '-subj', `/CN=${NAME}`],
-      ...['-addext', `subjectAltName=DNS:${NAME}`, '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')],
+      ...['-addext', `subjectAltName=DNS:${NAME},DNS:${UNUSED_NAME}`, '-keyout', join(dir, 'key.pem'), '-out', join(dir, 'cert.pem')],
     ], { stdio: 'ignore' });
     cert = readFileSync(join(dir, 'cert.pem'), 'utf8');
     server = createServer({ key: readFileSync(join(dir, 'key.pem')), cert }, (req, res) => {
@@ -168,6 +184,11 @@ describe('createSafeFetch over the real transport', () => {
     const before = connectedTo.length;
     await expect(createSafeFetch(nodeDeps())(`https://${NAME}:${port}/page`, init())).rejects.toThrow('private network');
     expect(connectedTo.length).toBe(before);
+  });
+
+  it('goes on to the next address when the first takes no connection, with the name in the certificate', async () => {
+    const response = await createNodeDeps({ ca: cert }).send(new URL(`https://${UNUSED_NAME}:${port}/page`), ['::1', '127.0.0.1'], init());
+    expect(await response.text()).toBe('<title>Served for real</title>');
   });
 
   it('refuses a certificate it was not told to trust', async () => {

@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { setTimeout as sleep } from 'node:timers/promises';
@@ -12,7 +12,7 @@ import { createGateHost } from '../src/gates.ts';
 import { migrate } from '../src/migrate.ts';
 import { BOARD_CALLER_METHODS, BOARD_ERROR, RPC_ERROR, type Agent, type AgentUpdatedEvent, type DaemonMethod, type GateRun, type GateUpdatedEvent } from '../src/protocol.ts';
 import { paneIds } from '../src/pane-layout.ts';
-import { connectTestClient, git, openToOthers, pushesTo, recordEvents, repoInside, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { commitFiles, connectTestClient, git, openToOthers, pushesTo, recordEvents, repoInside, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
 
@@ -133,6 +133,8 @@ describe('the merge gate', () => {
     const run = await ended(agent.sessionId);
     expect(run).toMatchObject({ status: 'stopped', exitCode: null });
     expect(names(run)).toEqual(['lint passed', 'test stopped', 'e2e waiting']);
+    // A step that never ran has no log at all, not the run's whole output.
+    expect(await client.call('gate.log', { sessionId: agent.sessionId, step: 'e2e' })).toEqual({ text: '', next: 0 });
     await vi.waitFor(() => expect(isProcessAlive(child)).toBe(false), { timeout: 15_000, interval: 20 });
   });
 
@@ -140,9 +142,7 @@ describe('the merge gate', () => {
     const { client, agent, ended } = await gateDaemon('pass');
     await client.call('gate.run', { sessionId: agent.sessionId });
     const run = await ended(agent.sessionId);
-    writeFileSync(join(agent.worktree, 'new.txt'), 'x');
-    git(agent.worktree, 'add', '.');
-    git(agent.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'more');
+    commitFiles(agent.worktree, { 'new.txt': 'x' }, 'more');
     writeFileSync(join(agent.worktree, 'dirty.txt'), 'x');
 
     const status = await client.call('gate.status', { sessionId: agent.sessionId });
@@ -235,19 +235,13 @@ describe('the merge gate', () => {
     expect(await ended(agent.sessionId)).toMatchObject({ status: 'passed', dirty: true });
   });
 
-  it("gives a marked step that wrote nothing an empty log, not the run's whole output", async () => {
+  it('gives a step that wrote to the file it named its log, after a failure', async () => {
     const { client, agent, ended } = await gateDaemon('fail');
     await client.call('gate.run', { sessionId: agent.sessionId });
     await ended(agent.sessionId);
 
-    // `test` wrote only to the file it named, which was followed; a step that never ran has no log at all.
+    // `test` wrote only to the file it named, which was followed.
     expect((await client.call('gate.log', { sessionId: agent.sessionId, step: 'test' })).text).toContain('case-1');
-    const { client: c2, recorder: r2, agent: a2, ended: e2 } = await gateDaemon('hang');
-    await c2.call('gate.run', { sessionId: a2.sessionId });
-    await r2.waitFor((e): e is GateUpdatedEvent => e.type === 'gate.updated' && e.run.steps.some((step) => step.name === 'test' && step.status === 'running'));
-    await c2.call('gate.stop', { sessionId: a2.sessionId });
-    await e2(a2.sessionId);
-    expect(await c2.call('gate.log', { sessionId: a2.sessionId, step: 'e2e' })).toEqual({ text: '', next: 0 });
   });
 
   it("sends a failure to the agent's prompt only for a step that failed", async () => {
@@ -331,16 +325,11 @@ async function pullRequestDaemon({ gated = true, printsToken = false, huddleChat
   execFileSync('git', ['init', '--quiet', '--bare', bare]);
   git(repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
   pushesTo(bare, 'https://github.com/acme/app.git');
-  mkdirSync(join(repo, '.github'));
-  writeFileSync(join(repo, '.github', 'pull_request_template.md'), '## Problem\n\n<!-- What. -->\n\n## Change\n\n## How to verify\n');
-  git(repo, 'add', '.');
-  git(repo, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'template');
+  commitFiles(repo, { '.github/pull_request_template.md': '## Problem\n\n<!-- What. -->\n\n## Change\n\n## How to verify\n' }, 'template');
   const zone = await client.call('zone.add', { path: repo, x: 0, y: 0 });
   if (gated) await client.call('zone.configure', { id: zone.id, gateCommand: gateCommand('pass') });
   const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: printsToken ? 'Print your board identity' : 'Fix checkout', name: 'Fix checkout flake', huddleChat, ...SIZE });
-  writeFileSync(join(agent.worktree, 'cart.ts'), 'export const validated = true;\n');
-  git(agent.worktree, 'add', '.');
-  git(agent.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'Validate the cart');
+  commitFiles(agent.worktree, { 'cart.ts': 'export const validated = true;\n' }, 'Validate the cart');
   mkdirSync(join(agent.worktree, '.agent-board'), { recursive: true });
   writeFileSync(join(agent.worktree, '.agent-board', 'handover.md'), '## Problem\n\nCheckout was flaky.\n\n## Change\n\nThe cart is validated first.\n');
   const passed = async () => {
@@ -348,6 +337,17 @@ async function pullRequestDaemon({ gated = true, printsToken = false, huddleChat
     return recorder.waitFor((e): e is GateUpdatedEvent => e.type === 'gate.updated' && e.run.sessionId === agent.sessionId && e.run.status === 'passed').then((e) => e.run);
   };
   return { github, daemon, client, recorder, repo, bare, zone, agent, passed };
+}
+
+/** A `pullRequestDaemon` whose gate passed, with its pull request open and green, and `merge` to merge it. */
+async function readyToMerge(options?: Parameters<typeof pullRequestDaemon>[0]) {
+  const fixture = await pullRequestDaemon(options);
+  const { sessionId } = fixture.agent;
+  const run = await fixture.passed();
+  await fixture.client.call('gate.openPullRequest', { sessionId });
+  setChecks(fixture.github, 'COMPLETED', 'SUCCESS');
+  const merge = (cleanup: typeof NO_CLEANUP) => fixture.client.call('gate.merge', { sessionId, number: PR, headCommit: run.commit, cleanup });
+  return { ...fixture, run, merge };
 }
 
 /** Sets the checks of every pull request on the fake GitHub. */
@@ -452,6 +452,17 @@ describe('Open PR and Merge', { timeout: 20_000 }, () => {
     await expect(client.call('gate.openPullRequest', { sessionId: agent.sessionId })).rejects.toThrow(`#${PR} open already`);
   });
 
+  it("opens one without an upstream for its branch where the repo's config is a link, writing nothing through it", async () => {
+    const { client, repo, agent, passed } = await pullRequestDaemon();
+    await passed();
+    const [config, outside] = [join(repo, '.git', 'config'), join(tempDataDir(), 'theirs')];
+    renameSync(config, outside);
+    symlinkSync(outside, config);
+    const before = readFileSync(outside, 'utf8');
+    expect(await client.call('gate.openPullRequest', { sessionId: agent.sessionId })).toMatchObject({ number: PR });
+    expect(readFileSync(outside, 'utf8')).toBe(before);
+  });
+
   it('refuses to open one with uncommitted changes, whatever the gate said', async () => {
     const { client, agent, passed } = await pullRequestDaemon();
     await passed();
@@ -483,18 +494,10 @@ describe('Open PR and Merge', { timeout: 20_000 }, () => {
   });
 
   it("deletes the pull request's own head branch on GitHub after a local rename, and removes the renamed branch here", async () => {
-    const { github, client, repo, agent, passed } = await pullRequestDaemon();
-    const run = await passed();
-    await client.call('gate.openPullRequest', { sessionId: agent.sessionId });
-    setChecks(github, 'COMPLETED', 'SUCCESS');
+    const { github, repo, agent, merge } = await readyToMerge();
     git(agent.worktree, 'branch', '-m', 'renamed-one');
 
-    const merged = await client.call('gate.merge', {
-      sessionId: agent.sessionId,
-      number: PR,
-      headCommit: run.commit,
-      cleanup: { close: true, worktree: true, branch: true, comment: false },
-    });
+    const merged = await merge({ close: true, worktree: true, branch: true, comment: false });
 
     expect(merged).toEqual({ done: ['close', 'worktree', 'branch'], failed: [] });
     const calls = github.calls().map((call) => call.args.join(' '));
@@ -503,24 +506,22 @@ describe('Open PR and Merge', { timeout: 20_000 }, () => {
     expect(git(repo, 'branch', '--list', 'renamed-one')).toBe('');
   });
 
-  it('opens a pull request of the branch it owns only: after a checkout of another it refuses', async () => {
+  it.each([
+    { left: 'another branch', checkout: ['develop'], on: 'develop', then: ': check it out first' },
+    { left: 'no branch', checkout: ['--detach'], on: 'no branch', then: '' },
+  ])('opens a pull request of the branch it owns only: with its worktree on $left it refuses', async ({ checkout, on, then }) => {
     const { client, repo, agent, passed } = await pullRequestDaemon();
     await passed();
     git(repo, 'branch', 'develop');
-    git(agent.worktree, 'checkout', 'develop');
+    git(agent.worktree, 'checkout', '-q', ...checkout);
 
-    await expect(client.call('gate.openPullRequest', { sessionId: agent.sessionId })).rejects.toThrow(
-      `worktree is on develop, not ${agent.branch}: check it out first`,
-    );
+    await expect(client.call('gate.openPullRequest', { sessionId: agent.sessionId })).rejects.toThrow(`worktree is on ${on}, not ${agent.branch}${then}`);
   });
 
   it('closes the agent and keeps its worktree, when only that is asked', async () => {
-    const { github, client, repo, agent, passed } = await pullRequestDaemon();
-    const run = await passed();
-    await client.call('gate.openPullRequest', { sessionId: agent.sessionId });
-    setChecks(github, 'COMPLETED', 'SUCCESS');
+    const { repo, agent, merge } = await readyToMerge();
 
-    const merged = await client.call('gate.merge', { sessionId: agent.sessionId, number: PR, headCommit: run.commit, cleanup: { ...NO_CLEANUP, close: true } });
+    const merged = await merge({ ...NO_CLEANUP, close: true });
 
     expect(merged).toEqual({ done: ['close'], failed: [] });
     expect(existsSync(agent.worktree)).toBe(true);
@@ -529,13 +530,10 @@ describe('Open PR and Merge', { timeout: 20_000 }, () => {
 
   /** A huddle chat's pull request, ready to merge, and a helper of its huddle, with `draft.txt` unsaved if asked. */
   const mergeHuddle = async (unsaved: boolean) => {
-    const { github, client, zone, agent, passed } = await pullRequestDaemon({ huddleChat: true });
-    const run = await passed();
-    await client.call('gate.openPullRequest', { sessionId: agent.sessionId });
-    setChecks(github, 'COMPLETED', 'SUCCESS');
+    const { client, zone, agent, merge } = await readyToMerge({ huddleChat: true });
     const builder = await client.call('agent.spawn', { zoneId: zone.id, name: 'builder', huddle: agent.sessionId, ...SIZE });
     if (unsaved) writeFileSync(join(builder.worktree, 'draft.txt'), 'unsaved');
-    const merged = await client.call('gate.merge', { sessionId: agent.sessionId, number: PR, headCommit: run.commit, cleanup: { ...NO_CLEANUP, close: true } });
+    const merged = await merge({ ...NO_CLEANUP, close: true });
     return { merged, left: (await client.call('agent.list')).map((each) => each.name).sort() };
   };
 
@@ -561,16 +559,11 @@ describe('Open PR and Merge', { timeout: 20_000 }, () => {
     await expect(client.call('gate.merge', { sessionId: agent.sessionId, number: PR, headCommit: newer, cleanup: NO_CLEANUP })).rejects.toThrow(/but the head is now ccccccc/);
   });
   it('keeps the worktree and branch, here and on GitHub, when the agent committed after the merged head', async () => {
-    const { github, client, repo, agent, passed } = await pullRequestDaemon();
-    const run = await passed();
-    await client.call('gate.openPullRequest', { sessionId: agent.sessionId });
-    setChecks(github, 'COMPLETED', 'SUCCESS');
-    writeFileSync(join(agent.worktree, 'more.ts'), 'export const more = 1;\n');
-    git(agent.worktree, 'add', '.');
-    git(agent.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'More work, never merged');
+    const { github, repo, agent, run, merge } = await readyToMerge();
+    commitFiles(agent.worktree, { 'more.ts': 'export const more = 1;\n' }, 'More work, never merged');
     const later = git(agent.worktree, 'rev-parse', 'HEAD');
 
-    const merged = await client.call('gate.merge', { sessionId: agent.sessionId, number: PR, headCommit: run.commit, cleanup: { ...ALL, comment: false } });
+    const merged = await merge({ ...ALL, comment: false });
 
     const kept = `its worktree has moved on to ${later.slice(0, 7)} since the merged ${run.commit.slice(0, 7)}, so it is kept, with its branch`;
     expect(merged).toEqual({ done: ['close'], failed: [{ step: 'worktree', why: kept }, { step: 'branch', why: kept }] });
@@ -580,13 +573,10 @@ describe('Open PR and Merge', { timeout: 20_000 }, () => {
   });
 
   it('keeps the worktree with uncommitted edits in it', async () => {
-    const { github, client, agent, passed } = await pullRequestDaemon();
-    const run = await passed();
-    await client.call('gate.openPullRequest', { sessionId: agent.sessionId });
-    setChecks(github, 'COMPLETED', 'SUCCESS');
+    const { agent, merge } = await readyToMerge();
     writeFileSync(join(agent.worktree, 'cart.ts'), 'export const validated = false; // half done\n');
 
-    const merged = await client.call('gate.merge', { sessionId: agent.sessionId, number: PR, headCommit: run.commit, cleanup: { ...ALL, comment: false } });
+    const merged = await merge({ ...ALL, comment: false });
 
     expect(merged.failed.map((each) => each.step)).toEqual(['worktree', 'branch']);
     expect(readFileSync(join(agent.worktree, 'cart.ts'), 'utf8')).toContain('half done');
@@ -630,14 +620,6 @@ describe('Open PR and Merge', { timeout: 20_000 }, () => {
     expect(existsSync(join(path, 'lib.ts'))).toBe(true);
   });
 
-  it('opens a pull request only from the worktree on its own branch', async () => {
-    const { client, agent, passed } = await pullRequestDaemon();
-    await passed();
-    git(agent.worktree, 'checkout', '-q', '--detach');
-
-    await expect(client.call('gate.openPullRequest', { sessionId: agent.sessionId })).rejects.toThrow(`worktree is on no branch, not ${agent.branch}`);
-  });
-
   it("in a zone with no gate, opens a PR with no gate table and merges once GitHub is green", async () => {
     const { github, client, agent } = await pullRequestDaemon({ gated: false });
     const head = git(agent.worktree, 'rev-parse', 'HEAD');
@@ -651,10 +633,7 @@ describe('Open PR and Merge', { timeout: 20_000 }, () => {
   });
 
   it("lets a PR tab merge a gated agent's pull request once its gate passed on the head", async () => {
-    const { github, client, agent, passed } = await pullRequestDaemon();
-    const run = await passed();
-    await client.call('gate.openPullRequest', { sessionId: agent.sessionId });
-    setChecks(github, 'COMPLETED', 'SUCCESS');
+    const { github, client, run } = await readyToMerge();
 
     const details = await client.call('pullRequest.details', { repo: 'acme/app', number: PR });
     expect(details).toMatchObject({ gatedBy: 'Fix checkout flake' });

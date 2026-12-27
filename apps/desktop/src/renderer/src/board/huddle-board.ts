@@ -5,6 +5,7 @@
 import type { Agent, HuddleBoardPlace } from '@agent-board/daemon/protocol';
 import { HUDDLE_MEMBER_SIZE, huddleBlockSlot } from '@agent-board/daemon/huddles';
 import { opensAsBoard, type HuddlesOpenAs, type HuddleViews } from './huddle-view';
+import { overlaps } from '../geometry';
 
 /** The board level as saved (view state, read back untyped): a huddle chat's session id, or null for the main board. */
 export function boardLevelFrom(saved: unknown): string | null {
@@ -69,8 +70,6 @@ const samePlace = (a: HuddleBoardPlace | undefined, b: HuddleBoardPlace | undefi
 export const stillHeld = (member: Pick<Agent, 'huddlePlace'>, held: HeldPlace) => samePlace(member.huddlePlace, held.from);
 
 type Box = HuddleBoardPlace & { width: number; height: number };
-
-const overlaps = (a: Box, b: Box) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
 
 /**
  * Where each member's tile is: where it was just dropped, until the daemon has saved it (`held`); where it was placed

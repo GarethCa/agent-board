@@ -1,23 +1,28 @@
 import { execFileSync, spawn } from 'node:child_process';
 import { createServer as createHttpServer } from 'node:http';
 import { createServer as createNetServer } from 'node:net';
-import { chmodSync, cpSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, closeSync, constants, cpSync, existsSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join, relative } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { DatabaseSync } from 'node:sqlite';
-import { afterAll, onTestFinished, vi } from 'vitest';
+import { afterAll, expect, onTestFinished, vi } from 'vitest';
+import { fakeHarnessEnv, McpClient, type FakeScenario } from '@agent-board/fake-harness';
 import { createMemoryCredentialStore } from '@agent-board/tracker/testing';
 import { createAccounts, type Accounts } from '../src/accounts.ts';
 import { startDaemon, type Daemon, type DaemonOptions } from '../src/daemon.ts';
-import { connectDaemon, DAEMON_RETRY, type DaemonClient } from '../src/client.ts';
+import { connectDaemon, DAEMON_RETRY, DaemonRpcError, type DaemonClient } from '../src/client.ts';
+import { runBoardCommand } from '../src/board-cli.ts';
+import { openBoardSession } from '../src/board-ops.ts';
 import { BOARD_SESSION_ENV, BOARD_SOCKET_ENV, BOARD_TOKEN_ENV, BOARD_ZONE_ENV } from '../src/board-env.ts';
 import { HOOK_TOKEN_ENV, HOOK_URL_ENV, type CliLauncher } from '../src/hook-forwarder.ts';
 import { hashToken } from '../src/tokens.ts';
 import { migrate } from '../src/migrate.ts';
-import type { Agent, DaemonEvent } from '../src/protocol.ts';
+import type { Agent, AgentUpdatedEvent, DaemonEvent, HookEvent } from '../src/protocol.ts';
 import { AGENT_TILE_SIZE, type Rect } from '../src/board-layout.ts';
 import { daemonPaths } from '../src/paths.ts';
+import { createIntakeStore } from '../src/intake-flows.ts';
+import { createFakeClock } from './fake-clock.ts';
 
 /** What an agent's tile takes up on the board. */
 export const tileOf = (agent: Pick<Agent, 'position'>): Rect => ({ ...agent.position!, ...AGENT_TILE_SIZE });
@@ -121,6 +126,15 @@ export function openToOthers(dir: string, root = dir): string[] {
   });
 }
 
+/** A named pipe at `path` that no one writes to, so git waits on it until it is ended, or the test is. */
+export function silentPipe(path: string): void {
+  execFileSync('mkfifo', [path]);
+  onTestFinished(() => {
+    // Opened for both, it lets go of whatever still waits, and waits for no one itself.
+    if (existsSync(path)) closeSync(openSync(path, constants.O_RDWR | constants.O_NONBLOCK));
+  });
+}
+
 /**
  * A named pipe at `path`. Whatever waits on it is let go after a second, so a reader that would wait for good fails its
  * test rather than hangs it.
@@ -161,7 +175,7 @@ function templateRepo(): string {
     git(repo, 'init', '--quiet');
     git(repo, 'add', '.');
     // No auto maintenance: it runs detached, and would still be changing `.git/objects` as tests copy the repo.
-    git(repo, '-c', 'maintenance.auto=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'initial');
+    gitAs(repo, '-c', 'maintenance.auto=false', 'commit', '--quiet', '-m', 'initial');
   } catch (error) {
     rmSync(parent, { recursive: true, force: true });
     throw error;
@@ -174,6 +188,24 @@ export function git(cwd: string, ...args: string[]): string {
   return execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
 }
 
+/** `git` as the test identity, for the commands that commit. */
+export function gitAs(cwd: string, ...args: string[]): string {
+  return git(cwd, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', ...args);
+}
+
+/**
+ * Writes `files` (each path's content) into the checkout `checkout` and commits all of it there, with git's `options`
+ * before the command.
+ */
+export function commitFiles(checkout: string, files: Record<string, string>, message: string, ...options: string[]): void {
+  for (const [file, text] of Object.entries(files)) {
+    mkdirSync(dirname(join(checkout, file)), { recursive: true });
+    writeFileSync(join(checkout, file), text);
+  }
+  git(checkout, 'add', '-A');
+  gitAs(checkout, ...options, 'commit', '--quiet', '-m', message);
+}
+
 /**
  * Commits another repo inside `parent`, at `vendor`, as a submodule's checkout is: a repo of its own that `parent` tracks
  * by its commit. Its own config, as an agent could write it, names a clean filter for its `lib.ts`, which leaves the
@@ -181,16 +213,15 @@ export function git(cwd: string, ...args: string[]): string {
  */
 export function repoInside(parent: string): { path: string; ran: string } {
   const path = join(parent, 'vendor');
-  const as = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com'];
   const ran = join(tempDataDir(), 'ran');
   mkdirSync(path);
   git(path, 'init', '--quiet');
   writeFileSync(join(path, '.gitattributes'), '*.ts filter=evil\n');
   writeFileSync(join(path, 'lib.ts'), 'first\n');
   git(path, 'add', '.');
-  git(path, ...as, 'commit', '--quiet', '-m', 'Library');
+  gitAs(path, 'commit', '--quiet', '-m', 'Library');
   git(parent, '-c', 'advice.addEmbeddedRepo=false', 'add', 'vendor');
-  git(parent, ...as, 'commit', '--quiet', '-m', 'Vendor');
+  gitAs(parent, 'commit', '--quiet', '-m', 'Vendor');
   git(path, 'config', 'filter.evil.clean', `touch '${ran}'; cat`);
   utimesSync(join(path, 'lib.ts'), 1, 1);
   return { path, ran };
@@ -226,15 +257,21 @@ export function pushesTo(bare: string, url: string): void {
 /**
  * Writes `key` = `value` into `repo`'s own config just before each git command whose arguments hold `command` (as
  * `'merge --no-ff'`) starts, through a `git` first on PATH for this test: an agent's write that lands between the board's
- * check of the config and the command it guards, every time.
+ * check of the config and the command it guards, every time. With `file`, into that config file instead.
  */
-export function gitWritesBefore(command: string, repo: string, key: string, value: string): void {
-  const quote = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
-  const real = execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim();
+export function gitWritesBefore(command: string, repo: string, key: string, value: string, file = join(repo, '.git', 'config')): void {
+  gitRunsBefore(command, (git) => `${git} config --file ${shellQuote(file)} ${shellQuote(key)} ${shellQuote(value)}`);
+}
+
+const shellQuote = (word: string) => `'${word.replaceAll("'", "'\\''")}'`;
+
+/** Until the test ends, runs a shell command just before each git command that has `command` in it: `script`, given the real git to call. */
+export function gitRunsBefore(command: string, script: (git: string) => string): void {
+  const real = shellQuote(execFileSync('sh', ['-c', 'command -v git'], { encoding: 'utf8' }).trim());
   const bin = join(tempDataDir(), 'bin');
   mkdirSync(bin, { recursive: true });
   const wrapper = join(bin, 'git');
-  writeFileSync(wrapper, `#!/bin/sh\ncase " $* " in *${quote(` ${command} `)}*) ${quote(real)} -C ${quote(repo)} config ${quote(key)} ${quote(value)} ;; esac\nexec ${quote(real)} "$@"\n`);
+  writeFileSync(wrapper, `#!/bin/sh\ncase " $* " in *${shellQuote(` ${command} `)}*) ${script(real)} ;; esac\nexec ${real} "$@"\n`);
   chmodSync(wrapper, 0o755);
   vi.stubEnv('PATH', `${bin}:${process.env.PATH ?? ''}`);
   onTestFinished(() => void vi.unstubAllEnvs());
@@ -252,7 +289,7 @@ export function onCheckout(repo: string, command: string): void {
   writeFileSync(join(repo, '.gitattributes'), 'checkout.txt filter=on-checkout\n');
   writeFileSync(join(repo, 'checkout.txt'), 'checked out\n');
   git(repo, 'add', '.gitattributes', 'checkout.txt');
-  git(repo, '-c', 'maintenance.auto=false', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '--no-verify', '-m', 'hold checkouts');
+  gitAs(repo, '-c', 'maintenance.auto=false', 'commit', '--quiet', '--no-verify', '-m', 'hold checkouts');
 }
 
 /**
@@ -299,6 +336,13 @@ function testDaemonOptions(): Omit<DaemonOptions, 'dataDir'> {
     hookForwarder: TEST_HOOK_FORWARDER,
     cli: TEST_CLI_LAUNCHER,
     credentials: createMemoryCredentialStore(),
+    // Never a real notification server: no name resolves, and nothing is sent, unless a test gives a server of its own.
+    noticePost: {
+      deps: {
+        resolve: async () => [],
+        send: () => Promise.reject(new Error('a test reaches no network')),
+      },
+    },
     // Never asks gh for pull requests unless a test wants it to, with a fake gh.
     pullRequestPollMs: 0,
     // Nor looks for merged worktrees to remove unless a test wants it to.
@@ -423,19 +467,26 @@ export function recordEvents(client: DaemonClient) {
   const rawScreenText = (sessionId: string) => texts.get(sessionId) ?? '';
   const screenText = (sessionId: string) => unkeyed(rawScreenText(sessionId));
 
+  /** Resolves with the first event, seen or still to come, that matches; with `since`, from the `since`th event on. */
+  async function waitFor<E extends DaemonEvent>(match: (event: DaemonEvent) => event is E, since = 0): Promise<E> {
+    const found = () => events.slice(since).find(match);
+    await until(
+      () => found() !== undefined,
+      () => events.length,
+      () => `a matching event; saw ${JSON.stringify(events)}`,
+    );
+    return found()!;
+  }
+
   return {
     events,
     screenText,
     rawScreenText,
-    /** Resolves with the first event, seen or still to come, that matches; with `since`, from the `since`th event on. */
-    async waitFor<E extends DaemonEvent>(match: (event: DaemonEvent) => event is E, since = 0): Promise<E> {
-      const found = () => events.slice(since).find(match);
-      await until(
-        () => found() !== undefined,
-        () => events.length,
-        () => `a matching event; saw ${JSON.stringify(events)}`,
-      );
-      return found()!;
+    waitFor,
+    /** Resolves with the agent of the first `agent.updated` for the session that matches, as `waitFor` does. */
+    async waitForAgent(sessionId: string, match: (agent: Agent) => boolean, since = 0): Promise<Agent> {
+      const updated = (e: DaemonEvent): e is Extract<DaemonEvent, { type: 'agent.updated' }> => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent);
+      return (await waitFor(updated, since)).agent;
     },
     /** Resolves once the client has been shown `text` from the session. */
     waitForText: (sessionId: string, text: string) =>
@@ -454,6 +505,21 @@ export function recordEvents(client: DaemonClient) {
       return pattern.exec(screenText(sessionId))!;
     },
   };
+}
+
+/** Whether an event is the session's `event` hook. */
+export const isHook = (sessionId: string, event: HookEvent['event']) => (e: DaemonEvent): e is HookEvent =>
+  e.type === 'hook' && e.sessionId === sessionId && e.event === event;
+
+/** Waits for the session's `event` hook, and with `match` for one that also matches it, as `waitFor` does. */
+export function untilHook(
+  recorder: ReturnType<typeof recordEvents>,
+  sessionId: string,
+  event: HookEvent['event'],
+  match: (e: HookEvent) => boolean = () => true,
+): Promise<HookEvent> {
+  const hook = isHook(sessionId, event);
+  return recorder.waitFor((e): e is HookEvent => hook(e) && match(e));
 }
 
 /**
@@ -479,6 +545,23 @@ export function insertFlowBoard(db: DatabaseSync, id = 'fb', name = 'Intake'): s
   return id;
 }
 
+/** A migrated database in memory with its flow board; `seed` puts rows in before that board. */
+export function flowDb(seed?: (db: DatabaseSync) => void): DatabaseSync {
+  const db = new DatabaseSync(':memory:');
+  db.exec('PRAGMA foreign_keys = ON');
+  migrate(db);
+  seed?.(db);
+  insertFlowBoard(db);
+  return db;
+}
+
+/** `flowDb` with a fake clock at `at` and the intake store on the two. */
+export function intakeStore(at: string) {
+  const db = flowDb();
+  const clock = createFakeClock(new Date(at));
+  return { db, clock, store: createIntakeStore(db, clock) };
+}
+
 /** A model as Codex's own cache lists it, with the reasoning levels it takes. */
 export function codexModel(slug: string, levels: string[], fields: Record<string, unknown> = {}): Record<string, unknown> {
   return { slug, visibility: 'list', priority: 1, supported_reasoning_levels: levels.map((effort) => ({ effort, description: effort })), ...fields };
@@ -490,4 +573,62 @@ export function writeCodexModels(home: string, content: unknown): string {
   mkdirSync(dirname(file), { recursive: true });
   writeFileSync(file, typeof content === 'string' ? content : JSON.stringify(content));
   return file;
+}
+
+/** Runs `agent-board <args>` in this process with `env`: what it printed and its exit code. */
+export async function runCli(args: string[], env: NodeJS.ProcessEnv) {
+  let out = '';
+  let err = '';
+  const code = await runBoardCommand(args[0]!, args.slice(1), { out: (text) => (out += text), err: (text) => (err += text), env });
+  return { code, out, err };
+}
+
+/** The environment of an agent whose board token is `token`. */
+const boardEnv = (daemon: Pick<Daemon, 'socketPath'>, token: string) => ({ [BOARD_SOCKET_ENV]: daemon.socketPath, [BOARD_TOKEN_ENV]: token });
+
+/** `runCli` as the agent whose board token is `token`. */
+export const cliAs = (daemon: Pick<Daemon, 'socketPath'>, token: string, ...args: string[]) => runCli(args, boardEnv(daemon, token));
+
+/** What a command printed as one stream: its output, then its errors. */
+export const oneStream = ({ code, out, err }: Awaited<ReturnType<typeof runCli>>) => ({ code, out: out + err });
+
+/** A board MCP server, run as the agent whose board token is `token`. */
+export const mcpAs = (daemon: Pick<Daemon, 'socketPath'>, token: string) =>
+  new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, ...boardEnv(daemon, token) } }, tempDataDir());
+
+/** A board session of the agent whose board token is `token`, closed when the test ends. */
+export async function boardSession(daemon: Pick<Daemon, 'socketPath'>, token: string) {
+  const session = await openBoardSession(boardEnv(daemon, token));
+  onTestFinished(() => session.close());
+  return session;
+}
+
+/** Expects the daemon to refuse `call` with a message that matches. */
+export async function rejects(call: Promise<unknown>, message: RegExp): Promise<void> {
+  const error = await call.then(
+    () => undefined,
+    (thrown: unknown) => thrown,
+  );
+  expect(error).toBeInstanceOf(DaemonRpcError);
+  expect((error as Error).message).toMatch(message);
+}
+
+/**
+ * A daemon on `dataDir` whose agents run the fake claude's `scenario`, its conversations kept under `home`, whose start
+ * brings back what the restart before it stopped.
+ */
+export function daemonOptions(dataDir: string, home: string, scenario: FakeScenario, extra: Partial<DaemonOptions> = {}): Partial<DaemonOptions> {
+  return {
+    dataDir,
+    worktreesDir: home,
+    resumeAfterRestart: true,
+    agentEnv: fakeHarnessEnv({ scenario, home, idleNotifyMs: 200, hangTool: scenario === 'output' }),
+    ...extra,
+  };
+}
+
+export async function untilState(recorder: ReturnType<typeof recordEvents>, sessionId: string, state: string) {
+  await recorder.waitFor(
+    (e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && e.agent.state === state,
+  );
 }

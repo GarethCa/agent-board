@@ -1,5 +1,25 @@
 import { describe, expect, it } from 'vitest';
-import { ago, cutText, plural, tildify } from '../src/text-words.ts';
+import { ago, cutText, errorMessage, firstLine, lastLine, listed, oneLine, plural, tildify } from '../src/text-words.ts';
+
+describe('a text on one line', () => {
+  it('is all of it, or its first or last line with words on it', () => {
+    const text = ' \n  the first \r\n\n the \t last \n ';
+    expect([oneLine(text), firstLine(text), lastLine(text)]).toEqual(['the first the last', 'the first', 'the \t last']);
+    expect([oneLine(' \n'), firstLine(' \n'), lastLine('')]).toEqual(['', '', '']);
+  });
+});
+
+describe('listed', () => {
+  it('joins names with commas and a last and', () => {
+    expect([[], ['a'], ['a', 'b'], ['a', 'b', 'c']].map(listed)).toEqual(['', 'a', 'a and b', 'a, b and c']);
+  });
+});
+
+describe('errorMessage', () => {
+  it("is an error's message, or a thrown value in words", () => {
+    expect([new Error('no such file'), 'timed out', undefined].map(errorMessage)).toEqual(['no such file', 'timed out', 'undefined']);
+  });
+});
 
 describe('plural', () => {
   it('adds an s except for one', () => {

@@ -3,7 +3,7 @@
 import { useCallback, useMemo } from 'react';
 import type { TodoChange, TodoLine } from '@agent-board/daemon/protocol';
 import { useToast } from '../../ui';
-import { why } from './ListCardNodeParts';
+import { errorMessage } from '../../../../shared/errors';
 import type { TodoCardActions } from './TodoCard';
 import { todoData } from './todo-view';
 
@@ -17,7 +17,7 @@ export function useTodoChanges(itemId: string, lines: readonly TodoLine[]): Todo
   const change = useCallback(
     (what: TodoChange) =>
       window.agentBoard.items.changeTodo(itemId, what).catch((error: unknown) => {
-        toast.show({ tone: 'error', id: `todo-${itemId}`, message: `Could not change the to-do list: ${why(error)}` });
+        toast.show({ tone: 'error', id: `todo-${itemId}`, message: `Could not change the to-do list: ${errorMessage(error)}` });
         return undefined;
       }),
     [itemId, toast],
@@ -56,7 +56,7 @@ export function useTodoChanges(itemId: string, lines: readonly TodoLine[]): Todo
       copy: (text) =>
         void navigator.clipboard.writeText(text).then(
           () => toast.show({ message: 'Copied the to-do' }),
-          (error: unknown) => toast.show({ tone: 'error', id: `todo-copy-${itemId}`, message: `Could not copy it: ${why(error)}` }),
+          (error: unknown) => toast.show({ tone: 'error', id: `todo-copy-${itemId}`, message: `Could not copy it: ${errorMessage(error)}` }),
         ),
     }),
     [change, clear, itemId, lines, toast],

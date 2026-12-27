@@ -3,7 +3,7 @@ import { showsShelves } from './agent-sidebar';
 
 describe('whether a session window shows the shelves', () => {
   const agent = { sessionId: 'a1' };
-  it('does for an agent of its own, under either design and whatever sidebar was once chosen', () => {
+  it('does for an agent of its own, whatever sidebar was once chosen', () => {
     expect(showsShelves({ kind: 'session', agent })).toBe(true);
   });
 

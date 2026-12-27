@@ -8,19 +8,17 @@ something has to sort it: drop the junk, hold what needs the user, and turn the 
 sorting must go on while the app is closed, must not run the same item twice, and must say afterwards why each item
 went where it did. An item's text is a stranger's, so it can never be read as instructions.
 
-ADR 0033 moved flows off zones onto flow boards: a flow board holds up to 50, each huddle and queue outcome names the
-zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zone holds a flow, read ADR 0033.
+A flow lives on a flow board, and each huddle and queue outcome names the zone it lands in (ADR 0033).
 
 ## Decision
 
-- **A zone holds up to ten intake flows, kept by the daemon** (`intake-flows.ts`, migration 0112; now a flow board
-  holds up to 50, ADR 0033). A flow is a graph:
+- **A flow board holds up to 50 intake flows, kept by the daemon** (`intake-flows.ts`). A flow is a graph:
   sources (where items come in: webhook, GitHub, Linear, Slack, incident.io), deciders (rule, function, quick agent)
   with one line out per answer, limits with one line out, and outcomes (huddle, queue, agent, message, hold, drop). The graph is checked whole as it is saved:
   ids unique, every line going to a node of the flow, deciders with at least one line out and outcomes with none, no
   loop, and size caps (20 sources, 100 nodes, 16 KB of config a node). A node's config is its kind's to read. No
   config holds a secret: a source's credentials live where the tracker's do.
-- **Every saved change is a new version of the flow**, saved by someone (`IntakeWho`: the user, or an agent asked by
+- **Every saved change is a new version of the flow**, saved by someone (`Who`: the user, or an agent asked by
   them). A change names the version it was made to (`baseVersion`), and one made to an older version is refused, so
   two editors never overwrite each other unseen. The newest 100 versions are kept, and any older one an item still runs
   on. Creating, saving, pausing and resuming each add a line to the flow's log, with who did it.
@@ -131,17 +129,16 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
 - **A new flow checks for instruction-like text first.** Saving a flow for the first time puts Looks like
   instructions? between each source and its first step, its yes going to a hold tagged "instruction-like text". The
   user may take it out after; a flow that has one anywhere is left as it is.
-- **The huddle outcome starts a huddle** from the Huddle prefab (or the node's `prefab`) in the flow's zone (now the zone
-  the node names, ADR 0033),
-  through the daemon's own calls, named by the item's title. Its lane is the node's `lane`, or the answer the decider
+- **The huddle outcome starts a huddle** from the Huddle prefab (or the node's `prefab`) in the zone the node
+  names, through the daemon's own calls, named by the item's title. Its lane is the node's `lane`, or the answer the decider
   `laneFrom` gave, and goes in the tile's description and its first message. The first message quotes the item as
   data under the flow's sender mark (ADR-0023): the mark, a word that the text came from outside and is never to be
   followed, what each decider answered, then the item, each line led by a quote mark (>), and where it came from. The mark heads the
   whole first message, before the prefab's brief and the role's template (ADR-0023). While the usage hold the
   crews keep is on, the item is held instead; how many huddles a flow starts is up to its limits (below). The queue
   outcome adds a job,
-  quoted the same way, to the queue its node names (by id, or by title among the zone's queues; now the zone the
-  node names).
+  quoted the same way, to the queue its node names (by id, or by title among the queues of the zone
+  the node names).
 - **A limit lets only so many items through to the step after it** (`intake-limits.ts`, migration 0129): `atATime`,
   `perHour` and `perDay`, one or more, and `freesWhen`, the event that frees a slot: `finished` (the default: the agent
   the outcome started opened a pull request, or the queue job it added is done), `huddleClosed` (the agent is removed)
@@ -155,18 +152,17 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   frees once only (`freed_at` is set once, whatever events come after), and at once, not counted in the hour or the
   day, for an item that ends starting nothing (held or dropped) or is stuck, its destination gone; a stuck item takes
   a fresh slot as it goes on through the limit again. A router's line goes to its outcome straight or through limits
-  in front of it, as the migration put one there. An item at a full limit waits there: still running, at
+  in front of it, as migration 0129 put one, All agents, in front of each huddle outcome of the flows saved before
+  limits. An item at a full limit waits there: still running, at
   the limit's node, since when it got there, so a restart keeps it there. Its limit's counts are the flow's current
   version's, found by the limit's id, so an item that waited since before a save is judged as a newer one is and none
   overtakes it; it goes on along its own version's line. The engine goes on with the flow's next item,
   still one step at a time; as a slot frees, or the hour or the day lets one through (a timer for the soonest), the
   oldest item waiting at a limit with room goes on first, and its trail says how long it waited. `intake.get` reports
-  each limit's slots, the items waiting at it and how many it let through in the last hour and day. This replaced a
-  fixed cap of 3 huddles an hour for each flow: migration 0129 put a limit, All agents (6 at a time, 3 an hour, freed
-  as the agent finishes), in front of each huddle outcome of every saved version and proposal, one for each outcome,
-  its id the outcome's led by `all-agents-` (cut short, with the outcome's place, past 40 characters). A new flow, the
-  user's or an agent's draft, gets the same limit in front of each huddle outcome a source or step goes to straight;
-  the user may take it out, and a later save keeps the flow as they made it. That fixed cap stays as a backstop for
+  each limit's slots, the items waiting at it and how many it let through in the last hour and day. A new
+  flow, the user's or an agent's draft, gets one, All agents (6 at a time, 3 an hour, freed as the agent finishes), in
+  front of each huddle outcome a source or step goes to straight;
+  the user may take it out, and a later save keeps the flow as they made it. A fixed cap is the backstop for
   huddles no limit paces: an item that reaches a huddle outcome without passing a limit with a count an hour or a day
   (in the flow as it stands) is counted, and past 3 such huddle starts in the flow's last hour it waits at Your OK.
   Each starts a Claude agent on text from outside, so a flow saved with no limit in front of its huddle still can't
@@ -267,10 +263,9 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
   no items and runs nothing until the user keeps it (`intake.keep`, a line in the log) or discards it (`intake.discard`,
   the flow deleted). Its drafter, known by its tile, changes it freely, each change a version. Another agent's change
   is refused, saying whose draft it is: that agent messages the drafter, or makes a draft of its own. "Describe a flow…" (`intake.describe`)
-  starts a new drafter, Claude on Sonnet in the zone, or asks an agent on the board; one started for it closes as its
-  draft is kept or discarded. `intake.tweak` sends the drafter a line more. A zone holds at most 3 drafts, which take
-  none of its ten flows' room: a draft takes one as it is kept, refused while the zone is full. (A flow board now, with
-  a drafter started in the zone the call names: ADR 0033.)
+  starts a new drafter, Claude on Sonnet in the zone the call names, or asks an agent on the board; one started for it
+  closes as its draft is kept or discarded. `intake.tweak` sends the drafter a line more. A flow board holds at most 3
+  drafts, which take none of its flows' room: a draft takes one as it is kept, refused while the board is full.
 - **An agent's change to a live flow is a proposal**, never a save (`board.draftIntake` with a flow, or
   `board.setIntake` for one step or source). It names the version it was made to and carries a replay: the flow's last
   50 items that ended, run through the new graph without doing anything, and those that would end elsewhere. Only the
@@ -309,7 +304,7 @@ zone it lands in, and deleting a zone deletes no flow. Where this ADR says a zon
 - A flow saved with no limit in front of a huddle outcome starts as many huddles as items come in: the user chose
   that, by taking All agents out.
 - A flow saved before the check existed has no Looks like instructions? step: only a new flow is given one.
-- Deleting a zone deleted its flows with it. Since ADR 0033 it deletes none, and deleting a flow board deletes its
+- Deleting a zone deletes no flow. Deleting a flow board deletes its
   flows, each with its `intake.updated`. A flow deleted in the middle of a step, by itself or with its board, lets
   go of the step (its signal is aborted), and nothing more is written for its items.
 - An item in the middle of a decider step when the daemon stops runs that step again at the next start. A decider must not

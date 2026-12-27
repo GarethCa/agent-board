@@ -2,8 +2,7 @@
 // which board object each node is, and where on the board the answer and the agent's tile go.
 import { plural } from '@agent-board/daemon/text-words';
 import type { Connector, ConnectorEndType, SelectionDiagram, SelectionGroup } from '@agent-board/daemon/protocol';
-import type { Rect } from '../../geometry';
-import { boundsOf } from '../editing/snap';
+import { boundsOf, type Rect } from '../../geometry';
 
 /** One selected object, as the board has it. */
 export interface DiagramObject {

@@ -31,6 +31,7 @@ import {
 import type { RpcHandlers } from './rpc.ts';
 import { ownLeadingMark, withOwnMark } from './sender-marker.ts';
 import { shellQuote } from './shell-words.ts';
+import { asciiFolded } from './text-words.ts';
 
 type PrefabMethods = Pick<DaemonMethods, 'orchestrator.prefabs' | 'orchestrator.savePrefab' | 'orchestrator.removePrefab' | 'orchestrator.startPrefab'>;
 
@@ -80,7 +81,6 @@ export interface PrefabLibraryOptions<Context> {
 }
 
 const builtIn = (prefab: CrewPrefab): LibraryPrefab => ({ ...prefab, builtIn: true, editedAt: null });
-const asciiFolded = (name: string) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 /** The command that starts `member` as the prefab says, a reviewer on `builder`'s branch. */
 function memberCommand(member: PrefabMember, builder: PrefabMember | undefined): string {
@@ -178,7 +178,7 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
       /** The prefab `name`, else why not. */
       const startable = (name: string): LibraryPrefab => {
         const prefab = get(name);
-        if (prefab === undefined) throw invalidParams(`the library has no crew prefab named ${name.trim()}: \`prefabs\` (\`agent-board prefab ls\`) lists them`);
+        if (prefab === undefined) throw invalidParams(`the Crew library has no crew prefab named ${name.trim()}: \`prefabs\` (\`agent-board prefab ls\`) lists them`);
         return prefab;
       };
       return {
@@ -207,7 +207,7 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
             const there = selectOne.get(prefab.name) as PrefabRow | undefined;
             if (there === undefined) return saved(insert.get(prefab.name, body, places) as unknown as PrefabRow);
             if (optionalBooleanParam(fields, 'replace') !== true) {
-              throw invalidParams(`the library has a crew prefab named ${there.name} already: replace it, or save under another name`);
+              throw invalidParams(`the Crew library has a crew prefab named ${there.name} already: replace it, or save under another name`);
             }
             return saved(update.get(prefab.name, body, places, there.name) as unknown as PrefabRow);
           });
@@ -220,7 +220,7 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
           return access.logged(me, 'remove-prefab', entry, () => {
             stringParam(fields, 'name');
             if (builtInNamed(name) !== undefined) throw invalidParams(`${name} is a built-in prefab: it can't be removed`);
-            if (remove.run(name).changes === 0) throw invalidParams(`the library has no crew prefab named ${name}`);
+            if (remove.run(name).changes === 0) throw invalidParams(`the Crew library has no crew prefab named ${name}`);
             return null;
           });
         },
@@ -280,29 +280,23 @@ export function createPrefabLibrary(db: DatabaseSync): PrefabLibrary {
             [first.brief, ledCrew ? [prompt.trim(), leadBrief(running)].filter(Boolean).join('\n\n') : prompt, sharerNote(prefab, first.id)]
               .filter(Boolean)
               .join('\n\n');
-          const token = optionalStringParam(fields, 'token');
-          const repo = optionalStringParam(fields, 'repo');
-          const issueId = optionalStringParam(fields, 'issueId');
-          const description = optionalStringParam(fields, 'description');
-          const agentName = optionalStringParam(fields, 'agentName') ?? first.name ?? undefined;
-          const branch = optionalStringParam(fields, 'branch');
-          const baseBranch = optionalStringParam(fields, 'baseBranch');
           const asked = {
-            ...(token === undefined ? {} : { token }),
-            ...(zoneId === undefined ? {} : { zoneId }),
-            ...(repo === undefined ? {} : { repo }),
+            token: optionalStringParam(fields, 'token'),
+            zoneId,
+            repo: optionalStringParam(fields, 'repo'),
             // A ticket no linked tracker can read still starts the crew: its agent looks it up itself.
-            ...(issueId === undefined ? {} : { issueId, issueAsTyped: true }),
-            ...(description === undefined ? {} : { description }),
+            issueId: optionalStringParam(fields, 'issueId'),
+            issueAsTyped: fields.issueId !== undefined,
+            description: optionalStringParam(fields, 'description'),
             prompt: firstPrompt,
             harness: first.harness,
-            ...(first.model === null ? {} : { model: first.model }),
-            ...(first.effort === null ? {} : { effort: first.effort }),
-            ...(first.role === null ? {} : { role: first.role }),
-            ...(agentName === undefined ? {} : { name: agentName }),
-            ...(branch === undefined ? {} : { branch }),
-            ...(baseBranch === undefined ? {} : { baseBranch }),
-            ...(first.template === null ? {} : { template: first.template }),
+            model: first.model ?? undefined,
+            effort: first.effort ?? undefined,
+            role: first.role ?? undefined,
+            name: optionalStringParam(fields, 'agentName') ?? first.name ?? undefined,
+            branch: optionalStringParam(fields, 'branch'),
+            baseBranch: optionalStringParam(fields, 'baseBranch'),
+            template: first.template ?? undefined,
             ...(prefab.onBoard === 'huddle' ? { huddleChat: true, chatKind: prefab.huddleChat ?? DEFAULT_HUDDLE_CHAT_KIND } : {}),
           };
           // The daemon's own mark, now ahead of the brief, is still its own: the start moves it ahead of the template too.

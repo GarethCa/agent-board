@@ -7,6 +7,7 @@ import type { Shell, ShellOwner, ShellPlace } from '@agent-board/daemon/protocol
 import { surfaceKey, type Placement } from '@agent-board/daemon/window-layout';
 import type { TabDrag, ShellMove, SurfaceMove, TabMove } from '../../../preload/api';
 import { historyKey, type Change } from '../board/editing/use-history';
+import { nodeSelector } from '../board/items/items';
 import { insideWorktree } from './live-folder';
 import { simulatorGhost } from './simulator-ghost';
 
@@ -104,22 +105,41 @@ export function foreignFolder(
   return undefined;
 }
 
-let dragging: TabDrag | undefined;
-const listeners = new Set<() => void>();
+/** A value kept live for the window's components to read. The board's own stay as they began in a pop-out, which has no board. */
+function boardValue<T>(initial: T): { get(): T; set(value: T): void; use(): T } {
+  let value = initial;
+  const listeners = new Set<() => void>();
+  const subscribe = (listener: () => void) => {
+    listeners.add(listener);
+    return () => listeners.delete(listener);
+  };
+  const get = () => value;
+  return {
+    get,
+    set(next) {
+      if (next === value) return;
+      value = next;
+      for (const listener of listeners) listener();
+    },
+    use: () => useSyncExternalStore(subscribe, get, get),
+  };
+}
+
+const dragging = boardValue<TabDrag | undefined>(undefined);
 
 /** Notes the tab or pane being dragged (undefined once the drag ends): a drag's data can't be read until it drops. */
-function setTabDrag(drag: TabDrag | undefined): void {
+function setTabDrag(next: TabDrag | undefined): void {
   // The same drag heard back from main, a copy: kept as it is, so nothing that goes by it starts over.
-  if (drag === dragging || (drag !== undefined && dragging !== undefined && dragKey(drag) === dragKey(dragging) && sameOwner(drag.from, dragging.from))) return;
-  dragging = drag;
-  for (const listener of listeners) listener();
+  const known = dragging.get();
+  if (next !== undefined && known !== undefined && dragKey(next) === dragKey(known) && sameOwner(next.from, known.from)) return;
+  dragging.set(next);
 }
 
 /**
  * The tab or pane being dragged, in this window or another of the app's, if any. What a window's drop surfaces go by,
  * not the drag's data type: that may not reach a window the drag didn't start in.
  */
-export const tabDrag = (): TabDrag | undefined => dragging;
+export const tabDrag = dragging.get;
 
 /** Keeps this window's drag in step with the drags of the app's other windows, so their tabs land here too. */
 export function useDragsFromOtherWindows(): void {
@@ -127,16 +147,7 @@ export function useDragsFromOtherWindows(): void {
 }
 
 /** The tab or pane being dragged in any window, kept live. */
-export function useTabDrag(): TabDrag | undefined {
-  return useSyncExternalStore(
-    (listener) => {
-      listeners.add(listener);
-      return () => listeners.delete(listener);
-    },
-    tabDrag,
-    tabDrag,
-  );
-}
+export const useTabDrag = dragging.use;
 
 /** The pane under the point on the screen, by its session id, if any. */
 export const paneAtPoint = (x: number, y: number): string | undefined =>
@@ -157,7 +168,7 @@ const fromDropKey = (key: string): ShellOwner | undefined => {
  */
 export function ownerAtPoint(x: number, y: number, options: { skip?: string; agentsOnly?: boolean } = {}): ShellOwner | undefined {
   for (const element of document.elementsFromPoint(x, y)) {
-    if (options.skip !== undefined && element.closest(`.react-flow__node[data-id="${CSS.escape(options.skip)}"]`) !== null) continue;
+    if (options.skip !== undefined && element.closest(nodeSelector(options.skip)) !== null) continue;
     const key = element.closest<HTMLElement>('[data-tab-drop]')?.dataset.tabDrop;
     const owner = key === undefined ? undefined : fromDropKey(key);
     if (owner === undefined) continue;
@@ -165,25 +176,6 @@ export function ownerAtPoint(x: number, y: number, options: { skip?: string; age
     return owner;
   }
   return undefined;
-}
-
-/** A value the board keeps for its windows and tiles to read, kept live: in a pop-out, which has no board, it stays as it began. */
-function boardValue<T>(initial: T): { set(value: T): void; use(): T } {
-  let value = initial;
-  const listeners = new Set<() => void>();
-  const subscribe = (listener: () => void) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  };
-  const read = () => value;
-  return {
-    set(next) {
-      if (next === value) return;
-      value = next;
-      for (const listener of listeners) listener();
-    },
-    use: () => useSyncExternalStore(subscribe, read, read),
-  };
 }
 
 /** Makes a move the user dropped, which can be undone: the board's, which a popped-out window asks to make its moves. */

@@ -14,6 +14,12 @@ export function whoText(who: StepsWho): string {
   return who.kind === 'user' ? 'you' : who.name;
 }
 
+/** Whether `text` holds every word of `search`, any case: a blank search leaves it in. */
+export function hasEveryWord(text: string, search: string): boolean {
+  const within = text.toLowerCase();
+  return search.toLowerCase().split(/\s+/).every((word) => within.includes(word));
+}
+
 /** When, as a row's corner says: the time today, the weekday this week, else the day and month. */
 export function whenText(iso: string, now: Date): string {
   const at = new Date(iso);

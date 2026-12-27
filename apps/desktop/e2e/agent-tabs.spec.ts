@@ -2,13 +2,12 @@ import { expect, type Page } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, launch, showTerminalView, sessionWindow, spawnAgent, tile, TURN_MS, windowKey } from './agent-helpers.ts';
-import { browseForZone, connectedDaemonPid, runDesign, launchApp, pickFolderNext, removeDataDir, tempDataDir, test, tabText } from './launch.ts';
+import { agents, launch, liveSessions, sessionWindow, spawnAgent, tabNamed, tile, TURN_MS, windowKey } from './agent-helpers.ts';
+import { browseForZone, connectedDaemonPid, launchApp, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { showTileParts } from './settings-helpers.ts';
 
 const tabs = (page: Page) => sessionWindow(page).getByTestId('session-tab');
-const tabNamed = (page: Page, name: string) => tabs(page).filter({ has: page.getByRole('tab', { name, exact: true }) });
 /** The tab the focused pane shows: its panes, and the terminal of its focused one. */
 const shown = (page: Page) => sessionWindow(page).locator('[data-testid="session-tab-view"][data-focused]');
 /** The window's panes, each with a strip of its own once there are several. */
@@ -17,8 +16,6 @@ const windowPanes = (page: Page) => sessionWindow(page).getByTestId('window-pane
 const focusedStrip = (page: Page) => sessionWindow(page).locator('[data-testid="session-tabs"][data-focused], .session-window-strip [data-testid="session-tabs"]');
 const shownScreen = (page: Page) => shown(page).locator('.shell-pane[data-focused="true"] .xterm-rows');
 
-/** The sessions the daemon runs now. */
-const liveSessions = (page: Page) => page.evaluate(() => window.agentBoard.sessions.list());
 
 /** Types a command into the focused pane of the tab showing. */
 async function run(page: Page, command: string): Promise<void> {
@@ -44,12 +41,19 @@ test("an agent's window opens shell tabs beside its run (⌘T, + menu, a package
     await expect(tile(window)).toHaveCount(1);
     await tile(window).dblclick();
     const [agent] = await agents(window);
-    await showTerminalView(window);
 
     // No row while it has only its own tab: the header's + opens a shell beside it.
     await expect(tabs(window)).toHaveCount(0);
     await expect(shownScreen(window)).toContainText('Which database should I use', { timeout: TURN_MS });
     await expect(sessionWindow(window).getByRole('button', { name: 'New tab' })).toBeVisible();
+
+    // Neither the window's strip nor its + has a Split: ⌘D is how a pane is split, below.
+    await expect(sessionWindow(window).locator('.session-tab-split')).toHaveCount(0);
+    await sessionWindow(window).getByRole('button', { name: 'New tab' }).click();
+    await expect(window.getByRole('menuitem', { name: /^New shell/ })).toBeVisible();
+    await expect(window.getByRole('menuitem', { name: /^Split right/ })).toHaveCount(0);
+    await window.keyboard.press('Escape');
+    await sessionWindow(window).getByTestId('session-terminal').first().click();
 
     // ⌘T: a shell tab in the agent's worktree, showing and taking the keyboard.
     await window.keyboard.press(windowKey('t'));
@@ -87,7 +91,7 @@ test("an agent's window opens shell tabs beside its run (⌘T, + menu, a package
     await shown(window).locator('.shell-pane[data-agent] .xterm').evaluate((element) => ((element as HTMLElement).dataset.kept = 'yes'));
     await window.keyboard.press(windowKey('d'));
     await expect(windowPanes(window)).toHaveCount(2);
-    await expect(windowPanes(window).nth(0).getByTestId('session-tab')).toHaveText([tabText('claude'), 'sh']);
+    await expect(windowPanes(window).nth(0).getByTestId('session-tab')).toHaveText(['claude', 'sh']);
     await expect(windowPanes(window).nth(1).getByTestId('session-tab')).toHaveText(['sh 2']);
     await expect(tabNamed(window, 'sh 2')).toHaveAttribute('data-active', 'true');
     const agentView = sessionWindow(window).locator('[data-testid="session-tab-view"][data-tab="own"]');
@@ -99,6 +103,7 @@ test("an agent's window opens shell tabs beside its run (⌘T, + menu, a package
 
     // + in that pane runs a package script of the worktree in a tab of its own there, named after it.
     await focusedStrip(window).getByRole('button', { name: 'New tab' }).click();
+    await window.getByRole('menuitem', { name: /^Run a script/ }).click();
     await window.getByRole('menuitem', { name: 'greet' }).click();
     await expect(tabNamed(window, 'npm greet')).toHaveAttribute('data-active', 'true');
     await expect(windowPanes(window).nth(1).getByTestId('session-tab')).toHaveText(['sh 2', 'npm greet']);
@@ -124,25 +129,18 @@ test("an agent's window opens shell tabs beside its run (⌘T, + menu, a package
     await window.keyboard.press(windowKey('w'));
     await window.getByRole('alertdialog', { name: 'Close tab?' }).getByRole('button', { name: 'Close tab' }).click();
     await expect(windowPanes(window)).toHaveCount(2);
-    await expect(tabs(window)).toHaveText([tabText('claude'), 'sh', 'sh 2', 'npm greet']);
+    await expect(tabs(window)).toHaveText(['claude', 'sh', 'sh 2', 'npm greet']);
 
     // Closed, the window leaves the tile counting its shells; its list opens the window on one.
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
-    if (runDesign() === 'simplified') {
-      // The calm tile has no shells chip: the window opens again from the tile, and the tab is picked in the strip.
-      await tile(window).dblclick();
-      await expect(sessionWindow(window)).toBeVisible();
-      await tabNamed(window, 'npm greet').getByRole('tab').click();
-    } else {
-      const chip = tile(window).getByTestId('tile-shells');
-      await expect(chip).toContainText('3 shells');
-      await chip.hover();
-      const rows = window.getByTestId('tile-shells-row');
-      await expect(rows).toHaveCount(3);
-      await expect(rows.filter({ hasText: 'last command failed · exit 1' })).toHaveCount(1);
-      await expect(chip.locator('.tile-shells-dot[data-state="failed"]')).toHaveCount(1);
-      await rows.filter({ hasText: 'npm greet' }).click();
-    }
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
+    const chip = tile(window).getByTestId('tile-shells');
+    await expect(chip).toContainText('3 shells');
+    await chip.hover();
+    const rows = window.getByTestId('tile-shells-row');
+    await expect(rows).toHaveCount(3);
+    await expect(rows.filter({ hasText: 'last command failed · exit 1' })).toHaveCount(1);
+    await expect(chip.locator('.tile-shells-dot[data-state="failed"]')).toHaveCount(1);
+    await rows.filter({ hasText: 'npm greet' }).click();
     await expect(tabNamed(window, 'npm greet')).toHaveAttribute('data-active', 'true');
     await expect(windowPanes(window).nth(1)).toHaveAttribute('data-focused', 'true');
 
@@ -159,39 +157,13 @@ test("an agent's window opens shell tabs beside its run (⌘T, + menu, a package
     relaunched = await launchApp(dataDir, env);
     const again = await relaunched.firstWindow();
     await connectedDaemonPid(again);
-    if (runDesign() !== 'simplified') await expect(tile(again).getByTestId('tile-shells')).toContainText('2 shells');
+    await expect(tile(again).getByTestId('tile-shells')).toContainText('2 shells');
     // The window open when it quit opens again, laid out as it was.
     await expect(windowPanes(again)).toHaveCount(2);
-    await expect(windowPanes(again).nth(0).getByTestId('session-tab')).toHaveText([tabText('claude'), 'sh']);
+    await expect(windowPanes(again).nth(0).getByTestId('session-tab')).toHaveText(['claude', 'sh']);
     await expect(windowPanes(again).nth(1).getByTestId('session-tab')).toHaveText(['sh 2']);
   } finally {
     await (relaunched ?? app).close();
-    await removeDataDir(dataDir);
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("an agent's window has no Split button and no Split in its +, under either design; ⌘D splits its pane", async () => {
-  const { dir, repo, env } = scratch('waiting');
-  const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, env);
-  try {
-    await pickFolderNext(app, repo);
-    await browseForZone(window);
-    await spawnAgent(window, 'monorepo', 'Pick a database');
-    await expect(tile(window)).toHaveCount(1);
-    await tile(window).dblclick();
-    await showTerminalView(window);
-    await expect(sessionWindow(window).getByRole('button', { name: 'Split pane' })).toHaveCount(0);
-    await sessionWindow(window).getByRole('button', { name: 'New tab' }).click();
-    await expect(window.getByRole('menu')).toBeVisible();
-    await expect(window.getByRole('menuitem', { name: /^Split right/ })).toHaveCount(0);
-    await window.keyboard.press('Escape');
-    await sessionWindow(window).getByTestId('session-terminal').first().click();
-    await window.keyboard.press(windowKey('d'));
-    await expect(windowPanes(window)).toHaveCount(2);
-  } finally {
-    await app.close();
     await removeDataDir(dataDir);
     rmSync(dir, { recursive: true, force: true });
   }

@@ -1,8 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { Zone } from '@agent-board/daemon/protocol';
 import { folderLabel } from './folders';
 import { agentStartIn, dropPlace, inFreeDrop, issueScope, issueStartIn, quickStart, trackerZoneFor } from './place-session';
 import { AGENT_TILE_SIZE, NEW_AGENT_SIZE } from '@agent-board/daemon/board-layout';
+import { zoneFixture as zoneOf } from './zone-fixture';
 
 const zone = { id: 'z', x: 1000, y: 1000, width: 800, height: 600 };
 
@@ -40,42 +40,6 @@ describe('agentStartIn', () => {
     const cloning = { ...unbound, clone: { repo: 'acme/app', path: '/r', phase: null, percent: null } };
     expect(agentStartIn(cloning)).toEqual({ kind: 'refuse', reason: 'Available after clone finishes' });
   });
-});
-
-const zoneOf = (id: string, fields: Partial<Zone> = {}): Zone => ({
-  id,
-  boardId: 'brd_test',
-  kind: 'unbound',
-  repoRoot: null,
-  folder: '',
-  name: id,
-  color: '#4c6ef5',
-  fillOpacity: null,
-  x: 0,
-  y: 0,
-  width: 720,
-  height: 480,
-  codexBypassHookTrust: true,
-  trustsFolder: false,
-  boardMcp: true,
-  claudeAccount: 'claude',
-  codexAccount: 'codex',
-  gateCommand: null,
-  spacing: 'normal',
-  layoutMode: 'free',
-  layoutRule: 'off',
-  lanes: null,
-  handPlaced: [], free: [], placements: {}, clusterPlaces: { islands: { at: {}, slots: {}, order: {} }, grid: { at: {}, slots: {}, order: {} } },
-  folded: false,
-  sizedByHand: false,
-  tracker: null,
-  clone: null,
-  managedClone: false,
-  defaultRepo: null,
-  groupFolder: null,
-  userFolder: false,
-  createdAt: '',
-  ...fields,
 });
 
 describe('issues and the zones that track them', () => {

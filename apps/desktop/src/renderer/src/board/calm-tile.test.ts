@@ -1,9 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import { clockTime } from './items/agent-note';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { calmFace, calmShellFace, shellPanesLine, technicalLine, huddleCalmFace } from './calm-tile';
-import type { HuddleAsk } from './huddle';
-import { galleryAgent, SHELL } from './TileGallery';
+import { calmFace } from './calm-tile';
+import { galleryAgent } from './TileGallery';
 
 const AT = '2026-10-22T12:00:00.000Z';
 
@@ -154,92 +153,7 @@ describe('calmFace', () => {
   it('fills a button only while the agent needs you', () => {
     for (const state of ['running', 'thinking', 'idle', 'done', 'rate-limited', 'hibernated', 'scheduled', 'failed', 'on-command'] as const) {
       const face = calmFace({ ...galleryAgent(state), pullRequests: [] }, 'explicit');
-      if (face.status !== 'needs-you') expect(face.action?.prominent ?? false, state).toBe(false);
+      expect(face.action?.prominent ?? false, state).toBe(false);
     }
-  });
-});
-
-describe('technicalLine', () => {
-  it('names its AI and model, branch, pull requests, raw state and exit code, in that order', () => {
-    const agent = working({
-      model: 'opus',
-      branch: 'docs/onboarding',
-      state: 'done',
-      endedAt: AT,
-      exitCode: 0,
-      pullRequests: [{ number: 43, title: 'Docs', url: '', state: 'open', checks: 'passing' }],
-    });
-    expect(technicalLine(agent)).toBe('Claude · Opus · ⑂ docs/onboarding · PR #43 ✓ · done · exit 0');
-  });
-
-  it('says the default model, and a failing or pending check', () => {
-    const agent = working({
-      harness: 'codex',
-      branch: 'fix-it',
-      pullRequests: [
-        { number: 7, title: 'a', url: '', state: 'open', checks: 'failing' },
-        { number: 8, title: 'b', url: '', state: 'draft', checks: 'pending' },
-      ],
-    });
-    expect(technicalLine(agent)).toBe('Codex · default model · ⑂ fix-it · PR #7 ✗ · PR #8 … · running');
-  });
-
-  it('names its reasoning effort after its model, and when it takes a new one', () => {
-    expect(technicalLine(working({ model: 'opus', effort: 'max', branch: 'b' }))).toBe('Claude · Opus · Max reasoning · ⑂ b · running');
-    expect(technicalLine(working({ effort: 'low', effortPending: 'after-turn', branch: 'b' }))).toBe('Claude · default model · Low reasoning after this turn · ⑂ b · running');
-    expect(technicalLine(working({ harness: 'codex', effort: 'high', effortPending: 'restart', branch: 'b' }))).toBe('Codex · default model · High reasoning on restart · ⑂ b · running');
-  });
-
-  it('says when it shares a folder rather than having a worktree of its own', () => {
-    expect(technicalLine(working({ plainFolder: true, branch: '' }))).toBe('Claude · default model · shared folder, no worktree · running');
-  });
-});
-
-describe('calmShellFace', () => {
-  const running = { ...SHELL, endedPanes: [], stoppedPanes: [] };
-
-  it('gives a running shell no status, line or button: it is a prompt, not work', () => {
-    expect(calmShellFace(running)).toEqual({ status: null, line: null, resume: false });
-  });
-
-  it('asks the user to resume a shell a restart stopped, as the calm tile does an agent', () => {
-    expect(calmShellFace({ ...running, stoppedPanes: ['left'] })).toEqual({ status: 'needs-you', line: 'Stopped by a restart', resume: true });
-  });
-
-  it('calls a shell done once every pane has ended, with nothing to press', () => {
-    expect(calmShellFace({ ...running, endedPanes: ['left', 'right'] })).toEqual({ status: 'done', line: 'Every pane has ended', resume: false });
-  });
-
-  it('ignores an ended id for a pane that has left its layout', () => {
-    const stale = { ...running, endedPanes: ['gone'] };
-    expect(calmShellFace(stale).status).toBeNull();
-    expect(shellPanesLine(stale)).toBe('2 panes');
-  });
-
-  it('counts its panes and the live ones for the technical layer', () => {
-    expect(shellPanesLine(running)).toBe('2 panes');
-    expect(shellPanesLine({ ...running, endedPanes: ['right'] })).toBe('2 panes · 1 live');
-  });
-});
-
-describe('huddleCalmFace', () => {
-  const face = { status: 'needs-you' as const, word: 'Asks you', line: 'Its own line', action: { kind: 'open' as const, label: 'Answer', prominent: true } };
-  const own = (over: Partial<Pick<HuddleAsk, 'wordKind' | 'merged' | 'word' | 'line'>>) => ({ wordKind: 'rest' as const, merged: false, word: 'Idle', line: undefined, ...over });
-
-  it("reads Ready to merge as done in the huddle's word, with no button of the chat's", () => {
-    expect(huddleCalmFace(face, own({ wordKind: 'merge', word: 'Ready to merge', line: 'Its pull request passed.' }))).toEqual({ status: 'done', word: 'Ready to merge', line: 'Its pull request passed.', action: null });
-  });
-
-  it("keeps the chat's own face for news alone, with the news as its line", () => {
-    expect(huddleCalmFace(face, own({ line: 'Two new comments' }))).toEqual({ ...face, line: 'Two new comments' });
-    expect(huddleCalmFace(face, own({}))).toEqual(face);
-  });
-
-  it("takes its crew's word, never dropping its button, while its crew works", () => {
-    expect(huddleCalmFace(face, own({ wordKind: 'run', word: 'Reviewer working' }))).toEqual({ status: 'working', word: 'Reviewer working', line: 'Its own line', action: face.action });
-  });
-
-  it("drops the chat's word, never its button, when the huddle's status differs from the chat's", () => {
-    expect(huddleCalmFace(face, own({ wordKind: 'failed', word: 'Failed' }))).toEqual({ status: 'problem', line: 'Its own line', action: face.action });
   });
 });

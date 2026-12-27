@@ -46,8 +46,9 @@ esac
 steps="preflight lint typecheck test build e2e visual markdownlint knip"
 [ -n "$quick" ] && steps="preflight lint typecheck test build markdownlint knip"
 
-# Retries, and a JSON report beside the log to read the flaky tests from.
-playwright_args="--retries 2 --reporter list,json --update-snapshots none"
+# Retries, a JSON report beside the log to read the flaky tests from, and the reporter (its path as seen from
+# apps/desktop, where Playwright runs) that keeps a progress file, which says how far a run got if it is cut off.
+playwright_args="--retries 2 --reporter list,json,../../scripts/e2e-progress/reporter.ts --update-snapshots none"
 e2e="pnpm test:e2e $playwright_args"
 # The visual run has its own output dir, a sibling of the e2e one (not inside it): Playwright empties its output dir at the
 # start of a run, which would wipe the other run's.
@@ -88,12 +89,16 @@ done
 
 # Each stage's wall-clock limit in minutes, about three times a usual run on a loaded machine. The unit tests get more:
 # on a busy machine they took about 10 minutes when measured, longer if the process limit cuts the processes
-# project's workers (scripts/vitest-workers), and a stuck test is caught within a minute or so by the watchdog anyway. The visual suite gets 20: it runs over 100 shots, about 6–7 minutes on 3 workers when the machine is quiet. The visual and e2e limits start once the e2e lock is held.
+# project's workers (scripts/vitest-workers), and a stuck test is caught within a minute or so by the watchdog anyway.
+# The visual and e2e limits start once the e2e lock is held. Usual runs take about 16 and 28 minutes, and a busy machine or
+# one on battery takes longer, so the limits leave room for that: a stuck run is stopped long before them, once no test has
+# finished for $stall_min minutes, which is longer than any one test's timeout. CHECK_STALL_MIN sets it.
 # CHECK_LIMIT_MIN sets them all (the gate's own test does: scripts/deadline/check-local.test.ts).
 checks_min=${CHECK_LIMIT_MIN:-10}
 test_min=${CHECK_LIMIT_MIN:-45}
-visual_min=${CHECK_LIMIT_MIN:-20}
-e2e_min=${CHECK_LIMIT_MIN:-30}
+visual_min=${CHECK_LIMIT_MIN:-40}
+e2e_min=${CHECK_LIMIT_MIN:-75}
+stall_min=${CHECK_STALL_MIN:-10}
 deadline="node scripts/deadline/main.ts"
 
 # Runs a step in the background; its outcome and time land in $log_dir/<name>.result for the table below to read.
@@ -115,15 +120,20 @@ start() {
   ) &
 }
 
+# Runs a Playwright step, stopped also when its progress file stops growing. The file's path is absolute whatever the log
+# dir's is, as Playwright runs in apps/desktop.
+progress_dir=$(cd "$log_dir" && pwd)
+start_playwright() {
+  start "$1" env PLAYWRIGHT_JSON_OUTPUT_FILE="$log_dir/$1.json" CHECK_PROGRESS_FILE="$progress_dir/$1.progress" CHECK_OUTPUT_DIR="$log_dir" \
+    node scripts/e2e-lock/main.ts "$1" -- $deadline "$1" "$2" --stall "$stall_min" "$progress_dir/$1.progress" -- sh -c "$3"
+}
+
 # A reused log dir keeps the last run's results and Playwright reports, which would count as this run's.
-rm -f "$log_dir"/*.result "$log_dir/visual.json" "$log_dir/e2e.json" "$log_dir/test.json"
+rm -f "$log_dir"/*.result "$log_dir/visual.progress" "$log_dir/e2e.progress" "$log_dir/visual.json" "$log_dir/e2e.json" "$log_dir/test.json"
 # A Mac that sleeps mid-run freezes the tests, and they wake to find their timeouts gone: keep it awake until this
 # gate exits, and say beside the table if it slept anyway (scripts/machine-sleep).
 gate_started=$(date +%s)
 node scripts/machine-sleep/main.ts keep-awake $$
-# Programs started under Rosetta leave ports in its daemon, and enough of them panic the machine: log the growth until
-# this gate exits, and say it beside the table (scripts/mach-ports). As in check:pr, the quick gate doesn't.
-[ -z "$quick" ] && node scripts/mach-ports/main.ts watch $$ "$log_dir/ports.log"
 battery=$(node scripts/machine-sleep/main.ts battery)
 [ -n "$battery" ] && echo "$battery"
 outcome_of() { cut -d' ' -f1 "$log_dir/$1.result" 2>/dev/null; }
@@ -132,6 +142,7 @@ not_run="the build failed"
 # Stage 0: the pre-flight, alone. On its failure nothing else runs: the merged tree is not the one the steps would check.
 start preflight $deadline preflight "$checks_min" -- pnpm preflight
 wait
+grep '^preflight: WARN: ' "$log_dir/preflight.log"
 if [ "$(outcome_of preflight)" != pass ]; then
   not_run="the pre-flight failed"
   echo "lint, typecheck, test, build, e2e, visual, markdownlint, knip: not run, $not_run"
@@ -161,9 +172,9 @@ elif [ "$(outcome_of build)" = pass ]; then
   # the e2e's apps are launching beside it. Its own spec files share its workers (3, or 2 when the load is high); five
   # clean runs in a row (166 shots, 6 to 7 minutes each, no retries, load 6 to 15) showed that is stable, and the gate's two
   # retries absorb the rare load flake. Then the e2e.
-  start visual env PLAYWRIGHT_JSON_OUTPUT_FILE="$log_dir/visual.json" CHECK_OUTPUT_DIR="$log_dir" node scripts/e2e-lock/main.ts visual -- $deadline visual "$visual_min" -- sh -c "$visual"
+  start_playwright visual "$visual_min" "$visual"
   wait
-  start e2e env PLAYWRIGHT_JSON_OUTPUT_FILE="$log_dir/e2e.json" CHECK_OUTPUT_DIR="$log_dir" node scripts/e2e-lock/main.ts e2e -- $deadline e2e "$e2e_min" -- sh -c "$e2e"
+  start_playwright e2e "$e2e_min" "$e2e"
   wait
 else
   # The e2e drives the built app; with the build broken it would test a stale one.
@@ -182,7 +193,13 @@ row() {
   if [ -f "$log_dir/$name.result" ]; then
     read -r outcome seconds <"$log_dir/$name.result"
     [ "$outcome" = pass ] || failed=1
-    [ "$outcome" = TIMEOUT ] && outcome="FAIL: over its $(limit_of "$name") min limit"
+    if [ "$outcome" = TIMEOUT ]; then
+      outcome="FAIL: over its $(limit_of "$name") min limit"
+      grep -q '^deadline: stage .* made no progress' "$log_dir/$name.log" && outcome="FAIL: no test finished for $stall_min min"
+      counts=
+      [ -f "$log_dir/$name.progress" ] && counts=$(node scripts/e2e-progress/main.ts "$log_dir/$name.progress")
+      [ -n "$counts" ] && outcome="$outcome ($counts)"
+    fi
     flaky_count=0
     [ -f "$log_dir/$name.json" ] && flaky_count=$(node scripts/e2e-flaky/main.ts "$log_dir/$name.json" | wc -l | tr -d ' ')
     [ "$flaky_count" != 0 ] && outcome="$outcome, $flaky_count flaky"
@@ -223,7 +240,6 @@ if [ -z "$quick" ] && [ $failed = 0 ] && [ -z "$dirty" ] && [ -z "$(git status -
   node scripts/gate-stamp/main.ts write "$sha" "$(git rev-parse "$sha^{tree}")"
 fi
 node scripts/machine-sleep/main.ts note "$gate_started"
-[ -z "$quick" ] && node scripts/mach-ports/main.ts note "$log_dir/ports.log" $$
 # Read again: plugged in or unplugged since the start, the end is what the next run inherits.
 battery=$(node scripts/machine-sleep/main.ts battery)
 [ -n "$battery" ] && printf '\n%s\n' "$battery"

@@ -1,13 +1,14 @@
 // Claude's own question dialog answered from the board: the quick ask, drawn from the question prompt the
-// daemon holds, in Needs you, the Captain's panel, the Simplified pane and on the tile's chip. The answers are kept on
+// daemon holds, in Needs you, the Captain's panel and on the tile's chip. The answers are kept on
 // the prompt in the daemon until Send, which answers Claude's held hook; nothing is typed into its terminal.
 import { useCallback, useMemo, useRef, useState, type ReactNode } from 'react';
 import { SquareArrowOutUpRight } from 'lucide-react';
 import type { PromptAnswer } from '@agent-board/daemon/protocol';
-import { AnchoredPopover, Button, ErrorText, type Measured } from '../ui';
+import { Button, ErrorText } from '../ui';
 import { useAction } from '../use-action';
-import { AskChip, QuickAsk, type QuickAskActions, type QuickAskDrafts } from './QuickAsk';
+import { QuickAsk, type QuickAskActions, type QuickAskDrafts } from './QuickAsk';
 import { dialogAsk, dialogStatus, firstOpen, type DialogPrompt } from './quick-ask';
+import { AskPopover } from './TileQuickAsk';
 
 /**
  * What the quick ask of Claude's question prompt does, through the daemon, and the last error. A single question is
@@ -61,7 +62,7 @@ export function DialogNote({ prompt, onOpen }: { prompt: DialogPrompt; onOpen: (
 }
 
 /**
- * Claude's question dialog where a list draws it (Needs you, the Captain's panel, the Simplified pane): the quick ask
+ * Claude's question dialog where a list draws it (Needs you, the Captain's panel): the quick ask
  * while the board can answer it, then what became of the answers. It takes no focus as it shows, unless `still` is false.
  */
 export function DialogQuickAsk({ sessionId, name, prompt, onOpen, still = true }: { sessionId: string; name: string; prompt: DialogPrompt; onOpen?(): void; still?: boolean }) {
@@ -85,7 +86,6 @@ export function DialogQuickAsk({ sessionId, name, prompt, onOpen, still = true }
 /** The chip on a tile whose Claude asks in its dialog, and the quick ask it opens beside the tile, as an ask's does. */
 export function TileDialogAsk({ sessionId, name, prompt, onOpen }: { sessionId: string; name: string; prompt: DialogPrompt; onOpen?(): void }) {
   const [open, setOpen] = useState(false);
-  const [at, setAt] = useState(0);
   const close = useCallback(() => setOpen(false), []);
   const toTerminal = useMemo(
     () =>
@@ -98,39 +98,16 @@ export function TileDialogAsk({ sessionId, name, prompt, onOpen }: { sessionId: 
     [onOpen, close],
   );
   const { actions, error, busy } = useDialogActions(sessionId, prompt, toTerminal);
-  const kept = useRef<{ id: string; drafts: QuickAskDrafts }>({ id: prompt.id, drafts: new Map() });
-  if (kept.current.id !== prompt.id) kept.current = { id: prompt.id, drafts: new Map() };
   const ask = dialogAsk(prompt);
-  const chip = useRef<HTMLButtonElement>(null);
-  const frame = useRef<Measured>({ getBoundingClientRect: () => (chip.current?.closest('.hybrid-tile') ?? chip.current!).getBoundingClientRect() });
-  const show = (next: boolean) => {
-    if (next) setAt(firstOpen(ask));
-    setOpen(next);
-  };
   return (
-    <>
-      <AskChip ref={chip} ask={ask} open={open} aria-haspopup="dialog" onClick={() => show(!open)} onDoubleClick={(event) => event.stopPropagation()} />
-      <AnchoredPopover
-        anchor={{ measured: frame }}
-        aria-label={`${name} asks`}
-        side="right"
-        align="start"
-        sideOffset={12}
-        className="quick-ask-popover"
-        open={open}
-        onOpenChange={show}
-        onPointerDownOutside={(event) => {
-          if (chip.current?.contains(event.target as Node) === true) event.preventDefault();
-        }}
-        onOpenAutoFocus={(event) => event.preventDefault()}
-      >
-        {dialogStatus(prompt) === 'open' ? (
-          <QuickAsk name={name} ask={ask} at={Math.min(at, ask.questions.length)} onAt={setAt} actions={actions} busy={busy} drafts={kept.current.drafts} dialog />
+    <AskPopover name={name} askId={prompt.id} ask={ask} open={open} onOpen={setOpen} error={error}>
+      {(place) =>
+        dialogStatus(prompt) === 'open' ? (
+          <QuickAsk name={name} ask={ask} {...place} actions={actions} busy={busy} dialog />
         ) : (
           <DialogNote prompt={prompt} onOpen={toTerminal} />
-        )}
-        {error !== undefined && <ErrorText>{error}</ErrorText>}
-      </AnchoredPopover>
-    </>
+        )
+      }
+    </AskPopover>
   );
 }

@@ -6,10 +6,11 @@
 // window: Close Tab keeps ⌘W until the key goes up, so the key's repeats never reach Close Window and the board's
 // window.
 import { createContext, useContext, useEffect, useRef, type RefObject } from 'react';
-import { backToDraft, unsavedIn } from '../keys/escape-hatch';
+import { isMac, OVERLAYS } from '../keys';
+import { keptByDraft } from '../keys/escape-hatch';
 import { heldKey, setMenuBarWhen, useMenuBarWhen } from '../keys/menu-bar-bridge';
 import { pressed } from '../keys/registry';
-import { closesShownWindow } from './window-keys';
+import { closesShownWindow, type KeptTab } from './window-keys';
 
 /** A key event as the board's window hears it, with what the controller does to one. */
 export type CloseKeyEvent = Parameters<typeof closesShownWindow>[0] &
@@ -74,14 +75,25 @@ export function createCloseKey(deps: CloseKeyDeps) {
   };
 }
 
+/** A view drawn over a window's panes, as ⌘W closes it: `close` undefined for one with no ×, a huddle's Board. */
+export interface CoveringView {
+  close: (() => void) | undefined;
+}
+
+/** What ⌘W closes: the view on, or else the focused pane's tab, never a tab hidden under a view; 'kept' when what shows can't be closed. */
+export function closeTarget(view: CoveringView | undefined, tabClosable: boolean): 'view' | 'tab' | 'kept' {
+  if (view !== undefined) return view.close === undefined ? 'kept' : 'view';
+  return tabClosable ? 'tab' : 'kept';
+}
+
 /**
- * ⌘W on a tab that can't be closed. An agent's own tab closes the window shown on the board; a shell's only tab leaves
- * its window open, as a shell's tabs are what ⌘W closes there. Anywhere else, or for a shell, it says why nothing
- * closed, once however long the key is held.
+ * ⌘W on a tab that can't be closed. An agent's own tab, or a view that stays, closes the window shown on the board; a
+ * shell's only tab leaves its window open, as a shell's tabs are what ⌘W closes there. Anywhere else, or for a shell,
+ * it says why nothing closed, once however long the key is held.
  */
-export function pressOwnTab(owner: 'agent' | 'shell', repeat: boolean, closeWindow: (() => void) | undefined, notice: () => void): void {
+export function pressOwnTab(owner: KeptTab, repeat: boolean, closeWindow: (() => void) | undefined, notice: () => void): void {
   if (repeat) return;
-  if (owner === 'agent' && closeWindow !== undefined) closeWindow();
+  if (owner !== 'shell' && closeWindow !== undefined) closeWindow();
   else notice();
 }
 
@@ -92,7 +104,7 @@ export const useShownWindowClose = (): (() => void) | undefined => useContext(Sh
 
 /** Whether the focus is in a dialog or menu that keeps its keys: any but a session window, a dialog too. */
 const inModal = (target: EventTarget | null): boolean => {
-  const held = target instanceof Element ? target.closest('[role="dialog"], [role="alertdialog"], [role="menu"]') : null;
+  const held = target instanceof Element ? target.closest(OVERLAYS) : null;
   return held !== null && !held.matches('.session-window');
 };
 
@@ -105,7 +117,7 @@ let hearing: KeyboardEvent | undefined;
 function boardCloser(): ReturnType<typeof createCloseKey> {
   if (closer !== undefined) return closer;
   const made = createCloseKey({
-    isMac: navigator.platform.startsWith('Mac'),
+    isMac,
     shown: () => shown,
     hold: (on) => setMenuBarWhen('sessionWindow', HELD, on),
     // Every close runs as a key press is heard, the window's own or its panes' for their own tab: the last the window heard.
@@ -140,12 +152,7 @@ export function useCloseKey(root: RefObject<HTMLElement | null>, onClose: (() =>
   useEffect(() => {
     if (!on) return;
     const self: ClosingWindow = {
-      keepsDraft: () => {
-        const draft = root.current && unsavedIn(root.current);
-        if (!draft) return false;
-        backToDraft(draft);
-        return true;
-      },
+      keepsDraft: () => keptByDraft(root.current),
       close: () => latest.current?.(),
     };
     boardCloser();

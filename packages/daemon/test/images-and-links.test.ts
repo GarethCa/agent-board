@@ -53,9 +53,10 @@ const linkItem = (url: string): CreateItemParams => ({
 
 describe('image items', () => {
   it('stores imported bytes once however many items show them', async () => {
-    const { client, stored, importImage } = await imageDaemon();
+    const { dataDir, client, stored, importImage } = await imageDaemon();
 
-    const first = await importImage(PNG);
+    const first = await importImage(PNG, 'a');
+    expect(existsSync(join(dataDir, 'images', 'incoming', 'a'))).toBe(false);
     const second = await importImage(PNG);
     await client.call('item.create', imageItem(first));
     await client.call('item.create', imageItem(second, { x: 400 }));
@@ -159,15 +160,7 @@ describe('image items', () => {
   });
 
   it('sweeps images nothing references when the daemon starts, keeping those an item shows', async () => {
-    const dataDir = tempDataDir();
-    const first = await startTestDaemon({ dataDir, imageSweepGraceMs: 0 });
-    const client = await connectTestClient(first);
-    const incoming = join(dataDir, 'images', 'incoming');
-    mkdirSync(incoming, { recursive: true });
-    const importImage = async (bytes: Buffer, name: string) => {
-      writeFileSync(join(incoming, name), bytes);
-      return client.call('image.import', { path: join(incoming, name) });
-    };
+    const { daemon: first, dataDir, client, importImage } = await imageDaemon();
     const kept = await importImage(PNG, 'a');
     await client.call('item.create', imageItem(kept));
     // An orphan the first daemon's own sweeps spared, as one left by a crash between an import and its item.
@@ -175,7 +168,7 @@ describe('image items', () => {
     client.close();
     await first.stop();
 
-    await startTestDaemon({ dataDir, imageSweepGraceMs: 0 });
+    await imageDaemon({ dataDir });
 
     const left = readdirSync(join(dataDir, 'images')).filter((name) => /^[0-9a-f]{64}\./.test(name));
     expect(left).toEqual([`${kept.sha256}.png`]);
@@ -289,13 +282,5 @@ describe('link cards', () => {
     });
     expect(await filled(client, pr.id)).toMatchObject({ title: 'Add search', status: { kind: 'pr', id: '#7', state: 'Merged' } });
     expect((await filled(client, elsewhere.id)).status).toBeUndefined();
-  });
-});
-
-describe('the image store on disk', () => {
-  it('keeps nothing in images/incoming after an import', async () => {
-    const { dataDir, importImage } = await imageDaemon();
-    await importImage(PNG, 'a');
-    expect(existsSync(join(dataDir, 'images', 'incoming', 'a'))).toBe(false);
   });
 });

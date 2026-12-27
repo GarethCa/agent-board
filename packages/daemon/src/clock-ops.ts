@@ -20,6 +20,7 @@ import {
   type ClockFreshAgent,
   type Harness,
 } from './protocol.ts';
+import { asciiFolded } from './text-words.ts';
 
 /** What `schedule add` takes, as typed. */
 export interface ScheduleOptions {
@@ -262,9 +263,6 @@ export function checkTemplate(options: TemplateOptions): void {
   if (options.harness !== undefined && !(HARNESSES as readonly string[]).includes(options.harness)) throw BoardError.flagged(`--harness must be ${HARNESSES.join(' or ')}`);
   if (options.result !== undefined && options.result !== 'history' && options.result !== 'note') throw BoardError.flagged('a template\'s --result must be history or note: it names no agent to hand off to');
 }
-
-/** `text` with A to Z folded to lower case, and no other letter: as the daemon's names are matched (SQLite's NOCASE). */
-const asciiFolded = (text: string) => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
 
 /** The template `ref` names, by id or name: its very name first, then one in another case of A to Z, as the daemon matches. */
 async function findTemplate(session: BoardSession, ref: string): Promise<ClockTemplate> {

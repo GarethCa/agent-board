@@ -1,32 +1,20 @@
 import { memo } from 'react';
-import { BaseEdge, useInternalNode, type EdgeProps, type InternalNode } from '@xyflow/react';
-import { AGENT_NOTE_FACE_WIDTH, type ConnectorSide } from '@agent-board/daemon/protocol';
-import { autoSides } from '../connectors/endpoints';
+import { BaseEdge, useInternalNode, type EdgeProps } from '@xyflow/react';
+import { AGENT_NOTE_FACE_WIDTH } from '@agent-board/daemon/protocol';
+import type { Rect } from '../../geometry';
+import { autoSides, sidePoint } from '../connectors/endpoints';
 import { lineShape, type LineEnds, type RoutePoint } from '../connectors/geometry';
-import { useRoute } from '../connectors/line';
-
-const rectOf = (node: InternalNode | undefined) =>
-  node === undefined
-    ? undefined
-    : { ...node.internals.positionAbsolute, width: node.measured.width ?? node.width ?? 0, height: node.measured.height ?? node.height ?? 0 };
+import { rectOf, useRoute } from '../connectors/line';
 
 const NO_ENDS: LineEnds = { source: { x: 0, y: 0 }, sourceSide: 'top', target: { x: 0, y: 0 }, targetSide: 'top' };
-
-type Rect = { x: number; y: number; width: number; height: number };
 
 /** An agent note's bubble: its node less the face and the gap beside it, so a tether meets the bubble, not the room under the face. */
 export const bubbleOf = (rect: Rect): Rect => ({ ...rect, x: rect.x + AGENT_NOTE_FACE_WIDTH, width: Math.max(0, rect.width - AGENT_NOTE_FACE_WIDTH) });
 
-/** The middle of `side` of `rect`. */
-function sideMiddle(rect: Rect, side: ConnectorSide): { x: number; y: number } {
-  if (side === 'top' || side === 'bottom') return { x: rect.x + rect.width / 2, y: side === 'top' ? rect.y : rect.y + rect.height };
-  return { x: side === 'left' ? rect.x : rect.x + rect.width, y: rect.y + rect.height / 2 };
-}
-
 /** Where a tether meets `from` and `to`: the middles of the two sides that face each other. */
 export function endsOf(from: Rect, to: Rect): LineEnds {
   const { fromSide, toSide } = autoSides('auto', 'auto', from, to);
-  return { source: sideMiddle(from, fromSide), sourceSide: fromSide, target: sideMiddle(to, toSide), targetSide: toSide };
+  return { source: sidePoint(from, fromSide, 0.5), sourceSide: fromSide, target: sidePoint(to, toSide, 0.5), targetSide: toSide };
 }
 
 /** The line of a tether between `ends`: straight, or through the corners of `route` (`useRoute`) as an elbow. */

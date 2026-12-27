@@ -1,9 +1,7 @@
-import { contextBridge, ipcRenderer } from 'electron';
+import { contextBridge, ipcRenderer, webUtils } from 'electron';
 import {
   AGENT_IPC,
   APPEARANCE_IPC,
-  DESIGN_IPC,
-  TECHNICAL_IPC,
   DOCK_IPC,
   MENU_BAR_IPC,
   MINIMISED_IPC,
@@ -12,9 +10,11 @@ import {
   BOARD_IPC,
   CONNECTOR_IPC,
   FLOW_EDGE_IPC,
+  NOTICE_IPC,
   MERMAID_IPC,
   WHITEBOARD_IPC,
   INTAKE_IPC,
+  INTERFACE_SIZE_IPC,
   PULL_REQUEST_IPC,
   GATE_IPC,
   ASK_IPC,
@@ -39,15 +39,12 @@ import {
   windowChrome,
   type AgentBoardApi,
   type SessionStreamEvent,
-  type BoardRequest,
   type TabDrag,
   type WebTabKey,
   type WebTabState,
 } from './api';
 import { appearanceFromQuery } from '../shared/appearance';
-import { designFrom } from '../shared/design';
 import { dockFrom } from '../shared/dock';
-import { technicalFromQuery } from '../shared/technical';
 import { ipcErrorMessage } from '../shared/errors';
 import { captureFrameFrom } from '../shared/capture';
 import { acceptAfterFrom } from '../shared/accept';
@@ -62,19 +59,32 @@ const webTabStates = keyed<[WebTabState]>(WEB_TAB_IPC.changed);
 const webTabKeys = keyed<[WebTabKey]>(WEB_TAB_IPC.key);
 
 /**
- * Calls `listener` when main pokes `poke` and its `take` says a menu item was picked. Taken on every poke and once on
- * subscribing, as opening an agent is, for a request made while the board loaded. A capture window takes no request
- * meant for the board's window.
+ * Calls `listener` with each request main holds, which `take` answers with: null or false is none. Taken on every
+ * `poke` and once on subscribing, for a request made before this window listened. Taking is one-shot in main, so a
+ * request is never delivered twice. A capture window takes no request meant for another window.
  */
-function onMenuRequest(poke: string, take: string, listener: () => void): () => void {
+function onRequest<T>(poke: string, take: string, listener: (request: T) => void): () => void {
   if (capturing) return () => {};
   const takeRequest = () =>
-    void ipc.invoke(take).then((requested: boolean) => {
-      if (requested) listener();
+    void ipc.invoke(take).then((request: T | null | false) => {
+      if (request !== null && request !== false) listener(request);
     });
   const unsubscribe = subscribe(poke, takeRequest);
   takeRequest();
   return unsubscribe;
+}
+
+/** Opens a web tab by calling `channel` with its id and `args`; one that can't open is told as its state, at `url`. Returns what closes it. */
+function openTab(tabId: string, url: string, { onState, onKey }: Parameters<AgentBoardApi['webTabs']['openPlan']>[2], channel: string, ...args: unknown[]): () => void {
+  // Listening before it opens, so its first state is heard.
+  const stopStates = webTabStates(tabId, onState);
+  const stopKeys = webTabKeys(tabId, onKey);
+  ipc.invoke(channel, tabId, ...args).catch((error: unknown) => onState({ url, title: '', canGoBack: false, canGoForward: false, loading: false, focused: false, problem: ipcErrorMessage(error) }));
+  return () => {
+    stopStates();
+    stopKeys();
+    void ipc.invoke(WEB_TAB_IPC.close, tabId);
+  };
 }
 
 /** What sends the page's saves waiting to be made (`view.onFlush`), if it has said. */
@@ -118,7 +128,6 @@ const api: AgentBoardApi = {
   },
   zones: {
     list: () => invoke(ZONE_IPC.list),
-    add: (params) => invoke(ZONE_IPC.add, params),
     addFolder: (path, params) => invoke(ZONE_IPC.addFolder, path, params),
     addUnbound: (params) => invoke(ZONE_IPC.addUnbound, params),
     clone: (repo, params) => invoke(ZONE_IPC.clone, repo, params),
@@ -158,6 +167,7 @@ const api: AgentBoardApi = {
     update: (params) => invoke(ITEM_IPC.update, params),
     delete: (id) => invoke(ITEM_IPC.delete, id),
     importImage: (bytes) => invoke(ITEM_IPC.importImage, bytes),
+    paste: () => invoke(ITEM_IPC.paste),
     onChanged: (listener) => subscribe(ITEM_IPC.changed, listener),
     clocks: () => invoke(ITEM_IPC.clocks),
     runClock: (id) => invoke(ITEM_IPC.runClock, id),
@@ -184,6 +194,8 @@ const api: AgentBoardApi = {
     undoMove: (undo) => invoke(BOARD_IPC.undoMove, undo),
     delete: (params) => invoke(BOARD_IPC.delete, params),
     undoDelete: (undo) => invoke(BOARD_IPC.undoDelete, undo),
+    undoTileDelete: (undo) => invoke(BOARD_IPC.undoTileDelete, undo),
+    onTileDeleteRefused: (listener) => subscribe(BOARD_IPC.tileDeleteRefused, listener),
     onChanged: (listener) => subscribe(BOARD_IPC.changed, listener),
   },
   connectors: {
@@ -235,6 +247,18 @@ const api: AgentBoardApi = {
     send: (id) => invoke(FLOW_EDGE_IPC.send, id),
     delete: (id) => invoke(FLOW_EDGE_IPC.delete, id),
     onChanged: (listener) => subscribe(FLOW_EDGE_IPC.changed, listener),
+  },
+  notices: {
+    get: () => invoke(NOTICE_IPC.get),
+    setEvent: (params) => invoke(NOTICE_IPC.setEvent, params),
+    setQuietHours: (change) => invoke(NOTICE_IPC.setQuietHours, change),
+    retry: (channelId) => invoke(NOTICE_IPC.retry, channelId),
+    drop: (channelId, id) => invoke(NOTICE_IPC.drop, channelId, id),
+    addChannel: (params) => invoke(NOTICE_IPC.addChannel, params),
+    updateChannel: (params) => invoke(NOTICE_IPC.updateChannel, params),
+    removeChannel: (channelId) => invoke(NOTICE_IPC.removeChannel, channelId),
+    test: (params) => invoke(NOTICE_IPC.test, params),
+    onChanged: (listener) => subscribe(NOTICE_IPC.changed, listener),
   },
   intake: {
     list: (boardId) => invoke(INTAKE_IPC.list, boardId),
@@ -310,26 +334,8 @@ const api: AgentBoardApi = {
     sendSteps: (id) => invoke(ASK_IPC.sendSteps, id),
   },
   webTabs: {
-    open(tabId, url, { onState, onKey }, options) {
-      const stopStates = webTabStates(tabId, onState);
-      const stopKeys = webTabKeys(tabId, onKey);
-      ipc.invoke(WEB_TAB_IPC.open, tabId, url, { private: options?.private === true }).catch((error: unknown) => onState({ url, title: '', canGoBack: false, canGoForward: false, loading: false, focused: false, problem: ipcErrorMessage(error) }));
-      return () => {
-        stopStates();
-        stopKeys();
-        void ipc.invoke(WEB_TAB_IPC.close, tabId);
-      };
-    },
-    openPlan(tabId, html, { onState, onKey }) {
-      const stopStates = webTabStates(tabId, onState);
-      const stopKeys = webTabKeys(tabId, onKey);
-      ipc.invoke(WEB_TAB_IPC.openPlan, tabId, html).catch((error: unknown) => onState({ url: '', title: '', canGoBack: false, canGoForward: false, loading: false, focused: false, problem: ipcErrorMessage(error) }));
-      return () => {
-        stopStates();
-        stopKeys();
-        void ipc.invoke(WEB_TAB_IPC.close, tabId);
-      };
-    },
+    open: (tabId, url, listeners, options) => openTab(tabId, url, listeners, WEB_TAB_IPC.open, url, { private: options?.private === true }),
+    openPlan: (tabId, html, listeners) => openTab(tabId, '', listeners, WEB_TAB_IPC.openPlan, html),
     setBounds: (tabId, bounds) => ipc.send(WEB_TAB_IPC.setBounds, tabId, bounds),
     load: (tabId, url) => invoke(WEB_TAB_IPC.load, tabId, url),
     back: (tabId) => invoke(WEB_TAB_IPC.back, tabId),
@@ -381,10 +387,11 @@ const api: AgentBoardApi = {
     retryStart: (sessionId, allowProjectCodexConfig = false) => invoke(AGENT_IPC.retryStart, sessionId, allowProjectCodexConfig),
     dismissStart: (sessionId) => invoke(AGENT_IPC.dismissStart, sessionId),
     updateStart: (sessionId, change) => invoke(AGENT_IPC.updateStart, sessionId, change),
-    nextName: () => invoke(AGENT_IPC.nextName),
-    delete: (sessionId, force = false, keepWorktree = false, dropWhiteboards = []) => invoke(AGENT_IPC.delete, sessionId, force, keepWorktree, dropWhiteboards),
+    delete: (sessionId, force = false, keepWorktree = false, dropWhiteboards = [], undoable = false) => invoke(AGENT_IPC.delete, sessionId, force, keepWorktree, dropWhiteboards, undoable),
     answer: (sessionId, text, paste = false) => invoke(AGENT_IPC.answer, sessionId, text, paste),
     pasteImage: (bytes) => invoke(AGENT_IPC.pasteImage, bytes),
+    keptPicture: (name) => invoke(AGENT_IPC.keptPicture, name),
+    pathOfFile: (file) => webUtils.getPathForFile(file),
     captureSelection: (rect, width) => invoke(AGENT_IPC.captureSelection, rect, width),
     askSelection: (params) => invoke(AGENT_IPC.askSelection, params),
     startMaster: (params) => invoke(AGENT_IPC.startMaster, params),
@@ -394,6 +401,7 @@ const api: AgentBoardApi = {
     worktreeUsage: () => invoke(AGENT_IPC.worktreeUsage),
     subagentTranscript: (sessionId, toolUseId, agentId) => invoke(AGENT_IPC.subagentTranscript, sessionId, toolUseId, agentId),
     shellOutput: (sessionId, toolUseId) => invoke(AGENT_IPC.shellOutput, sessionId, toolUseId),
+    workflow: (sessionId, toolUseId) => invoke(AGENT_IPC.workflow, sessionId, toolUseId),
     interrupt: (sessionId) => invoke(AGENT_IPC.interrupt, sessionId),
     continueOnCredits: (sessionId) => invoke(AGENT_IPC.continueOnCredits, sessionId),
     carryOn: (sessionId) => invoke(AGENT_IPC.carryOn, sessionId),
@@ -432,19 +440,7 @@ const api: AgentBoardApi = {
     onChanged: (listener) => subscribe(AGENT_IPC.changed, listener),
     onTranscriptChanged: (listener) => subscribe(AGENT_IPC.transcriptChanged, listener),
     onStartChanged: (listener) => subscribe(AGENT_IPC.startChanged, listener),
-    onOpenRequested(listener) {
-      // A capture window takes no request meant for the board's window.
-      if (capturing) return () => {};
-      // Taken on every poke and once on subscribing, for a request made before this window listened. Taking is
-      // one-shot in main, so a request is never delivered twice.
-      const take = () =>
-        void ipc.invoke(AGENT_IPC.takeOpenRequest).then((sessionId: string | null) => {
-          if (sessionId !== null) listener(sessionId);
-        });
-      const unsubscribe = subscribe(AGENT_IPC.openRequested, take);
-      take();
-      return unsubscribe;
-    },
+    onOpenRequested: (listener) => onRequest(AGENT_IPC.openRequested, AGENT_IPC.takeOpenRequest, listener),
   },
   shells: {
     list: () => invoke(SHELL_IPC.list),
@@ -457,7 +453,7 @@ const api: AgentBoardApi = {
     closePane: (shellId, sessionId) => invoke(SHELL_IPC.closePane, shellId, sessionId),
     closeOwnPanes: (shellId) => invoke(SHELL_IPC.closeOwnPanes, shellId),
     resumePane: (shellId, sessionId) => invoke(SHELL_IPC.resumePane, shellId, sessionId),
-    delete: (shellId) => invoke(SHELL_IPC.delete, shellId),
+    delete: (shellId, undoable = false) => invoke(SHELL_IPC.delete, shellId, undoable),
     setName: (shellId, name) => invoke(SHELL_IPC.setName, shellId, name),
     setPaneName: (shellId, sessionId, name) => invoke(SHELL_IPC.setPaneName, shellId, sessionId, name),
     move: (shellId, move) => invoke(SHELL_IPC.move, shellId, move),
@@ -512,23 +508,16 @@ const api: AgentBoardApi = {
     set: (appearance) => invoke(APPEARANCE_IPC.set, appearance),
     onChanged: (listener) => subscribe(APPEARANCE_IPC.changed, listener),
   },
-  design: {
-    initial: designFrom(new URLSearchParams(location.search).get(WINDOW_QUERY.design)),
-    get: () => invoke(DESIGN_IPC.get),
-    set: (design) => invoke(DESIGN_IPC.set, design),
-    onChanged: (listener) => subscribe(DESIGN_IPC.changed, listener),
-  },
-  technical: {
-    initial: technicalFromQuery(new URLSearchParams(location.search).get(WINDOW_QUERY.technical)),
-    get: () => invoke(TECHNICAL_IPC.get),
-    set: (technical) => invoke(TECHNICAL_IPC.set, technical),
-    onChanged: (listener) => subscribe(TECHNICAL_IPC.changed, listener),
-  },
   dock: {
     initial: dockFrom(new URLSearchParams(location.search).get(WINDOW_QUERY.dock)),
     get: () => invoke(DOCK_IPC.get),
     set: (dock) => invoke(DOCK_IPC.set, dock),
     onChanged: (listener) => subscribe(DOCK_IPC.changed, listener),
+  },
+  interfaceSize: {
+    get: () => invoke(INTERFACE_SIZE_IPC.get),
+    set: (size) => invoke(INTERFACE_SIZE_IPC.set, size),
+    onChanged: (listener) => subscribe(INTERFACE_SIZE_IPC.changed, listener),
   },
   minimised: {
     report: (windows) => ipc.send(MINIMISED_IPC.report, windows),
@@ -542,17 +531,9 @@ const api: AgentBoardApi = {
     check: (tool) => invoke(SETUP_IPC.check, tool),
     testNotification: () => invoke(SETUP_IPC.testNotification),
     installCli: () => invoke(SETUP_IPC.installCli),
-    onGettingStarted: (listener) => onMenuRequest(SETUP_IPC.gettingStarted, SETUP_IPC.takeGettingStarted, listener),
+    onGettingStarted: (listener) => onRequest(SETUP_IPC.gettingStarted, SETUP_IPC.takeGettingStarted, () => listener()),
     openSettings: (pane) => invoke(SETUP_IPC.openSettings, pane),
-    onSettingsPane(listener) {
-      const take = () =>
-        void ipc.invoke(SETUP_IPC.takeSettingsPane).then((pane: string | null) => {
-          if (pane !== null) listener(pane);
-        });
-      const unsubscribe = subscribe(SETUP_IPC.settingsPane, take);
-      take();
-      return unsubscribe;
-    },
+    onSettingsPane: (listener) => onRequest(SETUP_IPC.settingsPane, SETUP_IPC.takeSettingsPane, listener),
   },
   windows: {
     popOut: (target, options) => invoke(WINDOW_IPC.popOut, target, options?.reveal ?? true, options?.at),
@@ -562,19 +543,8 @@ const api: AgentBoardApi = {
     switchPopOut: (target) => invoke(WINDOW_IPC.switchPopOut, target),
     onSwitched: (listener) => subscribe(WINDOW_IPC.switched, listener),
     requestBoard: (request) => invoke(WINDOW_IPC.boardRequest, request),
-    onBoardRequested(listener) {
-      // A capture window takes no request meant for the board's window.
-      if (capturing) return () => {};
-      // As agents' open requests: taken on every poke and once on subscribing, for one made while the board was opening.
-      const take = () =>
-        void ipc.invoke(WINDOW_IPC.takeBoardRequest).then((request: BoardRequest | null) => {
-          if (request !== null) listener(request);
-        });
-      const unsubscribe = subscribe(WINDOW_IPC.boardRequested, take);
-      take();
-      return unsubscribe;
-    },
-    askReview: (id, tab) => invoke(WINDOW_IPC.askReview, id, tab),
+    onBoardRequested: (listener) => onRequest(WINDOW_IPC.boardRequested, WINDOW_IPC.takeBoardRequest, listener),
+    askReview: (id, tab, start) => invoke(WINDOW_IPC.askReview, id, tab, start),
     poppedOut: () => invoke(WINDOW_IPC.poppedOut),
     onReviewAsked: (listener) => subscribe(WINDOW_IPC.reviewAsked, listener),
     chrome: windowChrome(process.platform),

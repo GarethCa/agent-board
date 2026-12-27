@@ -4,11 +4,11 @@ import { Check, Copy } from 'lucide-react';
 /** How long the button says how the copy went. */
 const SAID_FOR = 1600;
 
-const WORDS = { done: 'Copied', failed: "Can't copy here" } as const;
+export const COPY_WORDS = { done: 'Copied', failed: "Can't copy here" } as const;
 
 /** Copying `text()`, and what to say of it: how it went, for a moment, and `label` otherwise. */
 export function useCopy(label: string, text: () => string) {
-  const [said, setSaid] = useState<keyof typeof WORDS | 'idle'>('idle');
+  const [said, setSaid] = useState<keyof typeof COPY_WORDS | 'idle'>('idle');
   useEffect(() => {
     if (said === 'idle') return undefined;
     const back = setTimeout(() => setSaid('idle'), SAID_FOR);
@@ -19,7 +19,7 @@ export function useCopy(label: string, text: () => string) {
       () => setSaid('done'),
       () => setSaid('failed'),
     );
-  return { said, copy, icon: said === 'done' ? <Check aria-hidden /> : <Copy aria-hidden />, words: <span aria-live="polite">{said === 'idle' ? label : WORDS[said]}</span> };
+  return { said, copy, icon: said === 'done' ? <Check aria-hidden /> : <Copy aria-hidden />, words: <span aria-live="polite">{said === 'idle' ? label : COPY_WORDS[said]}</span> };
 }
 
 /**

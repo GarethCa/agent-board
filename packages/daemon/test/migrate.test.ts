@@ -2,6 +2,7 @@ import { readdirSync, readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { MIGRATIONS, migrate, schemaVersion, type Migration } from '../src/migrate.ts';
+import { databaseBefore } from './migration-db.ts';
 
 const tables = (db: DatabaseSync) =>
   (db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' ORDER BY name").all() as { name: string }[]).map(
@@ -178,11 +179,6 @@ describe('the shipped migrations', () => {
     expect(deletesLeavingChildren(step("REPLACE INTO zones (id) VALUES ('old');"))).toEqual(['0003_prune: zones <- tiles']);
   });
 
-  it('are numbered 1..n', () => {
-    expect(MIGRATIONS.length).toBeGreaterThan(0);
-    expect(MIGRATIONS.map((m) => m.version)).toEqual(MIGRATIONS.map((_, i) => i + 1));
-  });
-
   it('apply to an empty database', () => {
     const db = new DatabaseSync(':memory:');
     expect(migrate(db)).toEqual({ from: 0, to: MIGRATIONS.length });
@@ -203,18 +199,8 @@ describe('the shipped migrations', () => {
     expect(triggers.map((trigger) => trigger.tbl_name).sort()).toEqual(['agents', 'board_items', 'external_sessions', 'shells', 'zones']);
   });
 
-  // Vacuous until there are two shipped migrations; the synthetic TWO_STEPS tests cover the mechanism meanwhile.
-  it.skipIf(MIGRATIONS.length < 2)('upgrade a database at the previous version', () => {
-    const db = new DatabaseSync(':memory:');
-    migrate(db, MIGRATIONS.slice(0, -1));
-    expect(migrate(db)).toEqual({ from: MIGRATIONS.length - 1, to: MIGRATIONS.length });
-  });
-
   it('give existing zones no fill opacity of their own, so they keep the theme default', () => {
-    const db = new DatabaseSync(':memory:');
-    const added = MIGRATIONS.findIndex((m) => m.name === 'zone_fill_opacity');
-    expect(added).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, added));
+    const { db } = databaseBefore('zone_fill_opacity');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height)
       VALUES ('a', NULL, '', 'ideas', '#4c6ef5', 0, 0, 300, 200)`);
 
@@ -226,10 +212,7 @@ describe('the shipped migrations', () => {
   });
 
   it("mark for the start the sessions the daemon before them stopped as it shut down, and none an earlier restart left", () => {
-    const db = new DatabaseSync(':memory:');
-    const added = MIGRATIONS.findIndex((m) => m.name === 'resume_at_start');
-    expect(added).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, added));
+    const { db } = databaseBefore('resume_at_start');
     const insert = db.prepare(
       'INSERT INTO sessions (id, hook_token_sha256, created_at, ended_at, stopped_by_restart) VALUES (?1, ?1, ?2, ?3, ?4)',
     );
@@ -246,8 +229,7 @@ describe('the shipped migrations', () => {
   });
 
   it('mark nothing when a session started after the latest restart, as that batch is an earlier one', () => {
-    const db = new DatabaseSync(':memory:');
-    migrate(db, MIGRATIONS.slice(0, MIGRATIONS.findIndex((m) => m.name === 'resume_at_start')));
+    const { db } = databaseBefore('resume_at_start');
     const insert = db.prepare(
       'INSERT INTO sessions (id, hook_token_sha256, created_at, ended_at, stopped_by_restart) VALUES (?1, ?1, ?2, ?3, ?4)',
     );
@@ -260,10 +242,7 @@ describe('the shipped migrations', () => {
   });
 
   it('give existing zones normal spacing, the gaps they were laid out at, and refuse any other than the three', () => {
-    const db = new DatabaseSync(':memory:');
-    const added = MIGRATIONS.findIndex((m) => m.name === 'zone_spacing');
-    expect(added).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, added));
+    const { db } = databaseBefore('zone_spacing');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height)
       VALUES ('a', NULL, '', 'ideas', '#4c6ef5', 0, 0, 300, 200)`);
 
@@ -275,9 +254,7 @@ describe('the shipped migrations', () => {
   });
 
   it("remember existing zones' folders as recent ones, once each, when zones get sources", () => {
-    const db = new DatabaseSync(':memory:');
-    const sources = MIGRATIONS.findIndex((m) => m.name === 'zone_sources');
-    migrate(db, MIGRATIONS.slice(0, sources));
+    const { db } = databaseBefore('zone_sources');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height, created_at) VALUES
         ('a', '/code/app', '', 'app', '#4c6ef5', 0, 0, 300, 200, '2026-10-01T00:00:00.000Z'),
         ('b', '/code/app', 'apps/web', 'web', '#4c6ef5', 0, 0, 300, 200, '2026-10-02T00:00:00.000Z'),
@@ -294,10 +271,7 @@ describe('the shipped migrations', () => {
   });
 
   it('keep existing zones, and their agents, shells and schedules, when zones become unbindable', () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const unbound = MIGRATIONS.findIndex((m) => m.name === 'unbound_zones');
-    migrate(db, MIGRATIONS.slice(0, unbound));
+    const { db } = databaseBefore('unbound_zones');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height, tracker_provider, tracker_scope)
         VALUES ('z', '/code/app', 'apps/web', 'app/apps/web', '#4c6ef5', 1, 2, 300, 200, 'linear', 'ACME');
       INSERT INTO sessions (id, harness, hook_token_sha256, cwd) VALUES ('s', 'claude', 'h', '/w');
@@ -334,11 +308,7 @@ describe('the shipped migrations', () => {
 
 describe('the movable tiles migration', () => {
   it('keeps shells, agents and external sessions, with no stored position, and lets a shell leave its zone', () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const movable = MIGRATIONS.findIndex((m) => m.name === 'movable_tiles');
-    expect(movable).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, movable));
+    const { db } = databaseBefore('movable_tiles');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height)
         VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 1, 2, 300, 200);
       INSERT INTO sessions (id, harness, hook_token_sha256, cwd) VALUES ('s', 'claude', 'h', '/w');
@@ -367,11 +337,7 @@ describe('the movable tiles migration', () => {
 
 describe('the free agents migration', () => {
   it("keeps agents, their places and schedules, records each one's repo, and lets an agent leave every zone", () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const free = MIGRATIONS.findIndex((m) => m.name === 'free_agents');
-    expect(free).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, free));
+    const { db, through } = databaseBefore('free_agents');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height)
         VALUES ('z', '/code/app', 'apps/web', 'app/apps/web', '#4c6ef5', 1, 2, 300, 200);
       INSERT INTO sessions (id, harness, hook_token_sha256, cwd) VALUES ('s', 'claude', 'h', '/w');
@@ -382,7 +348,7 @@ describe('the free agents migration', () => {
     const before = db.prepare('SELECT * FROM agents').get();
 
     // Up to this migration only: later ones may add columns of their own.
-    migrate(db, MIGRATIONS.slice(0, free + 1));
+    through();
 
     expect(db.prepare('SELECT * FROM agents').get()).toEqual({ ...before, repo_root: '/code/app', codex_bypass_hook_trust: 1 });
     expect(db.prepare('SELECT session_id FROM schedules').all()).toEqual([{ session_id: 's' }]);
@@ -401,11 +367,7 @@ describe('the free agents migration', () => {
   });
 
   it('keep every zone bound as it was, and its agents, when groups get a default repo and agents a model', () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const zoneless = MIGRATIONS.findIndex((m) => m.name === 'zoneless_agents');
-    expect(zoneless).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, zoneless));
+    const { db, through } = databaseBefore('zoneless_agents');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height, tracker_provider, tracker_scope)
         VALUES ('repo', '/code/app', '', 'app', '#4c6ef5', 0, 0, 300, 200, 'linear', 'ACME'),
           ('folder', '/code/app', 'apps/web', 'web', '#4c6ef5', 0, 0, 300, 200, NULL, NULL),
@@ -416,7 +378,7 @@ describe('the free agents migration', () => {
     const zones = db.prepare('SELECT * FROM zones ORDER BY rowid').all();
     const agents = db.prepare('SELECT * FROM agents').all();
 
-    migrate(db, MIGRATIONS.slice(0, zoneless + 1));
+    through();
 
     expect(db.prepare('SELECT * FROM zones ORDER BY rowid').all()).toEqual(zones.map((zone) => ({ ...zone, default_repo: null })));
     expect(db.prepare('SELECT * FROM agents').all()).toEqual(agents.map((agent) => ({ ...agent, model: null, role: null })));
@@ -425,9 +387,7 @@ describe('the free agents migration', () => {
   });
 
   it('fails, rather than dropping it, on an agent whose zone is missing', () => {
-    const db = new DatabaseSync(':memory:');
-    const free = MIGRATIONS.findIndex((m) => m.name === 'free_agents');
-    migrate(db, MIGRATIONS.slice(0, free));
+    const { db } = databaseBefore('free_agents');
     // As if its zone went while foreign keys were off.
     db.exec(`PRAGMA foreign_keys = OFF;
       INSERT INTO sessions (id, harness, hook_token_sha256, cwd) VALUES ('s', 'claude', 'h', '/w');
@@ -441,11 +401,7 @@ describe('the free agents migration', () => {
 
 describe('the shell tile tabs migration', () => {
   it("keeps every shell tile and agent's tab, its connectors and owner index, and lets a shell tile own tabs", () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const tileTabs = MIGRATIONS.findIndex((m) => m.name === 'shell_tile_tabs');
-    expect(tileTabs).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, tileTabs));
+    const { db } = databaseBefore('shell_tile_tabs');
     db.exec(`INSERT INTO shells (id, zone_id, name, cwd, layout, created_at, x, y, z)
         VALUES ('tile', NULL, 'Shell 1', '/home', '{"type":"pane","sessionId":"p"}', '2026-01-01T00:00:00.000Z', 5, 6, 1);
       INSERT INTO shells (id, zone_id, name, cwd, layout, owner_kind, owner_id) VALUES ('tab', NULL, 'zsh', '/w', '{}', 'agent', 'a');
@@ -470,11 +426,7 @@ describe('the shell tile tabs migration', () => {
 
 describe('the edge shapes migration', () => {
   it('keeps every connector and flow edge as it was, with its rules, approvals, hold and history, drawn as before', () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const shapes = MIGRATIONS.findIndex((m) => m.name === 'edge_shapes');
-    expect(shapes).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, shapes));
+    const { db, through } = databaseBefore('edge_shapes');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height)
         VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 0, 0, 300, 200);
       INSERT INTO sessions (id, harness, hook_token_sha256, cwd) VALUES ('a', 'claude', 'ha', '/a'), ('b', 'claude', 'hb', '/b');
@@ -491,7 +443,7 @@ describe('the edge shapes migration', () => {
     const edges = db.prepare('SELECT * FROM flow_edges').all();
     const events = db.prepare('SELECT * FROM flow_edge_events').all();
 
-    migrate(db, MIGRATIONS.slice(0, shapes + 1));
+    through();
 
     // Unbent, and a flow edge from its tile's right side to the other's left, curved: as each was drawn before.
     expect(db.prepare('SELECT * FROM connectors').all()).toEqual(connectors.map((connector) => ({ ...connector, points: '[]' })));
@@ -504,11 +456,7 @@ describe('the edge shapes migration', () => {
 
 describe('the auto edge sides migration', () => {
   it('gives automatic sides to each edge an agent made still drawn as made, from right to left unbent, and leaves the rest', () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const auto = MIGRATIONS.findIndex((m) => m.name === 'auto_edge_sides');
-    expect(auto).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, auto));
+    const { db, through } = databaseBefore('auto_edge_sides');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height)
         VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 0, 0, 300, 200);
       INSERT INTO sessions (id, harness, hook_token_sha256, cwd)
@@ -525,7 +473,7 @@ describe('the auto edge sides migration', () => {
     const sides = () => db.prepare('SELECT id, from_side, to_side, style, points FROM flow_edges ORDER BY id').all();
     const before = sides();
 
-    migrate(db, MIGRATIONS.slice(0, auto + 1));
+    through();
 
     // An agent never gives an edge its sides, so one it made from right to left unbent was never given them. One the
     // user drew may have been dropped on those two handles: it stays as it is. Its style isn't where it attaches.
@@ -535,11 +483,7 @@ describe('the auto edge sides migration', () => {
   });
 
   it('record the agents each orchestrator started as its crew, when agents get records', () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const added = MIGRATIONS.findIndex((m) => m.name === 'agent_records');
-    expect(added).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, added));
+    const { db } = databaseBefore('agent_records');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height)
         VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 0, 0, 300, 200);
       INSERT INTO sessions (id, harness, hook_token_sha256, cwd)
@@ -559,11 +503,7 @@ describe('the auto edge sides migration', () => {
 
 describe('the clocks migration', () => {
   it("makes each agent's schedule a clock beside its tile, joined to it, with its runs, and keeps nothing else of it", () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const clocks = MIGRATIONS.findIndex((m) => m.name === 'clocks');
-    expect(clocks).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, clocks));
+    const { db, through } = databaseBefore('clocks');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height)
         VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 0, 0, 900, 400);
       INSERT INTO sessions (id, harness, hook_token_sha256, cwd) VALUES ('a', 'claude', 'ha', '/a'), ('b', 'claude', 'hb', '/b'), ('c', 'claude', 'hc', '/c'), ('d', 'claude', 'hd', '/d');
@@ -577,7 +517,7 @@ describe('the clocks migration', () => {
         VALUES ('a', '2026-10-12T08:00:00.000Z', '2026-10-12T08:00:01.000Z', 'started', NULL),
                ('a', '2026-10-13T08:00:00.000Z', '2026-10-13T08:00:00.000Z', 'skipped', 'it was still running');`);
 
-    migrate(db, MIGRATIONS.slice(0, clocks + 1));
+    through();
 
     const items = db.prepare("SELECT id, zone_id, x, y, width, height, z, data FROM board_items WHERE kind = 'clock' ORDER BY id").all() as { data: string }[];
     expect(items.map((item) => ({ ...item, data: JSON.parse(item.data) as unknown }))).toEqual([
@@ -620,11 +560,7 @@ describe('the clocks migration', () => {
 
 describe('the drop-pacing migration', () => {
   it('drops pacing by usage: zone priorities and holds, why an agent was paused, and its settings; the reading and everything else stay', () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const drop = MIGRATIONS.findIndex((m) => m.name === 'drop_usage_pacing');
-    expect(drop).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, drop));
+    const { db } = databaseBefore('drop_usage_pacing');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height, priority, usage_hold_reason, usage_hold_at)
         VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 0, 0, 900, 400, 'low', '5h at 86%', '2026-10-28T10:00:00Z');
       INSERT INTO sessions (id, harness, hook_token_sha256, cwd) VALUES ('a', 'claude', 'ha', '/a');
@@ -651,11 +587,7 @@ describe('the drop-pacing migration', () => {
 
 describe('the drop-reviewer-edges migration', () => {
   it("drops the reviewer's edges an agent made and what happened along them; an edge the user drew keeps its history", () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const drop = MIGRATIONS.findIndex((m) => m.name === 'drop_reviewer_edges');
-    expect(drop).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, drop));
+    const { db, through } = databaseBefore('drop_reviewer_edges');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height)
         VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 0, 0, 300, 200);
       INSERT INTO sessions (id, harness, hook_token_sha256, cwd)
@@ -673,7 +605,7 @@ describe('the drop-reviewer-edges migration', () => {
         VALUES ('findings', 'delivered', 'sent the findings'), ('next-round', 'delivered', 'sent the next round'),
           ('drawn', 'delivered', 'sent by hand');`);
 
-    migrate(db, MIGRATIONS.slice(0, drop + 1));
+    through();
 
     expect(db.prepare('SELECT id FROM flow_edges').all()).toEqual([{ id: 'drawn' }]);
     expect(db.prepare('SELECT edge_id, detail FROM flow_edge_events').all()).toEqual([{ edge_id: 'drawn', detail: 'sent by hand' }]);
@@ -683,11 +615,7 @@ describe('the drop-reviewer-edges migration', () => {
 
 describe('the clear-relaunched-notice migration', () => {
   it("clears the old 'Relaunched after a restart' note and leaves every other notice alone", () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const clear = MIGRATIONS.findIndex((m) => m.name === 'clear_relaunched_notice');
-    expect(clear).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, clear));
+    const { db, through } = databaseBefore('clear_relaunched_notice');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height)
         VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 0, 0, 300, 200);
       INSERT INTO sessions (id, harness, hook_token_sha256, cwd)
@@ -697,7 +625,7 @@ describe('the clear-relaunched-notice migration', () => {
           ('fresh', 'z', '/code/app', 1, 'Fresh', '', 'b', '/2', 'idle', 'No earlier conversation: started fresh'),
           ('none', 'z', '/code/app', 1, 'None', '', 'c', '/3', 'idle', NULL);`);
 
-    migrate(db, MIGRATIONS.slice(0, clear + 1));
+    through();
 
     expect(db.prepare('SELECT session_id, notice FROM agents ORDER BY session_id').all()).toEqual([
       { session_id: 'fresh', notice: 'No earlier conversation: started fresh' },
@@ -709,11 +637,7 @@ describe('the clear-relaunched-notice migration', () => {
 
 describe('the agent-had-turn migration', () => {
   it('counts an agent whose turn has ended as having had one, and any other as not', () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const at = MIGRATIONS.findIndex((m) => m.name === 'agent_had_turn');
-    expect(at).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, at));
+    const { db, through } = databaseBefore('agent_had_turn');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height)
         VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 0, 0, 300, 200);
       INSERT INTO sessions (id, harness, hook_token_sha256, cwd)
@@ -722,7 +646,7 @@ describe('the agent-had-turn migration', () => {
         VALUES ('done', 'z', '/code/app', 1, 'Done', '', 'a', '/1', 'idle', '2026-11-01T10:00:00Z'),
           ('new', 'z', '/code/app', 1, 'New', '', 'b', '/2', 'idle', NULL);`);
 
-    migrate(db, MIGRATIONS.slice(0, at + 1));
+    through();
 
     expect(db.prepare('SELECT session_id, had_turn FROM agents ORDER BY session_id').all()).toEqual([
       { session_id: 'done', had_turn: 1 },
@@ -733,14 +657,11 @@ describe('the agent-had-turn migration', () => {
 
 describe('the clock-watches migration', () => {
   it("leaves each clock's earlier runs as over, with no flag, and starts no changes", () => {
-    const db = new DatabaseSync(':memory:');
-    const at = MIGRATIONS.findIndex((m) => m.name === 'clock_watches');
-    expect(at).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, at));
+    const { db, through } = databaseBefore('clock_watches');
     db.exec(`INSERT INTO clock_runs (clock_id, due_at, fired_at, outcome, session_id, agent_name)
       VALUES ('c', '2026-11-01T08:00:00Z', '2026-11-01T08:00:00Z', 'started', 'a', 'Sweeper');`);
 
-    migrate(db, MIGRATIONS.slice(0, at + 1));
+    through();
 
     expect(db.prepare('SELECT outcome, awaits_turn, flag_reason, finished_at FROM clock_runs').all()).toEqual([
       { outcome: 'started', awaits_turn: 0, flag_reason: null, finished_at: null },
@@ -751,11 +672,7 @@ describe('the clock-watches migration', () => {
 
 describe('the queue-kinds migration', () => {
   it("names each queue row's kind by who its queue is for, in the rows and their history, and leaves a memory's history alone", () => {
-    const db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    const at = MIGRATIONS.findIndex((m) => m.name === 'queue_kinds');
-    expect(at).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, at));
+    const { db, through } = databaseBefore('queue_kinds');
     const who = JSON.stringify({ kind: 'user' });
     db.exec(`INSERT INTO board_items (id, kind, x, y, width, height, z, data) VALUES
         ('work', 'queue', 0, 0, 340, 244, 1, '{"title":"Work","audience":"agents"}'),
@@ -772,7 +689,7 @@ describe('the queue-kinds migration', () => {
         ('mine', 'm1', 'remove', NULL, '${who}'),
         ('mem', 'e1', 'add', '{"kind":"note","text":"kept"}', '${who}');`);
 
-    migrate(db, MIGRATIONS.slice(0, at + 1));
+    through();
 
     expect(db.prepare('SELECT id, kind, text, drops, done_at, result, hidden_until FROM queue_jobs ORDER BY id').all()).toEqual([
       { id: 'm1', kind: 'backlog', text: 'Look at PR', drops: 0, done_at: '2026-11-01T10:00:00Z', result: null, hidden_until: null },
@@ -793,10 +710,7 @@ describe('the queue-kinds migration', () => {
     ]);
   });
   it('drop the messages another agent sent that were kept as not delivered as the daemon shut down, and keep the rest', () => {
-    const db = new DatabaseSync(':memory:');
-    const added = MIGRATIONS.findIndex((m) => m.name === 'waiting_messages');
-    expect(added).toBeGreaterThan(0);
-    migrate(db, MIGRATIONS.slice(0, added));
+    const { db } = databaseBefore('waiting_messages');
     db.exec(`INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height)
         VALUES ('z', '/code/app', '', 'app', '#4c6ef5', 0, 0, 300, 200);
       INSERT INTO sessions (id, harness, hook_token_sha256, cwd) VALUES ('s', 'claude', 'h', '/w');

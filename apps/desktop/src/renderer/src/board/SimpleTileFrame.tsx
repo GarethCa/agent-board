@@ -6,7 +6,7 @@ import { lookShown, type CharacterLook } from '@agent-board/daemon/character';
 import { Button, Chip, EditableName, HoverCard, Spinner, usePendingAction } from '../ui';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { dropKey, dropOver as dropOverValue } from '../session/shell-moves';
-import type { CalmAction } from './calm-tile';
+import type { CalmAction, CalmFace } from './calm-tile';
 import { TileRobot } from './CommandFigure';
 import { HandoffsContext } from './flow-edges';
 import { helperIcon, huddleHead, huddleAsk, namedAsIssue, type HuddleButton, type HuddleAsk } from './huddle';
@@ -33,7 +33,7 @@ import { PlusChip, type PlusItem } from './PlusChip';
 import { SubagentPerch } from './SubagentPerch';
 import { ClickOpensContext, TileActionsContext, type TileActions, type TileData } from './tile';
 import { agentTileTip, answerHuddle } from './click-opens';
-import { CaptainBadge, lastMessageCard, MutedBell, nameClass, stopPropagation, TileButton, TileHead, TileMenu, TrustRow, UndeliveredRow, UnsentRow, UntypedRow } from './tile-parts';
+import { CaptainBadge, lastMessageCard, MutedBell, stopPropagation, TileButton, TileHead, TileMenu, TrustRow, UndeliveredRow, UnsentRow, UntypedRow } from './tile-parts';
 import { splitReviewerName } from './tile-name';
 import { useTileRename } from './use-tile-rename';
 import { useFittedLines } from './use-fitted-lines';
@@ -46,17 +46,11 @@ import { frostedClasses } from './paused';
 
 export type SimpleTileProps = { id: string; selected: boolean; agent: Agent } & Pick<TileData, 'repo' | 'from' | 'crew' | 'crewFlags' | 'implementer' | 'helpers'>;
 
-/** The tile designs this frame draws: Simplified's calm tile, and the two glance designs. */
-export type SimpleTileDesign = 'calm' | 'porthole' | 'shelf';
+/** The tile designs this frame draws, both glance designs. */
+export type SimpleTileDesign = 'porthole' | 'shelf';
 
 /** What a design reads an agent as: at least its status, its line, and its one button. */
-export interface SimpleFace {
-  status: HumanStatus;
-  /** Its word, when it has one of its own. */
-  word?: string;
-  line: string | null;
-  action: CalmAction | null;
-}
+export type SimpleFace = CalmFace;
 
 /** How a design reads an agent: on its own, and as its huddle's own ask (Ready to merge, New review, merged) changes that. */
 export interface SimpleFaceReader<F extends SimpleFace> {
@@ -78,16 +72,9 @@ export interface SimpleTileParts<F extends SimpleFace> {
   look: CharacterLook & { harness: Harness };
   /**
    * Its head row: its name (a reviewer's without its round), which a slow click renames, with its starting spinner and
-   * its marks (frost, muted bell, hand-placed; on Porthole and Shelf a reviewer's mark first), then Expand and
-   * ⋯, shown on hover.
+   * its marks (a reviewer's mark first, then frost, muted bell, hand-placed), then Expand and ⋯, shown on hover.
    */
   head: ReactNode;
-  /**
-   * A reviewer's mark, with the round it reviews, for Calm's foot: nothing for an agent that reviews nothing. Porthole and
-   * Shelf carry it in their head instead, after the name, since their tile has no reviewer's outline to tell it from its
-   * builder, whose name it shares.
-   */
-  reviewer: ReactNode;
   /** What waits on the user's click to reach the agent, with its own buttons, drawn in its line's place; null for none. */
   prompt: ReactNode;
   /** Its one action: its ask's chip, else its button; null for none. */
@@ -98,8 +85,6 @@ export interface SimpleTileParts<F extends SimpleFace> {
   repo: ReactNode;
   /** Its issue, its review's verdict and its pull request (the open one, else the latest), each a chip that opens it. */
   tags: ReactNode;
-  /** Its review's verdict alone, for Calm, which gives it a line of its own above its foot. */
-  verdict: ReactNode;
   /** For the element that holds its line, so the line takes the room left and no more. */
   fitted: ReturnType<typeof useFittedLines>;
   /** Its crew's flags and the jobs it holds. */
@@ -113,16 +98,15 @@ export interface SimpleTileParts<F extends SimpleFace> {
   band: RefCallback<HTMLElement>;
 }
 
-/** Each design's own class names: its root's, and the prefix its repo, crew flags and more-jobs count take. */
-const DESIGN_CLASSES: Record<SimpleTileDesign, { root: string; part: string }> = {
-  calm: { root: 'calm-tile', part: 'calm-tile' },
-  porthole: { root: 'glance-tile porthole-tile', part: 'glance-tile' },
-  shelf: { root: 'glance-tile shelf-tile', part: 'glance-tile' },
+/** Each design's own root class names. */
+const ROOT_CLASS: Record<SimpleTileDesign, string> = {
+  porthole: 'glance-tile porthole-tile',
+  shelf: 'glance-tile shelf-tile',
 };
 
 /**
- * The board's side of an agent's tile under Simplified and the glance designs, one frame for all three: the root the
- * board finds, drops onto and measures (the same data as Classic's tile), its hover card of its last message, the Captain's
+ * The board's side of an agent's tile under the glance designs, one frame for both: the root the board
+ * finds, drops onto and measures (the same data as Classic's tile), its hover card of its last message, the Captain's
  * badge, double-click to open (a huddle shown as a board opens that board), rename, its menu (with a huddle's view rows),
  * its crew, its progress and its perched subagents. The design reads the agent with `reader` and draws the rest from `parts`.
  */
@@ -146,7 +130,7 @@ export function SimpleTileFrame<F extends SimpleFace>({
 }) {
   const shows = useNeedsYouShows();
   const tileActions = useContext(TileActionsContext);
-  const { expand, rename, sendUnsent, clearUnsent, typeFirstPrompt, trustFolder, resendUndelivered, clearUndelivered, openReviewPage } = tileActions;
+  const { expand, rename, sendUnsent, clearUnsent, typeFirstPrompt, trustFolder, resendUndelivered, clearUndelivered } = tileActions;
   const clickOpens = useContext(ClickOpensContext);
   const dropOver = dropOverValue.use();
   const jobDrop = useJobDropOver() === agent.sessionId;
@@ -173,7 +157,7 @@ export function SimpleTileFrame<F extends SimpleFace>({
   // Its robot is the member it speaks for: who asks, else who of its crew started working last.
   const speaker = rolled?.speaker ?? agent;
   // It frosts for its chat's sleep only while none of its helpers is live or asks.
-  const frosts = rolled?.awake !== true;
+  const frosts = rolled?.helperAwake !== true;
   // Its times are re-read as each would read differently: once a minute, never by the second.
   const sinceNow = useNowForSince(agent.stateSince);
   const towardNow = useNowToward(agent.schedule?.enabled === true ? agent.schedule.nextRunAt : null);
@@ -186,17 +170,17 @@ export function SimpleTileFrame<F extends SimpleFace>({
   const card = lastMessageCard(agent);
   const { startup } = agent;
   const drop = dropKey({ kind: 'agent', id: agent.sessionId });
-  const classes = DESIGN_CLASSES[design];
+  const root = `hybrid-tile hybrid-tile-agent ${ROOT_CLASS[design]}`;
   // A reviewer's name leaves off its round, as Classic's does: its mark says the round.
   const shown = splitReviewerName(agent.name).name;
   const mark = startup !== null && !startup.failed && <Spinner />;
   const name = (
-    <EditableName className={design === 'calm' ? nameClass(shown) : 'hybrid-tile-name glance-tile-name'} value={agent.name} title={agent.name} shown={shown} renaming={renaming} clicks={clicks} label="Agent name" />
+    <EditableName className="hybrid-tile-name glance-tile-name" value={agent.name} title={agent.name} shown={shown} renaming={renaming} clicks={clicks} label="Agent name" />
   );
-  const reviewer = <ReviewerMark agent={agent} implementer={implementer} />;
   const marks = (
     <>
-      {design !== 'calm' && reviewer}
+      {/* After the name, as the tile has no reviewer's outline to tell it from its builder, whose name it shares. */}
+      <ReviewerMark agent={agent} implementer={implementer} />
       {frosts && <FrostMark agent={agent} />}
       {agent.muted && <MutedBell />}
       <HandPlacedMark nodeId={id} />
@@ -221,17 +205,17 @@ export function SimpleTileFrame<F extends SimpleFace>({
         agent={asker}
         actions={tileActions}
         open={() => answerHuddle(clickOpens, tileActions, id, agent, asker)}
-        className={`${classes.part}-action`}
+        className="glance-tile-action"
       />
     ) : own?.button !== undefined ? (
-      <HuddleAskButton nodeId={id} chat={agent} own={own} button={own.button} actions={tileActions} className={`${classes.part}-action`} />
+      <HuddleAskButton nodeId={id} chat={agent} own={own} button={own.button} actions={tileActions} className="glance-tile-action" />
     ) : null;
   const pr = shownPullRequest(agent);
   const review = useTileReview(agent, helpers);
-  // A huddle's Porthole or Shelf band folds its chips when they don't fit. Calm's foot wraps instead.
-  const folds = helpers !== undefined && design !== 'calm';
+  // A huddle's band folds its chips when they don't fit.
+  const folds = helpers !== undefined;
   // Any agent's folds its issue and pull request round a review's verdict, which stays.
-  const yields = review !== undefined && design !== 'calm';
+  const yields = review !== undefined;
   // Its name is its ticket: a Porthole or Shelf foot leaves the ticket out, as it would say it again.
   const named = agent.issue !== null && namedAsIssue(shown, agent.issue);
   // Selected, its action shows in the corner at its whole width, and the band folds again round it.
@@ -267,7 +251,6 @@ export function SimpleTileFrame<F extends SimpleFace>({
         {marks}
       </TileHead>
     ),
-    reviewer: design === 'calm' ? reviewer : null,
     prompt:
       agent.undelivered.length > 0 ? (
         <UndeliveredRow fitted={fitted} items={agent.undelivered} onResend={() => resendUndelivered(agent.sessionId)} onClear={() => clearUndelivered(agent.sessionId)} />
@@ -281,13 +264,12 @@ export function SimpleTileFrame<F extends SimpleFace>({
     action,
     times,
     tags: <SimpleTileTags agent={agent} whiteboards={whiteboards} simulatorsOut={simulatorsOut} pr={pr} review={review} folds={folds} yields={yields} folded={band.folded} named={named} />,
-    verdict: review !== undefined && <ReviewVerdictChip face={review.face} open={() => openReviewPage(review.author, review.page)} />,
     // On every tile, so what folded round a review's verdict shows again when it goes.
     band: band.ref,
     fitted,
     repo: repo !== undefined && (
       // Outside every zone of its repo, the tile says which repo it works in.
-      <span className={`${classes.part}-repo`} data-testid="tile-repo" title={`Works in ${agent.repoRoot}`}>
+      <span className="glance-tile-repo" data-testid="tile-repo" title={`Works in ${agent.repoRoot}`}>
         {repo}
       </span>
     ),
@@ -295,7 +277,7 @@ export function SimpleTileFrame<F extends SimpleFace>({
       <>
         {crewFlags !== undefined && (
           <span
-            className={`${classes.part}-crew-flags`}
+            className="glance-tile-crew-flags"
             data-testid="crew-flags"
             role="img"
             aria-label={`${crewFlags} crew flag${crewFlags === 1 ? '' : 's'}`}
@@ -304,10 +286,10 @@ export function SimpleTileFrame<F extends SimpleFace>({
             ⚑ {crewFlags}
           </span>
         )}
-        {origin !== undefined && !isStarting(agent) && <FlowOriginChip origin={origin} wholeOnly={design !== 'calm'} />}
+        {origin !== undefined && !isStarting(agent) && <FlowOriginChip origin={origin} wholeOnly />}
         {held[0] !== undefined && <JobTicket taken={held[0]} onOpen={commands.showItem} />}
         {held.length > 1 && (
-          <span className={`${classes.part}-more`} title={held.slice(1).map((taken) => `Its job from “${taken.queueTitle}”: ${taken.job.text}`).join('\n')}>
+          <span className="glance-tile-more" title={held.slice(1).map((taken) => `Its job from “${taken.queueTitle}”: ${taken.job.text}`).join('\n')}>
             +{held.length - 1}
           </span>
         )}
@@ -318,10 +300,10 @@ export function SimpleTileFrame<F extends SimpleFace>({
   return (
     <HoverCard label={card?.label ?? 'Last message'} content={card?.text}>
       <div
-        className={frosts ? frostedClasses(`hybrid-tile hybrid-tile-agent ${classes.root}`, agent, shows) : `hybrid-tile hybrid-tile-agent ${classes.root}`}
+        className={frosts ? frostedClasses(root, agent, shows) : root}
         data-testid="agent-tile"
         data-representation="hybrid"
-        data-tile-design={design === 'calm' ? undefined : design}
+        data-tile-design={design}
         data-corner="hover"
         data-harness={agent.harness}
         data-state={agent.state}
@@ -408,8 +390,8 @@ function askColour(own: HuddleAsk | undefined): 'merge' | 'new' | undefined {
 }
 
 /**
- * A huddle's own one button on a Simplified, Porthole or Shelf tile, as Classic's: Merge opens its pull request, Read marks
- * its watches' news read, Wake wakes its chat.
+ * A huddle's own one button on a Porthole or Shelf tile, as Classic's: Merge opens its pull request, Read marks its
+ * watches' news read, Wake wakes its chat.
  */
 function HuddleAskButton({ nodeId, chat, own, button, actions, className }: { nodeId: string; chat: Agent; own: HuddleAsk; button: HuddleButton; actions: TileActions; className: string }) {
   const clickOpens = useContext(ClickOpensContext);

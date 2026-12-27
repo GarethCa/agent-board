@@ -2,11 +2,9 @@ import { memo, useContext, useEffect, useState } from 'react';
 import { NodeToolbar, Position, type NodeProps } from '@xyflow/react';
 import type { ImageData } from '@agent-board/daemon/protocol';
 import { imageUrl } from '../../../../shared/image-url';
-import { ItemResizer } from './ItemHandles';
+import { DeleteButton } from './DeleteButton';
+import { StickyResizer } from './ItemHandles';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
-import { Trash2 } from 'lucide-react';
-import { IconButton, Kbd } from '../../ui';
-import { keyText } from '../../keys/registry';
 
 const MIN_IMAGE_SIZE = 40;
 
@@ -45,27 +43,15 @@ export const ImageNode = memo(function ImageNode({ data, selected: picked, dragg
   const free = useShiftHeld();
   return (
     <div className="board-image" data-testid="board-image" data-sha={image?.sha256 ?? ''} data-zone={item.zoneId ?? ''}>
-      <ItemResizer
+      <StickyResizer
         isVisible={selected}
         keepAspectRatio={!free}
-        color="var(--sticky-resizer)"
         minWidth={MIN_IMAGE_SIZE}
         minHeight={MIN_IMAGE_SIZE}
         onResizeEnd={(_event, { x, y, width, height }) => update({ id: item.id, x, y, width, height })}
       />
       <NodeToolbar isVisible={selected && !dragging} position={Position.Top} className="sticky-toolbar">
-        <IconButton
-          icon={<Trash2 />}
-          size="sm"
-          aria-label="Delete image"
-          tooltip={
-            <>
-              Delete image
-              <Kbd>{keyText('edit.delete')}</Kbd>
-            </>
-          }
-          onClick={() => remove(item.id)}
-        />
+        <DeleteButton label="Delete image" onClick={() => remove(item.id)} />
       </NodeToolbar>
       {image && <img className="board-image-pixels" src={imageUrl(image)} alt="" draggable={false} />}
     </div>

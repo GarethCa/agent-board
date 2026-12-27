@@ -1,13 +1,11 @@
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
+import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { createFakeGitHub, FAKE_GITHUB_STATE, type FakeGitHubState } from '@agent-board/tracker/testing';
-import { runBoardCommand } from '../src/board-cli.ts';
-import { BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from '../src/board-env.ts';
 import { RPC_ERROR, type DaemonEvent, type ReviewPageUpdatedEvent } from '../src/protocol.ts';
 import { paneIds } from '../src/pane-layout.ts';
-import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, cliAs, oneStream, mcpAs } from './helpers.ts';
 
 type Client = Awaited<ReturnType<typeof connectTestClient>>;
 
@@ -187,12 +185,7 @@ describe("an agent's review page", () => {
 
   it('is written with `agent-board review`, --pr winning over the file, and cleared', async () => {
     const { daemon, client, me, other } = await agentsOnBoard();
-    const env = { [BOARD_SOCKET_ENV]: daemon.socketPath, [BOARD_TOKEN_ENV]: me.token };
-    const run = async (...args: string[]) => {
-      let out = '';
-      const code = await runBoardCommand('review', args, { out: (text) => (out += text), err: (text) => (out += text), env });
-      return { code, out };
-    };
+    const run = async (...args: string[]) => oneStream(await cliAs(daemon, me.token, 'review', ...args));
     const file = join(me.agent.worktree, 'review.json');
     writeFileSync(file, JSON.stringify(REVIEW));
     expect(await run('--file', file)).toEqual({ code: 0, out: `Wrote your review page of ${PR} (changes, round 1), with 1 tab.\n` });
@@ -212,10 +205,7 @@ describe("an agent's review page", () => {
 
   it('is written with the set_review tool', async () => {
     const { daemon, client, me } = await agentsOnBoard();
-    const mcp = new McpClient(
-      { command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, AGENT_BOARD_SOCKET: daemon.socketPath, AGENT_BOARD_IDENTITY: me.token } },
-      tempDataDir(),
-    );
+    const mcp = mcpAs(daemon, me.token);
     await mcp.initialize();
     expect(await mcp.callTool('set_review', REVIEW)).toEqual({ text: `Wrote your review page of ${PR} (changes, round 1), with 1 tab.`, isError: false });
     expect(await mcp.callTool('set_review', { ...REVIEW, buttons: [{ id: 'merge', label: 'Merge', command: 'gh pr merge' }] })).toMatchObject({ isError: true });
@@ -289,12 +279,7 @@ describe("a press of a review page's button", () => {
     const { daemon, client, me } = await agentsOnBoard();
     await me.connection.call('board.setReview', { token: me.token, ...REVIEW, buttons: [...REVIEW.buttons, { id: 'approve', label: 'Approve' }] });
     const first = await client.call('reviewPage.press', { sessionId: me.agent.sessionId, pr: PR, buttonId: 'request-changes' });
-    const env = { [BOARD_SOCKET_ENV]: daemon.socketPath, [BOARD_TOKEN_ENV]: me.token };
-    const run = async (...args: string[]) => {
-      let out = '';
-      const code = await runBoardCommand('review', args, { out: (text) => (out += text), err: (text) => (out += text), env });
-      return { code, out };
-    };
+    const run = async (...args: string[]) => oneStream(await cliAs(daemon, me.token, 'review', ...args));
     expect(await run('reply', `press:${first.id}`)).toMatchObject({ code: 2, out: expect.stringContaining('give the press and what you did') });
     expect(await run('--failed', '--pr', PR)).toMatchObject({ code: 2, out: expect.stringContaining('are for `review reply`') });
     expect(await run('reply', `press:${first.id}`, '--failed', '--', 'GitHub', 'refused', 'the', 'review')).toEqual({
@@ -303,10 +288,7 @@ describe("a press of a review page's button", () => {
     });
 
     const second = await client.call('reviewPage.press', { sessionId: me.agent.sessionId, pr: PR, buttonId: 'approve' });
-    const mcp = new McpClient(
-      { command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, AGENT_BOARD_SOCKET: daemon.socketPath, AGENT_BOARD_IDENTITY: me.token } },
-      tempDataDir(),
-    );
+    const mcp = mcpAs(daemon, me.token);
     await mcp.initialize();
     expect(await mcp.callTool('review_reply', { press: `press:${second.id}`, text: 'Approved' })).toMatchObject({ isError: true, text: expect.stringContaining('give ok') });
     expect(await mcp.callTool('review_reply', { press: `press:${second.id}`, text: 'Approved', link: 'https://github.com/northwind/checkout/pull/2184', ok: true })).toEqual({

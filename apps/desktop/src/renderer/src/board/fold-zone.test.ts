@@ -3,45 +3,13 @@ import { arrangeBoard, BOARD_ARRANGE_GAP, laidOut, type BoardZone } from '@agent
 import { AGENT_TILE_SIZE, overlaps, sizedFootprint, type Rect } from '@agent-board/daemon/board-layout';
 import { FOLDED_ZONE_SIZE, type Agent, type Shell, type Zone } from '@agent-board/daemon/protocol';
 import { chipLine, foldedSessionIds, foldedToast, roomToUnfold, unfoldedToast, unfoldMoves, withFoldedExternals, withFoldedZones, type InTheWay } from './fold-zone';
+import { zoneFixture } from './zone-fixture';
 import { zoneNode } from './ZoneNode';
 import { boardToArrange, tileNodeId, type BoardNode } from './tiles';
 import { onBoard } from './current-board';
 import { galleryAgent } from './TileGallery';
 
-const zone = (id: string, folded: boolean): Zone => ({
-  id,
-  boardId: 'brd_test',
-  kind: 'unbound',
-  repoRoot: null,
-  folder: '',
-  name: id,
-  color: '#4c6ef5',
-  fillOpacity: null,
-  x: 100,
-  y: 50,
-  width: 720,
-  height: 480,
-  codexBypassHookTrust: true,
-  trustsFolder: false,
-  boardMcp: true,
-  claudeAccount: 'claude',
-  codexAccount: 'codex',
-  gateCommand: null,
-  spacing: 'normal',
-  layoutMode: 'free',
-  layoutRule: 'off',
-  lanes: null,
-  handPlaced: [], free: [], placements: {}, clusterPlaces: { islands: { at: {}, slots: {}, order: {} }, grid: { at: {}, slots: {}, order: {} } },
-  folded,
-  sizedByHand: false,
-  tracker: null,
-  clone: null,
-  managedClone: false,
-  defaultRepo: null,
-  groupFolder: null,
-  userFolder: false,
-  createdAt: '',
-});
+const zone = (id: string, folded: boolean): Zone => zoneFixture(id, { x: 100, y: 50, folded });
 
 const agent = (sessionId: string, zoneId: string | null): Agent => ({ ...galleryAgent('idle'), sessionId, zoneId });
 const tile = (sessionId: string, parentId: string): BoardNode =>

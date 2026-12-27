@@ -38,7 +38,7 @@ test('tiles sit straight; a sticky turned by its handle still drags and joins co
     // A tile is drawn straight, and stays straight while dragged.
     await newShell(window);
     await expect(window.getByTestId('session-window')).toHaveAttribute('data-state', 'attached');
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     const tile = window.getByTestId('shell-tile');
     await expect(tile).toHaveCount(1);
     expect(await drawnAngle(tile)).toBe(0);

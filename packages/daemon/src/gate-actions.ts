@@ -5,14 +5,17 @@
 import { readFile } from 'node:fs/promises';
 import { join } from 'node:path';
 import { createPullRequest, deleteRemoteBranch, mergePullRequest, pullRequestDetails, pullRequestOfUrl, shortIssueId, type PullRequest } from '@agent-board/tracker';
+import { agentNamed } from './agent-records.ts';
 import { cleanupProblem, inCheckoutWhy, inRepoCheckout, isOpenPullRequest, mergeBlocked, noRepoWhy, openPullRequestBlocked, pullRequestBody, shortCommit, uncommittedFiles, type GateCleanup } from './gate-rules.ts';
 import { boardCaller, type BoardCallerSources, type BoardConnection } from './board.ts';
 import type { GateHost } from './gates.ts';
-import { pushBranch, runGit } from './git.ts';
+import { pushBranch } from './git.ts';
 import { invalidParams, paramsObject, stringParam } from './params.ts';
 import type { Agent, DaemonMethods, GateMerged, LinkedIssue } from './protocol.ts';
+import { checkRefLinks } from './ref-links.ts';
 import type { RpcHandlers } from './rpc.ts';
 import { call as trackerCall } from './trackers.ts';
+import { setUpstream } from './worktrees.ts';
 
 export interface GateActionOptions {
   /** The `gh` executable. */
@@ -68,11 +71,7 @@ function cleanupParam(fields: Record<string, unknown>): GateCleanup {
 }
 
 export function gateActionHandlers<Context extends BoardConnection>(options: GateActionOptions): RpcHandlers<Methods, Context> {
-  const requireAgent = (sessionId: string): Agent => {
-    const agent = options.agent(sessionId);
-    if (agent === undefined) throw invalidParams(`no agent ${sessionId}`);
-    return agent;
-  };
+  const requireAgent = (sessionId: string) => agentNamed({ get: options.agent }, sessionId);
   const gh = { gh: options.gh };
 
   /** Opens a pull request of the agent's branch, as `gate.openPullRequest` says; with `draft`, as a draft. */
@@ -96,13 +95,17 @@ export function gateActionHandlers<Context extends BoardConnection>(options: Gat
     const issue = agent.issue === null ? undefined : shortIssueId(agent.issue);
     const body = pullRequestBody({ template, handover, run: gated ? run : undefined, issue });
     const title = agent.issue === null ? agent.name : `${shortIssueId(agent.issue)}: ${agent.issue.title}`;
+    // Git notes what it pushed in the branch's remote-tracking ref.
+    await checkRefLinks(agent.worktree, [`refs/remotes/origin/${agent.ownedBranch}`]).catch((error: Error) => {
+      throw invalidParams(`Could not push ${agent.ownedBranch}: ${error.message}`);
+    });
     // The commit checked, whatever the branch has moved on to since; never forced, so a branch that has moved on
     // elsewhere is the user's to sort out. `pushBranch` runs no hooks, so it sends LFS's objects up first.
     const pushed = await pushBranch(agent.worktree, 'origin', head, agent.ownedBranch);
     if (!pushed.ok) throw invalidParams(`Could not push ${agent.ownedBranch}: ${pushed.stderr}`);
     // A commit pushed by its hash sets no upstream: set it, so the agent's own `git push` goes on to the same branch.
-    const upstream = await runGit(agent.worktree, ['branch', `--set-upstream-to=origin/${agent.ownedBranch}`, agent.ownedBranch]);
-    if (!upstream.ok) options.log(`could not set ${agent.ownedBranch}'s upstream: ${upstream.stderr}`);
+    const notSet = await setUpstream(agent.worktree, agent.ownedBranch);
+    if (notSet !== undefined) options.log(`could not set ${agent.ownedBranch}'s upstream: ${notSet}`);
     const url = await trackerCall(() =>
       createPullRequest({ ...gh, cwd: agent.worktree, repo: options.githubRepo(sessionId), head: agent.ownedBranch, title, body, draft }),
     );

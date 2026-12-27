@@ -19,10 +19,20 @@ describe('commandLine', () => {
       { command: 'pnpm check:pr', startedAt: ago(22 * 60_000) },
       { command: 'pnpm dev', startedAt: ago(60_000) },
     ];
-    expect(commandLine({ commands }, NOW)).toEqual({ command: 'pnpm check:pr', more: 1, elapsed: '22 min' });
+    expect(commandLine({ commands, workflows: [] }, NOW)).toEqual({ text: 'pnpm check:pr', workflow: false, more: 1, elapsed: '22 min', all: ['pnpm check:pr', 'pnpm dev'] });
   });
 
-  it('is nothing for an agent with no command', () => {
-    expect(commandLine({ commands: [] }, NOW)).toBeUndefined();
+  it('names a workflow before any command, however long that has run, and counts the rest', () => {
+    const workflows = [
+      { toolUseId: 'w', name: 'review-checkout', startedAt: ago(8 * 60_000) },
+      { toolUseId: 'x', name: 'write-docs', startedAt: ago(60_000) },
+    ];
+    const commands = [{ command: 'pnpm check:pr', startedAt: ago(22 * 60_000) }];
+    expect(commandLine({ commands, workflows }, NOW)).toEqual({ text: 'review-checkout', workflow: true, more: 2, elapsed: '8 min', all: ['review-checkout', 'write-docs', 'pnpm check:pr'] });
+  });
+
+  it('is nothing for an agent with neither, one from an older daemon that lists no workflows included', () => {
+    expect(commandLine({ commands: [], workflows: [] }, NOW)).toBeUndefined();
+    expect(commandLine({ commands: [] } as unknown as Parameters<typeof commandLine>[0], NOW)).toBeUndefined();
   });
 });

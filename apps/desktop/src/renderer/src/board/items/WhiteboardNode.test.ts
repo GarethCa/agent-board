@@ -3,7 +3,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { ReactFlowProvider } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 import type { Agent, Whiteboard } from '@agent-board/daemon/protocol';
-import { TooltipProvider } from '../../ui';
+import { ToastProvider, TooltipProvider } from '../../ui';
 import { createWhiteboardStore } from '../../whiteboard/whiteboard-store';
 import { WhiteboardStoreContext } from '../../whiteboard/whiteboards';
 import { QueueBoardContext } from './queue-board';
@@ -23,7 +23,7 @@ const whole = (look: FrameLook, drawn: boolean, id: string) =>
   createElement(
     WhiteboardStoreContext,
     { value: STORE },
-    createElement(TooltipProvider, null, createElement(ReactFlowProvider, null, createElement(WhiteboardFrame, { id, look, drawn, marks: false, onOpen: () => {} }))),
+    createElement(TooltipProvider, null, createElement(ToastProvider, null, createElement(ReactFlowProvider, null, createElement(WhiteboardFrame, { id, look, drawn, marks: false, onOpen: () => {} })))),
   );
 const frame = (look: FrameLook, drawn: boolean, id = 'w1') => renderToStaticMarkup(whole(look, drawn, id));
 

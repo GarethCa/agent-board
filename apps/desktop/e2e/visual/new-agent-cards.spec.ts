@@ -6,9 +6,9 @@ import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { agents, launch, openIssues, pickInChip, setZoneTracker, zoneNamed } from '../agent-helpers.ts';
 import { test, addEmptyZone, pickFolderNext, removeDataDir, tempDataDir } from '../launch.ts';
-import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, settle } from '../render.ts';
+import { RENDER_ARGS, RENDER_ENV, VIEWPORT, pinFonts } from '../render.ts';
 import { scratch } from '../scratch.ts';
-import { SHOT, needsBaselines } from './shared.ts';
+import { needsBaselines, shootAtRest } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -44,10 +44,7 @@ test('New agent’s cards in the smallest window: branch, issue, launch settings
       await expect(card).toBeVisible();
       // Off the chip it was opened from, whose hover fill may or may not have gone by the time of the shot.
       await window.mouse.move(4, 4);
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('body')).toHaveScreenshot(`new-agent-card-${name}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('body'), `new-agent-card-${name}.png`);
       await window.keyboard.press('Escape');
       await expect(card).toBeHidden();
     };
@@ -102,10 +99,7 @@ test('New agent in a group, dark, with its repo chip locked to the repo of the a
     const form = window.getByRole('dialog', { name: 'New agent' });
     await pickInChip(form, 'Role', 'Reviewer');
     await expect(form.getByRole('button', { name: 'Repo: ledger' })).toHaveAttribute('aria-disabled', 'true');
-    const restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(form).toHaveScreenshot('new-agent-locked-repo-dark.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, form, 'new-agent-locked-repo-dark.png');
   } finally {
     await app.close();
     await removeDataDir(dataDir);

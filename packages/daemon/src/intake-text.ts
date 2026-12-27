@@ -1,5 +1,5 @@
 // Text an intake item brought from outside, made safe to show or type at an agent: as data, on one line, or quoted.
-import { cutText } from './text-words.ts';
+import { cutText, oneLine } from './text-words.ts';
 
 /**
  * Text from outside as the board may type it at an agent (`orchestratorTextRefusal`): a control character or a line or
@@ -16,7 +16,7 @@ export const asData = (text: string) =>
     .replace(/⟩/g, '›');
 
 /** Text from outside on one line, as `asData` leaves it. */
-export const oneLine = (text: string) => asData(text).replace(/\s+/g, ' ').trim();
+export const dataLine = (text: string) => oneLine(asData(text));
 
 /** `text` as a quote, cut to `room`: each line led by `> `, so a reader sees where the item's words start and end. */
 export function quoted(text: string, room: number): string {

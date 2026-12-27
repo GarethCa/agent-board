@@ -237,6 +237,15 @@ describe('sending from the message box', () => {
     expect(send).toHaveBeenCalledWith('s', "Why? '/tmp/a.png'", true);
   });
 
+  test('a message with files shows its words and the files, while its whole text goes', () => {
+    const send = vi.fn(() => Promise.resolve({ queued: false }));
+    const messages = createSentMessages(send);
+    const shown = { words: 'Why?', attachments: [] };
+    void messages.send('s', 'Why? /tmp/a.pdf', ['/tmp/a.pdf'], false, shown);
+    expect(messages.get('s')[0]).toMatchObject({ text: 'Why? /tmp/a.pdf', shown });
+    expect(send).toHaveBeenCalledWith('s', 'Why? /tmp/a.pdf', true);
+  });
+
   test("a command (/compact, !ls) goes once it is delivered, as the harness keeps it out of the transcript; one that fails stays", async () => {
     const send = vi.fn(() => Promise.resolve({ queued: false }));
     const messages = createSentMessages(send);

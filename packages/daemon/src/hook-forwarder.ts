@@ -3,6 +3,7 @@
 import { chmodSync, mkdirSync, readFileSync, renameSync, rmSync, writeFileSync } from 'node:fs';
 import { request } from 'node:http';
 import { dirname } from 'node:path';
+import { readOrUndefined } from './quiet-files.ts';
 
 /** What the hook env vars start with, which Codex keeps from the model's shell commands. */
 export const HOOK_ENV_PREFIX = 'AGENT_BOARD_HOOK_';
@@ -210,14 +211,6 @@ function hookShimScript(launcher: CliLauncher, externalHookFile?: string): strin
     `${EXTERNAL_HOOK_FILE_ENV}=${file} ELECTRON_RUN_AS_NODE=1 exec ${exec} hook "$@"`,
     '',
   ].join('\n');
-}
-
-function readOrUndefined(path: string): string | undefined {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return undefined;
-  }
 }
 
 /** The hook command Codex runs: the shim, double-quoted as ADR-0004 records when the path allows it. */

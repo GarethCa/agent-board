@@ -1,23 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Board } from '@agent-board/daemon/protocol';
 import { boardDigit, boardsInOrder, boardsMatching, iconFits, movedOrder, placeFromFolder, settingsChanges } from './boards-menu';
-
-const board = (id: string, position: number, extra: Partial<Board> = {}): Board => ({
-  kind: 'board',
-  id,
-  name: id,
-  icon: null,
-  color: '#4f7cff',
-  defaultRepo: null,
-  defaultFolder: null,
-  position,
-  pausedAt: null,
-  createdAt: '2026-12-01T00:00:00.000Z',
-  lastOpenedAt: null,
-  owner: 'install-1',
-  muted: false,
-  ...extra,
-});
+import { boardFixture as board } from '../../../shared/board-fixture';
 
 describe('the Boards section', () => {
   it('lists the boards in the order the user put them', () => {

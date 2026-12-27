@@ -19,10 +19,10 @@ import { isSimulatorDrag } from '../session/window-drags';
 /**
  * An agent's pop-up: its session over the dimmed board, which stays where it was under it, opened by a double-click on
  * its tile or ⋯ → Open. Inside the board's window, so nothing takes the focus from the app. Three parts, each its own
- * slot: the header (mark, name and status, then the one action for what it is doing now, Expand, Pop out, More and –
+ * slot: the header (mark, name and status, then the one action for what it is doing now, Expand, Pop out, More and ×
  * back to the tile) and the body (its session, as its window shows it), with no row of controls at its foot: its pull
  * requests and their checks are in More. It takes the keys as it opens, so the board's behind it act on nothing unseen.
- * –, Esc, or a click on the dimmed board closes it, the tile selected.
+ * ×, Esc, or a click on the dimmed board closes it, the tile selected.
  */
 export function AgentPopup({
   agent,
@@ -53,7 +53,7 @@ export function AgentPopup({
   const dropsHere = dropOver.use() === dropKey({ kind: 'agent', id: agent.sessionId });
   const leave = () => leaveToTile(root.current, onClose, board.selectNode);
   // Esc from its header, or ⌘Esc from anywhere in it, as a session window's; its terminal keeps its own Esc.
-  useLeaveKeys(root, onClose, board.selectNode);
+  useLeaveKeys(root, { leave: onClose, select: board.selectNode });
   // The keys are its own once it is up (its session takes them as a window's does, else the pop-up itself).
   useEffect(() => {
     const surface = root.current;

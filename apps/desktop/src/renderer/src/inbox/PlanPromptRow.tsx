@@ -1,5 +1,5 @@
-// Claude's plan approval (its plan tool's permission prompt) in Needs you, the Captain's panel and the Simplified pane,
-// in Claude's own words (P1). Each button answers its held hook as the same choice in Claude's dialog would.
+// Claude's plan approval (its plan tool's permission prompt) in Needs you and the Captain's panel, in
+// Claude's own words (P1). Each button answers its held hook as the same choice in Claude's dialog would.
 import { useState } from 'react';
 import { SquareArrowOutUpRight } from 'lucide-react';
 import type { Agent, PermissionPrompt, PlanSent } from '@agent-board/daemon/protocol';
@@ -40,8 +40,7 @@ function PlanSentNote({ sent, onOpen }: { sent: PlanSent; onOpen: (() => void) |
  * choices the hook can't give. `read` shows the whole plan from the start, as Read the plan does.
  */
 export function PlanPromptRow({ agent, prompt, plan, onOpen, read = false }: { agent: Agent; prompt: PermissionPrompt; plan: string; onOpen?(): void; read?: boolean }) {
-  const state = usePermissionDecision(agent, prompt);
-  const { busy, armed, decide, error } = state;
+  const { busy, armed, decide, error } = usePermissionDecision(agent, prompt);
   const off = busy || !armed;
   const [all, setAll] = useState(read);
   const [changing, setChanging] = useState(false);

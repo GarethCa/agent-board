@@ -68,13 +68,9 @@ describe('staleRunProcesses', () => {
   ];
   const pids = (found: { pid: number }[]) => found.map((p) => p.pid);
 
+  // Not the live runs (300, 310), however their main names Vitest, nor a run that took a gone run's pid (700).
   it("finds only the Vitest processes of this worktree's registered runs whose starter or main is gone", () => {
     expect(pids(staleRunProcesses(listing, details, runs, '/wt/a', 999))).toEqual([100, 101, 202]);
-  });
-
-  it('leaves a live run alone however its main names Vitest, and a run that took a gone run\'s pid', () => {
-    const found = pids(staleRunProcesses(listing, details, runs, '/wt/a', 999));
-    for (const live of [300, 301, 310, 311, 700, 701]) expect(found).not.toContain(live);
   });
 
   it('never picks the reaping process or anything above it', () => {

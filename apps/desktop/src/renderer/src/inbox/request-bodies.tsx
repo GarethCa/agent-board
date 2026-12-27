@@ -1,14 +1,15 @@
-import { continuesOnCredits, pullRequestOfUrl, shortIssueId, type Agent, type PullRequestRef } from '@agent-board/daemon/protocol';
+import { continuesOnCredits, pullRequestOfUrl, type Agent, type PullRequestRef } from '@agent-board/daemon/protocol';
 import { githubBlocked, isOpenPullRequest, mergeGateBlocked } from '@agent-board/daemon/gate-rules';
 import { Coins, GitMerge, Play, Undo2 } from 'lucide-react';
 import { Button, ErrorText, useToast } from '../ui';
 import { useAction } from '../use-action';
-import { problemKey, stillReadyToAccept } from '../../../shared/needs-you';
+import { stillReadyToAccept } from '../../../shared/needs-you';
 import { errorMessage } from '../../../shared/errors';
 import { usePullRequest } from '../session/use-pull-request';
 import { useGateRun } from '../gate/GatesProvider';
 import { keptCleanup } from '../gate/GateControls';
-import { mergedText, mergePlanText } from '../gate/gate-view';
+import { mergePlanText } from '../gate/gate-view';
+import { cleanupFor, mergeChanges, mergeNames } from '../gate/merge-changes';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { useNow } from './use-now';
 import { acceptLater, undoAccept, usePendingAccept } from './accept-later';
@@ -22,7 +23,7 @@ import { AnswerKey } from './answer-key';
  * reverts a merge that has run. Accept waits for what Merge waits for (the gate, in a zone with one, and GitHub), and
  * isn't offered on someone else's pull request.
  */
-export function AcceptBody({ agent, gated, onOpen }: { agent: Agent; gated: boolean; onOpen?(): void }) {
+export function AcceptBody({ agent, gated }: { agent: Agent; gated: boolean }) {
   const pr = agent.pullRequests.find(isOpenPullRequest)!;
   const ref = pullRequestOfUrl(pr.url);
   return (
@@ -32,20 +33,12 @@ export function AcceptBody({ agent, gated, onOpen }: { agent: Agent; gated: bool
         Pull request #{pr.number}
         {pr.title.trim() === agent.name.trim() ? '' : `, ${pr.title},`} is ready to merge.
       </p>
-      {ref === undefined ? (
-        onOpen && (
-          <div className="inbox-item-actions">
-            <OpenButton onOpen={onOpen} />
-          </div>
-        )
-      ) : (
-        <AcceptActions agent={agent} number={pr.number} pullRef={ref} gated={gated} onOpen={onOpen} />
-      )}
+      {ref !== undefined && <AcceptActions agent={agent} number={pr.number} pullRef={ref} gated={gated} />}
     </>
   );
 }
 
-function AcceptActions({ agent, number, pullRef, gated, onOpen }: { agent: Agent; number: number; pullRef: PullRequestRef; gated: boolean; onOpen?(): void }) {
+function AcceptActions({ agent, number, pullRef, gated }: { agent: Agent; number: number; pullRef: PullRequestRef; gated: boolean }) {
   const { details, error } = usePullRequest(pullRef, true);
   const run = useGateRun(agent.sessionId);
   const toast = useToast();
@@ -61,7 +54,6 @@ function AcceptActions({ agent, number, pullRef, gated, onOpen }: { agent: Agent
         : head == null
           ? 'GitHub gave no commit to merge at: open it to look again.'
           : (mergeGateBlocked({ run, pr: details, gated }) ?? githubBlocked(details));
-  const issue = agent.issue === null ? undefined : shortIssueId(agent.issue);
   const cleanup = keptCleanup(agent.zoneId);
   const accept = () => {
     if (details === undefined || head == null) return;
@@ -79,14 +71,7 @@ function AcceptActions({ agent, number, pullRef, gated, onOpen }: { agent: Agent
         toast.show({ tone: 'info', message: `Didn't merge #${number}: ${clicked.name} has moved on since you accepted it.` });
         return;
       }
-      await window.agentBoard.gates.merge(agent.sessionId, number, head, { ...cleanup, comment: cleanup.comment && issue !== undefined }).then(
-        (merged) =>
-          toast.show({
-            tone: merged.failed.length === 0 ? 'success' : 'error',
-            message: mergedText(number, details.baseRefName, merged, { agent: agent.name, branch: agent.branch, issue }),
-          }),
-        (failure: unknown) => toast.show({ tone: 'error', message: `Could not merge #${number}: ${errorMessage(failure)}` }),
-      );
+      await mergeChanges(agent, { number, baseRefName: details.baseRefName, head }, cleanup, toast);
     }, window.agentBoard.windows.acceptAfterMs);
   };
   if (until !== undefined) {
@@ -111,10 +96,9 @@ function AcceptActions({ agent, number, pullRef, gated, onOpen }: { agent: Agent
           Accept changes
           <AnswerKey n={1} />
         </Button>
-        {onOpen && <OpenButton onOpen={onOpen} />}
       </div>
       <p className="inbox-row-meta" data-testid="inbox-accept-why">
-        {why ?? mergePlanText({ ...cleanup, comment: cleanup.comment && issue !== undefined }, { agent: agent.name, branch: agent.branch, issue })}
+        {why ?? mergePlanText(cleanupFor(agent, cleanup), mergeNames(agent))}
       </p>
     </>
   );
@@ -122,61 +106,39 @@ function AcceptActions({ agent, number, pullRef, gated, onOpen }: { agent: Agent
 
 /**
  * A crashed or stuck agent: what happened in a line, and the one thing that gets it going again, where there is one.
- * Given `onDismiss`, a failed agent's has Dismiss, as nothing here gets it going again; without, its row has its own.
- * Without `onOpen` there is no Open here either: the row's head has it.
+ * Its row's head has Open, and Dismiss for a failed one, as nothing here gets that going again.
  */
-export function ProblemBody({ agent, onOpen, onDismiss }: { agent: Agent; onOpen?(): void; onDismiss?(key: string): void }) {
+export function ProblemBody({ agent }: { agent: Agent }) {
   const { busy, error, run } = useAction();
-  const key = problemKey(agent);
   const line =
     agent.state === 'stopped-by-restart'
       ? 'It stopped when the app restarted.'
       : agent.state === 'rate-limited'
         ? 'It hit its usage limit and waits for it to reset.'
         : `It stopped with an error${agent.exitCode === null || agent.exitCode === 0 ? '' : ` (exit ${agent.exitCode})`}.`;
-  const wakes = agent.state === 'stopped-by-restart' || continuesOnCredits(agent);
-  const dismisses = key !== undefined && onDismiss !== undefined;
-  if (!wakes && !onOpen && !dismisses)
-    return (
-      <p className="inbox-row-what" data-testid="inbox-problem-line">
-        {line}
-      </p>
-    );
   return (
     <>
       <p className="inbox-row-what" data-testid="inbox-problem-line">
         {line}
       </p>
-      <div className="inbox-item-actions">
-        {agent.state === 'stopped-by-restart' ? (
-          <Button size="sm" variant="primary" icon={<Play />} loading={busy} aria-label={`Wake ${agent.name}`} data-answer="1" onClick={() => run(() => window.agentBoard.agents.resume(agent.sessionId))}>
-            Wake
-            <AnswerKey n={1} />
-          </Button>
-        ) : (
-          continuesOnCredits(agent) && (
-            <Button size="sm" variant="primary" icon={<Coins />} loading={busy} data-answer="1" onClick={() => run(() => window.agentBoard.agents.continueOnCredits(agent.sessionId))}>
-              Continue on credits
-              <AnswerKey n={1} />
-            </Button>
-          )
-        )}
-        {onOpen && <OpenButton onOpen={onOpen} />}
-        {dismisses && (
-          <Button size="sm" variant="ghost" aria-label={`Dismiss ${agent.name}'s problem`} onClick={() => onDismiss(key)}>
-            Dismiss
-          </Button>
-        )}
-      </div>
-      {error && <ErrorText>{error}</ErrorText>}
+      {(agent.state === 'stopped-by-restart' || continuesOnCredits(agent)) && (
+        <>
+          <div className="inbox-item-actions">
+            {agent.state === 'stopped-by-restart' ? (
+              <Button size="sm" variant="primary" icon={<Play />} loading={busy} aria-label={`Wake ${agent.name}`} data-answer="1" onClick={() => run(() => window.agentBoard.agents.resume(agent.sessionId))}>
+                Wake
+                <AnswerKey n={1} />
+              </Button>
+            ) : (
+              <Button size="sm" variant="primary" icon={<Coins />} loading={busy} data-answer="1" onClick={() => run(() => window.agentBoard.agents.continueOnCredits(agent.sessionId))}>
+                Continue on credits
+                <AnswerKey n={1} />
+              </Button>
+            )}
+          </div>
+          {error && <ErrorText>{error}</ErrorText>}
+        </>
+      )}
     </>
-  );
-}
-
-function OpenButton({ onOpen }: { onOpen(): void }) {
-  return (
-    <Button size="sm" onClick={onOpen}>
-      Open
-    </Button>
   );
 }

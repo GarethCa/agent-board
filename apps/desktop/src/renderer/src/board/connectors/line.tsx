@@ -2,11 +2,12 @@ import { useMemo, useRef, useState, type PointerEvent as ReactPointerEvent } fro
 import { EdgeLabelRenderer, Position, useInternalNode, useReactFlow, useStore, type EdgeProps, type InternalNode, type ReactFlowState } from '@xyflow/react';
 import type { ConnectorSide, ConnectorStyle, EdgePoint, FlowEdgeSide } from '@agent-board/daemon/protocol';
 import { tokenNumber } from '../../theme';
+import type { Rect } from '../../geometry';
 import { bendsFromBoard, bendsOnBoard, lineShape, samplePath, withoutPoint, withPointOn, type LabelSize, type LineEnds, type LineShape, type RoutePoint } from './geometry';
 import { routeLine, routes, type OwnObjects } from './route';
 import { boundsOnBoard } from '../items/items';
 import { isZone } from '../tiles';
-import { autoEnds } from './endpoints';
+import { autoEnds, sidePoint } from './endpoints';
 import { bowDragged, endDragged, endTarget, isDrag, letGo, type LineDraft, type LineGeometry } from './drag';
 import { setNearNode, useFindNear } from './near';
 
@@ -36,9 +37,8 @@ function attachment(x: number, y: number, position: Position): EdgePoint {
   return { x, y: y - inset };
 }
 
-type Rect = { x: number; y: number; width: number; height: number };
-
-const rectOf = (node: InternalNode | undefined): Rect | undefined =>
+/** Where `node` lies on the board and its size, as React Flow has them. */
+export const rectOf = (node: InternalNode | undefined): Rect | undefined =>
   node === undefined
     ? undefined
     : { ...node.internals.positionAbsolute, width: node.measured.width ?? node.width ?? 0, height: node.measured.height ?? node.height ?? 0 };
@@ -105,14 +105,6 @@ export function useRoute(routable: boolean, ends: LineEnds, path: string, source
   return useStore(selectRoute, sameRoute);
 }
 
-/** The middle of `side` of `rect`. */
-function sideMiddle(rect: Rect, side: ConnectorSide): EdgePoint {
-  if (side === 'top') return { x: rect.x + rect.width / 2, y: rect.y };
-  if (side === 'bottom') return { x: rect.x + rect.width / 2, y: rect.y + rect.height };
-  if (side === 'left') return { x: rect.x, y: rect.y + rect.height / 2 };
-  return { x: rect.x + rect.width, y: rect.y + rect.height / 2 };
-}
-
 /** What `useLine` is told to let an end be dragged to another object. */
 export interface EndMoves {
   /** Whether its `which` end can be moved onto node `nodeId`: one of the objects a line of its kind can join. */
@@ -147,7 +139,7 @@ export function useLine<Side extends FlowEdgeSide>(
   const sourceRect = rectOf(useInternalNode(props.source));
   const targetRect = rectOf(useInternalNode(props.target));
   const end = (x: number, y: number, position: Position, side: ConnectorSide, rect: Rect | undefined): EdgePoint =>
-    SIDES[position] === side || rect === undefined ? attachment(x, y, position) : sideMiddle(rect, side);
+    SIDES[position] === side || rect === undefined ? attachment(x, y, position) : sidePoint(rect, side, 0.5);
   /** Where a line with ends on these sides meets its objects (`autoEnds`). */
   const endsOf = ({ fromSide, toSide }: Pick<LineGeometry<Side>, 'fromSide' | 'toSide'>): LineEnds => {
     const auto = autoEnds(fromSide, toSide, sourceRect, targetRect);
@@ -199,7 +191,7 @@ function withMovedEnd(ends: LineEnds, { moved, fromSide, toSide }: LineDraft<Flo
   if (moved === undefined) return ends;
   const side = (moved.which === 'from' ? fromSide : toSide) as ConnectorSide;
   const rect = moved.nodeId === undefined ? undefined : rectOfNode(moved.nodeId);
-  const at = rect === undefined ? moved.at : sideMiddle(rect, side);
+  const at = rect === undefined ? moved.at : sidePoint(rect, side, 0.5);
   if (at === undefined) return ends;
   return moved.which === 'from' ? { ...ends, source: at, sourceSide: side } : { ...ends, target: at, targetSide: side };
 }

@@ -42,6 +42,9 @@ export const HARNESS_COMMANDS: Record<Agent['harness'], string> = { claude: 'cla
 /** A shell pane's name: the label the user gave it, else its shell's. */
 const shellPaneLabel = (shell: Shell, sessionId: string) => paneLabel(shell, sessionId) ?? shell.name;
 
+/** A shell tab's name: its pane's while it has only the one, else the shell's. */
+const shellTabLabel = (shell: Shell) => (shell.layout.type === 'pane' ? shellPaneLabel(shell, shell.layout.sessionId) : shell.name);
+
 /**
  * The window's tabs: first an agent's own (one pane, the agent, until it is split; then named after all its panes) or
  * a shell tile's own panes (named after the tile), then its shell tabs in their order: as they were made, or moved in.
@@ -51,18 +54,7 @@ export function windowTabs(owner: TabOwner, shells: readonly Shell[]): WindowTab
   const named = shellOwner(owner)!;
   const owned = inTabOrder(shells.filter((shell) => isOwnedBy(shell, named)));
   const first = owner.kind === 'agent' ? agentOwnTab(owner.agent, owned.find(isOwnTab)) : { id: OWN_TAB, shell: owner.shell, layout: owner.shell.layout, label: owner.shell.name };
-  return [first, ...owned.filter((shell) => shell !== first.shell).map((shell) => ({ id: shell.id, shell, layout: shell.layout, label: shell.name }))];
-}
-
-/**
- * The tab's name under the Simplified design, in words: the agent's own tab is Chat, whichever view it shows, in place of
- * the command it runs (then any panes split beside it, as `windowTabs` names them), and a pull request's is spelled out.
- * Every other tab keeps the name it has.
- */
-export function wordedTabLabel(surface: WindowSurface, agent: Pick<Agent, 'sessionId'> | undefined): string {
-  if (surface.kind === 'pr') return `Pull request #${surface.pr.number}`;
-  if (surface.kind !== 'tab' || surface.tab.id !== OWN_TAB || agent === undefined) return surface.label;
-  return ['Chat', ...otherPaneLabels(surface.tab.layout, surface.tab.shell, agent.sessionId)].join(PANE_JOIN);
+  return [first, ...owned.filter((shell) => shell !== first.shell).map((shell) => ({ id: shell.id, shell, layout: shell.layout, label: shellTabLabel(shell) }))];
 }
 
 /** What a tab's name puts between the panes it holds. */
@@ -156,9 +148,6 @@ export function tabLiveShells({ shell }: WindowTab, agentPane?: string): number 
   return shell === undefined ? 0 : paneIds(shell.layout).filter((id) => id !== agentPane && !shell.endedPanes.includes(id)).length;
 }
 
-/** The shells chip's count: "1 shell", "3 shells". */
-export const shellsChipLabel = (count: number): string => (count === 1 ? '1 shell' : `${count} shells`);
-
 /** The tab ⌘1–⌘8 picks by its place, ⌘9 the last, as in a browser; undefined past the end. */
 export function tabAtDigit<T>(tabs: readonly T[], digit: number): T | undefined {
   return digit === 9 ? tabs.at(-1) : tabs[digit - 1];
@@ -186,20 +175,20 @@ export interface SessionTargets {
  * tab), another agent's session, a shell tile's panes, a pull request, a web page, an agent's gate
  * or its plans, one of its hand-off docs, its to-do list, its review rounds or its review page of a pull request.
  */
-export type WindowSurface = { key: string; surface: Surface; label: string } & (
-  | { kind: 'tab'; tab: WindowTab }
-  | { kind: 'agent'; agent: Agent }
-  | { kind: 'tile'; shell: Shell }
-  | { kind: 'pr'; pr: PullRequestSurface }
-  | { kind: 'web'; web: WebSurface }
-  | { kind: 'gate'; gate: GateSurface; agent: Agent }
-  | { kind: 'plan'; plan: PlanSurface; agent: Agent }
-  | { kind: 'todo'; todo: TodoSurface; agent: Agent }
-  | { kind: 'review'; review: ReviewSurface; agent: Agent }
-  | { kind: 'review-page'; page: ReviewPageSurface; agent: Agent }
-  | { kind: 'doc'; doc: DocSurface; agent: Agent }
-  | { kind: 'document'; agent: Agent; document: DocumentSummary }
-  | { kind: 'simulator'; simulator: SimulatorSurface; device: SimulatorDevice | undefined; /** It is on the board, its tab dimmed until it is brought back. */ away: boolean }
+export type WindowSurface = { key: string; label: string } & (
+  | { kind: 'tab'; surface: Surface; tab: WindowTab }
+  | { kind: 'agent'; surface: Surface; agent: Agent }
+  | { kind: 'tile'; surface: Surface; shell: Shell }
+  | { kind: 'pr'; surface: PullRequestSurface }
+  | { kind: 'web'; surface: WebSurface }
+  | { kind: 'gate'; surface: GateSurface; agent: Agent }
+  | { kind: 'plan'; surface: PlanSurface; agent: Agent }
+  | { kind: 'todo'; surface: TodoSurface; agent: Agent }
+  | { kind: 'review'; surface: ReviewSurface; agent: Agent }
+  | { kind: 'review-page'; surface: ReviewPageSurface; agent: Agent }
+  | { kind: 'doc'; surface: DocSurface; agent: Agent }
+  | { kind: 'document'; surface: DocumentSurface; agent: Agent; document: DocumentSummary }
+  | { kind: 'simulator'; surface: SimulatorSurface; device: SimulatorDevice | undefined; /** It is on the board, its tab dimmed until it is brought back. */ away: boolean }
 );
 
 /** The surface of an agent's gate. */
@@ -233,17 +222,34 @@ function documentSurface(owner: TabOwner, surface: Surface, agents: readonly Age
   const document = agent?.docs.find((each) => each.id === surface.documentId);
   if (agent === undefined || document === undefined) return undefined;
   const own = owner.kind === 'agent' && owner.agent.sessionId === agent.sessionId;
-  const name = documentTabName(document);
+  const name = docName(document.path);
   return { key: surfaceKey(surface), surface, label: own ? name : `${name} · ${agent.name}`, kind: 'document', agent, document };
 }
 
-/** A document's tab's name: its file's name. */
-const documentTabName = (document: Pick<DocumentSummary, 'path'>): string => document.path.split(/[\\/]/).at(-1) ?? document.path;
 /** The surface of one of an agent's hand-off docs. */
 export const docSurfaceOf = (sessionId: string, path: string): DocSurface => ({ kind: 'doc', sessionId, path });
 
-/** A doc's file name, as its tab is called. */
-export const docName = (path: string): string => path.split('/').filter(Boolean).at(-1) ?? path;
+/** A doc's or a document's file name, as its tab is called. */
+export const docName = (path: string): string => path.split(/[\\/]/).filter(Boolean).at(-1) ?? path;
+
+/** What the tab of an agent's gate, plans, to-do list, review rounds, review page or doc is called; undefined for any other surface. */
+function toolName(surface: Surface): string | undefined {
+  switch (surface.kind) {
+    case 'gate':
+      return 'Gate';
+    case 'plan':
+      return 'Plan';
+    case 'todo':
+      return 'To do';
+    case 'review':
+      return 'Review';
+    case 'review-page':
+      return reviewPageLabel(surface);
+    case 'doc':
+      return docName(surface.path);
+  }
+  return undefined;
+}
 
 /**
  * An agent's gate's, plans', to-do list's, review rounds', review page's or doc's surface, named as its tab is: Gate,
@@ -254,13 +260,9 @@ function agentToolSurface(owner: TabOwner, surface: Surface, agents: readonly Ag
   const agent = agents.find((each) => each.sessionId === surface.sessionId);
   if (agent === undefined) return undefined;
   const own = owner.kind === 'agent' && owner.agent.sessionId === agent.sessionId;
-  const name = surface.kind === 'gate' ? 'Gate' : surface.kind === 'plan' ? 'Plan' : surface.kind === 'todo' ? 'To do' : surface.kind === 'review' ? 'Review' : surface.kind === 'review-page' ? reviewPageLabel(surface) : docName(surface.path);
-  const base = { key: surfaceKey(surface), label: own ? name : `${name} · ${agent.name}`, agent };
-  if (surface.kind === 'gate') return { ...base, surface, kind: 'gate', gate: surface };
-  if (surface.kind === 'todo') return { ...base, surface, kind: 'todo', todo: surface };
-  if (surface.kind === 'review') return { ...base, surface, kind: 'review', review: surface };
-  if (surface.kind === 'review-page') return { ...base, surface, kind: 'review-page', page: surface };
-  return surface.kind === 'plan' ? { ...base, surface, kind: 'plan', plan: surface } : { ...base, surface, kind: 'doc', doc: surface };
+  const name = toolName(surface);
+  // Each is of its surface's own kind.
+  return { key: surfaceKey(surface), surface, label: own ? name : `${name} · ${agent.name}`, kind: surface.kind, agent } as WindowSurface;
 }
 
 /** A pull request's surface, named as its tab is. */
@@ -269,18 +271,20 @@ const pullRequestSurface = (surface: PullRequestSurface): WindowSurface => ({
   surface,
   label: `PR #${surface.number}`,
   kind: 'pr',
-  pr: surface,
 });
 
-/** A web page's surface, named by its host as its tab is. */
-const webSurface = (surface: WebSurface): WindowSurface => ({ key: surfaceKey(surface), surface, label: webTabLabel(surface.url), kind: 'web', web: surface });
+/** A web page's tab's name: the one it was given, else the page's host. */
+const webLabel = (surface: WebSurface) => surface.name ?? webTabLabel(surface.url);
+
+/** A web page's surface, named as its tab is. */
+const webSurface = (surface: WebSurface): WindowSurface => ({ key: surfaceKey(surface), surface, label: webLabel(surface), kind: 'web' });
 
 /** The simulator's surface, named after its device, while that is on, or on the board (`away`); until the simulators are listed it is taken to be on. */
 function simulatorSurface(surface: SimulatorSurface, open: readonly Surface[], { simulators, onBoard = [] }: SessionTargets): WindowSurface | undefined {
   const device = simulators?.devices.find((each) => each.udid === surface.udid);
   const away = onBoard.includes(surface.udid);
   if (simulators != null && !isDeviceOn(device) && !away) return undefined;
-  return { key: surfaceKey(surface), surface, label: simulatorLabel(device, open, simulators), kind: 'simulator', simulator: surface, device, away };
+  return { key: surfaceKey(surface), surface, label: simulatorLabel(device, open, simulators), kind: 'simulator', device, away };
 }
 
 /** What a simulator's tab says: its device's name, with its iOS version where another of the `open` tabs' devices has that name. */
@@ -335,19 +339,13 @@ export function windowSurfaces(owner: TabOwner, shells: readonly Shell[], shown:
   ];
 }
 
-/** What a tab window popped out with `surface` is called (slice 4): the pull request, or the web page's host. */
+/** What a tab window popped out with `surface` is called (slice 4): the pull request, or the web page's tab's name. */
 export function tabWindowTitle(surface: Surface): string {
   if (surface.kind === 'pr') return `${surface.repo}#${surface.number}`;
-  if (surface.kind === 'web') return webTabLabel(surface.url);
-  if (surface.kind === 'gate') return 'Gate';
-  if (surface.kind === 'plan') return 'Plan';
-  if (surface.kind === 'todo') return 'To do';
-  if (surface.kind === 'review') return 'Review';
-  if (surface.kind === 'review-page') return reviewPageLabel(surface);
-  if (surface.kind === 'doc') return docName(surface.path);
+  if (surface.kind === 'web') return webLabel(surface);
   if (surface.kind === 'document') return 'Document';
   if (surface.kind === 'simulator') return 'Simulator';
-  return 'Tabs';
+  return toolName(surface) ?? 'Tabs';
 }
 
 /** The pull requests the window's + menu offers to open as a tab: its agent's on GitHub, newest first, not shown yet. */

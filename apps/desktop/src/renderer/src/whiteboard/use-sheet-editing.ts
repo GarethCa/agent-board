@@ -14,8 +14,8 @@ import { blockBehind, shownItems } from './mermaid-shapes';
 import { createFirstDrawings } from './first-drawing';
 import { lineEdit, type AddedOp } from './sheet-drawing';
 import { createSheetEditing, type SheetNews } from './sheet-editing';
-import { editingIds, itemIdOf, liveNodes, movesOf, nodeIdOf, NOTHING_LIVE, onlySelected, selectedIds, stillThere, withChanges, withoutBoxes, type Live } from './sheet-live';
-import { fittedItems, sheetEdges, sheetNodes, withFit, type Fitted, type SheetNode } from './sheet-nodes';
+import { editingIds, itemIdOf, liveNodes, movesOf, NOTHING_LIVE, onlySelected, selectedIds, stillThere, withChanges, withoutBoxes, type Live } from './sheet-live';
+import { fittedItems, nodeIdOf, sheetEdges, sheetNodes, withFit, type Fitted, type SheetNode } from './sheet-nodes';
 
 /** The kinds typed in where they are, with Enter or a double-click. A line's label is too, as a line. */
 const TYPED = new Set<WhiteboardItem['kind']>(['shape', 'sticky', 'text', 'section', 'mermaid', 'markdown', 'code']);

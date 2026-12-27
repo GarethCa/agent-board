@@ -169,9 +169,20 @@ function HeadPins({ head }: { head: ShelfView['head'] }) {
     ));
 }
 
+/** The line over a zone's finished tickets: how many, and a click that shows or hides them. */
+function DoneLine({ zoneId, line }: { zoneId: string; line: NonNullable<ShelfView['doneLine']> }) {
+  const { toggleDone } = useContext(ShelvesContext);
+  return (
+    <button type="button" className="shelf-done-line nodrag nopan" data-testid="shelf-done" aria-expanded={line.shown} style={place(line)} onPointerDown={keep} onMouseDown={keep} onClick={theirs(() => toggleDone(zoneId))}>
+      <span>{line.count} done</span>
+      <span className="shelf-done-toggle">{line.shown ? 'Hide' : 'Show'}</span>
+    </button>
+  );
+}
+
 /** A shelved zone's shelves, relative to the zone. */
 export const ShelvesView = memo(function ShelvesView({ zoneId, view }: { zoneId: string; view: ShelfView }) {
-  const { toggleStack, toggleDone, shows } = useContext(ShelvesContext);
+  const { toggleStack, shows } = useContext(ShelvesContext);
   // The agents on Doing that need you, as the Needs-you pill counts them.
   const needYou = view.stacks.filter((stack) => stack.stage === 'doing').flatMap((stack) => stack.agents).filter((agent) => needsUser(agent, shows)).length;
   return (
@@ -199,12 +210,7 @@ export const ShelvesView = memo(function ShelvesView({ zoneId, view }: { zoneId:
           if (stack.stage === 'done') return <DoneChip key={stack.key} stack={stack} open={open} onToggle={onToggle} />;
           return <StackCard key={stack.key} stack={stack} open={open} onToggle={onToggle} shows={shows} />;
         })}
-      {view.doneLine !== null && (
-        <button type="button" className="shelf-done-line nodrag nopan" data-testid="shelf-done" aria-expanded={view.doneLine.shown} style={place(view.doneLine)} onPointerDown={keep} onMouseDown={keep} onClick={theirs(() => toggleDone(zoneId))}>
-          <span>{view.doneLine.count} done</span>
-          <span className="shelf-done-toggle">{view.doneLine.shown ? 'Hide' : 'Show'}</span>
-        </button>
-      )}
+      {view.doneLine !== null && <DoneLine zoneId={zoneId} line={view.doneLine} />}
     </div>
   );
 });
@@ -331,7 +337,6 @@ const ISLAND_EDGE = 2;
  * which shows its clusters. A cluster being dragged by its label is drawn where it is dragged to.
  */
 export const ClustersView = memo(function ClustersView({ zoneId, view }: { zoneId: string; view: ClusterView }) {
-  const { toggleDone } = useContext(ShelvesContext);
   return (
     <div className="shelves" data-testid="clusters" data-style={view.style} style={{ left: view.origin.x, top: view.origin.y }}>
       <HeadPins head={view.head} />
@@ -357,12 +362,7 @@ export const ClustersView = memo(function ClustersView({ zoneId, view }: { zoneI
             </div>
           );
         })}
-      {view.doneLine !== null && (
-        <button type="button" className="shelf-done-line nodrag nopan" data-testid="shelf-done" aria-expanded={view.doneLine.shown} style={place(view.doneLine)} onPointerDown={keep} onMouseDown={keep} onClick={theirs(() => toggleDone(zoneId))}>
-          <span>{view.doneLine.count} done</span>
-          <span className="shelf-done-toggle">{view.doneLine.shown ? 'Hide' : 'Show'}</span>
-        </button>
-      )}
+      {view.doneLine !== null && <DoneLine zoneId={zoneId} line={view.doneLine} />}
     </div>
   );
 });

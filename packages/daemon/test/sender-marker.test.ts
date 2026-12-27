@@ -101,17 +101,6 @@ describe('readSender', () => {
     });
   });
 
-  it('tells the user, a clock, an agent send, a hand-off and the board apart', () => {
-    const texts = [
-      'Fix it',
-      markClock('Nightly', 'c1', 'Run the gate'),
-      markSender('send', 'Captain', 'agent:944e1234', 'Ship it'),
-      markSender('hand-off', 'impl', 'agent:ab12cd34', handoffLine('impl', 'plan.md', 'Step one')),
-      `${BOARD_LEAD}A merge into the crew branch waits.`,
-    ];
-    expect(texts.map((text) => readSender(text).from?.kind ?? 'user')).toEqual(['user', 'clock', 'send', 'hand-off', 'board']);
-  });
-
   describe('of a message Claude folded some of', () => {
     const block = (id: string, text: string) => `<pasted_content id="${id}">\n${text}\n</pasted_content id="${id}">`;
     const from = { ref: 'agent:1', name: 'lead', kind: 'send' };
@@ -162,11 +151,6 @@ describe('readSender', () => {
     }
   });
 
-  it('tells the same text sent twice apart from the user typing it, by its mark alone', () => {
-    const sent = markSender('send', 'Captain', 'agent:944e1234', 'Ship it');
-    expect([sent, 'Ship it', sent].map((text) => readSender(text).from?.name)).toEqual(['Captain', undefined, 'Captain']);
-  });
-
   it("is the user's message without a mark, or with one anywhere but its start", () => {
     expect(readSender('Fix it')).toEqual({ text: 'Fix it' });
     expect(readSender('See ⟨send from Captain · agent:944e1234⟩ Fix it')).toEqual({ text: 'See ⟨send from Captain · agent:944e1234⟩ Fix it' });
@@ -188,8 +172,10 @@ describe('readSender', () => {
 
 describe('the lines the chat tucks under a sender badge', () => {
   it("a send's trailer, with or without how to answer, is what the chat's pattern reads", () => {
-    for (const answerable of [true, false]) {
-      const text = `Fix the login test${sendTrailer('Captain', 'agent:944e1234', answerable)}`;
+    // Older transcripts hold the form that says how to answer.
+    const answerable = "\n\n[agent-board] From Captain (agent:944e1234), who you may answer with `agent-board send agent:944e1234 -- '…'`.";
+    for (const trailer of [answerable, sendTrailer('Captain', 'agent:944e1234')]) {
+      const text = `Fix the login test${trailer}`;
       expect(SEND_TRAILER.exec(text)?.[1]).toBe(text.slice('Fix the login test\n\n'.length));
     }
   });

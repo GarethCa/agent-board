@@ -1,6 +1,7 @@
 // What a queue card shows, worked out from its data and jobs: kept apart from React, so it is tested on its own.
 import { MAX_DRAIN_DROPS, isPutOff, isQueueWork, type Harness, type QueueAudience, type QueueData, type QueueJob, type QueueJobChange } from '@agent-board/daemon/protocol';
-import { whoText } from './list-card-text';
+import { oneLine } from '@agent-board/daemon/text-words';
+import { hasEveryWord, whoText } from './list-card-text';
 
 /** How many done jobs the peek shows, under the open ones. */
 export const DONE_SHOWN = 5;
@@ -37,10 +38,10 @@ const nowText = (): string => new Date().toISOString();
 export const isLaterRow = (job: QueueJob, now = nowText()): boolean => isPutOff(job, now);
 
 /** Whether a row can be handed to an agent: a waiting job of a queue for agents, not marked Later. */
-export const handable = (job: QueueJob, audience: QueueAudience) => audience === 'agents' && isQueueWork(job.kind) && job.state === 'queued' && !isLaterRow(job);
+export const handable = (job: QueueJob, audience: QueueAudience) => audience === 'agents' && isWaiting(job);
 
-/** Whether a row can be marked Later: a waiting job, not yet put off. */
-export const puttable = (job: QueueJob) => isQueueWork(job.kind) && job.state === 'queued' && !isLaterRow(job);
+/** Whether a row is a waiting job, not put off at `now`: one that can be taken, or marked Later. */
+export const isWaiting = (job: QueueJob, now = nowText()): boolean => isQueueWork(job.kind) && job.state === 'queued' && !isLaterRow(job, now);
 
 /**
  * The open rows in the order the card lists them: those taken first, then those waiting in their queue's order, then
@@ -65,8 +66,6 @@ export function moveTarget(open: readonly QueueJob[], job: QueueJob, by: -1 | 1)
 
 /** The done jobs, newest first, as the daemon lists them. */
 export const doneJobs = (jobs: readonly QueueJob[]): QueueJob[] => jobs.filter((job) => job.state === 'done');
-
-const isWaiting = (job: QueueJob, now: string) => isQueueWork(job.kind) && job.state === 'queued' && !isPutOff(job, now);
 
 /** The job an agent's `queue take` takes next: the first waiting job (not info, nor one marked Later) in the queue's order. */
 export function nextJob(jobs: readonly QueueJob[], now = nowText()): QueueJob | undefined {
@@ -145,14 +144,14 @@ export interface CornerPart {
 }
 
 /** A job's text on one line. */
-export const jobLine = (job: Pick<QueueJob, 'text'>): string => job.text.replace(/\s+/g, ' ').trim();
+export const jobLine = (job: Pick<QueueJob, 'text'>): string => oneLine(job.text);
 
 /** The card's counts: "2 queued · 1 taken · 1 later · 3 done", with notes their own ("3 to look at", in the user's); "No jobs yet" for none. */
 export function countsText(jobs: readonly QueueJob[], audience: QueueAudience = 'agents'): string {
   const of = (match: (job: QueueJob) => boolean) => jobs.filter(match).length;
   const now = nowText();
   const parts = [
-    [of((job) => isQueueWork(job.kind) && job.state === 'queued' && !isPutOff(job, now)), audience === 'user' ? 'to look at' : 'queued'],
+    [of((job) => isWaiting(job, now)), audience === 'user' ? 'to look at' : 'queued'],
     [of((job) => job.state === 'taken'), 'taken'],
     [of((job) => isQueueWork(job.kind) && isPutOff(job, now)), 'later'],
     [of((job) => !isQueueWork(job.kind)), 'note'],
@@ -164,12 +163,7 @@ export function countsText(jobs: readonly QueueJob[], audience: QueueAudience = 
 
 /** Those of `jobs` whose text or link holds every word of `search`, any case. */
 export function matchingJobs(jobs: readonly QueueJob[], search: string): QueueJob[] {
-  const words = search.toLowerCase().split(/\s+/).filter((word) => word !== '');
-  if (words.length === 0) return [...jobs];
-  return jobs.filter((job) => {
-    const text = `${job.text} ${job.link ?? ''}`.toLowerCase();
-    return words.every((word) => text.includes(word));
-  });
+  return jobs.filter((job) => hasEveryWord(`${job.text} ${job.link ?? ''}`, search));
 }
 
 /**

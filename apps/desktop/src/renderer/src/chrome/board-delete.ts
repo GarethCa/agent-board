@@ -1,9 +1,8 @@
-import { BOARD_DELETE_UNDO_MS, type Agent, type BoardItem, type Shell, type Zone } from '@agent-board/daemon/protocol';
+import type { Agent, BoardItem, Shell, Zone } from '@agent-board/daemon/protocol';
+import { listed, plural } from '@agent-board/daemon/text-words';
 
 /** Each board's delete has a toast of its own, so a second delete keeps the first one's Undo. */
 export const deleteToastId = (boardId: string) => `board delete ${boardId}`;
-/** How long a delete's toast shows Undo: a moment less than the daemon keeps the board, so it is never shown too late. */
-export const DELETE_UNDO_SHOWN_MS = BOARD_DELETE_UNDO_MS - 500;
 
 /** What is on a board, for Delete's confirm: its agents (`live` of them not ended), shell tiles, zones and items. */
 export interface BoardContents {
@@ -45,16 +44,11 @@ export function asksMoveOrClose(contents: BoardContents): boolean {
   return contents.agents + contents.shells > 0;
 }
 
-const count = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`;
-
-/** "a, b and c". */
-const listed = (parts: readonly string[]) => (parts.length < 2 ? (parts[0] ?? '') : `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}`);
-
 /** Its zones and items, named: "2 zones and 5 notes". */
 function zonesAndItems(contents: BoardContents): string[] {
   return [
-    ...(contents.zones > 0 ? [count(contents.zones, 'zone')] : []),
-    ...(contents.items > 0 ? [contents.notesOnly ? count(contents.items, 'note') : count(contents.items, 'item')] : []),
+    ...(contents.zones > 0 ? [plural(contents.zones, 'zone')] : []),
+    ...(contents.items > 0 ? [contents.notesOnly ? plural(contents.items, 'note') : plural(contents.items, 'item')] : []),
   ];
 }
 
@@ -63,8 +57,8 @@ function zonesAndItems(contents: BoardContents): string[] {
  * its agents (live ones called so when every one is), else its shells.
  */
 export function deleteLiveSentence(contents: BoardContents): DeleteSentence {
-  const agents = contents.agents === 0 ? undefined : contents.live === contents.agents ? count(contents.agents, 'live agent') : count(contents.agents, 'agent');
-  const shells = contents.shells === 0 ? undefined : count(contents.shells, 'shell');
+  const agents = contents.agents === 0 ? undefined : contents.live === contents.agents ? plural(contents.agents, 'live agent') : plural(contents.agents, 'agent');
+  const shells = contents.shells === 0 ? undefined : plural(contents.shells, 'shell');
   const [strong, ...others] = [agents, shells].filter((part) => part !== undefined);
   const rest = [...others, ...zonesAndItems(contents)];
   return { before: 'It has ', strong: strong!, rest: rest.length === 0 ? '.' : `${rest.length === 1 ? ' and ' : ', '}${listed(rest)}.` };

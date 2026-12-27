@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
 import { agents, closeAgent, launch, spawnAgent, tile, tileAction, TURN_MS, zoneNamed, zones } from './agent-helpers.ts';
-import { test, pickFolderNext, removeDataDir, runDesign, tempDataDir, browseForZone } from './launch.ts';
+import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from './launch.ts';
 import { settledBox } from './board-helpers.ts';
 import { scratch } from './scratch.ts';
 
@@ -51,9 +51,7 @@ test('a closed agent folds to a chip that keeps its edge, unfolds on click, fold
     const node = window.locator('.react-flow__node').filter({ has: window.locator(`[data-session-id="${fixer!.sessionId}"]`) });
     await expect.poll(() => node.evaluate((element) => (element as HTMLElement).offsetHeight)).toBe(34);
     await expect(chip(window)).toContainText('Fix checkout flake');
-    // Under the Simplified design its status is the calm tile's mark, not Classic's pill.
-    if (runDesign() === 'simplified') await expect(chip(window).getByTestId('status-mark')).toBeVisible();
-    else await expect(chip(window).locator('.ui-pill')).toContainText('ended');
+    await expect(chip(window).locator('.ui-pill')).toContainText('ended');
     await expect(window.locator('[data-testid="agent-tile"]:not([data-folded])')).toHaveCount(1);
 
     // The chip is centred in its tile's place, as it is drawn: its edge leaves from the same height as the tile's did.
@@ -72,7 +70,7 @@ test('a closed agent folds to a chip that keeps its edge, unfolds on click, fold
     await expect.poll(() => node.evaluate((element) => (element as HTMLElement).offsetHeight)).toBeGreaterThan(100);
 
     // From its tile menu it folds back, and undo unfolds it again.
-    await tileAction(window.locator(`[data-testid="agent-tile"][data-session-id="${fixer!.sessionId}"]`), 'Fold', 'Arrange');
+    await tileAction(window.locator(`[data-testid="agent-tile"][data-session-id="${fixer!.sessionId}"]`), 'Fold', 'Board');
     await expect(chip(window)).toHaveCount(1);
     await expect.poll(() => saved(window)).toBe('[]');
     await window.keyboard.press('ControlOrMeta+z');
@@ -97,7 +95,7 @@ test('an agent that has only ended, its pane a live shell, keeps its tile and it
     await window.evaluate((id) => globalThis.window.agentBoard.agents.stop(id), agent!.sessionId);
     await expect(tile(window)).toHaveAttribute('data-state', 'done');
     // Wake is its tile's one button, and leads its ⋯ menu.
-    await expect(tile(window).getByTestId(runDesign() === 'simplified' ? 'tile-action' : 'wake')).toHaveText('Wake');
+    await expect(tile(window).getByTestId('wake')).toHaveText('Wake');
     await tile(window).getByRole('button', { name: 'More', exact: true }).click();
     await expect(window.getByRole('menuitem', { name: /^Wake/ }).first()).toBeVisible();
     await window.keyboard.press('Escape');
@@ -171,10 +169,8 @@ test('a chip stays exactly where it was through a zone delete and its undo, twic
     const box = await chip(window).boundingBox();
 
     for (let round = 0; round < 2; round++) {
-      // Under the Simplified design the zone is a project, its Delete in its ⋯.
-      const simplified = runDesign() === 'simplified';
-      await zoneNamed(window, 'monorepo').getByRole('button', { name: simplified ? 'Project options' : 'Zone options' }).click();
-      await window.getByRole('menuitem', { name: simplified ? 'Delete project…' : 'Delete zone…' }).click();
+      await zoneNamed(window, 'monorepo').getByRole('button', { name: 'Zone options' }).click();
+      await window.getByRole('menuitem', { name: 'Delete zone…' }).click();
       await window.getByRole('alertdialog').getByRole('button', { name: 'Delete', exact: true }).click();
       await expect(zoneNamed(window, 'monorepo')).toHaveCount(0);
       await window.keyboard.press('ControlOrMeta+Z');

@@ -15,9 +15,11 @@ import {
   type FakeServeSim,
   type FakeSimctl,
   type FakeSimctlState,
+  gone,
+  isRunning,
 } from './simulator-fakes.ts';
 import { SIMULATOR_ERROR, SIMULATOR_STILLS_FOLDER, simulatorStillFile, type DaemonEvent, type SimulatorDevice, type SimulatorsState, type SimulatorsUpdatedEvent } from '../src/protocol.ts';
-import { encodeInput, parseSimctlList, screenshotsIn } from '../src/simulators.ts';
+import { parseSimctlList, screenshotsIn } from '../src/simulators.ts';
 import type { DaemonClient } from '../src/client.ts';
 
 async function startSimulators(
@@ -49,20 +51,6 @@ async function startSimulators(
 const hostPids = (serveSim: FakeServeSim) =>
   serveSim.requests().flatMap((entry) => (typeof entry.pid === 'number' ? [entry.pid] : []));
 
-const isRunning = (pid: number) => {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
-};
-
-async function gone(pid: number): Promise<boolean> {
-  for (let i = 0; i < 150 && isRunning(pid); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
-  return !isRunning(pid);
-}
-
 const isSimulators = (event: DaemonEvent): event is SimulatorsUpdatedEvent => event.type === 'simulators.updated';
 
 function streamOf(event: SimulatorsUpdatedEvent, udid: string) {
@@ -83,9 +71,9 @@ describe('simulators.list', () => {
     expect(await client.call('simulators.list')).toEqual({
       xcode: 'installed',
       devices: [
-        { udid: IPHONE, name: 'iPhone 17 Pro', runtime: 'iOS 27.2', state: 'booted', stream: 'off', streamUrl: null, viewOnly: null, deviceHub: false, bootedHere: false },
-        { udid: 'OLD-0001', name: 'Apple Watch', runtime: 'watchOS 11.0', state: 'shutdown', stream: 'off', streamUrl: null, viewOnly: null, deviceHub: null, bootedHere: false },
-        { udid: IPAD, name: 'iPad Air', runtime: 'iOS 27.2', state: 'shutdown', stream: 'off', streamUrl: null, viewOnly: null, deviceHub: null, bootedHere: false },
+        { udid: IPHONE, name: 'iPhone 17 Pro', runtime: 'iOS 27.2', state: 'booted', stream: 'off', streamUrl: null, viewOnly: null, deviceHub: false },
+        { udid: 'OLD-0001', name: 'Apple Watch', runtime: 'watchOS 11.0', state: 'shutdown', stream: 'off', streamUrl: null, viewOnly: null, deviceHub: null },
+        { udid: IPAD, name: 'iPad Air', runtime: 'iOS 27.2', state: 'shutdown', stream: 'off', streamUrl: null, viewOnly: null, deviceHub: null },
       ],
     });
     // The flag is read for booted devices only, and never written.
@@ -175,13 +163,16 @@ describe('simulators.boot and simulators.shutdown', () => {
   it('boots and shuts down with simctl, telling every client as the device changes', async () => {
     const { client, simctl, events } = await startSimulators();
     const booted = await client.call('simulators.boot', { udid: IPAD });
-    expect(booted.devices.find((device) => device.udid === IPAD)?.state).toBe('booted');
+    expect(booted.devices.map((device) => [device.udid, device.state])).toEqual([
+      [IPAD, 'booted'],
+      [IPHONE, 'booted'],
+    ]);
     expect(simctl.calls()).toContainEqual(['xcrun', 'simctl', 'boot', IPAD]);
     const states = events.events.filter(isSimulators).map((event) => event.simulators.devices.find((device) => device.udid === IPAD)?.state);
     expect(states).toEqual(['shutdown', 'booting', 'booted']);
 
     const shut = await client.call('simulators.shutdown', { udid: IPAD });
-    expect(shut.devices.find((device) => device.udid === IPAD)?.state).toBe('shutdown');
+    expect(shut.devices.find((device) => device.udid === IPAD)).toMatchObject({ state: 'shutdown' });
     expect(simctl.calls()).toContainEqual(['xcrun', 'simctl', 'shutdown', IPAD]);
   });
 
@@ -196,17 +187,6 @@ describe('simulators.boot and simulators.shutdown', () => {
     const { client } = await startSimulators();
     await expect(client.call('simulators.boot', { udid: 'NOPE-0001' })).rejects.toMatchObject({ code: SIMULATOR_ERROR.unknownDevice });
     await expect(client.call('simulators.boot', { udid: '../etc' })).rejects.toMatchObject({ message: 'udid must be a simulator UDID' });
-  });
-
-  it('says which devices it booted itself, until they are shut down', async () => {
-    const { client } = await startSimulators();
-    const booted = await client.call('simulators.boot', { udid: IPAD });
-    expect(booted.devices.map((device) => [device.udid, device.bootedHere])).toEqual([
-      [IPAD, true],
-      [IPHONE, false],
-    ]);
-    const shut = await client.call('simulators.shutdown', { udid: IPAD });
-    expect(shut.devices.find((device) => device.udid === IPAD)?.bootedHere).toBe(false);
   });
 
   it('joins a boot already under way, rather than booting twice', async () => {
@@ -240,20 +220,20 @@ describe('simulators.boot and simulators.shutdown', () => {
     state.devices = state.devices.map((device) => (device.udid === IPAD ? { ...device, state: 'Booting' as const } : device));
     const { client } = await startSimulators({ simctl: createFakeSimctl(state) });
     const booted = await client.call('simulators.boot', { udid: IPAD });
-    expect(booted.devices.find((device) => device.udid === IPAD)).toMatchObject({ state: 'booting', bootedHere: false });
+    expect(booted.devices.find((device) => device.udid === IPAD)).toMatchObject({ state: 'booting' });
   });
 
   it('takes a boot and a shutdown as done when the list after them fails, and tells every client', async () => {
     const simctl = createFakeSimctl({ ...fakeSimctlState(), onChange: LISTS_FAIL });
     const { client, events } = await startSimulators({ simctl });
     const booted = await client.call('simulators.boot', { udid: IPAD });
-    expect(ipadOf(booted)).toMatchObject({ state: 'booted', bootedHere: true });
-    expect(ipadHeard(events.events).at(-1)).toMatchObject({ state: 'booted', bootedHere: true });
+    expect(ipadOf(booted)).toMatchObject({ state: 'booted' });
+    expect(ipadHeard(events.events).at(-1)).toMatchObject({ state: 'booted' });
 
     simctl.setState({ ...simctl.state(), xcodeSelectFails: undefined, onChange: LISTS_FAIL });
     const shut = await client.call('simulators.shutdown', { udid: IPAD });
-    expect(ipadOf(shut)).toMatchObject({ state: 'shutdown', bootedHere: false });
-    expect(ipadHeard(events.events).at(-1)).toMatchObject({ state: 'shutdown', bootedHere: false });
+    expect(ipadOf(shut)).toMatchObject({ state: 'shutdown' });
+    expect(ipadHeard(events.events).at(-1)).toMatchObject({ state: 'shutdown' });
   });
 
   it('fails a boot another app has under way when the list after it fails, and leaves no client on booting', async () => {
@@ -780,9 +760,5 @@ describe('the simctl list parser and the input frames', () => {
       devices: { 'com.apple.CoreSimulator.SimRuntime.xrOS-3-0': [{ udid: 'A-1', name: 'Apple Vision Pro', state: 'Booting', isAvailable: true }] },
     });
     expect(parseSimctlList(json)).toEqual([{ udid: 'A-1', name: 'Apple Vision Pro', runtime: 'xrOS 3.0', state: 'booting', deviceHub: null }]);
-  });
-
-  it('frames input as a tag byte and JSON', () => {
-    expect([...encodeInput({ kind: 'button', button: 'siri' })]).toEqual([0x04, ...Buffer.from('{"button":"siri"}')]);
   });
 });

@@ -1,5 +1,7 @@
 // How a table in a chat message sorts and copies, by each cell's plain text.
 
+import { oneLine } from '@agent-board/daemon/text-words';
+
 export interface TableSort {
   column: number;
   direction: 'ascending' | 'descending';
@@ -53,7 +55,7 @@ export function sortedRows(rows: readonly (readonly string[])[], sort: TableSort
 
 /** The table as tab-separated text, which a spreadsheet pastes into cells. */
 export function tableText(head: readonly string[], rows: readonly (readonly string[])[]): string {
-  return [head, ...rows].map((cells) => cells.map((text) => text.replace(/\s+/g, ' ').trim()).join('\t')).join('\n');
+  return [head, ...rows].map((cells) => cells.map(oneLine).join('\t')).join('\n');
 }
 
 /** How a column lines up: as its separator row marks it in a Markdown table. */

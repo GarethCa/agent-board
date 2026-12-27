@@ -19,7 +19,7 @@ async function expandedShell(window: Page): Promise<string> {
   await setClickOpens(window, 'Expand in place');
   await newShell(window);
   await expect(sessionWindow(window).locator('.xterm')).toBeVisible();
-  await window.getByRole('button', { name: 'Close session window' }).click();
+  await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
   await window.getByTestId('shell-tile').dblclick();
   await expect(pane(window).locator('.xterm')).toBeVisible();
   await pane(window).click();
@@ -132,7 +132,9 @@ test('a pane panned out of view and back keeps its terminal, and still takes inp
     await window.evaluate((session) => globalThis.window.agentBoard.sessions.write(session, 'echo away-$((40 + 3))\r'), id);
     // A change of theme restyles a parked terminal without sizing its session to nothing.
     await window.evaluate(() => {
-      document.documentElement.dataset.theme = document.documentElement.dataset.theme === 'dark' ? 'light' : 'dark';
+      const { dataset } = document.documentElement;
+      dataset.theme = dataset.theme === 'dark' ? 'light' : 'dark';
+      dataset.scheme = dataset.theme;
     });
     expect((await sessions(window))[0]).toMatchObject({ cols, rows });
     await panBack(window, steps);

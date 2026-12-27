@@ -1,6 +1,6 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { agents, closeChatView, launch, openChatView, pickChatLook, sessionWindow, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
+import { agents, closeChatView, launch, openChat, openChatView, pickChatLook, sessionWindow, spawnAgent, tile, TURN_MS } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
@@ -55,8 +55,7 @@ test("an agent's hand-off is its own bubble in the receiver's chat, in both look
       .poll(async () => (await agents(window)).find((agent) => agent.sessionId === reviewing.sessionId)?.lastMessage, { timeout: TURN_MS })
       .toContain('⟨hand-off from Write the code');
 
-    await reviewer.dblclick();
-    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    await openChat(window, reviewer);
     const chat = sessionWindow(window).getByTestId('chat-view');
     const bubble = chat.getByTestId('chat-agent-message');
     // The user's own prompt is the only user block; the coder's words are a bubble from it.
@@ -145,7 +144,7 @@ test("the Captain's panel shows a message an agent sent as a bubble, has its fil
     // With the panel's chat gone, the session window's choice stays.
     await expect(panel).toHaveCount(0);
     await expectAgentsChoice(sessionWindow(window));
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
   } finally {
     await app.close();
     await removeDataDir(dataDir);

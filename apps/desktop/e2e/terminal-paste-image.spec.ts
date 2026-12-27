@@ -19,7 +19,7 @@ async function paste(window: Page, selector: string, text?: string) {
   );
 }
 
-test("an image pasted into an agent's terminal or chat view goes to the agent as a file path, with no image item on the board; a paste with text is left alone", async () => {
+test("an image pasted into an agent's terminal or chat view goes to the agent, in its message box as an attachment, with no image item on the board; a paste with text is left alone", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -36,18 +36,20 @@ test("an image pasted into an agent's terminal or chat view goes to the agent as
     await paste(window, '.xterm-helper-textarea');
     await expect(screenText).toContainText('pasted-images', { timeout: TURN_MS });
 
-    // The chat view, with the focus on the page rather than in the message box, as after a click in its transcript.
+    // The chat view, with the focus on the tab's own view rather than in the message box, as after a click in its transcript.
     await window.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
     await window.locator('.session-chat-view').click({ position: { x: 5, y: 5 } });
-    expect(await window.evaluate(() => document.activeElement?.tagName)).toBe('BODY');
-    await paste(window, 'body');
-    await expect(window.locator('.composer-field textarea')).toHaveValue(/pasted-images/, { timeout: TURN_MS });
+    await expect(sessionWindow(window).getByTestId('session-tab-view').first()).toBeFocused();
+    await paste(window, ':focus');
+    const attached = window.locator('.composer-field').getByTestId('attachment');
+    await expect(attached).toHaveAttribute('data-status', 'ready', { timeout: TURN_MS });
     // Long enough for an item the paste wrongly made to show.
     await window.waitForTimeout(1000);
     await expect(window.getByTestId('board-image')).toHaveCount(0);
 
     // A copy with text beside its picture pastes the text.
-    await window.locator('.composer-field textarea').fill('');
+    await window.getByRole('button', { name: 'Remove shot.png' }).click();
+    await expect(attached).toHaveCount(0);
     await window.locator('.session-chat-view').click({ position: { x: 5, y: 5 } });
     await paste(window, 'body', 'cells');
     await expect(window.locator('.composer-field textarea')).toHaveValue('cells');
@@ -86,7 +88,7 @@ test("an image pasted into an agent's terminal or chat view goes to the agent as
     await sessionWindow(window).locator('[data-testid="session-tab-view"][data-tab="own"] .session-chat-view').click({ position: { x: 5, y: 5 } });
     await window.locator('.session-window-head').click({ position: { x: 150, y: 10 } });
     await paste(window, 'body');
-    await expect(window.locator('.composer-field textarea')).toHaveValue(/pasted-images/, { timeout: TURN_MS });
+    await expect(attached).toHaveAttribute('data-status', 'ready', { timeout: TURN_MS });
     await expect(window.getByTestId('board-image')).toHaveCount(0);
   } finally {
     await app.close();

@@ -32,20 +32,6 @@ export interface ViewSettings {
   readingWidth: ReadingWidth;
 }
 
-export const DEFAULT_VIEW_SETTINGS: ViewSettings = {
-  clickOpens: clickOpensFrom(undefined),
-  connections: connectionsViewFrom(undefined),
-  tethers: tethersShownFrom(undefined),
-  whiteboardMarks: whiteboardMarksFrom(undefined),
-  agentNoteLook: agentNoteLookFrom(undefined),
-  gpuTerminals: gpuTerminalsFrom(undefined),
-  keepTerminals: keepTerminalsFrom(undefined),
-  tileShows: tileShowsFrom(undefined),
-  chatRunsShow: chatRunsShowFrom(undefined),
-  huddlesOpenAs: huddlesOpenAsFrom(undefined),
-  readingWidth: readingWidthFrom(undefined),
-};
-
 /** Each setting's view state key and the reader of what was saved under it (read back untyped). */
 const SETTINGS = {
   clickOpens: { key: VIEW_KEYS.clickOpens, from: clickOpensFrom },
@@ -59,7 +45,10 @@ const SETTINGS = {
   chatRunsShow: { key: VIEW_KEYS.chatRunsShow, from: chatRunsShowFrom },
   huddlesOpenAs: { key: VIEW_KEYS.huddlesOpenAs, from: huddlesOpenAsFrom },
   readingWidth: { key: VIEW_KEYS.readingWidth, from: readingWidthFrom },
-} as const;
+} satisfies { [Name in keyof ViewSettings]: { key: string; from(saved: unknown): ViewSettings[Name] } };
+const SETTING_NAMES = Object.keys(SETTINGS) as (keyof ViewSettings)[];
+
+export const DEFAULT_VIEW_SETTINGS = Object.fromEntries(SETTING_NAMES.map((name) => [name, SETTINGS[name].from(undefined)])) as unknown as ViewSettings;
 
 let current: ViewSettings = DEFAULT_VIEW_SETTINGS;
 /** Whether the saved settings have been read, for what must not act on a default the user changed. */
@@ -92,7 +81,7 @@ export function setViewSetting<Name extends keyof ViewSettings>(name: Name, valu
 /** Holds settings as the board read them with its view state, without saving them back. */
 export function restoreViewSettings(saved: Partial<Record<keyof ViewSettings, unknown>>): void {
   const next: Partial<ViewSettings> = {};
-  for (const name of Object.keys(SETTINGS) as (keyof ViewSettings)[]) {
+  for (const name of SETTING_NAMES) {
     if (name in saved) Object.assign(next, { [name]: SETTINGS[name].from(saved[name]) });
   }
   update(next);
@@ -101,7 +90,7 @@ export function restoreViewSettings(saved: Partial<Record<keyof ViewSettings, un
 /** Reads the saved settings now, and holds each change another window makes. Returns the function that stops following. */
 export function followViewSettings(): () => void {
   void Promise.all(
-    (Object.keys(SETTINGS) as (keyof ViewSettings)[]).map((name) => window.agentBoard.view.get(SETTINGS[name].key).then((saved) => [name, saved] as const)),
+    SETTING_NAMES.map((name) => window.agentBoard.view.get(SETTINGS[name].key).then((saved) => [name, saved] as const)),
   ).then(
     (read) => restoreViewSettings(Object.fromEntries(read)),
     () => {},
@@ -110,7 +99,7 @@ export function followViewSettings(): () => void {
     for (const listener of listeners) listener();
   });
   return window.agentBoard.view.onChanged((key, value) => {
-    const name = (Object.keys(SETTINGS) as (keyof ViewSettings)[]).find((each) => SETTINGS[each].key === key);
+    const name = SETTING_NAMES.find((each) => SETTINGS[each].key === key);
     if (name !== undefined) restoreViewSettings({ [name]: value });
   });
 }
@@ -131,30 +120,20 @@ export function useViewSettingsLoaded(): boolean {
   return useSyncExternalStore(subscribe, viewSettingsLoaded, viewSettingsLoaded);
 }
 
-const tileShowsNow = () => current.tileShows;
+/** One setting, for a component that draws again only when that one changes. */
+export function useViewSetting<Name extends keyof ViewSettings>(name: Name): ViewSettings[Name] {
+  const now = () => current[name];
+  return useSyncExternalStore(subscribe, now, now);
+}
 
 /** Parts a gallery turns on for the tiles inside it, over the window's settings: a gallery about chips shows its chips. */
 export const TileShowsOverride = createContext<Partial<TileShows> | null>(null);
 
 /** What an agent's tile shows, for a tile: it draws again only when the look changes, not on any other setting. */
 export function useTileShows(): TileShows {
-  const held = useSyncExternalStore(subscribe, tileShowsNow, tileShowsNow);
+  const held = useViewSetting('tileShows');
   const over = useContext(TileShowsOverride);
   return useMemo(() => (over ? { ...held, ...over } : held), [held, over]);
-}
-
-const chatRunsShowNow = () => current.chatRunsShow;
-
-/** When the chat's Expand all / Collapse all show, for a session window: it draws again only when that changes. */
-export function useChatRunsShow(): ChatRunsShow {
-  return useSyncExternalStore(subscribe, chatRunsShowNow, chatRunsShowNow);
-}
-
-const readingWidthNow = () => current.readingWidth;
-
-/** How wide a Markdown document's column reads, for its view: it draws again only when that changes. */
-export function useReadingWidth(): ReadingWidth {
-  return useSyncExternalStore(subscribe, readingWidthNow, readingWidthNow);
 }
 
 /** The settings, for a component that shows them; rendered to markup (as the tile tests do), the ones held now. */

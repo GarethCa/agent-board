@@ -94,6 +94,19 @@ describe('records', () => {
     });
   });
 
+  it('names the tests an e2e step cut off at a limit still owed, and only for a cut-off one', () => {
+    dir = mkdtempSync(join(tmpdir(), 'ab-results-'));
+    const logDir = dir;
+    const e2eStep = (result: string) => {
+      writeFileSync(join(logDir, 'e2e.result'), result);
+      return recordFromLogs({ logDir, steps: ['e2e'], sha: SHA, tree: TREE, root: ROOT, at: new Date() }).steps.e2e;
+    };
+    const progress = ['{"tests":[["a","x.spec.ts:1"],["b","x.spec.ts:9"],["c","board-perf.spec.ts:4"]]}', '{"id":"a","outcome":"passed"}', '{"id":"b","outcome":"failed"}'];
+    writeFileSync(join(logDir, 'e2e.progress'), progress.join('\n'));
+    expect(e2eStep('TIMEOUT 1801\n')).toEqual({ outcome: 'TIMEOUT', unfinished: ['board-perf.spec.ts:4', 'x.spec.ts:9'] });
+    expect(e2eStep('FAIL 1801\n')).toEqual({ outcome: 'FAIL' });
+  });
+
   it.each([
     'test watchdog: a.test.ts > loops has run for 60 s, past its 60 s limit',
     'Error: Worker exited unexpectedly with signal SIGKILL during started state while running test file /repo/b.test.ts',

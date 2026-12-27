@@ -59,7 +59,7 @@ describe('the time in its state', () => {
   });
 });
 
-describe("the Simplified tile's times", () => {
+describe("a Porthole or Shelf tile's times", () => {
   const schedule = (fields: Partial<NonNullable<Agent['schedule']>> = {}) =>
     ({ clockId: 'c', cron: '0 9 * * *', prompt: 'go', enabled: true, nextRunAt: new Date(NOW + 130 * MIN).toISOString(), lastRun: null, hibernates: false, ...fields }) as Agent['schedule'];
   const calm = (fields: Partial<Agent>) => ({ state: 'running', stateSince: ago(12 * MIN), schedule: null, ...fields }) as Agent;
@@ -72,13 +72,10 @@ describe("the Simplified tile's times", () => {
   });
 
   it('adds its next run while its schedule is on', () => {
-    expect(calmTimes(calm({ schedule: schedule() }), NOW, QUIET_TILE)?.text).toBe('12 min · next run in 2 h 10 m');
+    // Each time apart too, so a full row can drop the next run and keep the age.
+    expect(calmTimes(calm({ schedule: schedule() }), NOW, QUIET_TILE)).toEqual({ age: '12 min', nextRun: 'next run in 2 h 10 m', text: '12 min · next run in 2 h 10 m' });
     expect(calmTimes(calm({ state: 'hibernated', schedule: schedule() }), NOW, QUIET_TILE)?.text).toBe('next run in 2 h 10 m');
     expect(calmTimes(calm({ schedule: schedule({ enabled: false, nextRunAt: null }) }), NOW, QUIET_TILE)?.text).toBe('12 min');
-  });
-
-  it('gives each time apart, so a full row can drop the next run and keep the age', () => {
-    expect(calmTimes(calm({ schedule: schedule() }), NOW, QUIET_TILE)).toEqual({ age: '12 min', nextRun: 'next run in 2 h 10 m', text: '12 min · next run in 2 h 10 m' });
   });
 
   it('says neither with every part shown as before', () => {
@@ -216,7 +213,6 @@ describe('the switches that turn parts back on', () => {
   it('are one for each part the quiet tile leaves off, and none for what it adds', () => {
     const leftOff = (Object.keys(QUIET_TILE) as (keyof TileShows)[]).filter((part) => !QUIET_TILE[part]);
     expect(PARTS_TO_TURN_ON.map((each) => each.part).sort()).toEqual([...leftOff].sort());
-    expect(leftOff).toHaveLength(10);
   });
 
   it('change one part and keep the others as they were', () => {

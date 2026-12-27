@@ -265,6 +265,6 @@ export function submittedText(input: string): string {
 }
 
 /** Text as one line at a prompt: a line break would submit what came before it on its own. */
-export function oneLine(text: string): string {
+export function promptLine(text: string): string {
   return text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
 }

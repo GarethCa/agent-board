@@ -8,7 +8,7 @@ test.use({ viewport: null });
 test("Settings › Tile design: Porthole until one is picked, a pick redraws every agent's tile at once from the Settings window, and the board keeps it through a reload, Classic too", async () => {
   const dataDir = tempDataDir();
   // The app's own default, not the one the other specs open in.
-  const { app, window } = await launchGallery(dataDir, 'light', undefined, {}, undefined, { AGENT_BOARD_TILE_DESIGN: '' });
+  const { app, window } = await launchGallery(dataDir, 'light', undefined, undefined, { AGENT_BOARD_TILE_DESIGN: '' });
   try {
     const tile = window.getByTestId('tile-gallery').locator('[data-testid="agent-tile"][data-session-id="gallery-needs-permission"]');
     await expect(tile).toHaveAttribute('data-tile-design', 'porthole');

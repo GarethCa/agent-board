@@ -10,7 +10,7 @@ import type { SendTrail } from './send-log.ts';
 import type { HarnessPaths } from './harness-path.ts';
 import type { LaunchSettingsKeeper } from './launch-settings-keychain.ts';
 import type { HookReply } from './permissions.ts';
-import type { AgentAsk, PlanSummary, DocumentSummary, Agent, RestResult, WorkCategorySet, AgentStepsWait, RemoveAsk, AgentStart, AgentRole, DaemonEvent, Effort, EffortApplies, Harness, HarnessModels, HuddleBoardPlace, NewAgentsOn, TileMove, PermissionDecision, PromptAnswer, LinkedIssue, SessionInfo, SessionState, ShellOutput, SpawnAgentParams, StuckWatchSettings, TerminalSize, TilePosition, TranscriptChunk } from './protocol.ts';
+import type { AgentAsk, PlanSummary, DocumentSummary, Agent, RestResult, WorkCategorySet, AgentStepsWait, RemoveAsk, AgentStart, AgentRole, DaemonEvent, Effort, EffortApplies, Harness, HarnessModels, HuddleBoardPlace, NewAgentsOn, TileMove, PermissionDecision, PromptAnswer, LinkedIssue, SessionInfo, SessionState, ShellOutput, SpawnAgentParams, StuckKind, StuckWatchSettings, TerminalSize, TilePosition, TranscriptChunk, WorkflowRun } from './protocol.ts';
 import type { RunStart, ScheduleHost } from './schedules.ts';
 import type { SessionHost } from './sessions.ts';
 import type { CharacterSet } from './character.ts';
@@ -26,10 +26,14 @@ export interface AgentHostOptions {
    * (its clock deleted or turned off), and why: the clocks answer, made before the agents.
    */
   wakeHeld?(sessionId: string, key: string | undefined): { hold: string } | { drop: string } | undefined;
+  /** Whether the agent was deleted and is only held for its Undo: until then nothing the board sends starts it again. */
+  deleteHeld?(sessionId: string): boolean;
   /** The time `starting` gives up by: the system clock by default. */
   clock?: Clock;
   /** How often agents at their prompt are looked at for commands left running: 5 s by default. */
   backgroundPollMs?: number;
+  /** How often the transcript of an agent with a workflow running is read for its end; tests shorten it. */
+  workflowPollMs?: number;
   sessions: SessionHost;
   /** Where agent worktrees go (ADR-0007). */
   worktreesDir: string;
@@ -39,6 +43,8 @@ export interface AgentHostOptions {
   scratchDir: string;
   /** Where an agent with launch settings of its own has its `claude --settings` written, readable by the user alone. */
   launchSettingsDir: string;
+  /** Where a reviewer's project config is written before it is copied into its worktree: no agent's sandbox can write there. */
+  configCheckoutsDir: string;
   /** Agents' launch settings: their values in the keychain, their names in the agents table. */
   launchSettings: LaunchSettingsKeeper;
   /** Where groups' own folders are (`groupFolder`): an agent in a group with no repo runs in the group's. */
@@ -226,7 +232,7 @@ export interface AgentHost {
   /** Starts an agent; `spawnedBy` is the orchestrator starting it, if one is. */
   spawn(params: SpawnAgentParams, spawnedBy?: string, place?: FolderPlace, used?: SpawnUsed): Promise<Agent>;
   /** Starts an agent as `spawn` does, settling as soon as its tile is on the board (`agent.start`). */
-  start(params: SpawnAgentParams): Promise<{ sessionId: string }>;
+  start(params: SpawnAgentParams, used?: SpawnUsed): Promise<{ sessionId: string }>;
   /** The agents being started, and the starts that failed (`AgentStart`). */
   starts(): AgentStart[];
   /**
@@ -250,8 +256,6 @@ export interface AgentHost {
    * conversation with no new prompt: Claude with `--resume`, Codex with `codex resume` (or afresh if it can't).
    */
   adopt(spec: AdoptSpec): Promise<Agent>;
-  /** The name an agent started with no task would get now: the lowest free `new-agent-N`. */
-  nextName(): string;
   list(): Agent[];
   /** Whether `sessionId` has started an agent that is still on the board: one row looked up, not the list read. */
   hasCrew(sessionId: string): boolean;
@@ -270,6 +274,8 @@ export interface AgentHost {
   subagentTranscript(sessionId: string, toolUseId: string, agentId?: string): Promise<TranscriptChunk>;
   /** The last lines of the shell the agent's call `toolUseId` left running (`agent.shellOutput`). */
   shellOutput(sessionId: string, toolUseId: string): Promise<ShellOutput>;
+  /** What the workflow the agent's call `toolUseId` launched is at (`agent.workflow`). */
+  workflow(sessionId: string, toolUseId: string): Promise<WorkflowRun>;
   /** Links the agent to an issue in its repo zone's tracker (`repoZoneOf`), or unlinks it with null. */
   link(sessionId: string, issueId: string | null): Promise<Agent>;
   /** Mutes the agent's OS notifications, or unmutes them. */
@@ -295,6 +301,8 @@ export interface AgentHost {
   flag(sessionId: string, reason: string, via: string | null, extra?: { forUser?: boolean; run?: string }): Agent;
   /** Drops the agent's flag, if it has one. */
   clearFlag(sessionId: string): Agent;
+  /** The agent's stall that the stuck watch flagged, until it moves again: its flag's id, its kind, and when it was flagged. */
+  stall(sessionId: string): { id: number; kind: StuckKind; at: string } | undefined;
   /** Whether the agent's flag, if it has one, is for the user alone: never told to its orchestrator. */
   flagForUser(sessionId: string): boolean;
   /**
@@ -475,7 +483,7 @@ export interface AgentHost {
   /** Drops every `comingBackAfterRestart` mark once the start has tried them all, and says so. */
   restartPassDone(): void;
   /** Answers one of the agent's held permission prompts. */
-  decidePermission(sessionId: string, requestId: string, decision: PermissionDecision): void;
+  decidePermission(sessionId: string, requestId: string, decision: PermissionDecision): Promise<void>;
   /** Releases one of the agent's held permission prompts unanswered, so the harness asks in its terminal now. */
   releasePermission(sessionId: string, requestId: string): void;
   /** Keeps the user's answer (null clears it) to one question of the agent's held question prompt, sending nothing. */
@@ -665,9 +673,10 @@ export interface AgentRow extends PositionColumns {
   /** A reviewer's: the review files its checkout had before it started (`broughtReviews`), which are none of its own. */
   brought_reviews: string | null;
   /**
-   * A reviewer's: the project config its checkout had on disk before it started (`projectConfigRecord`), when that is the
-   * repo's own, or `BRANCH_CONFIG`. Every later start is checked against it (`laterStartRefusal`). Null for any other
-   * agent, and for a reviewer from before it was kept. Only its start writes it, and no client is sent it.
+   * A reviewer's: the project config its checkout had on disk before it started, with the files its links lead to
+   * (`projectConfigRecord`), when that is the repo's own, or `BRANCH_CONFIG`. Every later start is checked against it
+   * (`laterStartRefusal`). Null for any other agent, and for a reviewer from before it was kept. Only its start writes it,
+   * and no client is sent it.
    */
   project_config: string | null;
   /** Its status (`setStatus`): all null until it sets one. */
@@ -724,11 +733,6 @@ export interface AgentRow extends PositionColumns {
   /** Its place on its huddle's own board (`Agent.huddlePlace`); both null until it is placed there. */
   huddle_x: number | null;
   huddle_y: number | null;
-  /**
-   * How deep in a crew it was started (0 for the user's), fixed at spawn. Nothing limits it any more (a crew goes any
-   * depth); it is still written so that an older daemon on this database finds it.
-   */
-  crew_depth: number;
 }
 
 /** A review of a branch (`branch_reviews`): what it reviewed, and its reviewer or the copy kept of its review. */
@@ -785,14 +789,14 @@ export interface SpawnUsed {
   crewReview?: { round: number; previous: string | null };
   /**
    * Its start is to be checked as one an agent asks for: never under project config its base branch chose. Set where the
-   * base branch was named on the board's own command, by whoever; an agent's starts are checked without it.
+   * base branch was named on the board's own command, by whoever, and with `agentsRepo`; an agent's starts are checked
+   * without it.
    */
   repoConfig?: boolean;
-  /**
-   * For a reviewer whose start is checked so: the commit (the repo's HEAD, when it was asked) whose project config its
-   * checkout gets in place of the branch's. The spawn sets it itself, and refuses it for any other start.
-   */
-  configFrom?: string;
+  /** The daemon started it itself, in the repo an agent works in: that repo is checked as one an agent names. */
+  agentsRepo?: boolean;
+  /** The user asked for it themselves, so a repo it names is their choice (`createChosenRepos`): no agent, and not the daemon. */
+  byUser?: boolean;
   /** The session id it is to have, where the daemon chose one (`startingAs`); else it gets a new one. */
   sessionId?: string;
 }

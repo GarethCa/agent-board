@@ -2,7 +2,7 @@
 // the values each row takes. Both are plain text: free, instant, and the same answer every time.
 import { useState } from 'react';
 import { Plus, X } from 'lucide-react';
-import type { IntakeDeciderNode, IntakeGraph } from '@agent-board/daemon/protocol';
+import { INTAKE_RULE_TESTS, type IntakeDeciderNode, type IntakeFieldTest, type IntakeGraph } from '@agent-board/daemon/protocol';
 import { Button, ErrorText, Hint, IconButton, Input, Select } from '../../ui';
 import { ruleLines, TEST_WORDS } from '../flow-board-words';
 import {
@@ -11,7 +11,6 @@ import {
   removeRouterRow,
   removeRuleTest,
   routerOf,
-  RULE_TESTS,
   ruleGroups,
   setRouteOn,
   setRouterValues,
@@ -20,14 +19,13 @@ import {
   testChoice,
   testOfChoice,
   valuesOf,
-  type FieldTest,
 } from './sheet-edits';
 import { SavedInput, SheetSection, useRead, type SheetProps, type SheetReads } from './sheet-parts';
 
 /** Each test the menu offers, and its not, by the choice it makes. */
-const TEST_CHOICES = RULE_TESTS.flatMap((test) => [
-  { choice: test, label: TEST_WORDS[test] ?? test },
-  { choice: `not ${test}`, label: `not ${TEST_WORDS[test] ?? test}` },
+const TEST_CHOICES = INTAKE_RULE_TESTS.flatMap((test) => [
+  { choice: test, label: TEST_WORDS[test] },
+  { choice: `not ${test}`, label: `not ${TEST_WORDS[test]}` },
 ]);
 /** The tests whose value is a list, typed comma-separated. */
 const LIST_TESTS = new Set(['isAnyOf', 'hasAnyOf']);
@@ -52,15 +50,15 @@ function NotRows({ step }: { step: IntakeDeciderNode }) {
 }
 
 /** The value a test is typed as: a list comma-separated. */
-const valueText = (test: FieldTest) => (Array.isArray(test.value) ? test.value.join(', ') : (test.value ?? ''));
+const valueText = (test: IntakeFieldTest) => (Array.isArray(test.value) ? test.value.join(', ') : (test.value ?? ''));
 /** `test` with the value the user typed. */
-const withValue = (test: FieldTest, text: string): FieldTest => ({ ...test, value: LIST_TESTS.has(test.test) ? valuesOf(text) : text.trim() });
+const withValue = (test: IntakeFieldTest, text: string): IntakeFieldTest => ({ ...test, value: LIST_TESTS.has(test.test) ? valuesOf(text) : text.trim() });
 
 export function RuleSheet({ flow, step, change, refuse, reads }: SheetProps<IntakeDeciderNode>) {
   const groups = ruleGroups(step.config);
   // Given what a menu or field has now, never its event: the edit is made later, by when React has put a menu back.
   const setJoin = (index: number, join: 'all' | 'any') => change((graph) => setRuleJoin(graph, step.id, index, join));
-  const setTest = (index: number, at: number, test: FieldTest) => change((graph) => setRuleTest(graph, step.id, index, at, test));
+  const setTest = (index: number, at: number, test: IntakeFieldTest) => change((graph) => setRuleTest(graph, step.id, index, at, test));
   return (
     <>
       {groups === null ? (

@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { IntakeDeciderNode, IntakeGraph, IntakeLimitConfig, IntakeSource } from '@agent-board/daemon/protocol';
-import { answersOf, functionLine, laneStatus, limitLines, limitNow, quickAgentChips, ruleLines, sourceLine } from './flow-board-words';
+import { answersOf, centsWords, functionLine, laneStatus, limitLines, limitNow, quickAgentChips, ruleLines, sourceLine } from './flow-board-words';
 
 const decider = (kind: IntakeDeciderNode['kind'], config: Record<string, unknown>, next: Record<string, string> = {}): IntakeDeciderNode => ({ id: 'd', kind, name: 'Step', config, next });
 const source = (kind: IntakeSource['kind'], config: Record<string, unknown> = {}): IntakeSource => ({ id: 's', kind, name: 'In', next: 'd', config });
@@ -26,6 +26,17 @@ describe('ruleLines', () => {
   it('has nothing to say of a rule whose config it cannot read', () => {
     expect(ruleLines(decider('rule', { answers: 'nope' }))).toEqual([]);
     expect(ruleLines(decider('rule', { answers: [{ answer: 'x', when: 'nope' }] }))).toEqual([{ answer: 'x', text: '?' }]);
+  });
+});
+
+describe('centsWords', () => {
+  it('says a cost in cents, or dollars from one', () => {
+    expect(centsWords(0.004)).toBe('0.4¢');
+    expect(centsWords(0.02)).toBe('2¢');
+    expect(centsWords(0.125)).toBe('12.5¢');
+    expect(centsWords(1)).toBe('$1');
+    expect(centsWords(1.5)).toBe('$1.50');
+    expect(centsWords(0)).toBe('0¢');
   });
 });
 

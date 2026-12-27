@@ -4,14 +4,13 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { launch, sessionWindow, SHELL_ENV } from './agent-helpers.ts';
+import { launch, sessionWindow, SHELL_ENV, tabNamed } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test, newShellInZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings, settingsSection } from './settings-helpers.ts';
 import { serveWebPages } from './web-server.ts';
 
 const tabs = (page: Page) => sessionWindow(page).getByTestId('session-tab');
-const tabNamed = (page: Page, name: string) => tabs(page).filter({ has: page.getByRole('tab', { name, exact: true }) });
 const webView = (page: Page) => sessionWindow(page).getByTestId('web-view');
 
 /** The web tabs' pages over the app's windows, as the main process lays them out. */
@@ -71,6 +70,21 @@ async function commandShiftPress(page: Page): Promise<void> {
   await page.keyboard.up(command);
 }
 
+/** Clicks at `at` with `keys` held, let go in the opposite order. */
+async function clickHolding(page: Page, at: { x: number; y: number }, ...keys: string[]): Promise<void> {
+  for (const key of keys) await page.keyboard.down(key);
+  await page.mouse.click(at.x, at.y);
+  for (const key of keys.toReversed()) await page.keyboard.up(key);
+}
+
+/** Presses the app's shortcut on `keyCode` (⌘, or Ctrl+Shift) in the one web tab's page as the OS sends it, the page given the keyboard first with `focus`. */
+const pressInPage = (app: ElectronApplication, keyCode: string, { focus = false }: { focus?: boolean } = {}) =>
+  app.evaluate(({ BrowserWindow }, { keyCode, focus, mac }) => {
+    const [view] = BrowserWindow.getAllWindows()[0]!.contentView.children as Electron.WebContentsView[];
+    if (focus) view!.webContents.focus();
+    view!.webContents.sendInputEvent({ type: 'keyDown', keyCode, modifiers: mac ? ['meta'] : ['control', 'shift'] });
+  }, { keyCode, focus, mac: process.platform === 'darwin' });
+
 /** Waits until everything the one web tab's page has logged to its console so far has reached the main process, which hears it in order. */
 async function consoleSettled(app: ElectronApplication, page: Page): Promise<void> {
   await app.evaluate(({ BrowserWindow }) => {
@@ -106,7 +120,7 @@ async function goTo(window: Page, typed: string): Promise<void> {
   await address.press('Enter');
 }
 
-test("a web tab from + Web… shows a local dev server's page, locked down: no file, data or javascript, no redirect away, no window, permission, download or devtools; it follows its pane as it splits, hides behind another tab, is kept across a restart by its URL and goes when closed", async () => {
+test("a web tab from + Web page… shows a local dev server's page, locked down: no file, data or javascript, no redirect away, no window, permission, download or devtools; it follows its pane as it splits, hides behind another tab, is kept across a restart by its URL and goes when closed", async () => {
   const server = await serveWebPages();
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
@@ -118,10 +132,10 @@ test("a web tab from + Web… shows a local dev server's page, locked down: no f
     await newShellInZone(window);
     await expect(tabs(window)).toHaveCount(1);
 
-    // + › Web… opens a tab at once with no page and its address bar focused, saying how to start a server while none runs;
+    // + › Web page… opens a tab at once with no page and its address bar focused, saying how to start a server while none runs;
     // what is typed there is checked with the rule the page is held to.
     await sessionWindow(window).getByRole('button', { name: 'New tab' }).click();
-    await window.getByRole('menuitem', { name: /^Web…/ }).click();
+    await window.getByRole('menuitem', { name: /^Web page…/ }).click();
     const address = webView(window).getByTestId('web-address');
     await expect(address).toBeFocused();
     await expect(address).toHaveValue('');
@@ -228,7 +242,6 @@ test("a web tab from + Web… shows a local dev server's page, locked down: no f
       await expect(notice).toHaveCount(0);
       // Autofill, which many sign-in pages ask for as they load, is passive and shows nothing; nor does a cross-origin frame in
       // the page logging the probe's message with a token it guessed, as only the page's own probe has the page's.
-      test.info().annotations.push({ type: 'isConditionalMediationAvailable', description: String(await page.evaluate(() => PublicKeyCredential.isConditionalMediationAvailable())) });
       await page.evaluate(() => void navigator.credentials.get({ mediation: 'conditional', publicKey: { challenge: new Uint8Array(32) } }).catch(() => {}));
       const otherOrigin = server.url;
       await page.evaluate((src) => {
@@ -317,7 +330,7 @@ test("a web tab from + Web… shows a local dev server's page, locked down: no f
 
     // A new tab showing hides the page, and it comes back as that tab closes; so does another tab showing.
     await sessionWindow(window).getByRole('button', { name: 'New tab' }).click();
-    await window.getByRole('menuitem', { name: /^Web…/ }).click();
+    await window.getByRole('menuitem', { name: /^Web page…/ }).click();
     await expect.poll(async () => (await theWebView(app)).visible).toBe(false);
     await window.getByRole('button', { name: 'Close New tab' }).click();
     await expectDrawnOver(app, window);
@@ -360,10 +373,7 @@ test("a web tab from + Web… shows a local dev server's page, locked down: no f
 
     // ⌘W in the page closes its tab, as anywhere in the window, never the app's window.
     // Sent as the OS sends a key press: Playwright's reach the page through devtools, which the app never hears.
-    await app.evaluate(({ BrowserWindow }, mac) => {
-      const [view] = BrowserWindow.getAllWindows()[0]!.contentView.children as Electron.WebContentsView[];
-      view!.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'W', modifiers: mac ? ['meta'] : ['control', 'shift'] });
-    }, process.platform === 'darwin');
+    await pressInPage(app, 'W');
     await expect(tabNamed(window, host)).toHaveCount(0);
     await expect(sessionWindow(window)).toBeVisible();
     await expect.poll(() => webViews(app)).toEqual([]);
@@ -395,8 +405,9 @@ async function expectHeading(app: ElectronApplication, url: string, heading: str
 }
 
 /** Opens a web tab from the + menu's `entry` and goes to `url` in it, waiting for its page to say `heading`. */
-async function openWebTab(app: ElectronApplication, window: Page, entry: 'Web…' | 'Private web…', url: string, heading: string): Promise<void> {
+async function openWebTab(app: ElectronApplication, window: Page, entry: 'Web page…' | 'Private web page…', url: string, heading: string): Promise<void> {
   await sessionWindow(window).getByRole('button', { name: 'New tab' }).click();
+  if (entry === 'Private web page…') await window.getByRole('menuitem', { name: 'More' }).click();
   await window.getByRole('menuitem', { name: new RegExp(`^${entry}`) }).click();
   await goTo(window, url);
   await expect((await webPage(app, url)).locator('h1')).toHaveText(heading);
@@ -415,7 +426,7 @@ async function closeWebTab(app: ElectronApplication, window: Page, host: string)
  * data (Clear browsing data… or the switch turned off), then opens the board's session window again, its web tab loaded afresh.
  */
 async function confirmClear(window: Page, action: (webTabs: Locator) => Promise<void>): Promise<void> {
-  await window.getByRole('button', { name: 'Close session window' }).click();
+  await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
   await expect(sessionWindow(window)).toBeHidden();
   const settings = await openSettings(window, 'advanced.webTabs');
   await action(settingsSection(settings, 'Web tabs'));
@@ -439,7 +450,7 @@ test('web tabs keep a login across closing the tab and a restart, as a browser d
     await expect(tabs(window)).toHaveCount(1);
 
     // A private tab signs in for itself alone, says it is private, and forgets the login as it closes.
-    await openWebTab(app, window, 'Private web…', `${server.url}login`, 'Signed in');
+    await openWebTab(app, window, 'Private web page…', `${server.url}login`, 'Signed in');
     await expect(webView(window).getByTestId('web-private')).toHaveText('Private');
     const privateId = (await webView(window).getAttribute('data-web-tab'))!;
     const privateCookies = () => app.evaluate(({ session }, id) => session.fromPartition(`web-tab-${id}`).cookies.get({}).then((all) => all.length), privateId);
@@ -447,7 +458,7 @@ test('web tabs keep a login across closing the tab and a restart, as a browser d
     expect(await sharedCookies(app)).toEqual([]);
     await closeWebTab(app, window, host);
     await expect.poll(privateCookies).toBe(0);
-    await openWebTab(app, window, 'Web…', `${server.url}account`, 'Signed out');
+    await openWebTab(app, window, 'Web page…', `${server.url}account`, 'Signed out');
     await expect(webView(window).getByTestId('web-private')).toHaveCount(0);
 
     // Signed in in one web tab, another opened after it closed is signed in too.
@@ -455,7 +466,7 @@ test('web tabs keep a login across closing the tab and a restart, as a browser d
     await expectHeading(app, `${server.url}login`, 'Signed in');
     await closeWebTab(app, window, host);
     await expect.poll(() => sharedCookies(app)).toEqual(['login']);
-    await openWebTab(app, window, 'Web…', `${server.url}account`, 'Signed in');
+    await openWebTab(app, window, 'Web page…', `${server.url}account`, 'Signed in');
 
     // And after a restart, the tab kept loads signed in.
     const shellId = (await sessionWindow(window).getAttribute('data-shell-id'))!;
@@ -485,7 +496,7 @@ test('web tabs keep a login across closing the tab and a restart, as a browser d
     // past a restart either.
     await window.evaluate(() => self.agentBoard.flowEdges.setSettings({ keepWebLogins: true }));
     await closeWebTab(app, window, host);
-    await openWebTab(app, window, 'Web…', `${server.url}login`, 'Signed in');
+    await openWebTab(app, window, 'Web page…', `${server.url}login`, 'Signed in');
     await expect(webView(window).getByTestId('web-private')).toHaveCount(0);
     await goTo(window, `${server.url}account`);
     await expectHeading(app, `${server.url}account`, 'Signed in');
@@ -539,9 +550,7 @@ test("a local address in a shell's output opens in a web tab of its window on a 
 
     // A ⌘-click opens it in a web tab, beside the shell.
     const command = process.platform === 'darwin' ? 'Meta' : 'Control';
-    await window.keyboard.down(command);
-    await window.mouse.click(onLink.x, onLink.y);
-    await window.keyboard.up(command);
+    await clickHolding(window, onLink, command);
     const host = new URL(server.url).host;
     await expect(tabNamed(window, host)).toHaveAttribute('data-active', 'true');
     const page = await webPage(app, server.url);
@@ -578,9 +587,7 @@ test("an https address in a shell's output, wrapped over rows, opens in the OS b
     const command = process.platform === 'darwin' ? 'Meta' : 'Control';
     const click = async (at: { x: number; y: number }, ...keys: string[]) => {
       await window.mouse.move(at.x, at.y);
-      for (const key of keys) await window.keyboard.down(key);
-      await window.mouse.click(at.x, at.y);
-      for (const key of keys.reverse()) await window.keyboard.up(key);
+      await clickHolding(window, at, ...keys);
     };
 
     // A plain click is the terminal's. (A ⌘-click would open a web tab on the page, which this test keeps off the network.)
@@ -646,11 +653,7 @@ test("OSC 8 hyperlinks as Claude Code writes them open whole in the OS browser o
     };
     const clickIn = async (locator: typeof first) => {
       const at = await hover(locator);
-      await window.keyboard.down(command);
-      await window.keyboard.down('Shift');
-      await window.mouse.click(at.x, at.y);
-      await window.keyboard.up('Shift');
-      await window.keyboard.up(command);
+      await clickHolding(window, at, command, 'Shift');
     };
 
     // The second row holds no address of its own: the link there is the sequence's, and the hover says where it goes (the parsed address).
@@ -693,7 +696,7 @@ test('links still open after the window is closed and opened again', async () =>
     const second = terminal.locator('.xterm-rows > div').filter({ hasText: /^s\/issues\?q=label/ });
     await expect(second).toHaveCount(1);
 
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
     await window.getByTestId('shell-tile').dblclick();
     await expect(second).toHaveCount(1);
@@ -754,6 +757,51 @@ test('a link a full-screen program draws under the pointer opens on the first �
   }
 });
 
+test('a link opens on a ⌘-click though the full-screen program it is in blanks its row on the press', async () => {
+  const server = await serveWebPages();
+  const { dir, repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, ...SHELL_ENV });
+  try {
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await newShellInZone(window);
+    const terminal = sessionWindow(window).getByTestId('session-terminal');
+    await terminal.click();
+    // It has the mouse, and hears the press: a report has no ⌘ in it, and adds 16 for Ctrl. With ⇧ too, the terminal
+    // would keep the press to itself.
+    const program = join(repo, 'full-screen.mjs');
+    writeFileSync(
+      program,
+      [
+        'process.stdin.setRawMode(true);',
+        `process.stdout.write('\\x1b[?1049h\\x1b[?1003h\\x1b[?1006h\\x1b[2J\\x1b[5;1H\\x1b]8;;${server.url}\\x07the page\\x1b]8;;\\x07');`,
+        "process.stdin.on('data', (data) => /\\x1b\\[<(0|16);\\d+;\\d+M/.test(String(data)) && process.stdout.write('\\x1b[5;1H\\x1b[2K'));",
+      ].join('\n'),
+    );
+    await window.keyboard.type(`'${process.execPath}' '${program}'`);
+    await window.keyboard.press('Enter');
+    const row = terminal.locator('.xterm-rows > div').nth(4);
+    await expect(row).toHaveText(/^the\spage/);
+
+    const box = (await row.boundingBox())!;
+    await window.mouse.move(box.x + 30, box.y + box.height / 2);
+    const command = process.platform === 'darwin' ? 'Meta' : 'Control';
+    await window.keyboard.down(command);
+    await window.mouse.down();
+    await expect(row).not.toHaveText(/page/);
+    await window.mouse.up();
+    await window.keyboard.up(command);
+    await expect(tabNamed(window, new URL(server.url).host)).toHaveAttribute('data-active', 'true');
+    await expect((await webPage(app, server.url)).locator('h1')).toHaveText('Dev home');
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+    await server.close();
+  }
+});
+
 test('⌘F in a web tab finds in its page: a count, ↵ and ⇧↵ to step, esc to close', async () => {
   const server = await serveWebPages();
   const { dir, repo, env } = scratch('output');
@@ -763,16 +811,12 @@ test('⌘F in a web tab finds in its page: a count, ↵ and ⇧↵ to step, esc 
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await newShellInZone(window);
-    await openWebTab(app, window, 'Web…', server.url, 'Dev home');
+    await openWebTab(app, window, 'Web page…', server.url, 'Dev home');
 
     await expect(window.getByTestId('find-bar')).toHaveCount(0);
     // ⌘F with the page holding the keyboard, sent as the OS sends a key press (Playwright's reach the page through
     // devtools, which the app never hears): the page hands it to the window, and the field takes the keyboard.
-    await app.evaluate(({ BrowserWindow }, mac) => {
-      const [view] = BrowserWindow.getAllWindows()[0]!.contentView.children as Electron.WebContentsView[];
-      view!.webContents.focus();
-      view!.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'F', modifiers: mac ? ['meta'] : ['control', 'shift'] });
-    }, process.platform === 'darwin');
+    await pressInPage(app, 'F', { focus: true });
     const field = window.getByTestId('find-field');
     await expect(field).toBeVisible();
     await expect(field).toBeFocused();
@@ -804,7 +848,7 @@ test('an address typed while a slow page loads is kept as the page finishes and 
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await newShellInZone(window);
-    await openWebTab(app, window, 'Web…', server.url, 'Dev home');
+    await openWebTab(app, window, 'Web page…', server.url, 'Dev home');
 
     // Sent to a page that takes a second and a half to answer, then another address typed in the row while it loads.
     const address = webView(window).getByTestId('web-address');
@@ -848,14 +892,10 @@ test("⌘J in a web tab moves the keyboard from its page to its window's header,
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await newShellInZone(window);
-    await openWebTab(app, window, 'Web…', server.url, 'Dev home');
+    await openWebTab(app, window, 'Web page…', server.url, 'Dev home');
 
     // Sent as the OS sends it, with the page holding the keyboard: the page hands it to the window.
-    await app.evaluate(({ BrowserWindow }, mac) => {
-      const [view] = BrowserWindow.getAllWindows()[0]!.contentView.children as Electron.WebContentsView[];
-      view!.webContents.focus();
-      view!.webContents.sendInputEvent({ type: 'keyDown', keyCode: 'J', modifiers: mac ? ['meta'] : ['control', 'shift'] });
-    }, process.platform === 'darwin');
+    await pressInPage(app, 'J', { focus: true });
     await expect(sessionWindow(window).locator('.session-window-head')).toBeFocused();
     await window.keyboard.press('Escape');
     await expect(sessionWindow(window)).toBeHidden();
@@ -863,6 +903,89 @@ test("⌘J in a web tab moves the keyboard from its page to its window's header,
   } finally {
     await app.close();
     await server.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('a plain click on a claude.ai link opens the OS browser once, though it trembles, and the full-screen program it is in hears only the clicks that open nothing', async () => {
+  const { dir, repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, ...SHELL_ENV });
+  try {
+    await stubBrowser(app);
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await newShellInZone(window);
+    const terminal = sessionWindow(window).getByTestId('session-terminal');
+    await terminal.click();
+    // In ordinary output the terminal has the mouse, and selects a character as the pointer crosses the middle of its
+    // cell, here within a click. That click opens the link, and so does the next.
+    writeFileSync(join(repo, 'link.txt'), '\x1b]8;;https://claude.ai/public/artifacts/0\x07artifact-link\x1b]8;;\x07\n');
+    await window.keyboard.type(`cat '${join(repo, 'link.txt')}'`);
+    await window.keyboard.press('Enter');
+    const link = terminal.locator('.xterm-rows > div').filter({ hasText: /^artifact-link/ }).locator('span').first();
+    await expect(link).toHaveText('artifact-link');
+    const word = (await link.boundingBox())!;
+    const middle = { x: word.x + (3.5 * word.width) / 'artifact-link'.length, y: word.y + word.height / 2 };
+    const selected = terminal.locator('.xterm-selection > div');
+    await window.mouse.move(middle.x - 1, middle.y);
+    await window.mouse.down();
+    await window.mouse.move(middle.x + 1, middle.y);
+    await expect(selected).not.toHaveCount(0);
+    await window.mouse.up();
+    await expect.poll(() => opened(app)).toEqual(['https://claude.ai/public/artifacts/0']);
+    await expect(selected).toHaveCount(0);
+    await window.mouse.click(middle.x, middle.y);
+    const before = ['https://claude.ai/public/artifacts/0', 'https://claude.ai/public/artifacts/0'];
+    await expect.poll(() => opened(app)).toEqual(before);
+
+    // This program has the mouse, and writes on row 9 how many presses and releases it has heard. No page is loaded:
+    // only the browser, which is stubbed, is asked for any address.
+    const program = join(repo, 'full-screen.mjs');
+    writeFileSync(
+      program,
+      [
+        'process.stdin.setRawMode(true);',
+        'let [presses, releases] = [0, 0];',
+        "const link = (row, url, text) => `\\x1b[${row};1H\\x1b]8;;${url}\\x07${text}\\x1b]8;;\\x07`;",
+        "const count = () => process.stdout.write(`\\x1b[9;1H\\x1b[2Kheard ${presses} and ${releases}.`);",
+        "process.stdout.write('\\x1b[?1049h\\x1b[?1003h\\x1b[?1006h\\x1b[2J' + link(5, 'https://claude.ai/public/artifacts/1', 'the artifact link') + link(7, 'https://example.com/', 'the other link'));",
+        'count();',
+        "process.stdin.on('data', (data) => {",
+        "  for (const [, end] of String(data).matchAll(/\\x1b\\[<0;\\d+;\\d+([Mm])/g)) end === 'M' ? presses++ : releases++;",
+        '  count();',
+        '});',
+      ].join('\n'),
+    );
+    await window.keyboard.type(`'${process.execPath}' '${program}'`);
+    await window.keyboard.press('Enter');
+    const rows = terminal.locator('.xterm-rows > div');
+    const heard = (presses: number, releases: number) => expect(rows.nth(8)).toHaveText(new RegExp(`^heard\\s${presses}\\sand\\s${releases}\\.`));
+    await heard(0, 0);
+    const at = async (row: number) => {
+      const box = (await rows.nth(row).boundingBox())!;
+      return { x: box.x + 30, y: box.y + box.height / 2 };
+    };
+    const claude = await at(4);
+    const other = await at(6);
+
+    await window.mouse.move(claude.x, claude.y);
+    await expect(terminal).toHaveAttribute('title', /^https:\/\/claude\.ai\/public\/artifacts\/1 — click to open in the browser, .+ for a web tab$/);
+    await window.mouse.dblclick(claude.x, claude.y);
+    await expect.poll(() => opened(app)).toEqual([...before, 'https://claude.ai/public/artifacts/1']);
+
+    // A drag along the link, then a plain click on another link: the program hears both whole, and neither opens.
+    await window.mouse.down();
+    await window.mouse.move(claude.x + 40, claude.y, { steps: 4 });
+    await window.mouse.up();
+    await heard(1, 1);
+    await window.mouse.click(other.x, other.y);
+    await heard(2, 2);
+    expect(await opened(app)).toEqual([...before, 'https://claude.ai/public/artifacts/1']);
+    await expect(tabs(window)).toHaveCount(1);
+  } finally {
+    await app.close();
     await removeDataDir(dataDir);
     rmSync(dir, { recursive: true, force: true });
   }

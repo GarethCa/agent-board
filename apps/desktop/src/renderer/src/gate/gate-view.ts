@@ -3,6 +3,7 @@
 // the daemon follows too.
 import type { Agent, GateCleanup, GateMerged, GateRun, GateUpdatedEvent } from '@agent-board/daemon/protocol';
 import { ALL_CLEANUP, duration, shortCommit } from '@agent-board/daemon/gate-rules';
+import { listed } from '@agent-board/daemon/text-words';
 
 /** Whether the agent has a merge gate's controls: a worktree and branch of its own, not a folder of the user's it was resumed in. */
 export const gated = (agent: Pick<Agent, 'ownsWorktree' | 'branch'>): boolean => agent.ownsWorktree && agent.branch !== '';
@@ -95,6 +96,5 @@ export function mergePlanText(cleanup: GateCleanup, names: { agent: string; bran
     ...(cleanup.comment && names.issue !== undefined ? [`comments on ${names.issue}`] : []),
   ];
   if (steps.length === 0) return 'Squash-merges it, and keeps the agent, its worktree and its branch.';
-  const listed = steps.length === 1 ? steps[0] : `${steps.slice(0, -1).join(', ')} and ${steps.at(-1)}`;
-  return `Squash-merges it, then ${listed}.`;
+  return `Squash-merges it, then ${listed(steps)}.`;
 }

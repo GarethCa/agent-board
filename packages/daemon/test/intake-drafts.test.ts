@@ -9,16 +9,15 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import { runBoardCommand } from '../src/board-cli.ts';
 import { changeOneNode, createIntakeDrafts, createIntakeDryRunner, createReplayTurns, flowDraftingPrompt, replayChange, type IntakeDryRunner } from '../src/intake-drafts.ts';
-import { createIntakeStore, type IntakeStore } from '../src/intake-flows.ts';
+import type { IntakeStore } from '../src/intake-flows.ts';
 import { createScriptBudget } from '../src/intake-function.ts';
 import { proposalText, replaySummary } from '../src/intake-ops.ts';
 import { createIntakeDeciders, withAgentInstructionCheck, withInstructionCheck } from '../src/intake-nodes.ts';
-import { migrate } from '../src/migrate.ts';
 import { paneIds } from '../src/pane-layout.ts';
 import { daemonPaths } from '../src/paths.ts';
 import { agentRefOf, INTAKE_REPLAY_ITEMS, MAX_INTAKE_DRAFTS_PER_BOARD, MAX_INTAKE_FLOWS_PER_BOARD, MAX_INTAKE_PROPOSALS, type DaemonEvent, type HookEvent, type IntakeGraph, type IntakeProposal, type IntakeReplay } from '../src/protocol.ts';
-import { createFakeClock, type FakeClock } from './fake-clock.ts';
-import { connectTestClient, insertFlowBoard, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
+import type { FakeClock } from './fake-clock.ts';
+import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo, runCli, oneStream, intakeStore } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -136,12 +135,7 @@ describe('dry runs', () => {
   let store: IntakeStore;
 
   beforeEach(() => {
-    db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    migrate(db);
-    insertFlowBoard(db);
-    clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
-    store = createIntakeStore(db, clock);
+    ({ db, clock, store } = intakeStore('2026-11-29T09:00:00Z'));
   });
 
   afterEach(() => db.close());
@@ -857,11 +851,7 @@ describe('intake drafts on the board', () => {
 
     // The drafter is told so, and shown the diff: not that the draft is live.
     const env = { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token };
-    const cli = async (...args: string[]) => {
-      let out = '';
-      await runBoardCommand('intake', args, { out: (text) => (out += text), err: (text) => (out += text), env });
-      return out;
-    };
+    const cli = async (...args: string[]) => oneStream(await runCli(['intake', ...args], env)).out;
     const told = await cli('set', 'Inbox', '--node', JSON.stringify(scripted(claudes).nodes[0]));
     expect(told).toContain('Your change overwrites a script the user wrote in Inbox, so it waits for them as a proposal');
     expect(told).not.toContain('is live');
@@ -907,12 +897,7 @@ describe('`agent-board intake` and the intake tools', () => {
     const setup = await intakeDaemon();
     const { token } = await agentOnBoard(setup);
     const env = { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token };
-    const run = async (...args: string[]) => {
-      let out = '';
-      let err = '';
-      const code = await runBoardCommand('intake', args, { out: (text) => (out += text), err: (text) => (err += text), env });
-      return { code, out, err };
-    };
+    const run = (...args: string[]) => runCli(['intake', ...args], env);
     const dir = tempDataDir();
     const file = join(dir, 'inbox.json');
     writeFileSync(file, JSON.stringify({ name: 'Inbox', graph: GRAPH }));
@@ -1006,12 +991,7 @@ describe('a flow from nothing: no flow board yet', () => {
     const setup = await daemonWithZone();
     const { token } = await agentOnBoard(setup);
     const env = { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token };
-    const run = async (command: string, ...args: string[]) => {
-      let out = '';
-      let err = '';
-      const code = await runBoardCommand(command, args, { out: (text) => (out += text), err: (text) => (err += text), env });
-      return { code, out, err };
-    };
+    const run = (...args: string[]) => runCli(args, env);
     const file = join(tempDataDir(), 'inbox.json');
     const write = (graph: unknown) => writeFileSync(file, JSON.stringify({ name: 'Inbox', graph }));
     write(GRAPH);

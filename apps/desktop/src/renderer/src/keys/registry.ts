@@ -3,14 +3,15 @@
 //
 // Each entry is marked `today` (in the app before the registry), `new` (added since) or `fix` (an existing key changed
 // to correct a bug). A `new` entry is inactive while the "Extended keyboard shortcuts" setting is off, so the app then
-// behaves as it did before; `fix` entries stay, since they correct bugs. An entry marked `simplifiedOnly` is the
-// Simplified design's (docs/adr/0022-simplified-design.md): active under it alone, whatever the setting, and unlisted
-// under Classic. A later key is one more entry here.
+// behaves as it did before; `fix` entries stay, since they correct bugs.
+// A later key is one more entry here.
 import { ROTATION_SNAP } from '../board/items/rotation';
-import { isSimplified } from '../design';
 import { extendedShortcuts } from './extended-shortcuts';
 
-const mac = navigator.platform.startsWith('Mac');
+/** Whether this is macOS. */
+export const isMac = navigator.platform.startsWith('Mac');
+/** The same, where a parameter called `isMac` hides it. */
+const mac = isMac;
 
 /**
  * Where a key works: on the board, on the one tile selected, in a session window, anywhere with a terminal included, or
@@ -51,12 +52,10 @@ export interface KeyBinding {
   section: SectionId;
   scope: KeyScope;
   status: KeyStatus;
-  /** Its default chords: any of them does it. */
+  /** Its default chords: any of them does it. None: picked from a menu only, so the cheat sheet leaves it out. */
   keys: readonly Chord[];
   /** Its default chords off macOS, where they are more than the modifier rule changes. */
   otherKeys?: readonly Chord[];
-  /** A key of the Simplified design's alone: under Classic it does nothing and nothing lists it. */
-  simplifiedOnly?: true;
 }
 
 // Bare keys on the board: what they type, Shift or not, as the board's single keys have always taken.
@@ -65,14 +64,14 @@ const bare = (key: string, text = key.toUpperCase()): Chord => ({ key, text, shi
 export const KEYS = [
   // The tile selected on the board.
   { id: 'tile.open', label: 'Open it, or type in a shape', section: 'tile', scope: 'tile', status: 'today', keys: [{ key: 'Enter', text: '↵' }] },
-  { id: 'tile.full', label: 'Open a queue, a to-do list or steps in full', section: 'tile', scope: 'tile', status: 'new', keys: [{ mod: 'command', key: 'Enter', text: '↵' }] },
+  { id: 'tile.full', label: 'Open it in full', section: 'tile', scope: 'tile', status: 'new', keys: [{ mod: 'command', key: 'Enter', text: '↵' }] },
   { id: 'tile.rename', label: 'Rename (or click its name, then pause)', section: 'tile', scope: 'tile', status: 'today', keys: [{ key: 'F2', shift: 'any' }] },
-  { id: 'tile.delete', label: 'Delete or close (asks first)', section: 'tile', scope: 'tile', status: 'today', keys: [{ text: '⌫' }] },
+  { id: 'tile.delete', label: 'Delete or close (asks first if anything would be lost)', section: 'tile', scope: 'tile', status: 'today', keys: [{ text: '⌫' }] },
   // A simulator's screen with the keyboard: taps and typing go to the phone, and these keys are the tile's.
-  { id: 'tile.phoneHome', label: 'Simulator: press Home', section: 'tile', scope: 'tile', status: 'new', keys: [{ mod: 'command', shift: true, key: 'h', text: 'H' }] },
-  { id: 'tile.phoneRotate', label: 'Simulator: rotate the phone', section: 'tile', scope: 'tile', status: 'new', keys: [{ mod: 'command', key: 'ArrowRight', text: '→' }] },
-  { id: 'tile.phoneScreenshot', label: 'Simulator: save a screenshot', section: 'tile', scope: 'tile', status: 'new', keys: [{ mod: 'command', key: 's', text: 'S' }] },
-  { id: 'tile.phoneLetGo', label: 'Simulator: give the keyboard back to the board', section: 'tile', scope: 'tile', status: 'new', keys: [{ key: 'Escape', text: 'esc' }] },
+  { id: 'tile.phoneHome', label: 'Simulator, its screen clicked: press Home', section: 'tile', scope: 'tile', status: 'new', keys: [{ mod: 'command', shift: true, key: 'h', text: 'H' }] },
+  { id: 'tile.phoneRotate', label: 'Simulator, its screen clicked: rotate the phone', section: 'tile', scope: 'tile', status: 'new', keys: [{ mod: 'command', key: 'ArrowRight', text: '→' }] },
+  { id: 'tile.phoneScreenshot', label: 'Simulator, its screen clicked: save a screenshot', section: 'tile', scope: 'tile', status: 'new', keys: [{ mod: 'command', key: 's', text: 'S' }] },
+  { id: 'tile.phoneLetGo', label: 'Simulator, its screen clicked: give the keyboard back to the board', section: 'tile', scope: 'tile', status: 'new', keys: [{ key: 'Escape', text: 'esc' }] },
 
   // Getting round the board, and the keys that work anywhere.
   { id: 'move.spotlight', label: 'Jump to a session, zone or setting', section: 'move', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'window', code: 'KeyK', text: 'K' }] },
@@ -127,16 +126,17 @@ export const KEYS = [
   { id: 'edit.paste', label: 'Paste', section: 'edit', scope: 'board', status: 'today', keys: [{ mod: 'command', text: 'V' }] },
   { id: 'edit.front', label: 'Bring to front', section: 'edit', scope: 'board', status: 'today', keys: [{ key: ']' }] },
   { id: 'edit.back', label: 'Send to back', section: 'edit', scope: 'board', status: 'today', keys: [{ key: '[' }] },
-  { id: 'edit.forward', label: 'Bring forward', section: 'edit', scope: 'board', status: 'today', keys: [{ mod: 'command', key: ']' }] },
-  { id: 'edit.backward', label: 'Send backward', section: 'edit', scope: 'board', status: 'today', keys: [{ mod: 'command', key: '[' }] },
+  // No keys: ⌘[ and ⌘] belong to the window or whiteboard open, and never restack what is selected behind it.
+  { id: 'edit.forward', label: 'Bring forward', section: 'edit', scope: 'board', status: 'today', keys: [] },
+  { id: 'edit.backward', label: 'Send backward', section: 'edit', scope: 'board', status: 'today', keys: [] },
   { id: 'edit.nudge', label: 'Nudge 1px (⇧ 10px)', section: 'edit', scope: 'board', status: 'today', keys: [{ text: '←↑→↓' }] },
   { id: 'edit.swapDirection', label: 'Swap the direction of the arrow selected', section: 'edit', scope: 'board', status: 'new', keys: [{ key: 's', text: 'S', shift: true }] },
   { id: 'edit.resetRotation', label: 'Reset the rotation of what is selected', section: 'edit', scope: 'board', status: 'today', keys: [{ key: 'r', text: 'R', shift: true }] },
   { id: 'edit.snapTurn', label: `Hold while turning: ${ROTATION_SNAP}° steps`, section: 'edit', scope: 'board', status: 'today', keys: [{ text: '⇧' }] },
   { id: 'edit.handOffDrag', label: 'Hold while drawing an edge between agents: a hand-off', section: 'edit', scope: 'board', status: 'today', keys: [{ text: '⌥' }] },
-  { id: 'edit.cleanUpZone', label: 'Clean up the zone under the pointer', section: 'edit', scope: 'board', status: 'new', keys: [{ mod: 'pane', code: 'KeyK', text: 'K' }] },
-  { id: 'edit.arrangeBoard', label: 'Arrange the board', section: 'edit', scope: 'board', status: 'new', keys: [{ key: 'l', text: 'L', shift: true }] },
-  { id: 'edit.delete', label: 'Delete (sessions and zones ask first)', section: 'edit', scope: 'board', status: 'today', keys: [{ text: '⌫' }] },
+  { id: 'edit.cleanUpZone', label: 'Tidy the zone under the pointer', section: 'edit', scope: 'board', status: 'new', keys: [{ mod: 'pane', code: 'KeyK', text: 'K' }] },
+  { id: 'edit.arrangeBoard', label: 'Tidy the board', section: 'edit', scope: 'board', status: 'new', keys: [{ key: 'l', text: 'L', shift: true }] },
+  { id: 'edit.delete', label: 'Delete (asks first for a zone, or if anything would be lost)', section: 'edit', scope: 'board', status: 'today', keys: [{ text: '⌫' }] },
 
   // A session window or an expanded tile: chords, so typing never fires one.
   { id: 'window.previous', label: 'Previous session in the group', section: 'window', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'window', code: 'BracketLeft', text: '[' }] },
@@ -146,6 +146,8 @@ export const KEYS = [
   { id: 'window.previousTab', label: "Previous tab of a pop-up's row", section: 'window', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'control', shift: true, key: 'Tab' }] },
   { id: 'window.backTab', label: 'Back to the tab you came from, in a pop-up', section: 'window', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'window', code: 'BracketLeft', text: '[' }] },
   { id: 'window.newTab', label: 'New shell tab', section: 'window', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'window', code: 'KeyT', text: 'T' }] },
+  // macOS only: off it Ctrl+Shift+T is New shell tab's, and a tab's menu has it with no key.
+  { id: 'window.reopenTab', label: 'Reopen the last closed tab', section: 'window', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'window', shift: true, code: 'KeyT', text: 'T' }], otherKeys: [] },
   { id: 'window.newWhiteboard', label: 'New whiteboard in the huddle', section: 'window', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'pane', code: 'KeyW', text: 'W' }] },
   { id: 'window.previousSection', label: 'Previous section of the whiteboard', section: 'window', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'window', code: 'BracketLeft', text: '[' }] },
   { id: 'window.nextSection', label: 'Next section of the whiteboard', section: 'window', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'window', code: 'BracketRight', text: ']' }] },
@@ -163,42 +165,6 @@ export const KEYS = [
   },
   { id: 'window.paneFocus', label: 'Focus the pane that way', section: 'window', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'pane', text: '←↑→↓' }] },
   // Ctrl+Shift+I off macOS, as plain Ctrl+I is Tab in a terminal.
-  {
-    id: 'window.terminalView',
-    label: 'Show the agent’s terminal, or back to its chat',
-    section: 'window',
-    scope: 'terminal-safe',
-    status: 'today',
-    keys: [{ mod: 'pane', code: 'KeyT', text: 'T' }],
-    simplifiedOnly: true,
-  },
-  {
-    id: 'window.stopStep',
-    label: 'Stop the agent’s step, while it works',
-    section: 'window',
-    scope: 'terminal-safe',
-    status: 'today',
-    keys: [{ mod: 'window', code: 'Period', text: '.' }],
-    simplifiedOnly: true,
-  },
-  {
-    id: 'window.decideLater',
-    label: 'Put off the question or plan above the message box: it still waits in Needs you',
-    section: 'window',
-    scope: 'window',
-    status: 'today',
-    keys: [{ key: 'Escape', text: 'esc' }],
-    simplifiedOnly: true,
-  },
-  {
-    id: 'window.approvePlan',
-    label: 'Approve the plan above the message box',
-    section: 'window',
-    scope: 'window',
-    status: 'today',
-    keys: [{ mod: 'window', key: 'Enter', text: '↵' }],
-    simplifiedOnly: true,
-  },
   { id: 'window.details', label: 'Show or hide the details', section: 'window', scope: 'window', status: 'fix', keys: [{ mod: 'window', code: 'KeyI', text: 'I' }] },
   { id: 'window.runGate', label: 'Run the gate', section: 'window', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'window', shift: true, code: 'KeyG', text: 'G' }], otherKeys: [{ mod: 'window', code: 'KeyG', text: 'G' }] },
   {
@@ -216,6 +182,7 @@ export const KEYS = [
   { id: 'window.newLine', label: 'New line to the agent, in its terminal or message box', section: 'window', scope: 'terminal-safe', status: 'today', keys: [{ shift: true, text: '↵' }] },
   { id: 'window.openLink', label: 'Open a link in the terminal in a web tab', section: 'window', scope: 'window', status: 'today', keys: [{ mod: 'command', text: 'click' }] },
   { id: 'window.openLinkBrowser', label: 'Open an https link in the terminal in the browser', section: 'window', scope: 'window', status: 'today', keys: [{ mod: 'command', shift: true, text: 'click' }] },
+  { id: 'window.openClaudeLink', label: 'Open a claude.ai link in the terminal in the browser', section: 'window', scope: 'window', status: 'today', keys: [{ text: 'click' }] },
   { id: 'window.send', label: 'Send the message box to the agent', section: 'window', scope: 'window', status: 'today', keys: [{ text: '↵' }] },
   { id: 'window.saveDoc', label: 'Save the document you are editing, and tell its agent', section: 'window', scope: 'window', status: 'new', keys: [{ mod: 'command', key: 's', text: 'S' }] },
   { id: 'window.find', label: 'Find in the document or web page you are reading', section: 'window', scope: 'window', status: 'new', keys: [{ mod: 'window', code: 'KeyF', text: 'F' }] },
@@ -233,17 +200,17 @@ export const KEYS = [
   },
   { id: 'window.backIn', label: 'Back into the terminal, from the header', section: 'window', scope: 'window', status: 'new', keys: [{ key: 'Enter', text: '↵' }] },
   { id: 'window.escape', label: 'Collapse the expanded tile or minimise the window, from its header: the focus goes to its tile', section: 'window', scope: 'window', status: 'new', keys: [{ key: 'Escape', text: 'esc' }] },
-  { id: 'window.leave', label: 'Collapse the expanded tile or minimise the window from anywhere in it, its terminal too', section: 'window', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'window', key: 'Escape', text: 'esc' }] },
+  { id: 'window.leave', label: 'Back to its tile, from anywhere in an expanded tile, a pop-up or a window, its terminal too', section: 'window', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'window', key: 'Escape', text: 'esc' }] },
 
   // The dialog, menu or popover with the focus: its own keys, matched where it is drawn.
   { id: 'dialog.move', label: 'Move between the rows; in the inbox, from the focused row across its sections', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: '↑' }, { text: '↓' }] },
   { id: 'dialog.column', label: 'Move between the columns, in the switcher', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: '←' }, { text: '→' }] },
-  { id: 'dialog.pick', label: 'Pick the row, or confirm; in the inbox, open the focused row', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: '↵' }] },
+  { id: 'dialog.pick', label: 'Pick the row, or confirm; in the switcher on the board, open the session; in the inbox, open the focused row', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: '↵' }] },
   { id: 'dialog.close', label: 'Close, the focus back where it was', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: 'esc' }] },
   { id: 'dialog.submit', label: 'Start it, in New agent', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ mod: 'command', text: '↵' }] },
   { id: 'dialog.openFromSwitcher', label: 'Open the session, from the switcher', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ mod: 'window', text: '↵' }] },
-  { id: 'dialog.openBeside', label: 'Open the row beside what is open, from the switcher; a tile picked on the board opens in its view instead', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ shift: true, text: '↵' }] },
-  { id: 'dialog.openView', label: 'Open the tile picked in its view, from the switcher on the board', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ shift: true, text: '↵' }] },
+  { id: 'dialog.openBeside', label: 'Open the row beside what is open, from the switcher; a tile picked on the board is shown there instead', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ shift: true, text: '↵' }] },
+  { id: 'dialog.showOnBoard', label: 'Show the session’s tile on the board and open nothing, from the switcher on the board', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ shift: true, text: '↵' }] },
   { id: 'dialog.handOff', label: 'Make the new edge a hand-off, in its chooser', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: 'H' }] },
   { id: 'dialog.answer', label: 'Answer an ask with option 1–9, in the inbox or on its focused row', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ text: '1–9' }] },
   { id: 'dialog.dismiss', label: 'Dismiss the request on the focused row, or skip its question, in the inbox; in triage, the card\'s', section: 'dialog', scope: 'dialog', status: 'today', keys: [{ key: 'd', text: 'D' }] },
@@ -257,6 +224,9 @@ export const KEYS = [
 
 export type KeyId = (typeof KEYS)[number]['id'];
 
+/** The bindings with a key to write: not those picked from a menu only. */
+export type KeyedId = Exclude<(typeof KEYS)[number], { keys: readonly [] }>['id'];
+
 /** The keys the app menu's own items hold, in every window: main runs them, never a window's handler. */
 export const APP_MENU_KEYS = ['move.settings', 'move.closeWindow', 'window.overview'] as const satisfies readonly KeyId[];
 
@@ -268,16 +238,11 @@ export function binding(id: KeyId): KeyBinding {
 }
 
 /**
- * Whether a binding is in use: always, unless it is `new` and the "Extended keyboard shortcuts" setting is off, or it
- * is the Simplified design's and the window shows Classic.
+ * Whether a binding is in use: always, unless it is `new` and the "Extended keyboard shortcuts" setting is off.
  */
-export function isActive(entry: KeyBinding, extended = extendedShortcuts(), simplified = windowSimplified()): boolean {
-  if (entry.simplifiedOnly) return simplified;
+export function isActive(entry: KeyBinding, extended = extendedShortcuts()): boolean {
   return entry.status !== 'new' || extended;
 }
-
-/** Whether this window shows the Simplified design; never where there is no window (a unit test). */
-const windowSimplified = () => typeof document !== 'undefined' && isSimplified();
 
 /** A binding's default chords on this platform. */
 export function chordsOf(entry: KeyBinding, isMac = mac): readonly Chord[] {
@@ -309,7 +274,7 @@ export function keysText(id: KeyId, isMac = mac): string[] {
 }
 
 /** A binding's first key as the platform writes it, for a tooltip or a menu row: `⌘D`, or `Ctrl+D`. */
-export function keyText(id: KeyId, isMac = mac): string {
+export function keyText(id: KeyedId, isMac = mac): string {
   return keysText(id, isMac)[0]!;
 }
 
@@ -342,15 +307,13 @@ export interface PressOptions {
   isMac?: boolean;
   /** The "Extended keyboard shortcuts" setting, read from its store unless given. */
   extended?: boolean;
-  /** Whether the window shows the Simplified design, read from its root unless given. */
-  simplified?: boolean;
 }
 
 /**
  * Whether `event` presses the binding `id` on this platform: one of its chords, and the binding active. Handlers keep
  * their own guards (typing, an overlay, what has the focus); this is only which key it is.
  */
-export function pressed(id: KeyId, event: KeyPress, { isMac = mac, extended, simplified }: PressOptions = {}): boolean {
+export function pressed(id: KeyId, event: KeyPress, { isMac = mac, extended }: PressOptions = {}): boolean {
   const entry = binding(id);
-  return isActive(entry, extended, simplified) && chordsOf(entry, isMac).some((chord) => chordPressed(chord, event, isMac));
+  return isActive(entry, extended) && chordsOf(entry, isMac).some((chord) => chordPressed(chord, event, isMac));
 }

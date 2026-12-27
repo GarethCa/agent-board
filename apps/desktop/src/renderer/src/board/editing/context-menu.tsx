@@ -3,6 +3,12 @@ import type { BoardItemKind } from '@agent-board/daemon/protocol';
 import { covers } from '../../board-colors';
 import {
   AlarmClock,
+  ClipboardPaste,
+  Ellipsis,
+  Plus,
+  SquareDashed,
+  SquareTerminal,
+  StickyNote,
   Presentation,
   SquareCheckBig,
   Ticket,
@@ -71,6 +77,16 @@ export interface ContextActions {
   tidyLoose(): void;
   /** Lays the zones out in rows and gathers the loose tiles below them, never moving what is in a zone. */
   arrangeBoard(): void;
+  /** A new agent where the menu was opened: started at once in a repo's zone, else asked for in the New agent dialog. */
+  addAgent(): void;
+  /** A new shell where the menu was opened. */
+  addShell(): void;
+  /** A new sticky note where the menu was opened. */
+  addNote(): void;
+  /** Opens Add zone for a zone where the menu was opened. */
+  addZone(): void;
+  /** Pastes what is on the clipboard where the menu was opened, as the paste key does at the pointer. */
+  pasteHere(): void;
   /** Puts a new clock where the menu was opened, and opens its editor. */
   addClock(): void;
   /** A new steps card where the menu was opened. */
@@ -148,8 +164,8 @@ export function selectionEntries(selection: SelectionSummary, selectedConnectors
     ...(actions.moveToBoard === undefined ? [] : ['separator' as const, actions.moveToBoard]),
     'separator',
     { label: 'Bring to front', icon: <ArrowUpToLine />, shortcut: keyText('edit.front'), onSelect: () => actions.restack('front') },
-    { label: 'Bring forward', icon: <ArrowUp />, shortcut: keyText('edit.forward'), onSelect: () => actions.restack('forward') },
-    { label: 'Send backward', icon: <ArrowDown />, shortcut: keyText('edit.backward'), onSelect: () => actions.restack('backward') },
+    { label: 'Bring forward', icon: <ArrowUp />, onSelect: () => actions.restack('forward') },
+    { label: 'Send backward', icon: <ArrowDown />, onSelect: () => actions.restack('backward') },
     { label: 'Send to back', icon: <ArrowDownToLine />, shortcut: keyText('edit.back'), onSelect: () => actions.restack('back') },
     {
       label: 'Align',
@@ -190,20 +206,33 @@ export function selectionEntries(selection: SelectionSummary, selectedConnectors
   ];
 }
 
-/** The context menu on empty board: select everything, and snap to the grid. */
+/** The context menu on empty board: what to make there, paste and select everything, then snapping and tidying. */
 export function boardEntries(actions: ContextActions): MenuEntry[] {
   return [
-    { label: 'New steps', icon: <ListTodo />, shortcut: keyText('make.steps'), hint: 'Questions and to-dos, in order', onSelect: actions.addSteps },
-    { label: 'Add a clock', icon: <AlarmClock />, hint: 'A schedule that messages an agent, or starts one', onSelect: actions.addClock },
-    { label: 'Add a queue', icon: <Ticket />, shortcut: keyText('make.queue'), hint: 'Jobs in order, for agents to take one at a time', onSelect: actions.addQueue },
-    { label: 'Add a to-do list', icon: <SquareCheckBig />, hint: 'Things for you to do; agents add them with remind', onSelect: actions.addTodo },
-    { label: 'New whiteboard', icon: <Presentation />, shortcut: keyText('make.whiteboard'), hint: 'A sheet you and your agents draw on', onSelect: actions.addWhiteboard },
-    crewMenu(currentPrefabs(), (prefab) => (prefab === null ? actions.crewLibrary() : actions.startCrew(prefab))),
-    { label: 'Select all', icon: <SquareDashedMousePointer />, shortcut: keyText('edit.selectAll'), onSelect: actions.selectAll },
+    { label: 'New agent', icon: <Plus />, shortcut: keyText('make.agent'), onSelect: actions.addAgent },
+    { label: 'New shell', icon: <SquareTerminal />, shortcut: keyText('make.shell'), onSelect: actions.addShell },
+    { label: 'New note', icon: <StickyNote />, shortcut: keyText('make.note'), onSelect: actions.addNote },
+    { label: 'New zone', icon: <SquareDashedMousePointer />, shortcut: keyText('make.zone'), onSelect: actions.addZone },
+    {
+      label: 'More',
+      icon: <Ellipsis />,
+      entries: [
+        { label: 'New steps', icon: <ListTodo />, shortcut: keyText('make.steps'), hint: 'Questions and to-dos, in order', onSelect: actions.addSteps },
+        { label: 'New clock', icon: <AlarmClock />, hint: 'A schedule that messages an agent, or starts one', onSelect: actions.addClock },
+        { label: 'New queue', icon: <Ticket />, shortcut: keyText('make.queue'), hint: 'Jobs in order, for agents to take one at a time', onSelect: actions.addQueue },
+        { label: 'New to-do list', icon: <SquareCheckBig />, hint: 'Things for you to do; agents add them with remind', onSelect: actions.addTodo },
+        { label: 'New whiteboard', icon: <Presentation />, shortcut: keyText('make.whiteboard'), hint: 'A sheet you and your agents draw on', onSelect: actions.addWhiteboard },
+        crewMenu(currentPrefabs(), (prefab) => (prefab === null ? actions.crewLibrary() : actions.startCrew(prefab))),
+      ],
+    },
+    'separator',
+    { label: 'Paste', icon: <ClipboardPaste />, shortcut: keyText('edit.paste'), onSelect: actions.pasteHere },
+    { label: 'Select all', icon: <SquareDashed />, shortcut: keyText('edit.selectAll'), onSelect: actions.selectAll },
+    'separator',
     { label: actions.grid ? 'Stop snapping to the grid' : 'Snap to the grid', icon: <Grid3x3 />, onSelect: actions.toggleGrid },
     { label: 'Tidy loose tiles', icon: <LayoutGrid />, hint: 'In a grid where they are, in reading order', onSelect: actions.tidyLoose },
     {
-      label: 'Arrange the board',
+      label: 'Tidy the board',
       icon: <LayoutDashboard />,
       shortcut: isActive(binding('edit.arrangeBoard')) ? keyText('edit.arrangeBoard') : undefined,
       hint: 'Zones in rows, loose tiles below; nothing inside a zone moves',

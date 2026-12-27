@@ -8,15 +8,17 @@
 // restart, nor hibernation), its jobs go back to the front of their queue, each drop counted.
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
-import { boardCaller, connectionAgent, isOwnLiveSession, type BoardCallerSources, type BoardConnection } from './board.ts';
+import { zoneCorner } from './board-layout.ts';
+import { type BoardCallerSources, type BoardConnection, agentCaller, visibleOfKind } from './board.ts';
+import { checkCardSizes } from './card-fold.ts';
+import { transaction } from './db-transaction.ts';
 import { notReadBecause, readsItem } from './item-scope.ts';
 import { isObject } from './json.ts';
 import { cutText } from './text-words.ts';
 import { jobBrief, jobTextOf, rowNamed } from './queue-lines.ts';
 import type { Answered } from './deliveries.ts';
-import { invalidParams, paramsObject, stringParam } from './params.ts';
+import { invalidParams, outOfScope, paramsObject, stringParam } from './params.ts';
 import {
-  BOARD_ERROR,
   MAX_HISTORY_VERSIONS,
   MAX_JOB_HEADLINE,
   MAX_JOB_LINK,
@@ -25,10 +27,8 @@ import {
   MAX_PLAN_TITLE_LENGTH,
   MAX_QUEUE_OPEN,
   QUEUE_AUDIENCES,
-  QUEUE_CARD_SIZE,
   AGENT_QUEUE_KINDS,
   defaultQueueKind,
-  isCardSize,
   isQueueWork,
   QUEUE_LATER,
   queueKindOn,
@@ -48,13 +48,15 @@ import {
   MAX_DRAIN_AGENTS,
   MAX_DRAIN_DROPS,
   takesHandOn,
-  type StepsWho,
+  type Who,
   type DaemonCall,
 } from './protocol.ts';
-import { RpcMethodError, type RpcHandlers } from './rpc.ts';
+import type { RpcHandlers } from './rpc.ts';
 import type { AgentHost } from './agents.ts';
 import type { PlacementTurn } from './orchestrator-layout.ts';
+import type { RowCards } from './row-cards.ts';
 import type { UsagePacingWork } from './usage-pacing.ts';
+import { USER, agentWho, sameWho, whoName, isWho } from './who.ts';
 
 type QueueMethods = Pick<
   DaemonMethods,
@@ -83,6 +85,8 @@ export interface QueueHostOptions extends BoardCallerSources {
   close(sessionId: string, why: string): Promise<void>;
   /** Where a new queue of the agent's goes: in its zone's top row; beside its tile when it is loose. */
   place(sessionId: string, size: { width: number; height: number }): Promise<BoardPlace | undefined>;
+  /** Whether a new queue starts folded, and at what size (`RowCards.starting`). */
+  starting: RowCards['starting'];
   /** Runs a new queue's place and make in its zone's turn, shared with clocks, to-do lists and new agents. */
   placementTurn: PlacementTurn;
   now?: () => Date;
@@ -107,27 +111,15 @@ const MAX_DRAIN_NAME = 32;
 /** A queue's ref, as the CLI reads it: unique where its title may not be, and safe in a shell line. */
 const itemRef = (item: BoardItem) => `item:${item.id}`;
 
-
-const USER: StepsWho = { kind: 'user' };
-const outOfScope = (message: string) => new RpcMethodError(BOARD_ERROR.outOfScope, message);
-const agentWho = (agent: Pick<Agent, 'sessionId' | 'name'>): StepsWho => ({ kind: 'agent', sessionId: agent.sessionId, name: agent.name });
-const sameWho = (a: StepsWho | null, b: StepsWho) => a !== null && a.kind === b.kind && (a.kind === 'user' || (b.kind === 'agent' && a.sessionId === b.sessionId));
-const whoName = (who: StepsWho) => (who.kind === 'user' ? 'the user' : who.name);
-const isWho = (who: unknown) => isObject(who) && (who.kind === 'user' || (who.kind === 'agent' && typeof who.sessionId === 'string' && typeof who.name === 'string'));
-function checkCommon(what: string, data: Record<string, unknown>): void {
-  const fail = (problem: string) => invalidParams(`${what}'s ${problem}`);
+/** A queue card's data as stored, checked. */
+export function checkQueueData(data: Record<string, unknown>): void {
+  const fail = (problem: string) => invalidParams(`a queue's ${problem}`);
   if (typeof data.title !== 'string' || data.title.trim() === '' || data.title.length > MAX_PLAN_TITLE_LENGTH) throw fail(`title must be 1 to ${MAX_PLAN_TITLE_LENGTH} characters`);
   if (!isWho(data.madeBy)) throw fail("madeBy must be { kind: 'user' } or { kind: 'agent', sessionId, name }");
   if (typeof data.noAgents !== 'boolean') throw fail('noAgents must be true or false');
   if (data.folded !== undefined && typeof data.folded !== 'boolean') throw fail('folded must be true or false');
-  if (data.openSize !== undefined && !isCardSize(data.openSize)) throw fail('openSize must be { width, height }');
-  if (data.foldedSize !== undefined && !isCardSize(data.foldedSize)) throw fail('foldedSize must be { width, height }');
+  checkCardSizes(data, fail);
   if (!Number.isInteger(data.count) || (data.count as number) < 0) throw fail('count must be a whole number');
-}
-
-/** A queue card's data as stored, checked. */
-export function checkQueueData(data: Record<string, unknown>): void {
-  checkCommon('a queue', data);
   if (!(QUEUE_AUDIENCES as readonly unknown[]).includes(data.audience)) throw invalidParams(`a queue's audience must be one of ${QUEUE_AUDIENCES.join(', ')}`);
   const drain = data.drain;
   if (drain === undefined) return;
@@ -184,15 +176,15 @@ const toJob = (row: JobRow): QueueJob => ({
   text: row.text,
   link: row.link,
   state: row.done_at !== null ? 'done' : row.taken_by !== null ? 'taken' : 'queued',
-  takenBy: row.taken_by === null ? null : (JSON.parse(row.taken_by) as StepsWho),
+  takenBy: row.taken_by === null ? null : (JSON.parse(row.taken_by) as Who),
   takenAt: row.taken_at,
   drops: row.drops,
-  doneBy: row.done_by === null ? null : (JSON.parse(row.done_by) as StepsWho),
+  doneBy: row.done_by === null ? null : (JSON.parse(row.done_by) as Who),
   doneAt: row.done_at,
   result: row.result,
   hiddenUntil: row.hidden_until,
-  madeBy: JSON.parse(row.made_by) as StepsWho,
-  changedBy: JSON.parse(row.changed_by ?? row.made_by) as StepsWho,
+  madeBy: JSON.parse(row.made_by) as Who,
+  changedBy: JSON.parse(row.changed_by ?? row.made_by) as Who,
   lastChange: (row.last_change ?? 'add') as QueueJobChange,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
@@ -204,10 +196,10 @@ const JOB_COLUMNS = `*,
   (SELECT h.action FROM board_history h WHERE h.item_id = queue_jobs.item_id AND h.row_id = queue_jobs.id ORDER BY h.seq DESC LIMIT 1) AS last_change`;
 
 /** The row `ref` names among `rows`: by its whole id, or the start of its id (at least 4 characters). */
-function pick<Row extends { id: string }>(rows: readonly Row[], said: string, what: string): Row | undefined {
+function pick<Row extends { id: string }>(rows: readonly Row[], said: string): Row | undefined {
   const { ref, row, starts } = rowNamed(rows, said);
-  if (ref === '') throw invalidParams(`give the ${what}`);
-  if (starts > 1) throw invalidParams(`#${ref} names ${starts} ${what}s: give more of its id`);
+  if (ref === '') throw invalidParams('give the job');
+  if (starts > 1) throw invalidParams(`#${ref} names ${starts} jobs: give more of its id`);
   return row;
 }
 
@@ -300,7 +292,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
 
   const jobsOf = (itemId: string) => (sql.jobs.all(itemId) as unknown as JobRow[]).map(toJob);
 
-  const remember = (itemId: string, rowId: string, action: string, value: QueueJob | null, by: StepsWho, at: string) => {
+  const remember = (itemId: string, rowId: string, action: string, value: QueueJob | null, by: Who, at: string) => {
     sql.addHistory.run(itemId, rowId, action, value === null ? null : JSON.stringify(value), JSON.stringify(by), at);
     sql.trimHistory.run(itemId, rowId, itemId, rowId, MAX_HISTORY_VERSIONS);
     let over = (sql.historyBytes.get(itemId) as { size: number }).size - MAX_HISTORY_BYTES;
@@ -312,42 +304,30 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
     }
   };
 
-  const versionsOf = <Row>(itemId: string, rowId: string): HistoryVersion<Row>[] =>
+  const versionsOf = (itemId: string, rowId: string): HistoryVersion<QueueJob>[] =>
     (sql.history.all(itemId, rowId) as unknown as HistoryRow[]).map((row) => ({
       version: row.seq,
       action: row.action,
-      value: row.value === null ? null : (JSON.parse(row.value) as Row),
-      by: JSON.parse(row.by) as StepsWho,
+      value: row.value === null ? null : (JSON.parse(row.value) as QueueJob),
+      by: JSON.parse(row.by) as Who,
       at: row.at,
     }));
 
   /** A job by `ref`, now or, with `past`, as its history last had it (one removed since). */
-  const pastRow = <Row extends { id: string }>(itemId: string, ref: string, what: string): Row | undefined => {
-    const seen = new Map<string, Row>();
+  const pastRow = (itemId: string, ref: string): QueueJob | undefined => {
+    const seen = new Map<string, QueueJob>();
     for (const row of sql.historyOf.all(itemId) as unknown as { row_id: string; value: string }[]) {
-      if (!seen.has(row.row_id)) seen.set(row.row_id, JSON.parse(row.value) as Row);
+      if (!seen.has(row.row_id)) seen.set(row.row_id, JSON.parse(row.value) as QueueJob);
     }
-    return pick([...seen.values()], ref, what);
-  };
-
-  const transaction = <T>(run: () => T): T => {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const result = run();
-      db.exec('COMMIT');
-      return result;
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
+    return pick([...seen.values()], ref);
   };
 
   // ---- the cards ----
 
-  const itemsOf = async (kind: 'queue') => (await options.call('item.list', { allBoards: true })).filter((item) => item.kind === kind);
-  const itemOf = async (kind: 'queue', id: string): Promise<BoardItem> => {
-    const found = (await itemsOf(kind)).find((item) => item.id === id);
-    if (found === undefined) throw invalidParams(`no ${kind} ${id}`);
+  const queueItems = async () => (await options.call('item.list', { allBoards: true })).filter((item) => item.kind === 'queue');
+  const queueItem = async (id: string): Promise<BoardItem> => {
+    const found = (await queueItems()).find((item) => item.id === id);
+    if (found === undefined) throw invalidParams(`no queue ${id}`);
     return found;
   };
   const dataOf = (item: BoardItem) => item.data as unknown as QueueData;
@@ -362,20 +342,15 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
   const reads = (agent: Agent, item: BoardItem) => !dataOf(item).noAgents && readsItem(agent, item, sameWho(dataOf(item).madeBy, agentWho(agent)));
 
   /** The agent whose board token the call holds; with `live`, only its own live session. */
-  const agentCaller = (p: Record<string, unknown>, connection: BoardConnection, live: boolean): Agent => {
-    const who = boardCaller(options, stringParam(p, 'token'), connection);
-    const me = who.kind === 'agent' ? options.agents.get(who.tileId) : undefined;
-    if (me === undefined) throw invalidParams('only an agent uses queues: not a shell');
-    if (live && !isOwnLiveSession(me, who.sessionId)) throw invalidParams("only a live agent changes queues, from its own session: not an ended agent's");
-    return me;
-  };
+  const caller = (p: Record<string, unknown>, connection: BoardConnection, live: boolean): Agent =>
+    agentCaller(options, p, connection, 'only an agent uses queues: not a shell', live ? "only a live agent changes queues, from its own session: not an ended agent's" : undefined);
 
-  /** The card `id` of `kind`, refused if `me` (an agent) doesn't read it. */
-  const reached = async (kind: 'queue', id: string, me: Agent | null): Promise<BoardItem> => {
-    const item = await itemOf(kind, id);
+  /** The queue `id`, refused if `me` (an agent) doesn't read it. */
+  const reached = async (id: string, me: Agent | null): Promise<BoardItem> => {
+    const item = await queueItem(id);
     if (me !== null && !reads(me, item)) {
       throw outOfScope(
-        dataOf(item).noAgents ? `“${titleOf(item)}” is set to No agents: only the user reads it` : notReadBecause(`that ${kind}`, item),
+        dataOf(item).noAgents ? `“${titleOf(item)}” is set to No agents: only the user reads it` : notReadBecause('that queue', item),
       );
     }
     return item;
@@ -384,28 +359,31 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
   const newCard = async (me: Agent, rawTitle: string, audience?: QueueAudience): Promise<BoardItem> => {
     const title = rawTitle.trim();
     if (title === '' || title.length > MAX_PLAN_TITLE_LENGTH) throw invalidParams(`title must be 1 to ${MAX_PLAN_TITLE_LENGTH} characters`);
-    const size = QUEUE_CARD_SIZE;
     const data = { title, madeBy: agentWho(me), noAgents: false, count: 0, audience: audience ?? 'agents' };
     // Read and made in the zone's turn: two made there together never take the same spot.
     return options.placementTurn(me.zoneId, async () => {
-      const spot = (await options.place(me.sessionId, size)) ?? { zoneId: me.zoneId, x: 0, y: 0, boardId: me.boardId };
-      return options.call('item.create', { kind: 'queue', ...spot, ...size, data });
+      const { place, size, fold } = await options.starting(
+        'queue',
+        me.zoneId,
+        async (of) => (await options.place(me.sessionId, of)) ?? zoneCorner(me),
+      );
+      return options.call('item.create', { kind: 'queue', ...place, ...size, data: { ...data, ...fold } });
     });
   };
   /** The value version `version` of the row left, refused for one that isn't the row's or a remove's. */
-  const versionValue = <Row>(item: BoardItem, rowId: string, version: unknown): Row => {
+  const versionValue = (item: BoardItem, rowId: string, version: unknown): QueueJob => {
     if (!Number.isInteger(version)) throw invalidParams('version must be a version number, as history lists them');
     const row = sql.version.get(item.id, rowId, version as number) as HistoryRow | undefined;
     if (row === undefined) throw invalidParams(`there is no version ${String(version)} of that in “${titleOf(item)}”: history lists them`);
     if (row.value === null) throw invalidParams(`version ${String(version)} removed it: restore one before`);
-    return JSON.parse(row.value) as Row;
+    return JSON.parse(row.value) as QueueJob;
   };
 
   // ---- queues ----
 
   const jobRows = (itemId: string) => sql.jobs.all(itemId) as unknown as JobRow[];
   const jobFor = (item: BoardItem, ref: string): JobRow => {
-    const row = pick(jobRows(item.id), ref, 'job');
+    const row = pick(jobRows(item.id), ref);
     if (row === undefined) throw invalidParams(`“${titleOf(item)}” has no job ${ref}`);
     return row;
   };
@@ -444,7 +422,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
   const back = (itemId: string) => ((sql.ends.get(itemId) as { back: number | null }).back ?? 0) + 1;
 
   /** Saves the job row as it is now, a change by `by`, and records the version. */
-  const putJob = (item: BoardItem, row: JobRow, by: StepsWho, action: string): QueueJob => {
+  const putJob = (item: BoardItem, row: JobRow, by: Who, action: string): QueueJob => {
     const at = now();
     sql.updateJob.run(row.text, row.link, row.position, row.taken_by, row.taken_at, row.drops, row.done_by, row.done_at, row.result, row.hidden_until, at, row.id);
     const saved: QueueJob = { ...toJob(sql.job.get(row.id) as unknown as JobRow), changedBy: by, lastChange: action as QueueJobChange };
@@ -453,8 +431,8 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
     return saved;
   };
 
-  const insertJob = (item: BoardItem, id: string, kind: QueueJob['kind'], text: string, link: string | null, position: number, by: StepsWho, action: string, drops = 0): QueueJob => {
-    if ((sql.openCount.get(item.id) as { n: number }).n >= MAX_QUEUE_OPEN) throw invalidParams(`“${titleOf(item)}” holds ${MAX_QUEUE_OPEN} open jobs, its most`);
+  const insertJob = (item: BoardItem, id: string, kind: QueueJob['kind'], text: string, link: string | null, position: number, by: Who, action: string, drops = 0): QueueJob => {
+    if (countOf(item) >= MAX_QUEUE_OPEN) throw invalidParams(`“${titleOf(item)}” holds ${MAX_QUEUE_OPEN} open jobs, its most`);
     const at = now();
     sql.insertJob.run(id, item.id, kind, text, link, position, drops, JSON.stringify(by), at, at);
     const saved: QueueJob = { ...toJob(sql.job.get(id) as unknown as JobRow), changedBy: by, lastChange: action as QueueJobChange };
@@ -475,6 +453,19 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
     if (!hidden(row)) return;
     throw invalidParams(row.hidden_until === QUEUE_LATER ? `#${row.id.slice(0, 8)} is marked Later: move it up first` : `#${row.id.slice(0, 8)} is put off until ${row.hidden_until}: show it again first`);
   };
+  /** Refuses a job the queue's drain is starting an agent for: it is that agent's. */
+  const notStarting = (row: JobRow) => {
+    if (starting.has(row.id)) throw invalidParams(`an agent is starting for job #${row.id.slice(0, 8)}: it is that agent's`);
+  };
+  /** Whether an agent could take the job now. */
+  const isWaiting = (row: JobRow) => agentsWork(row.kind) && row.taken_by === null && row.done_at === null && !starting.has(row.id) && !hidden(row);
+  /** The first job to give an agent unasked: one dropped back MAX_DRAIN_DROPS times is left for a person, not given to agent after agent. */
+  const nextForDrain = (rows: readonly JobRow[]) => rows.find((row) => isWaiting(row) && row.drops < MAX_DRAIN_DROPS);
+  /** `row` once the open rows are numbered again in the order given; only a place that changes is written. Not a version: the row is as it was. */
+  const renumbered = (open: readonly JobRow[], row: JobRow): QueueJob => {
+    open.forEach((each, index) => index + 1 !== each.position && sql.placeJob.run(index + 1, each.id));
+    return toJob(sql.job.get(row.id) as unknown as JobRow);
+  };
   /** When a job put off for later comes back: a time, as ISO 8601. */
   const laterParam = (until: unknown): string => {
     const at = typeof until === 'string' ? Date.parse(until) : Number.NaN;
@@ -484,7 +475,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
 
   /** Each row's kind as the queue's audience takes it, after a change of hands: whether any moved. Not a version. */
   const fitKinds = (item: BoardItem): boolean =>
-    transaction(() => {
+    transaction(db, () => {
       const { audience } = dataOf(item) as QueueData;
       let moved = false;
       for (const row of sql.kindsIn.all(item.id) as unknown as { id: string; kind: QueueJob['kind'] }[]) {
@@ -502,17 +493,13 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
 
   /** `me` is the agent changing it, null for the user. */
   const changeQueue = (item: BoardItem, change: QueueChange, me: Agent | null): QueueJob | null =>
-    transaction(() => {
+    transaction(db, () => {
       const by = me === null ? USER : agentWho(me);
       const data = dataOf(item) as QueueData;
       /** Refuses a job another agent holds: only its taker, or the user, changes it then. */
       const notHeldByOther = (row: JobRow, doing: string) => {
-        const taker = row.taken_by === null ? null : (JSON.parse(row.taken_by) as StepsWho);
+        const taker = row.taken_by === null ? null : (JSON.parse(row.taken_by) as Who);
         if (me !== null && taker !== null && !sameWho(taker, by)) throw outOfScope(`${whoName(taker)} has job #${row.id.slice(0, 8)}: only it, or the user, ${doing} it now`);
-      };
-      /** Refuses a job the queue's drain is starting an agent for: it is that agent's. */
-      const notStarting = (row: JobRow) => {
-        if (starting.has(row.id)) throw invalidParams(`an agent is starting for job #${row.id.slice(0, 8)}: it is that agent's`);
       };
       /** An open job of the user's queue, changed by the user alone: `doing` it is theirs to do. */
       const userOnly = (queue: BoardItem, ref: string, doing: string): JobRow => {
@@ -537,7 +524,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
       };
       // Finished, dropped or removed meanwhile, it would leave the starting agent with nothing: an edit or a move is fine.
       if (change.action === 'done' || change.action === 'drop' || change.action === 'remove' || change.action === 'later') {
-        const named = pick(jobRows(item.id), change.job, 'job');
+        const named = pick(jobRows(item.id), change.job);
         if (named !== undefined) notStarting(named);
       }
       switch (change.action) {
@@ -564,14 +551,13 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
         case 'take': {
           if (me === null) throw invalidParams('the user takes no job: hand one to an agent instead');
           if (data.audience === 'user') throw outOfScope(`“${data.title}” is the user's queue: its jobs are for them, not taken by agents`);
-          const rows = jobRows(item.id);
-          const row = change.job === undefined ? rows.find((each) => agentsWork(each.kind) && each.taken_by === null && each.done_at === null && !starting.has(each.id) && !hidden(each)) : jobFor(item, change.job);
+          const row = change.job === undefined ? jobRows(item.id).find(isWaiting) : jobFor(item, change.job);
           if (row === undefined) throw invalidParams(`“${data.title}” has no job waiting to be taken`);
           notStarting(row);
           if (!agentsWork(row.kind)) throw invalidParams(`#${row.id.slice(0, 8)} is ${row.kind}: only a task, a request or a prompt is taken`);
           if (row.done_at !== null) throw invalidParams(`job #${row.id.slice(0, 8)} is done already`);
           if (row.taken_by !== null) {
-            const taker = JSON.parse(row.taken_by) as StepsWho;
+            const taker = JSON.parse(row.taken_by) as Who;
             if (sameWho(taker, by)) return toJob(row);
             throw outOfScope(`${whoName(taker)} has job #${row.id.slice(0, 8)} already`);
           }
@@ -610,21 +596,20 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
           const at_ = now();
           if (hidden(row, at_)) throw invalidParams(`#${row.id.slice(0, 8)} is put off until ${row.hidden_until}: show it again to skip it`);
           // Behind the next open one the queue shows (one put off stays where it is), or the last: the rest renumbered in
-          // order, as a move does. Not a version: the row is as it was.
+          // order, as a move does.
           const open = jobRows(item.id).filter((each) => each.done_at === null);
           const at = open.findIndex((each) => each.id === row.id);
           const past = open.findIndex((each, index) => index > at && !hidden(each, at_));
           if (past < 0) return toJob(row);
           open.splice(at, 1);
           open.splice(past, 0, row);
-          open.forEach((each, index) => index + 1 !== each.position && sql.placeJob.run(index + 1, each.id));
-          return toJob(sql.job.get(row.id) as unknown as JobRow);
+          return renumbered(open, row);
         }
         case 'restore': {
-          const current = pick(jobRows(item.id), change.job, 'job');
-          const rowId = current?.id ?? pastRow<QueueJob>(item.id, change.job, 'job')?.id;
+          const current = pick(jobRows(item.id), change.job);
+          const rowId = current?.id ?? pastRow(item.id, change.job)?.id;
           if (rowId === undefined) throw invalidParams(`“${data.title}” has no job ${change.job}, nor any history of one`);
-          const value = versionValue<QueueJob>(item, rowId, change.version);
+          const value = versionValue(item, rowId, change.version);
           // A removed job comes back with its drops counted, as it was; a take it had is not given back.
           // Its kind as this queue now takes it: the queue may have changed hands since.
           if (current === undefined) return insertJob(item, rowId, queueKindOn(data.audience, value.kind), value.text, value.link, back(item.id), by, 'restore', value.drops);
@@ -640,25 +625,23 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
           const open = jobRows(item.id).filter((each) => each.done_at === null && each.id !== row.id);
           const at = change.before === null ? open.length : open.findIndex((each) => each.id === jobFor(item, change.before!).id);
           if (at < 0) throw invalidParams(`#${change.before!} is done: move a job before an open one`);
-          // The open ones numbered again in their new order; only a place that changes is written. Not a version: the job is as it was.
           open.splice(at, 0, row);
-          open.forEach((each, index) => index + 1 !== each.position && sql.placeJob.run(index + 1, each.id));
-          return toJob(sql.job.get(row.id) as unknown as JobRow);
+          return renumbered(open, row);
         }
       }
     });
 
-  const checkedChange = <Change extends { action: string }>(value: unknown, known: readonly string[]): Change => {
+  const queueChange = (value: unknown): QueueChange => {
+    const known = ['add', 'edit', 'remove', 'take', 'drop', 'done', 'restore', 'move', 'later', 'skip'];
     if (!isObject(value) || typeof value.action !== 'string') throw invalidParams('change must be { action, … }');
     if (!known.includes(value.action)) throw invalidParams(`change.action must be one of ${known.join(', ')}`);
-    return value as unknown as Change;
+    return value as unknown as QueueChange;
   };
-  const queueChange = (value: unknown) => checkedChange<QueueChange>(value, ['add', 'edit', 'remove', 'take', 'drop', 'done', 'restore', 'move', 'later', 'skip']);
 
   const queueHistory = (item: BoardItem, ref: string) => {
-    const rowId = pick(jobRows(item.id), ref, 'job')?.id ?? pastRow<QueueJob>(item.id, ref, 'job')?.id;
+    const rowId = pick(jobRows(item.id), ref)?.id ?? pastRow(item.id, ref)?.id;
     if (rowId === undefined) throw invalidParams(`“${titleOf(item)}” has no job ${ref}, nor any history of one`);
-    return versionsOf<QueueJob>(item.id, rowId);
+    return versionsOf(item.id, rowId);
   };
 
   /**
@@ -676,10 +659,10 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
     if (text === '' || text.length > MAX_JOB_TEXT) throw invalidParams(`the message is 1 to ${MAX_JOB_TEXT} characters`);
     const before = jobFor(item, ref);
     const taker = JSON.stringify(agentWho(agent));
-    const taken = transaction(() => {
+    const taken = transaction(db, () => {
       if (!agentsWork(before.kind)) throw invalidParams(`#${before.id.slice(0, 8)} is ${before.kind}: only a task, a request or a prompt is handed on`);
       if (before.done_at !== null || before.taken_by !== null) throw invalidParams(`job #${before.id.slice(0, 8)} isn't waiting: only a waiting job is handed on`);
-      if (starting.has(before.id)) throw invalidParams(`an agent is starting for job #${before.id.slice(0, 8)}: it is that agent's`);
+      notStarting(before);
       notPutOff(before);
       return putJob(item, { ...before, taken_by: taker, taken_at: now() }, USER, 'take');
     });
@@ -688,7 +671,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
      * take alone and its own history row, so a change made meanwhile (an edit, a move) stays.
      */
     const undo = () =>
-      transaction(() => {
+      transaction(db, () => {
         const row = sql.job.get(before.id) as unknown as JobRow | undefined;
         if (row === undefined || row.taken_by !== taker || row.done_at !== null) return;
         sql.untake.run(row.id);
@@ -749,7 +732,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
 
   /** An agent the queue's drain started, added to those saved on it (kept by the daemon: a user's update keeps them). */
   const saveStarted = async (item: BoardItem, sessionId: string) => {
-    const latest = (await itemsOf('queue')).find((each) => each.id === item.id);
+    const latest = (await queueItems()).find((each) => each.id === item.id);
     const settings = latest === undefined ? undefined : (dataOf(latest) as QueueData).drain;
     if (settings === undefined) return;
     const started = [...settings.started.filter((each) => options.agents.get(each) !== undefined), sessionId];
@@ -764,15 +747,14 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
   const drainNow = async (itemId: string) => {
     for (;;) {
       // Read again before each start: the user may have turned it off, or lowered its most, as the last one started.
-      const item = (await itemsOf('queue')).find((each) => each.id === itemId);
+      const item = (await queueItems()).find((each) => each.id === itemId);
       if (item === undefined || item.zoneId === null) return;
       const data = dataOf(item) as QueueData;
       const settings = data.drain;
       if (settings?.on !== true || data.audience !== 'agents' || data.noAgents) return;
       const rows = jobRows(item.id);
       const held = rows.filter((row) => row.taken_by !== null && row.done_at === null).length;
-      // A job dropped back MAX_DRAIN_DROPS times is left for a person: drain doesn't start agent after agent on it.
-      const next = rows.find((row) => agentsWork(row.kind) && row.taken_by === null && row.done_at === null && row.drops < MAX_DRAIN_DROPS && !starting.has(row.id) && !hidden(row));
+      const next = nextForDrain(rows);
       if (next === undefined || held >= settings.most) return;
       if (options.heldForUsage?.({ boardId: item.boardId, harnesses: [settings.harness], key: `queue ${item.id}`, again: () => void drain(item.id) })) return;
       starting.add(next.id);
@@ -790,7 +772,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
             ...DRAIN_SIZE,
           }),
         );
-        transaction(() => {
+        transaction(db, () => {
           const row = sql.job.get(next.id) as unknown as JobRow | undefined;
           if (row !== undefined && row.taken_by === null && row.done_at === null) putJob(item, { ...row, taken_by: JSON.stringify(agentWho(agent)), taken_at: now() }, agentWho(agent), 'take');
         });
@@ -804,14 +786,19 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
 
   /** A drained agent's turn ended: one holding none of its queue's jobs is closed, if its drain says so, and the next started. */
   const drainTurnEnded = async (sessionId: string) => {
-    for (const item of await itemsOf('queue')) {
+    for (const item of await queueItems()) {
       const settings = (dataOf(item) as QueueData).drain;
       if (settings === undefined || !settings.started.includes(sessionId)) continue;
       // One holding any queue's job (another queue's too) is at work: it stays.
       if ((sql.jobsTakenBy.all(sessionId) as unknown[]).length > 0) return;
       if (settings.closeWhenDone) {
         // Unsaved work is never thrown away: it is stopped instead, and stays for the user.
-        await options.close(sessionId, 'its queue job is done').catch(() => options.agents.stop(sessionId, 'its queue job is done').catch(() => {}));
+        await options.close(sessionId, 'its queue job is done').catch((error: Error) => {
+          // Gone already: closed by its turn before this one, or by the user.
+          if (options.agents.get(sessionId) === undefined) return;
+          options.log?.(`stopped ${sessionId} after its queue job, not closed: ${error.message}`);
+          return options.agents.stop(sessionId, 'its queue job is done').catch(() => {});
+        });
       }
       await drain(item.id);
       return;
@@ -821,7 +808,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
   /** Each held job back at the front of its queue, its drop counted, as its taker's. */
   const putBack = async (held: JobRow[]) => {
     if (held.length === 0) return;
-    const queues = await itemsOf('queue');
+    const queues = await queueItems();
     const touched = new Map<string, BoardItem>();
     for (const row of held) {
       const item = queues.find((each) => each.id === row.item_id);
@@ -829,20 +816,15 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
       touched.set(item.id, item);
       const current = sql.job.get(row.id) as unknown as JobRow | undefined;
       if (current?.taken_by !== row.taken_by || current.done_at !== null) continue;
-      transaction(() => putJob(item, dropped(current, front(item.id)), JSON.parse(current.taken_by!) as StepsWho, 'drop'));
+      transaction(db, () => putJob(item, dropped(current, front(item.id)), JSON.parse(current.taken_by!) as Who, 'drop'));
     }
     for (const item of touched.values()) await touch(item);
   };
 
-  const listFor = async (kind: 'queue', me: Agent) => (await itemsOf(kind)).filter((item) => reads(me, item));
+  const listFor = async (me: Agent) => (await queueItems()).filter((item) => reads(me, item));
 
   return {
-    visible(items, connection) {
-      const me = connectionAgent(options, connection);
-      if (me === undefined) return items;
-      if (me === null) return items.filter((item) => item.kind !== 'queue');
-      return items.filter((item) => item.kind !== 'queue' || reads(me, item));
-    },
+    visible: (items, connection) => visibleOfKind(options, connection, items, 'queue', reads),
 
     checkUpdate(params) {
       if (!isObject(params) || typeof params.id !== 'string' || !isObject(params.data) || params.data.audience !== 'user') return;
@@ -871,7 +853,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
 
     async crewQueue(queueId, zoneId) {
       const forAgents = (item: BoardItem) => dataOf(item).audience === 'agents' && !dataOf(item).noAgents;
-      const queues = await itemsOf('queue');
+      const queues = await queueItems();
       if (queueId !== undefined) {
         const item = queues.find((each) => each.id === queueId.replace(/^item:/, ''));
         if (item === undefined) throw invalidParams(`there is no queue ${queueId}`);
@@ -886,17 +868,15 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
     },
 
     async crewJob(itemId, sessionId) {
-      const item = (await itemsOf('queue')).find((each) => each.id === itemId);
+      const item = (await queueItems()).find((each) => each.id === itemId);
       const agent = options.agents.get(sessionId);
       // As the drain does: none from a queue set to No agents, and none dropped back MAX_DRAIN_DROPS times, left for a person.
       if (item === undefined || agent === undefined || dataOf(item).audience !== 'agents' || dataOf(item).noAgents) return undefined;
-      const next = jobRows(item.id).find(
-        (row) => agentsWork(row.kind) && row.taken_by === null && row.done_at === null && row.drops < MAX_DRAIN_DROPS && !starting.has(row.id) && !hidden(row),
-      );
+      const next = nextForDrain(jobRows(item.id));
       if (next === undefined) return undefined;
       const again = () => options.feedCrews?.(item.id);
       if (options.heldForUsage?.({ boardId: item.boardId, harnesses: [agent.harness], key: `crew ${sessionId}`, again })) return undefined;
-      transaction(() => putJob(item, { ...next, taken_by: JSON.stringify(agentWho(agent)), taken_at: now() }, agentWho(agent), 'take'));
+      transaction(db, () => putJob(item, { ...next, taken_by: JSON.stringify(agentWho(agent)), taken_at: now() }, agentWho(agent), 'take'));
       return { job: next.id, brief: jobBrief({ title: titleOf(item), ref: itemRef(item) }, next.id, next.text, next.link, 'taken for you') };
     },
 
@@ -912,7 +892,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
       const held = sessionId === undefined ? (sql.takenJobs.all() as unknown as JobRow[]) : (sql.jobsTakenBy.all(sessionId) as unknown as JobRow[]);
       await putBack(held.filter((row) => options.agents.get((JSON.parse(row.taken_by!) as { sessionId: string }).sessionId) === undefined));
       // As the daemon starts, the queues being drained start agents for what waits.
-      if (sessionId === undefined) for (const item of await itemsOf('queue')) void drain(item.id);
+      if (sessionId === undefined) for (const item of await queueItems()) void drain(item.id);
     },
 
     handlers<Context extends BoardConnection>(): RpcHandlers<QueueMethods, Context> {
@@ -921,26 +901,26 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
           const p = paramsObject(params);
           const audience = p.audience ?? 'agents';
           if (!(QUEUE_AUDIENCES as readonly unknown[]).includes(audience)) throw invalidParams(`audience must be one of ${QUEUE_AUDIENCES.join(', ')}`);
-          return newCard(agentCaller(p, connection, true), stringParam(p, 'title'), audience as QueueAudience);
+          return newCard(caller(p, connection, true), stringParam(p, 'title'), audience as QueueAudience);
         },
-        'board.listQueues': async (params, connection) => listFor('queue', agentCaller(paramsObject(params), connection, false)),
+        'board.listQueues': async (params, connection) => listFor(caller(paramsObject(params), connection, false)),
         'board.readQueue': async (params, connection) => {
           const p = paramsObject(params);
-          const item = await reached('queue', stringParam(p, 'id'), agentCaller(p, connection, false));
+          const item = await reached(stringParam(p, 'id'), caller(p, connection, false));
           return { item, jobs: jobsOf(item.id) };
         },
         'board.changeQueue': async (params, connection) => {
           const p = paramsObject(params);
-          const me = agentCaller(p, connection, true);
+          const me = caller(p, connection, true);
           const change = queueChange(p.change);
-          const item = await reached('queue', stringParam(p, 'id'), me);
+          const item = await reached(stringParam(p, 'id'), me);
           const job = changeQueue(item, change, me);
           return { item: await touch(item), job };
         },
         'board.drainQueue': async (params, connection) => {
           const p = paramsObject(params);
-          const me = agentCaller(p, connection, true);
-          const item = await reached('queue', stringParam(p, 'id'), me);
+          const me = caller(p, connection, true);
+          const item = await reached(stringParam(p, 'id'), me);
           const data = dataOf(item) as QueueData;
           if (!sameWho(data.madeBy, agentWho(me))) throw outOfScope(`“${data.title}” isn't yours: an agent turns on the drain of a queue it made, and the user any`);
           if (typeof p.on !== 'boolean') throw invalidParams('on must be true or false');
@@ -950,28 +930,28 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
         },
         'board.queueHistory': async (params, connection) => {
           const p = paramsObject(params);
-          const item = await reached('queue', stringParam(p, 'id'), agentCaller(p, connection, false));
+          const item = await reached(stringParam(p, 'id'), caller(p, connection, false));
           return queueHistory(item, stringParam(p, 'job'));
         },
         'queue.read': async (params) => {
-          const item = await itemOf('queue', stringParam(paramsObject(params), 'id'));
+          const item = await queueItem(stringParam(paramsObject(params), 'id'));
           return { item, jobs: jobsOf(item.id) };
         },
         'queue.change': async (params) => {
           const p = paramsObject(params);
           const change = queueChange(p.change);
-          const item = await itemOf('queue', stringParam(p, 'id'));
+          const item = await queueItem(stringParam(p, 'id'));
           const job = changeQueue(item, change, null);
           return { item: await touch(item), job };
         },
         'queue.hand': async (params) => {
           const p = paramsObject(params);
-          const item = await itemOf('queue', stringParam(p, 'id'));
+          const item = await queueItem(stringParam(p, 'id'));
           const job = await handOn(item, stringParam(p, 'job'), stringParam(p, 'sessionId'), stringParam(p, 'text'));
           return { item: await touch(item), job };
         },
         'queue.taken': async () => {
-          const queues = new Map((await itemsOf('queue')).map((item) => [item.id, item]));
+          const queues = new Map((await queueItems()).map((item) => [item.id, item]));
           return (sql.takenJobs.all() as unknown as JobRow[]).flatMap((row) => {
             const item = queues.get(row.item_id);
             const job = toJob(sql.job.get(row.id) as unknown as JobRow);
@@ -980,7 +960,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
         },
         'queue.history': async (params) => {
           const p = paramsObject(params);
-          return queueHistory(await itemOf('queue', stringParam(p, 'id')), stringParam(p, 'job'));
+          return queueHistory(await queueItem(stringParam(p, 'id')), stringParam(p, 'job'));
         },
       };
     },

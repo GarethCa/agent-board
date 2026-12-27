@@ -4,8 +4,6 @@ import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { afterEach, describe, expect, it } from 'vitest';
 import type { Agent, ExternalSession } from '@agent-board/daemon/protocol';
-import { CalmShellTile } from './CalmShellTile';
-import { CalmTile } from './CalmTile';
 import { clockHands, FrozenChip, FrozenOr } from './FrostMark';
 import { CREW_STATES } from './HuddleGallery';
 import { HybridTile } from './HybridTile';
@@ -81,11 +79,11 @@ describe("an agent tile's body", () => {
     const { chat, helpers } = CREW_STATES['reviewer-asks']!;
     const html = renderToStaticMarkup(createElement(HybridTile, { id: 't1', tile: { label: chat.name, harness: chat.harness, agent: chat, helpers } } as never));
     expect(html).toMatch(/data-testid="tile-mark"[^>]*title="Reviewer needs you/);
-    const asking = /\.hybrid-tile-agent\[data-huddle\]\[data-tile-state='needs-you'\] :is\(([^)]*)\) \{([^}]*)\}/.exec(css);
+    const asking = /\.hybrid-tile-agent:is\(\[data-huddle\], [^{]*\)\[data-tile-state='needs-you'\] :is\(([^)]*)\) \{([^}]*)\}/.exec(css);
     expect(asking?.[1]).toContain('.hybrid-tile-word');
     expect(asking?.[2]).toContain('text-overflow: ellipsis');
     // Its time takes only the room left over, so a word that fits is never shortened for it, and wraps out of sight when it doesn't fit.
-    const when = /\.hybrid-tile-agent\[data-huddle\]\[data-tile-state='needs-you'\] \.hybrid-tile-when \{([^}]*)\}/.exec(css)?.[1];
+    const when = /\.hybrid-tile-agent:is\(\[data-huddle\], [^{]*\)\[data-tile-state='needs-you'\] \.hybrid-tile-when \{([^}]*)\}/.exec(css)?.[1];
     expect(when).toContain('flex: 1 1 0;');
     expect(when).toContain('flex-wrap: wrap;');
     expect(when).toContain('height: 1lh;');
@@ -283,17 +281,13 @@ describe('the card of its last message', () => {
 describe("a tile's head gives its name the room its buttons leave", () => {
   afterEach(() => restoreViewSettings({ tileShows: QUIET_TILE }));
 
-  /** The labels of the buttons in a tile's corner: the one laid over its head, or the calm tile's controls. */
+  /** The labels of the buttons in a tile's corner, laid over its head. */
   const corner = (html: string): string[] => {
-    const from = html.search(/class="hybrid-tile-corner"|data-testid="tile-controls"/);
+    const from = html.indexOf('class="hybrid-tile-corner"');
     const head = html.slice(from, html.indexOf('</div>', from));
     return [...head.matchAll(/<button[^>]*aria-label="([^"]+)"/g)].map((match) => match[1]!);
   };
-  const calm = (agent: Agent): string => renderToStaticMarkup(createElement(CalmTile, { id: 't1', agent } as never));
-  const shellTile = (simplified: boolean): string =>
-    simplified
-      ? renderToStaticMarkup(createElement(CalmShellTile, { id: 's1', shell: SHELL, selected: false }))
-      : renderToStaticMarkup(createElement(HybridTile, { id: 's1', tile: { label: SHELL.name, shell: SHELL } } as never));
+  const shellTile = (): string => renderToStaticMarkup(createElement(HybridTile, { id: 's1', tile: { label: SHELL.name, shell: SHELL } } as never));
   const external = (): string =>
     renderToStaticMarkup(
       createElement(HybridTile, {
@@ -314,7 +308,6 @@ describe("a tile's head gives its name the room its buttons leave", () => {
             state: 'idle',
             subagents: [],
             description: '',
-            status: null,
           } as unknown as ExternalSession,
         },
       } as never),
@@ -322,16 +315,10 @@ describe("a tile's head gives its name the room its buttons leave", () => {
 
   it('is the same two buttons, Expand and ⋯, on every tile, shown only on hover', () => {
     const agents = (['waiting', 'idle', 'stopped-by-restart', 'done', 'hibernated'] as const).map((state) => galleryAgent(state));
-    for (const html of [...agents.map(render), ...agents.map(calm), shellTile(false), shellTile(true), external()]) {
+    for (const html of [...agents.map(render), shellTile(), external()]) {
       expect(corner(html)).toEqual(['Expand', 'More']);
       expect(html).toContain('data-corner="hover"');
     }
-  });
-
-  it('has no Close, Pop out, Restart, Resume, Watches or pencil in any corner: they are in ⋯', () => {
-    const tiles = [render(galleryAgent('stopped-by-restart')), calm(galleryAgent('waiting')), shellTile(false), shellTile(true), external()];
-    const gone = ['Close agent', 'Pop out', 'Restart', 'Resume', 'Watches', 'Rename', 'Fold', 'Resume in agent-board'];
-    for (const html of tiles) for (const label of gone) expect(corner(html)).not.toContain(label);
   });
 
   it('keeps the pencil beside the name when Settings shows the corner always, as it takes its own room', () => {
@@ -339,13 +326,12 @@ describe("a tile's head gives its name the room its buttons leave", () => {
     const html = render(idle);
     expect(corner(html)).toEqual(['Expand', 'More']);
     expect(html).toContain('aria-label="Rename"');
-    for (const each of [html, shellTile(false), external()]) expect(each).not.toContain('data-corner="hover"');
-    expect(shellTile(false)).toContain('aria-label="Rename"');
+    for (const each of [html, shellTile(), external()]) expect(each).not.toContain('data-corner="hover"');
+    expect(shellTile()).toContain('aria-label="Rename"');
   });
 
   it('makes each corner button a 24px target', () => {
     expect(css).toMatch(/\.hybrid-tile-actions \.ui-icon-button\[data-size='xs'\] \{\s*width: var\(--space-6\);\s*height: var\(--space-6\);/);
-    expect(css).toMatch(/\.calm-tile-controls \.ui-icon-button\[data-size='xs'\] \{\s*width: var\(--space-6\);\s*height: var\(--space-6\);/);
   });
 
   it('sets no text on a tile under 11px', () => {
@@ -354,22 +340,22 @@ describe("a tile's head gives its name the room its buttons leave", () => {
 });
 
 describe('a paused tile is frosted', () => {
-  const calm = (agent: Agent): string => renderToStaticMarkup(createElement(CalmTile, { id: 't1', agent } as never));
+  const ENDED = '2026-10-23T18:02:00Z';
+  /** 18:02 where the test runs, as a chip's words say it. */
+  const ENDED_HERE = '2026-10-23T18:02:00';
   const rootClass = (html: string): string => /^<div class="([^"]*)"/.exec(html)?.[1] ?? '';
 
-  it('carries the frosted class and a snowflake in its head, in Classic and Simplified, only while it is asleep: paused or stopped by a restart', () => {
-    for (const draw of [render, calm]) {
-      for (const state of ['hibernated', 'stopped-by-restart'] as const) {
-        const asleep = draw(galleryAgent(state));
-        expect(rootClass(asleep).split(' ')).toContain('tile-frosted');
-        expect(asleep).toMatch(/class="hybrid-tile-head[^"]*">.*data-testid="tile-frost-mark"/);
-      }
-      // Woken, the frost is gone at once: it follows the agent's state and nothing else.
-      for (const state of ['idle', 'waiting', 'rate-limited'] as const) {
-        const html = draw(galleryAgent(state));
-        expect(rootClass(html).split(' ')).not.toContain('tile-frosted');
-        expect(html).not.toContain('tile-frost-mark');
-      }
+  it('carries the frosted class and a snowflake in its head, only while it is asleep: paused or stopped by a restart', () => {
+    for (const state of ['hibernated', 'stopped-by-restart'] as const) {
+      const asleep = render(galleryAgent(state));
+      expect(rootClass(asleep).split(' ')).toContain('tile-frosted');
+      expect(asleep).toMatch(/class="hybrid-tile-head[^"]*">.*data-testid="tile-frost-mark"/);
+    }
+    // Woken, the frost is gone at once: it follows the agent's state and nothing else.
+    for (const state of ['idle', 'waiting', 'rate-limited'] as const) {
+      const html = render(galleryAgent(state));
+      expect(rootClass(html).split(' ')).not.toContain('tile-frosted');
+      expect(html).not.toContain('tile-frost-mark');
     }
   });
 
@@ -397,8 +383,7 @@ describe('a paused tile is frosted', () => {
     expect(html).toMatch(/<span class="tile-frost-mark" data-testid="tile-frost-mark" data-kind="paused" aria-hidden="true"/);
   });
 
-  it('draws no big glyph in the background of a frozen tile, in every design: its kind\'s glyph only in the mark by its name', () => {
-    const ENDED = '2026-10-23T18:02:00Z';
+  it('gives a scheduled, a done and an exited agent a frost of its own, with its mark, and draws no big glyph in the background of a frozen tile in any design: its kind\'s glyph only in the mark by its name', () => {
     const glance = (design: typeof PortholeTile | typeof ShelfTile) => (agent: Agent) => renderToStaticMarkup(createElement(design, { id: 't1', selected: false, agent } as never));
     // Each kind's glyph, as the mark draws it: a snowflake, a clock with its hands set, a tick, a warning.
     const kinds: [string, Agent, RegExp][] = [
@@ -406,9 +391,13 @@ describe('a paused tile is frosted', () => {
       ['scheduled', galleryAgent('scheduled'), /<line x1="12" y1="12" x2="12" y2="7" transform="rotate\(/g],
       ['done', { ...galleryAgent('done'), endedAt: ENDED, schedule: null, pullRequests: [] }, /lucide-check/g],
       ['exited', { ...galleryAgent('failed'), endedAt: ENDED, exitCode: 1, schedule: null }, /lucide-triangle-alert/g],
+      ['exited', { ...galleryAgent('failed'), endedAt: ENDED, exitCode: 0, schedule: null }, /lucide-triangle-alert/g],
     ];
-    for (const draw of [render, calm, glance(PortholeTile), glance(ShelfTile)]) {
-      for (const [kind, agent, glyph] of kinds) {
+    for (const [kind, agent, glyph] of kinds) {
+      const tile = render(agent);
+      expect(rootClass(tile).split(' '), kind).toEqual(expect.arrayContaining(['tile-frosted', `tile-frost-${kind}`]));
+      expect(tile).toContain(`data-testid="tile-frost-mark" data-kind="${kind}"`);
+      for (const draw of [render, glance(PortholeTile), glance(ShelfTile)]) {
         const html = draw(agent);
         const mark = /<span class="tile-frost-mark"[^>]*>.*?<\/span>/.exec(html)?.[0] ?? '';
         expect(mark, kind).toContain(`data-kind="${kind}"`);
@@ -418,37 +407,17 @@ describe('a paused tile is frosted', () => {
     }
   });
 
-  it('gives a scheduled, a done and an exited agent a frost of its own, with its mark, in Classic and Simplified', () => {
-    const ENDED = '2026-10-23T18:02:00Z';
-    const scheduled = galleryAgent('scheduled');
-    const kinds: [string, Agent][] = [
-      ['scheduled', scheduled],
-      ['done', { ...galleryAgent('done'), endedAt: ENDED, schedule: null, pullRequests: [] }],
-      ['exited', { ...galleryAgent('failed'), endedAt: ENDED, exitCode: 1, schedule: null }],
-      ['exited', { ...galleryAgent('failed'), endedAt: ENDED, exitCode: 0, schedule: null }],
-    ];
-    for (const draw of [render, calm]) {
-      for (const [kind, agent] of kinds) {
-        const html = draw(agent);
-        expect(rootClass(html).split(' ')).toEqual(expect.arrayContaining(['tile-frosted', `tile-frost-${kind}`]));
-        expect(html).toContain(`data-testid="tile-frost-mark" data-kind="${kind}"`);
-      }
-    }
-  });
-
   it('says how it is frozen in a chip in its expanded tile and its window, in place of its state', () => {
-    const ENDED = '2026-10-23T18:02:00';
     const chip = (agent: Agent) => renderToStaticMarkup(createElement(FrozenChip, { agent }));
-    expect(chip({ ...galleryAgent('done'), endedAt: ENDED, schedule: null, pullRequests: [] })).toContain('<b class="tile-frost-chip-word">Done</b><span class="tile-frost-chip-when"> · finished 18:02</span>');
-    expect(chip({ ...galleryAgent('failed'), endedAt: ENDED, exitCode: 1, schedule: null })).toMatch(/data-kind="exited"[^>]*>.*Exited<\/b>.* · error 18:02/);
+    expect(chip({ ...galleryAgent('done'), endedAt: ENDED_HERE, schedule: null, pullRequests: [] })).toContain('<b class="tile-frost-chip-word">Done</b><span class="tile-frost-chip-when"> · finished 18:02</span>');
+    expect(chip({ ...galleryAgent('failed'), endedAt: ENDED_HERE, exitCode: 1, schedule: null })).toMatch(/data-kind="exited"[^>]*>.*Exited<\/b>.* · error 18:02/);
     expect(chip(galleryAgent('scheduled'))).toMatch(/data-kind="scheduled"[^>]*>.*Scheduled<\/b>.* · wakes /);
     expect(chip(galleryAgent('running'))).toBe('');
   });
 
   it('shows the chip in place of its pill only while it is frozen, and the pill while it is live or needs you', () => {
-    const ENDED = '2026-10-23T18:02:00';
     const head = (agent: Agent) => renderToStaticMarkup(createElement(FrozenOr, { agent, children: createElement('i', { className: 'pill' }) }));
-    const done = { ...galleryAgent('done'), endedAt: ENDED, schedule: null, pullRequests: [] };
+    const done = { ...galleryAgent('done'), endedAt: ENDED_HERE, schedule: null, pullRequests: [] };
     expect(head(done)).toContain('data-testid="frozen-chip"');
     expect(head(done)).not.toContain('class="pill"');
     expect(head(galleryAgent('running'))).toBe('<i class="pill"></i>');
@@ -456,16 +425,13 @@ describe('a paused tile is frosted', () => {
     expect(head(open)).toBe('<i class="pill"></i>');
   });
 
-  it('never frosts an ended agent that needs you, so it keeps its needs-you look, in Classic and Simplified', () => {
-    const ENDED = '2026-10-23T18:02:00Z';
+  it('never frosts an ended agent that needs you, so it keeps its needs-you look', () => {
     const open: Agent = { ...galleryAgent('done'), endedAt: ENDED, schedule: null, pullRequests: [{ number: 4, title: 'Fix', url: '', state: 'open', checks: 'passing' }] };
     const flagged: Agent = { ...galleryAgent('failed'), endedAt: ENDED, exitCode: 1, schedule: null, flag: { id: 1, reason: 'Look at this', at: ENDED, to: 'user' } as Agent['flag'] };
-    for (const draw of [render, calm]) {
-      for (const agent of [open, flagged]) {
-        const html = draw(agent);
-        expect(rootClass(html).split(' ')).not.toContain('tile-frosted');
-        expect(html).not.toContain('tile-frost-mark');
-      }
+    for (const agent of [open, flagged]) {
+      const html = render(agent);
+      expect(rootClass(html).split(' ')).not.toContain('tile-frosted');
+      expect(html).not.toContain('tile-frost-mark');
     }
   });
 

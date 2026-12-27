@@ -5,6 +5,7 @@ import { connectedDaemonPid, daemonsServing, launchApp, reapedDataDirs, tempData
 
 // The two tests run in order in one worker: the first leaves an app and its daemon (with a long idle timeout, so it
 // would run on) for the teardown after every test to reap, and the second checks that it did.
+test.describe.configure({ mode: 'serial' });
 let leftBy: { dataDir: string; pid: number } | undefined;
 
 test('a test that leaves its app and daemon running', async () => {

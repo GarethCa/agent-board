@@ -1,12 +1,16 @@
+import { spawnSync } from 'node:child_process';
 import { mkdirSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { DaemonRpcError, type DaemonClient } from '../src/client.ts';
+import type { DaemonClient } from '../src/client.ts';
 import { readBoard } from '../src/board-ops.ts';
 import { paneIds } from '../src/pane-layout.ts';
 import type { AgentUpdatedEvent, DaemonEvent, Shell, ShellUpdatedEvent } from '../src/protocol.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, rejects } from './helpers.ts';
+
+/** Ports are read with `lsof`, which a bare Linux lacks. */
+const LSOF = process.platform === 'darwin' || spawnSync('lsof', ['-v']).error === undefined;
 
 /** A daemon whose agents run the fake claude, waiting for an answer so they stay running. */
 async function setup(options: { dataDir?: string; worktreesDir?: string; home?: string } = {}) {
@@ -25,15 +29,6 @@ async function spawnAgent(client: DaemonClient) {
 }
 
 const tabsOf = (shells: Shell[], agentId: string) => shells.filter((shell) => shell.owner?.id === agentId);
-
-const rejects = async (call: Promise<unknown>, message: RegExp) => {
-  const error = await call.then(
-    () => undefined,
-    (thrown: unknown) => thrown,
-  );
-  expect(error).toBeInstanceOf(DaemonRpcError);
-  expect((error as Error).message).toMatch(message);
-};
 
 describe("an agent's tabs", () => {
   it("opens a shell tab in the agent's worktree, owned by the agent and no tile on the board", async () => {
@@ -176,9 +171,9 @@ describe("an agent's tabs", () => {
     await client.call('session.write', { sessionId: pane(failing), data: 'exit 3\r' });
     await client.call('session.write', { sessionId: pane(failed), data: 'false\r' });
 
-    const ran = await recorder.waitFor(isTab(busy.id, (shell) => (shell.panePorts[pane(busy)]?.length ?? 0) > 0));
+    const ran = await recorder.waitFor(isTab(busy.id, (shell) => (LSOF ? (shell.panePorts[pane(busy)]?.length ?? 0) > 0 : shell.busyPanes.length > 0)));
     expect(ran.shell.busyPanes).toEqual([pane(busy)]);
-    expect(ran.shell.panePorts[pane(busy)]![0]).toBeGreaterThan(0);
+    if (LSOF) expect(ran.shell.panePorts[pane(busy)]![0]).toBeGreaterThan(0);
     const exited = await recorder.waitFor(isTab(failing.id, (shell) => shell.endedPanes.includes(pane(failing))));
     expect(exited.shell.exitCodes).toEqual({ [pane(failing)]: 3 });
     const lastFailed = await recorder.waitFor(isTab(failed.id, (shell) => pane(failed) in shell.failedCommands));

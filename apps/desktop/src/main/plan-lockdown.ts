@@ -3,6 +3,7 @@
 // window, gets no permission or device and downloads nothing. Its scripts run, inside that view alone: it has no Node,
 // no preload, a sandbox and a partition of its own.
 import type { Session, WebContents } from 'electron';
+import { keepContentsOffline } from './offline';
 import { denyEverything, guardContents } from './web-lockdown';
 
 /** The scheme a plan's page is served on, on its own partition only. */
@@ -37,17 +38,16 @@ export function mayPlanRequest(url: string): boolean {
 
 /**
  * Keeps a plan's page where it is: every navigation and redirect, the page's own or a frame's, is stopped, and
- * `window.open` opens nothing; each is told to `onBlocked`. WebRTC, which no request rule sees, may use no UDP of its
- * own.
+ * `window.open` opens nothing; each is told to `onBlocked`. Its connections are refused (`offline.ts`).
  */
 export function lockDownPlanContents(contents: WebContents, onBlocked: (url: string) => void): void {
   guardContents(contents, { mayGo: () => false, onBlocked, onWindowOpen: onBlocked });
-  contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+  keepContentsOffline(contents);
 }
 
 /**
  * Denies a plan view's session every permission, device and download, lets it make only the requests
- * `mayPlanRequest` allows, and serves `page()`, its plan, at `PLAN_URL`.
+ * `mayPlanRequest` allows, and serves `page()`, its plan, at `PLAN_URL`. `keepSessionOffline` is called before it.
  */
 export function lockDownPlanSession(session: Session, page: () => string | undefined): void {
   denyEverything(session);

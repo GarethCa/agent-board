@@ -1,8 +1,10 @@
 import { useCallback, useContext, useSyncExternalStore } from 'react';
-import { Check, LogOut, MessagesSquare, PanelTop, Presentation, SquareMinus } from 'lucide-react';
-import type { Agent, Whiteboard } from '@agent-board/daemon/protocol';
+import { Check, LogOut, MessagesSquare, PanelTop, Pencil, Presentation, SquareMinus } from 'lucide-react';
+import { MAX_WHITEBOARD_TITLE, type Agent, type Whiteboard } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
 import { MoreMenu } from '../board/MoreMenu';
+import { aboveLastGroup, useReopenEntry } from '../session/reopen-entry';
+import { TabNameField } from '../session/TabRename';
 import { ContextMenu, Hint, IconButton, Menu, Segmented, useToast, type MenuEntry } from '../ui';
 import { huddlesFor, leftBehindLine, tabMoves, type WhiteboardMove } from './whiteboard-moves';
 import { WhiteboardStoreContext } from './whiteboards';
@@ -25,33 +27,49 @@ function useMoveWhiteboard(id: string) {
   );
 }
 
-function useTabEntries(id: string): MenuEntry[] {
+/** A whiteboard's tab's rows: Rename, which opens its name field, then where it can move. */
+function useTabEntries(id: string, onRename: () => void): MenuEntry[] {
   const whiteboard = useWhiteboard(id);
   const move = useMoveWhiteboard(id);
   if (whiteboard === undefined) return [];
   const icons = whiteboard.itemId === null ? [<Presentation />, <LogOut />] : [<SquareMinus />, <LogOut />];
-  return tabMoves(whiteboard).map(({ label, hint, to }, index) => ({ label, hint, icon: icons[index], onSelect: () => move(to) }));
+  return [{ label: 'Rename', icon: <Pencil />, onSelect: onRename }, 'separator', ...tabMoves(whiteboard).map(({ label, hint, to }, index) => ({ label, hint, icon: icons[index], onSelect: () => move(to) }))];
 }
 
 /** ⋯ on a huddle's whiteboard's tab that is on: the same menu as a right-click on its tab. */
-export function WhiteboardTabMore({ id, title }: { id: string; title: string }) {
+export function WhiteboardTabMore({ id, title, onRename }: { id: string; title: string; onRename(): void }) {
   return (
     <MoreMenu
       align="start"
-      entries={useTabEntries(id)}
+      entries={useTabEntries(id, onRename)}
       className="agent-popup-tab-more"
       data-testid="whiteboard-tab-more"
       size="xs"
       variant="ghost"
       aria-label={`More for ${title}`}
-      tooltip="Move this whiteboard…"
+      tooltip="Rename or move this whiteboard…"
     />
   );
 }
 
 /** The menu a right-click on a huddle's whiteboard's tab opens, at the pointer. */
-export function WhiteboardTabContextMenu({ id, title, at, onClose }: { id: string; title: string; at: { x: number; y: number }; onClose(): void }) {
-  return <ContextMenu at={at} entries={useTabEntries(id)} label={`${title}'s menu`} onClose={onClose} />;
+export function WhiteboardTabContextMenu({ id, title, at, onRename, onClose }: { id: string; title: string; at: { x: number; y: number }; onRename(): void; onClose(): void }) {
+  return <ContextMenu at={at} entries={aboveLastGroup(useTabEntries(id, onRename), useReopenEntry())} label={`${title}'s menu`} onClose={onClose} />;
+}
+
+/** A whiteboard's title, in place of its tab's label while it is renamed: the same title everywhere it shows. */
+export function WhiteboardTabRename({ id, title, onDone }: { id: string; title: string; onDone(): void }) {
+  const whiteboard = useWhiteboard(id);
+  const toast = useToast();
+  const save = async (next: string) => {
+    if (whiteboard === undefined) return toast.show({ tone: 'error', message: 'Could not rename the whiteboard: it is still loading. Try again.' });
+    try {
+      await window.agentBoard.whiteboards.change(id, [{ op: 'rename', title: next }], whiteboard.change);
+    } catch (error) {
+      toast.show({ tone: 'error', message: `Could not rename the whiteboard: ${errorMessage(error)}` });
+    }
+  };
+  return <TabNameField name={{ field: 'Whiteboard title', value: whiteboard?.title ?? title }} maxLength={MAX_WHITEBOARD_TITLE} save={save} onDone={onDone} />;
 }
 
 /** On a whiteboard's toolbar on the board: makes it a tab of a huddle, one at most, while it stays on the board. */

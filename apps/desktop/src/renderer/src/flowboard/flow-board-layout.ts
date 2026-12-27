@@ -2,9 +2,11 @@
 // columns by how far they are from a source, and where its items end on the right, joined by elbow lines. A source or
 // step the flow has a place for is drawn there; one without is laid out in its column, clear of everything drawn so
 // far. Pure, so the rules are unit-tested; FlowBoard draws them.
-import type { EdgePoint, IntakeDeciderKind, IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeLimitNode, IntakeLoose, IntakeOutcomeKind, IntakeOutcomeNode, IntakeSource } from '@agent-board/daemon/protocol';
+import type { EdgePoint, IntakeDeciderKind, IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeLimitNode, IntakeOutcomeKind, IntakeOutcomeNode, IntakeSource } from '@agent-board/daemon/protocol';
+import { boundsOf, type Rect } from '../geometry';
 import { lineShape, samplePath, type LineEnds } from '../board/connectors/geometry';
 import { crossesAny, routeAround } from '../board/connectors/route';
+import type { LooseSteps } from './flow-board-edit';
 import { answersOf, functionLine, limitLines, quickAgentChips, SOURCE_NAMES } from './flow-board-words';
 
 /** What a step is drawn as: a source's pill, a decider's or a limit's card, or one of the ends an item reaches. */
@@ -19,8 +21,6 @@ interface NodeBase {
   y: number;
   width: number;
   height: number;
-  /** Whether it is where the flow's places put it, not laid out by the app. */
-  placed: boolean;
   /** The room under it for why its change wasn't saved, part of its height: its ends sit as they would without. */
   note?: number;
   /** Each line out it has: one for a source or a limit, one per answer for a decider, none for an end. */
@@ -90,13 +90,6 @@ export interface FlowBoardLayout {
   loose: FlowBoardNode[];
   /** Round every lane and loose step; null with none. */
   bounds: Rect | null;
-}
-
-export interface Rect {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
 }
 
 /** Each kind's width on the board, and its height with a name on one line: pills for sources and ends, cards for deciders and limits. */
@@ -214,7 +207,7 @@ export const stepName = (name: string): string => (name === 'Your OK' ? 'Your ap
 export const shownName = (node: Shown): string => (node.kind === 'source' ? node.name || SOURCE_NAMES[node.source.kind] : node.kind === 'drop' ? node.name || 'Drop' : node.kind === 'hold' ? 'Your approval' : node.name);
 
 /** What a step's size comes from: what it is, before it has a place. */
-type Shown = FlowBoardNode extends infer Node ? (Node extends FlowBoardNode ? Omit<Node, keyof Rect | 'flowId' | 'placed' | 'outs'> : never) : never;
+type Shown = FlowBoardNode extends infer Node ? (Node extends FlowBoardNode ? Omit<Node, keyof Rect | 'flowId' | 'outs'> : never) : never;
 
 /** A step's size: its kind's, made as tall as its name and, on a card, its text and answer rows need. */
 function sizeOf(node: Shown): { width: number; height: number } {
@@ -311,7 +304,7 @@ export const LOOSE_FLOW = '';
 
 interface Unplaced {
   id: string;
-  build: (at: Rect, placed: boolean) => FlowBoardNode;
+  build: (at: Rect) => FlowBoardNode;
   size: { width: number; height: number };
   column: number;
 }
@@ -321,7 +314,7 @@ interface Unplaced {
  * A lane with no step placed goes below every lane before it; one with any is round its steps wherever they are.
  * The step `open` is opened in place, and each of `notes` has room for its box.
  */
-export function flowBoardLayout(flows: readonly IntakeFlow[], boardColor: string, loose?: Pick<IntakeLoose, 'graph' | 'places'>, open?: OpenStep, notes: readonly StepNote[] = []): FlowBoardLayout {
+export function flowBoardLayout(flows: readonly IntakeFlow[], boardColor: string, loose?: LooseSteps, open?: OpenStep, notes: readonly StepNote[] = []): FlowBoardLayout {
   const grown: Grown[] = [];
   let at = { flows, loose };
   let layout = layOutAll(flows, boardColor, loose, grown);
@@ -342,7 +335,7 @@ type Grown = StepNote & { note: boolean };
  * `at` with whatever lane `shut` would cover once its step grew (the last of `grown`), in other lanes or none, moved out
  * of its way: over, when it is to the lane's right, else down. Drawn so, never saved so.
  */
-function madeRoom(at: { flows: readonly IntakeFlow[]; loose: Pick<IntakeLoose, 'graph' | 'places'> | undefined }, layout: FlowBoardLayout, shut: FlowLane, boardColor: string, grown: readonly Grown[]): typeof at {
+function madeRoom(at: { flows: readonly IntakeFlow[]; loose: LooseSteps | undefined }, layout: FlowBoardLayout, shut: FlowLane, boardColor: string, grown: readonly Grown[]): typeof at {
   const before = layout.lanes.slice(0, layout.lanes.indexOf(shut));
   const lane = layOutFlow(at.flows.find((flow) => flow.id === shut.flowId)!, boardColor, before, Math.max(0, ...before.map((each) => each.y + each.height + LANE_GAP)), grown);
   // Each lane and loose step, by flow id or step id: those a move reaches move, and move on whatever they then reach.
@@ -356,7 +349,7 @@ function madeRoom(at: { flows: readonly IntakeFlow[]; loose: Pick<IntakeLoose, '
 }
 
 /** The lanes and loose steps laid out, each step of `grown` grown in its lane. */
-function layOutAll(flows: readonly IntakeFlow[], boardColor: string, loose: Pick<IntakeLoose, 'graph' | 'places'> | undefined, grown: readonly Grown[]): FlowBoardLayout {
+function layOutAll(flows: readonly IntakeFlow[], boardColor: string, loose: LooseSteps | undefined, grown: readonly Grown[]): FlowBoardLayout {
   const taken: Rect[] = [];
   let bottom = 0;
   const lanes: FlowLane[] = [];
@@ -367,7 +360,7 @@ function layOutAll(flows: readonly IntakeFlow[], boardColor: string, loose: Pick
     bottom = Math.max(bottom, lane.y + lane.height + LANE_GAP);
   }
   const looseNodes = loose === undefined ? [] : layOutLoose(loose, bottom);
-  return { lanes, loose: looseNodes, bounds: union([...lanes, ...looseNodes]) };
+  return { lanes, loose: looseNodes, bounds: boundsOf([...lanes, ...looseNodes]) ?? null };
 }
 
 type Move = { x: number; y: number };
@@ -434,17 +427,17 @@ function roomFor(nodes: FlowBoardNode[], grow: Grown): FlowBoardNode[] {
  * The loose steps, each at its place; one with none (a place the app hasn't saved yet) in a row below every lane. They
  * are laid out after the lanes and never move them: a lane's steps keep their places as loose ones come and go.
  */
-function layOutLoose(loose: Pick<IntakeLoose, 'graph' | 'places'>, below: number): FlowBoardNode[] {
+function layOutLoose(loose: LooseSteps, below: number): FlowBoardNode[] {
   const steps = stepsOf({ id: LOOSE_FLOW, graph: loose.graph, places: loose.places } as IntakeFlow);
   const nodes: FlowBoardNode[] = [];
   let x = LANE_PAD;
   for (const step of steps) {
     const place = loose.places[step.id];
     if (place !== undefined) {
-      nodes.push(step.build({ x: place.x, y: place.y, ...step.size }, true));
+      nodes.push(step.build({ x: place.x, y: place.y, ...step.size }));
       continue;
     }
-    nodes.push(step.build({ x, y: below + LANE_PAD, ...step.size }, false));
+    nodes.push(step.build({ x, y: below + LANE_PAD, ...step.size }));
     x += step.size.width + ROW_GAP;
   }
   return nodes;
@@ -458,7 +451,7 @@ function layOutFlow(flow: IntakeFlow, boardColor: string, taken: readonly Rect[]
   for (const step of steps) {
     const place = flow.places[step.id];
     if (place === undefined) unplaced.push(step);
-    else placed.push(step.build({ x: place.x, y: place.y, ...step.size }, true));
+    else placed.push(step.build({ x: place.x, y: place.y, ...step.size }));
   }
   // The columns start at the placed steps' top left, else below every lane so far.
   const origin = placed.length === 0 ? { x: LANE_PAD, y: below + top + LANE_PAD } : { x: Math.min(...placed.map((node) => node.x)), y: Math.min(...placed.map((node) => node.y)) };
@@ -468,11 +461,11 @@ function layOutFlow(flow: IntakeFlow, boardColor: string, taken: readonly Rect[]
     const at: Rect = { x: origin.x + step.column * COLUMN_STEP, y: rows.get(step.column) ?? origin.y, ...step.size };
     at.y = clearBelow(at, [...taken, ...nodes]);
     rows.set(step.column, at.y + at.height + ROW_GAP);
-    nodes.push(step.build(at, false));
+    nodes.push(step.build(at));
   }
   for (const grow of grown) if (grow.flowId === flow.id) nodes = roomFor(nodes, grow);
   // A flow with nothing in it yet keeps a source's room, for its name and what is added to it.
-  const box = union(nodes) ?? { x: origin.x, y: origin.y, ...NODE_SIZES.source };
+  const box = boundsOf(nodes) ?? { x: origin.x, y: origin.y, ...NODE_SIZES.source };
   // A draft's banner is as tall as its words need at the width its steps give it: laid out again with that room.
   if (flow.draft != null && room === undefined) return layOutFlow(flow, boardColor, taken, below, grown, draftRoom(flow.draft, box.width + 2 * LANE_PAD));
   return {
@@ -512,7 +505,7 @@ function stepsOf(flow: IntakeFlow): Unplaced[] {
       id: shown.id,
       size,
       column,
-      build: (at: Rect, placed: boolean) => ({ ...shown, flowId: flow.id, placed, ...at, outs: outsOf(shown, size.height, has) }) as FlowBoardNode,
+      build: (at: Rect) => ({ ...shown, flowId: flow.id, ...at, outs: outsOf(shown, size.height, has) }) as FlowBoardNode,
     };
   };
   return [
@@ -967,13 +960,4 @@ function clearBelow(at: Rect, others: readonly Rect[]): number {
 
 export function overlaps(a: Rect, b: Rect, gap: number): boolean {
   return a.x < b.x + b.width + gap && b.x < a.x + a.width + gap && a.y < b.y + b.height + gap && b.y < a.y + a.height + gap;
-}
-
-function union(rects: readonly Rect[]): Rect | null {
-  if (rects.length === 0) return null;
-  const left = Math.min(...rects.map((rect) => rect.x));
-  const top = Math.min(...rects.map((rect) => rect.y));
-  const right = Math.max(...rects.map((rect) => rect.x + rect.width));
-  const end = Math.max(...rects.map((rect) => rect.y + rect.height));
-  return { x: left, y: top, width: right - left, height: end - top };
 }

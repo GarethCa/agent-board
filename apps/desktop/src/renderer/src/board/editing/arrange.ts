@@ -1,7 +1,6 @@
 // Arranging a selection: aligning and distributing it, and changing what is on top.
 
-import type { Rect } from '../../geometry';
-import { boundsOf } from './snap';
+import { boundsOf, type Rect } from '../../geometry';
 
 type Box = Rect & { id: string };
 type Place = { x: number; y: number };

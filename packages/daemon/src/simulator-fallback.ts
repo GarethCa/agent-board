@@ -1,7 +1,8 @@
-import { chmodSync, mkdirSync, renameSync, rmSync, unlinkSync } from 'node:fs';
+import { chmodSync, mkdirSync, renameSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { simulatorStillFile, type SimulatorViewOnly } from './protocol.ts';
+import { unlinkQuietly } from './quiet-files.ts';
 
 /**
  * What the board shows of a simulator whose live screen doesn't work: view only, by a screenshot about once a second.
@@ -296,13 +297,5 @@ async function frameArrives(url: string, ms: number, over: AbortSignal): Promise
     return false;
   } finally {
     done.abort();
-  }
-}
-
-function unlinkQuietly(path: string): void {
-  try {
-    unlinkSync(path);
-  } catch {
-    // Gone already.
   }
 }

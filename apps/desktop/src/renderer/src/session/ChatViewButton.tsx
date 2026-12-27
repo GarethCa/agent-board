@@ -14,18 +14,16 @@ interface ChatViewButtonProps {
   widthPlace: WidthPlace;
   /** In the Captain's panel: an icon alone, and no colours, as the chat there follows the app. */
   captain?: boolean;
-  /** Over the Simplified design's Timeline: no looks, as it is drawn one way. */
-  rail?: boolean;
 }
 
 /** How a chat is shown, from over it: its look and its colours, for every chat, how wide its words run, for every chat where it is, and whose messages, for this one. */
-export function ChatViewButton({ sessionId, widthPlace, captain = false, rail = false }: ChatViewButtonProps) {
+export function ChatViewButton({ sessionId, widthPlace, captain = false }: ChatViewButtonProps) {
   return (
     <Popover
       aria-label="View"
       align="end"
       className="chat-view-menu"
-      content={<ChatViewMenu sessionId={sessionId} widthPlace={widthPlace} captain={captain} rail={rail} />}
+      content={<ChatViewMenu sessionId={sessionId} widthPlace={widthPlace} captain={captain} />}
       onOpenAutoFocus={focusPicked}
     >
       {captain ? (
@@ -50,7 +48,7 @@ function focusPicked(event: Event): void {
 const COLOURS = CHAT_THEMES.map((id) => ({ id, label: CHAT_THEME_LABELS[id] }));
 
 /** What the View button opens. */
-export function ChatViewMenu({ sessionId, widthPlace, captain, rail }: Required<ChatViewButtonProps>) {
+export function ChatViewMenu({ sessionId, widthPlace, captain }: Required<ChatViewButtonProps>) {
   const name = useId();
   const style = useChatStyle();
   const theme = useChatTheme();
@@ -58,22 +56,20 @@ export function ChatViewMenu({ sessionId, widthPlace, captain, rail }: Required<
   const held = useHasAgentMessages(sessionId);
   return (
     <>
-      {!rail && (
-        <fieldset>
-          <legend>Look</legend>
-          <div className="chat-view-looks">
-            {CHAT_STYLES.map((each) => (
-              <label key={each} className="chat-view-look">
-                <input type="radio" className="visually-hidden" name={name} checked={each === style} onChange={() => setChatStyle(each)} />
-                <LookPreview look={each} />
-                {each === style && <CircleCheck className="chat-view-look-mark" aria-hidden />}
-                {CHAT_LOOKS[each].name}
-              </label>
-            ))}
-          </div>
-          <ChatWidthSlider look={style} place={widthPlace} className="chat-view-width" />
-        </fieldset>
-      )}
+      <fieldset>
+        <legend>Look</legend>
+        <div className="chat-view-looks">
+          {CHAT_STYLES.map((each) => (
+            <label key={each} className="chat-view-look">
+              <input type="radio" className="visually-hidden" name={name} checked={each === style} onChange={() => setChatStyle(each)} />
+              <LookPreview look={each} />
+              {each === style && <CircleCheck className="chat-view-look-mark" aria-hidden />}
+              {CHAT_LOOKS[each].name}
+            </label>
+          ))}
+        </div>
+        <ChatWidthSlider look={style} place={widthPlace} className="chat-view-width" />
+      </fieldset>
       {captain ? (
         <p>Colours follow the app here.</p>
       ) : (

@@ -157,11 +157,7 @@ describe('laidOut', () => {
   it('arranges the same board the same way however it is listed, and an arranged board moves nothing', () => {
     const first = laidOut(MESSY, STRAYS);
     expect(laidOut(MESSY.toReversed(), STRAYS.toReversed())).toEqual(first);
-    const again = laidOut(
-      zonesAfter(MESSY, first.zones).map((rect, index) => ({ ...rect, id: MESSY[index]!.id })),
-      STRAYS.map((tile) => ({ ...tile, ...first.tiles.get(tile.id) })),
-    );
-    expect(again).toEqual({ zones: new Map(), tiles: new Map() });
+    expect(arrangedAgain(MESSY, STRAYS)).toEqual(NOTHING);
   });
 
   it('lays out loose tiles alone from where the topmost is, and has nothing to do on an empty board', () => {

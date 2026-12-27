@@ -1,7 +1,30 @@
 import { describe, expect, it, vi } from 'vitest';
-import { fitPlace } from './windows';
+import type { BrowserWindow } from 'electron';
+import { WINDOW_IPC } from '../preload/api';
+import { fitPlace, registerWindowIpc } from './windows';
 
-vi.mock('electron', () => ({ app: { on: vi.fn() }, BrowserWindow: {}, ipcMain: { handle: vi.fn() }, screen: {} }));
+const handlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>());
+vi.mock('electron', () => ({
+  app: { on: vi.fn() },
+  BrowserWindow: {},
+  ipcMain: { handle: (channel: string, handler: (...args: unknown[]) => unknown) => handlers.set(channel, handler) },
+  screen: {},
+}));
+vi.mock('./background', () => ({ revealWindow: vi.fn() }));
+
+describe('asking a popped-out window for a tab', () => {
+  it("tells that agent's window the tab, and the card to start it with", async () => {
+    const send = vi.fn();
+    const window = { on: vi.fn(), isDestroyed: () => false, webContents: { send } } as unknown as BrowserWindow;
+    registerWindowIpc({ open: () => window, view: { get: async () => null, set: async () => {} } as never, scale: { zoom: () => 1, openingSize: (size) => size }, board: () => undefined, openBoard: () => window });
+    await handlers.get(WINDOW_IPC.popOut)!({}, { kind: 'session', id: 'coder', title: 'Coder' }, true);
+    const ask = handlers.get(WINDOW_IPC.askReview)!;
+    ask({}, 'coder', 'whiteboard:w1', 'markdown');
+    expect(send.mock.calls).toEqual([[WINDOW_IPC.reviewAsked, 'whiteboard:w1', 'markdown']]);
+    ask({}, 'someone else', 'whiteboard:w1', 'markdown');
+    expect(send).toHaveBeenCalledTimes(1);
+  });
+});
 
 describe('fitPlace', () => {
   const area = { x: 0, y: 25, width: 1440, height: 875 };
@@ -9,6 +32,10 @@ describe('fitPlace', () => {
 
   it('puts the tab strip, near its start, under where the tab was let go', () => {
     expect(fitPlace({ x: 400, y: 300 }, size, area)).toEqual({ x: 280, y: 252, width: 960, height: 640 });
+  });
+
+  it('puts it there too with the page drawn larger, its strip further in', () => {
+    expect(fitPlace({ x: 400, y: 300 }, { width: 600, height: 500 }, area, 2)).toEqual({ x: 160, y: 204, width: 600, height: 500 });
   });
 
   it('keeps the window on the display, at an edge or a corner', () => {

@@ -274,15 +274,17 @@ export function createIntakePolls(options: IntakePollsOptions) {
     const same = before?.watch === key;
     const failures = same ? before.failures : 0;
     const next = started + INTAKE_POLL_INTERVAL_MS;
+    const saveRow = (at: number, { polledAt = at, error = null, rateLimited = 0, failures = 0, nextAt = next }: { polledAt?: number | null; error?: string | null; rateLimited?: number; failures?: number; nextAt?: number }) => {
+      upsertRow.run(flow.id, source.id, JSON.stringify(cursors), key, polledAt, error, rateLimited, failures, nextAt);
+      markFailing.run(at, flow.id, source.id);
+    };
     // The row exists before the first cursor moves, so each save lands.
-    upsertRow.run(flow.id, source.id, JSON.stringify(cursors), key, before?.polled_at ?? null, same ? before.error : null, before?.rate_limited ?? 0, failures, next);
-    markFailing.run(started, flow.id, source.id);
+    saveRow(started, { polledAt: before?.polled_at ?? null, error: same ? before.error : null, rateLimited: before?.rate_limited ?? 0, failures });
     const save = () => void saveCursors.run(JSON.stringify(cursors), flow.id, source.id);
     try {
       if (typeof watch === 'string') throw new SourceConfigError(watch);
       await read(flow, source, watch, cursors, save);
-      upsertRow.run(flow.id, source.id, JSON.stringify(cursors), key, clock.now(), null, 0, 0, next);
-      markFailing.run(started, flow.id, source.id);
+      saveRow(started, { polledAt: clock.now() });
       if (before?.error != null) store.log(flow.id, 'source', null, `${source.name} reads again`);
     } catch (error) {
       if (stopped || rowOf(flow.id, source.id) === undefined) return;
@@ -290,21 +292,18 @@ export function createIntakePolls(options: IntakePollsOptions) {
       const message = (error as Error).message;
       if (error instanceof SourceConfigError) {
         // Nothing to wait out: it is read again each minute, and at once when its config changes.
-        upsertRow.run(flow.id, source.id, JSON.stringify(cursors), key, now, message, 0, 0, next);
-        markFailing.run(now, flow.id, source.id);
+        saveRow(now, { error: message });
         if (before?.error !== message) store.log(flow.id, 'source', null, `${source.name} could not read: ${message}`);
         return;
       }
       const backoff = Math.min(INTAKE_POLL_INTERVAL_MS * 2 ** (failures + 1), MAX_BACKOFF_MS);
       if (error instanceof RateLimitedError) {
         const until = now + Math.min(Math.max(error.retryAfterMs ?? backoff, INTAKE_POLL_INTERVAL_MS), MAX_BACKOFF_MS);
-        upsertRow.run(flow.id, source.id, JSON.stringify(cursors), key, now, message, 1, failures + 1, until);
-        markFailing.run(now, flow.id, source.id);
+        saveRow(now, { error: message, rateLimited: 1, failures: failures + 1, nextAt: until });
         if (before?.rate_limited !== 1) store.log(flow.id, 'source', null, `${source.name} waits until ${new Date(until).toISOString().slice(11, 16)} UTC: ${message}`);
         return;
       }
-      upsertRow.run(flow.id, source.id, JSON.stringify(cursors), key, now, message, 0, failures + 1, now + backoff);
-      markFailing.run(now, flow.id, source.id);
+      saveRow(now, { error: message, failures: failures + 1, nextAt: now + backoff });
       if (before?.error !== message) store.log(flow.id, 'source', null, `${source.name} could not read: ${message}`);
     }
   }
@@ -340,11 +339,12 @@ export function createIntakePolls(options: IntakePollsOptions) {
 
   const schedule = () => {
     if (stopped) return;
-    cancel = clock.setTimer(() => {
-      tick()
-        .catch((error: unknown) => options.log?.(`intake: could not poll the sources: ${(error as Error).message}`))
-        .finally(schedule);
-    }, TICK_MS);
+    cancel = clock.setTimer(runTick, TICK_MS);
+  };
+  const runTick = () => {
+    void tick()
+      .catch((error: unknown) => options.log?.(`intake: could not poll the sources: ${(error as Error).message}`))
+      .finally(schedule);
   };
 
   const handlers: RpcHandlers<PollMethods, unknown> = {
@@ -395,9 +395,7 @@ export function createIntakePolls(options: IntakePollsOptions) {
     /** Polls each source once now, then looks for due ones every 15 seconds. */
     start() {
       stopped = false;
-      void tick()
-        .catch((error: unknown) => options.log?.(`intake: could not poll the sources: ${(error as Error).message}`))
-        .finally(schedule);
+      runTick();
     },
     /** Stops looking for due sources; resolves once the polls under way are done, none of them putting anything more. */
     stop(): Promise<void> {

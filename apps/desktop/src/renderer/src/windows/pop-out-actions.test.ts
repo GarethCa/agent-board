@@ -3,7 +3,8 @@ import type { Agent, ReviewPage } from '@agent-board/daemon/protocol';
 import type { RestartAgentResult } from '../../../preload/api';
 import { NO_TILE_ACTIONS } from '../board/tile';
 import { gateSurfaceOf } from '../session/tabs';
-import { doBoardAgentAction, popOutActions, wakeFromWindow, type PopOutParts } from './pop-out-actions';
+import { takeStart } from '../whiteboard/sheet-starts';
+import { doBoardAgentAction, popOutActions, showAsked, wakeFromWindow, type PopOutParts } from './pop-out-actions';
 
 const agent = { sessionId: 'coder', schedule: null } as unknown as Agent;
 
@@ -21,6 +22,27 @@ function parts() {
   const given = { api, sessionId: 'coder', requestTab: vi.fn(), requestReviewTab: vi.fn(), report: vi.fn(() => () => {}) } satisfies PopOutParts;
   return { ...given, actions: popOutActions(NO_TILE_ACTIONS, given) };
 }
+
+describe('showAsked', () => {
+  it('goes to a whiteboard, with the card asked for with it', () => {
+    const { requestTab, requestReviewTab } = parts();
+    showAsked({ sessionId: 'coder', requestTab, requestReviewTab }, 'whiteboard:w1', 'markdown');
+    expect(requestReviewTab).toHaveBeenCalledWith('whiteboard:w1');
+    expect(requestTab).not.toHaveBeenCalled();
+    expect(takeStart('w1')).toBe('markdown');
+  });
+
+  it('goes to a whiteboard as it is, a review page or the Review view, starting nothing', () => {
+    const { requestTab, requestReviewTab } = parts();
+    const window = { sessionId: 'coder', requestTab, requestReviewTab };
+    showAsked(window, 'whiteboard:w1');
+    expect(takeStart('w1')).toBeUndefined();
+    showAsked(window, 'review-page:coder:acme/app#7');
+    expect(requestTab).toHaveBeenCalledWith('coder', expect.objectContaining({ kind: 'review-page' }));
+    showAsked(window);
+    expect(requestReviewTab).toHaveBeenLastCalledWith('coder');
+  });
+});
 
 describe('popOutActions', () => {
   it("opens a review page's tab in the window itself", () => {
@@ -93,6 +115,15 @@ describe('popOutActions', () => {
     api.agents.restart.mockResolvedValueOnce({ status: 'busy', message: 'its shell is running something' });
     await actions.resumeAgent('coder');
     expect(api.windows.requestBoard).toHaveBeenCalledWith({ kind: 'agent', sessionId: 'coder', action: 'restart' });
+  });
+
+  it("wakes a paused agent from its menu in the window, and has the board start one that ended", async () => {
+    const { api, actions } = parts();
+    await actions.wakeAgent({ ...agent, state: 'hibernated', endedAt: '2026-10-10T00:00:00Z', schedule: null });
+    expect(api.agents.restart).toHaveBeenCalledWith('coder');
+    expect(api.windows.requestBoard).not.toHaveBeenCalled();
+    await actions.wakeAgent({ ...agent, state: 'done', endedAt: '2026-10-10T00:00:00Z', schedule: null });
+    expect(api.windows.requestBoard).toHaveBeenCalledWith({ kind: 'agent', sessionId: 'coder', action: 'wake' });
   });
 
   it("wakes from a window's header the same way, and fails as the wake does", async () => {
