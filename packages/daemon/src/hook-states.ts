@@ -5,17 +5,17 @@ import { onlyAPersonAllows, promptCounts, stateWithPrompts, type HookReply, type
 import { STILL_WORKING, WAITING_FOR_YOU, type AgentState, type Harness, type SessionState, type Subagent } from './protocol.ts';
 import { subagentsAfterHook, type SubagentStore } from './subagents.ts';
 import type { PromptNow } from './deliveries.ts';
-import { type Draft, draftAfter, oneLine, pressesEscape, submitsDraft } from './terminal-input.ts';
+import { type Draft, draftAfter, promptLine, pressesEscape, submitsDraft } from './terminal-input.ts';
 import { cutText } from './text-words.ts';
 
 /**
  * Hooks of a turn's work, which a turn interrupted mid-hook can still deliver after the interrupt. Until the next
- * prompt they are stale: none may move the agent off the `idle` the interrupt left it in.
+ * turn they are stale: none may move the agent off the `idle` the interrupt left it in.
  */
 const TURN_WORK_HOOKS = new Set(['PreToolUse', 'PostToolUse', 'PostToolUseFailure', 'PermissionRequest', 'SubagentStart', 'SubagentStop', 'PreCompact', 'PostCompact']);
 
-/** Whether `payload` is a hook from an interrupted turn's work, landing after the interrupt. */
-function isStaleAfterInterrupt(payload: Record<string, unknown>): boolean {
+/** Whether `payload` is a hook that an interrupted turn's work can deliver after the interrupt. */
+function canLandLate(payload: Record<string, unknown>): boolean {
   const event = payload.hook_event_name;
   if (event === 'Notification') return payload.notification_type === 'permission_prompt';
   return typeof event === 'string' && TURN_WORK_HOOKS.has(event);
@@ -54,7 +54,7 @@ export interface HookStateRow {
 }
 
 interface HookStateOptions<Row extends HookStateRow> {
-  permissions: Pick<PermissionHolds, 'prompts' | 'afterHook' | 'hold'>;
+  permissions: Pick<PermissionHolds, 'prompts' | 'afterHook' | 'hold' | 'passOn'>;
   subagents: Pick<SubagentStore, 'of'>;
   /** Records the agent's new state and subagents and tells every client; unless `always`, only if either changed. */
   save(row: Row, state: SessionState, next: readonly Subagent[], always: boolean): void;
@@ -69,7 +69,7 @@ interface HookStateOptions<Row extends HookStateRow> {
   userQueueHoldMs?: number;
   /** A line the user sent the agent mid-turn holds back what others send it no longer, no prompt having taken it up. */
   userQueueLapsed?(sessionId: string): void;
-  /** Whether a command the agent left running in the background still runs. */
+  /** Whether a command or a workflow the agent left running in the background still runs. */
   onCommand?(sessionId: string): boolean;
   /** Whether a first prompt waits to be typed at the agent once its session is up, not given on its command line. */
   firstPromptDue?(sessionId: string): boolean;
@@ -94,6 +94,8 @@ interface HookStateOptions<Row extends HookStateRow> {
    * (`reviewsItself`, Codex). Asked only as Codex asks to run something.
    */
   reviewsItself?(sessionId: string, payload: Record<string, unknown>): boolean | undefined;
+  /** Codex was left to apply its own grant to request `requestId` (`PermissionHolds.passOn`): it may ask all the same. */
+  passedOn?(sessionId: string, requestId: string): void;
   /** Writes a line to the daemon's log: why an agent went waiting. */
   log?(message: string): void;
 }
@@ -101,7 +103,7 @@ interface HookStateOptions<Row extends HookStateRow> {
 /** What hook moved an agent on, for the log: its event, a notification's type, and its message cut short. */
 function hookCause(payload: Record<string, unknown>): string {
   const type = typeof payload.notification_type === 'string' ? ` ${payload.notification_type}` : '';
-  const message = typeof payload.message === 'string' ? oneLine(payload.message) : '';
+  const message = typeof payload.message === 'string' ? promptLine(payload.message) : '';
   const said = message === '' ? '' : ` "${cutText(message, 120)}"`;
   return `${String(payload.hook_event_name)}${type}${said}`;
 }
@@ -133,10 +135,31 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
   const lastMessages = new Map<string, string>();
   /** Since when each agent compacting its conversation has been at it (`compactingAfterHook`). */
   const compacting = new Map<string, string>();
-  /** Agents interrupted since their last prompt: hooks still landing from that turn's work are ignored. */
-  const interrupted = new Set<string>();
+  /** The prompts each agent's own hooks have named (Claude's `prompt_id`): one per turn. */
+  const promptsSeen = new Map<string, Set<string>>();
   /**
-   * Agents whose latest turn was interrupted, until their next prompt: it ended on no message, so the last one kept is of a
+   * Agents interrupted since their last `UserPromptSubmit`, each with the prompts it had seen by its latest interrupt:
+   * hooks still landing from those turns' work are ignored.
+   */
+  const interrupted = new Map<string, ReadonlySet<string>>();
+  /**
+   * Whether `payload` is of a turn an interrupted agent began since. A turn that takes up a background command's report
+   * fires no `UserPromptSubmit`, but its hooks name a prompt not seen before. With a hook that names none, or an agent
+   * that had named no prompt at all, there is no telling the two apart: then only `UserPromptSubmit` says so. So does a
+   * subagent's hook, until one of the agent's own has named the prompt. A turn interrupted before any hook of its own
+   * landed is not known of, so its first hook, still in flight, is taken as a new turn's.
+   */
+  const isOfNewTurn = (sessionId: string, payload: Record<string, unknown>): boolean => {
+    const cut = interrupted.get(sessionId);
+    const prompt = payload.prompt_id;
+    if (cut === undefined || cut.size === 0 || typeof prompt !== 'string' || cut.has(prompt)) return false;
+    return payload.agent_id === undefined || promptsSeen.get(sessionId)?.has(prompt) === true;
+  };
+  /** Whether `payload` is a hook from an interrupted turn of the agent's, landing after the interrupt. */
+  const isStale = (sessionId: string, payload: Record<string, unknown>): boolean =>
+    interrupted.has(sessionId) && canLandLate(payload) && !isOfNewTurn(sessionId, payload);
+  /**
+   * Agents whose latest turn was interrupted, until their next turn: it ended on no message, so the last one kept is of a
    * turn before it. That stays kept for hand-offs; only what is shown of the agent leaves it out (`endedOnNoMessage`).
    */
   const noMessage = new Set<string>();
@@ -411,7 +434,7 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
     promptNow,
 
     /** Whether `payload` is a hook from the agent's interrupted turn, landing after the interrupt: no news of a new one. */
-    isStale: (sessionId: string, payload: Record<string, unknown>) => interrupted.has(sessionId) && isStaleAfterInterrupt(payload),
+    isStale,
 
     /**
      * Moves the live agent `row` on by one of its hooks, and hands off its final message when its own turn ends.
@@ -434,7 +457,11 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
         noMessage.delete(sessionId);
         drafts.delete(sessionId);
         dropQueued(sessionId);
-      } else if (interrupted.has(sessionId) && isStaleAfterInterrupt(payload)) return undefined;
+      } else if (isStale(sessionId, payload)) return undefined;
+      if (payload.agent_id === undefined && typeof payload.prompt_id === 'string') {
+        if (isOfNewTurn(sessionId, payload)) noMessage.delete(sessionId);
+        promptsSeen.set(sessionId, (promptsSeen.get(sessionId) ?? new Set()).add(payload.prompt_id));
+      }
       const settled = permissions.afterHook(sessionId, payload);
       // Claude asks in its terminal while the agent's own request is held; a subagent's dialog may wait on its hook first.
       const asksInTerminal = row.harness === 'claude' && payload.agent_id === undefined;
@@ -443,10 +470,14 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       // leaves the agent as it was; a dialog Claude then draws flags it by its own notification.
       const personOnly = asksInTerminal && onlyAPersonAllows(payload);
       if (personOnly) options.log?.(`agent ${sessionId}: Claude asks a person, not the board, to allow ${String(payload.tool_name)} (no suggestions came with its request)`);
-      const held = payload.hook_event_name === 'PermissionRequest' && !personOnly;
+      const asks = payload.hook_event_name === 'PermissionRequest' && !personOnly;
       // Codex's terminal asks nothing while its hook is held, so the board is the one place to answer, for as long as it
       // takes. Where Codex's own reviewer would answer next, a long hold would only stall an agent nobody has to wait on.
-      const untilAnswered = held && row.harness === 'codex' && options.reviewsItself?.(sessionId, payload) !== true;
+      const untilAnswered = asks && row.harness === 'codex' && options.reviewsItself?.(sessionId, payload) !== true;
+      // An edit of files the user told Codex not to ask about again: Codex decides, so the agent is left as it was.
+      const passedOn = untilAnswered ? permissions.passOn(sessionId, payload) : undefined;
+      if (passedOn !== undefined) options.passedOn?.(sessionId, passedOn);
+      const held = asks && passedOn === undefined;
       const reply = held ? permissions.hold(sessionId, payload, signal, asksInTerminal, untilAnswered) : undefined;
       if (payload.hook_event_name === 'PermissionRequest') {
         // A new ask, held or not: a permission notification after it is its dialog's, no late echo of an earlier one.
@@ -487,7 +518,7 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
         payload.hook_event_name === 'SessionStart' &&
         row.state === 'idle' &&
         (typingFirst || (!prompted && (row.description === '' || payload.source === 'resume')));
-      const hooked = stateWithPrompts(awaitingTask ? 'idle' : personOnly ? row.state : stateAfterHook(row.harness, row.state, payload), { ...counts, settled });
+      const hooked = stateWithPrompts(awaitingTask ? 'idle' : personOnly || passedOn !== undefined ? row.state : stateAfterHook(row.harness, row.state, payload), { ...counts, settled });
       // A notification at its prompt, asking nothing (its idle prompt, word of another session), while a command it left runs says nothing
       // of you: it stays idle, so the command's end, before the harness takes up its result, never shows it waiting.
       const state = row.state === 'idle' && hooked === 'waiting' && !ownDialog && atPrompt(row) && options.onCommand?.(sessionId) === true ? 'idle' : hooked;
@@ -542,12 +573,12 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       else drafts.set(sessionId, { ...next, at: clock.now() });
     },
 
-    /** The agent's turn was interrupted: hooks still landing from its work are stale until its next prompt. */
+    /** The agent's turn was interrupted: hooks still landing from its work are stale until its next turn, and after. */
     interrupted(sessionId: string) {
       // A line the user sent in the turn is no longer waiting for one. No draft is made of it: Claude may have taken it
       // at a step already, and a draft the prompt never had would hold hand-offs and runs till the user pressed a key.
       dropQueued(sessionId);
-      interrupted.add(sessionId);
+      interrupted.set(sessionId, new Set(promptsSeen.get(sessionId)));
       noMessage.add(sessionId);
       compacting.delete(sessionId);
     },
@@ -589,6 +620,7 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       stopUnheard(sessionId);
       silent.delete(sessionId);
       idleAfterFailure.delete(sessionId);
+      promptsSeen.delete(sessionId);
       noMessage.delete(sessionId);
       waitsAtPrompt.delete(sessionId);
       drafts.delete(sessionId);

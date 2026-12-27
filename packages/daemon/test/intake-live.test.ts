@@ -1,11 +1,10 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
-import { createIntakeStore, trailReason, type IntakeStore } from '../src/intake-flows.ts';
+import { trailReason, type IntakeStore } from '../src/intake-flows.ts';
 import { createIntakeLive, intakeFlowLive, type FailingSource } from '../src/intake-live.ts';
-import { migrate } from '../src/migrate.ts';
 import type { DaemonEvent, IntakeFlow, IntakeGraph, IntakeLimitNode, IntakeTrailStep } from '../src/protocol.ts';
-import { createFakeClock, type FakeClock } from './fake-clock.ts';
-import { insertFlowBoard } from './helpers.ts';
+import type { FakeClock } from './fake-clock.ts';
+import { intakeStore } from './helpers.ts';
 
 /** Every item waits for the one slot of All agents, then Claude sorts it: bugs start a huddle, the rest wait for the user. */
 const GRAPH: IntakeGraph = {
@@ -54,12 +53,7 @@ describe('a flow live', () => {
   const count = (from: string, answer: string | null) => live().lines.find((line) => line.from === from && line.answer === answer)?.lastHour;
 
   beforeEach(() => {
-    db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    migrate(db);
-    insertFlowBoard(db);
-    clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
-    store = createIntakeStore(db, clock);
+    ({ db, clock, store } = intakeStore('2026-11-29T09:00:00Z'));
     flow = store.create('fb', 'Inbox', GRAPH, { kind: 'user' });
     failing = [];
   });
@@ -200,12 +194,7 @@ describe('intake.live', () => {
   let live: ReturnType<typeof createIntakeLive>;
 
   beforeEach(() => {
-    db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    migrate(db);
-    insertFlowBoard(db);
-    clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
-    store = createIntakeStore(db, clock);
+    ({ db, clock, store } = intakeStore('2026-11-29T09:00:00Z'));
     events = [];
     live = createIntakeLive({ store, clock, broadcast: (event) => events.push(event) });
     live.start();

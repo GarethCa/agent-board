@@ -24,6 +24,7 @@ import {
   type ReviewPress,
   BOARD_EVENT_KINDS,
   type BoardEventKind,
+  type BoardItem,
 } from './protocol.ts';
 import type { EventSubscriptions } from './event-subscriptions.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
@@ -114,6 +115,21 @@ export function isOwnLiveSession(agent: Pick<Agent, 'sessionId' | 'endedAt'>, se
   return agent.sessionId === sessionId && agent.endedAt === null;
 }
 
+/** The agent whose board token a call's `token` is, refused as `notAgent` for a shell; with `notLive`, only its own live session, refused as that says for any other. */
+export function agentCaller(
+  sources: BoardCallerSources & { agents: { get(sessionId: string): Agent | undefined } },
+  params: Record<string, unknown>,
+  connection: BoardConnection,
+  notAgent: string,
+  notLive?: string,
+): Agent {
+  const who = boardCaller(sources, stringParam(params, 'token'), connection);
+  const me = who.kind === 'agent' ? sources.agents.get(who.tileId) : undefined;
+  if (me === undefined) throw invalidParams(notAgent);
+  if (notLive !== undefined && !isOwnLiveSession(me, who.sessionId)) throw invalidParams(notLive);
+  return me;
+}
+
 /**
  * Whether `agent` leads a crew, and so is told how to run one (`BoardCaller.leads`): an orchestrator, the Captain or a
  * huddle's chat; an agent the user started by hand in no role; or one that has started agents already. It says only
@@ -173,6 +189,19 @@ export function connectionAgent(sources: Omit<BoardCallerSources, 'sessions'>, c
   return who.side === 'agent' ? (sources.agents.get(who.tileId) ?? null) : undefined;
 }
 
+/** `items` as the session of `connection` may see them: each of `kind` only for an agent that `reads` it, and any for the user. */
+export function visibleOfKind(
+  sources: Omit<BoardCallerSources, 'sessions'>,
+  connection: BoardConnection,
+  items: BoardItem[],
+  kind: BoardItem['kind'],
+  reads: (agent: Agent, item: BoardItem) => boolean,
+): BoardItem[] {
+  const me = connectionAgent(sources, connection);
+  if (me === undefined) return items;
+  return items.filter((item) => item.kind !== kind || (me !== null && reads(me, item)));
+}
+
 /** An agent as what a line of the activity log acted on. */
 export const agentTarget = (agent: Pick<Agent, 'sessionId' | 'name'> | undefined): { id: string; name: string } | undefined =>
   agent === undefined ? undefined : { id: agent.sessionId, name: agent.name };
@@ -216,6 +245,17 @@ export function boardHandlers<Context extends BoardConnection>(
   const { agents } = options;
   const caller = (params: Record<string, unknown>, connection: Context): BoardCaller =>
     boardCaller(options, stringParam(params, 'token'), connection);
+  /** The params of a call only an agent makes, and the agent: `what` says what a shell can't do. */
+  const byAgent = (params: unknown, connection: Context, what: string) => {
+    const p = paramsObject(params);
+    return { p, me: agentCaller(options, p, connection, `only an agent ${what}; this is a shell tile`) };
+  };
+  /** The same for a call only a live agent makes, from its own session. */
+  const byLiveAgent = (params: unknown, connection: Context, what: string) => {
+    const p = paramsObject(params);
+    const refusal = `only a live agent ${what}, from its own session: not a shell, nor an ended agent's shell`;
+    return { p, me: agentCaller(options, p, connection, refusal, refusal) };
+  };
 
   /** A handover it handed off with is one of its hand-off docs: recorded, unless it is no file of its worktree's. */
   const recordHandover = (sessionId: string, handover: string) => {
@@ -241,12 +281,7 @@ export function boardHandlers<Context extends BoardConnection>(
 
   /** The live agent calling to change its own subscriptions, and the kinds it names, if any. */
   const subscriber = (params: unknown, connection: Context) => {
-    const p = paramsObject(params);
-    const who = caller(p, connection);
-    const me = who.kind === 'agent' ? agents.get(who.tileId) : undefined;
-    if (me === undefined || !isOwnLiveSession(me, who.sessionId)) {
-      throw invalidParams("only a live agent subscribes to events, from its own session: not a shell, nor an ended agent's shell");
-    }
+    const { p, me } = byLiveAgent(params, connection, 'subscribes to events');
     const { kinds } = p;
     if (kinds !== undefined && !(Array.isArray(kinds) && kinds.every((kind) => (BOARD_EVENT_KINDS as readonly unknown[]).includes(kind)))) {
       throw invalidParams(`kinds must be a list of ${BOARD_EVENT_KINDS.join(', ')}`);
@@ -270,10 +305,7 @@ export function boardHandlers<Context extends BoardConnection>(
       });
     },
     'board.record': (params, connection) => {
-      const p = paramsObject(params);
-      const who = caller(p, connection);
-      const me = who.kind === 'agent' ? agents.get(who.tileId) : undefined;
-      if (me === undefined) throw invalidParams('only an agent keeps records; this is a shell tile');
+      const { p, me } = byAgent(params, connection, 'keeps records');
       const { on, record } = recordFor(me, recordParams(p), agents);
       const recorded = agents.records.put(on, record);
       agents.announce(on);
@@ -286,10 +318,7 @@ export function boardHandlers<Context extends BoardConnection>(
       return recorded;
     },
     'board.unpin': (params, connection) => {
-      const p = paramsObject(params);
-      const who = caller(p, connection);
-      const me = who.kind === 'agent' ? agents.get(who.tileId) : undefined;
-      if (me === undefined) throw invalidParams('only an agent keeps records; this is a shell tile');
+      const { p, me } = byAgent(params, connection, 'keeps records');
       const ref = pinRefParams(p);
       const { on, key } = unpinFor(me, ref, agents);
       const removed = agents.records.remove(on, 'pin', key);
@@ -298,10 +327,7 @@ export function boardHandlers<Context extends BoardConnection>(
       return removed;
     },
     'board.setPage': (params, connection) => {
-      const p = paramsObject(params);
-      const who = caller(p, connection);
-      const me = who.kind === 'agent' ? agents.get(who.tileId) : undefined;
-      if (me === undefined) throw invalidParams('only an agent has a page; this is a shell tile');
+      const { p, me } = byAgent(params, connection, 'has a page');
       if (p.page === undefined) throw invalidParams('give a page, or null to clear it');
       if (p.page === null) {
         if (!agents.pages.clear(me.sessionId)) throw invalidParams('you have no page to clear');
@@ -313,13 +339,10 @@ export function boardHandlers<Context extends BoardConnection>(
       return page;
     },
     'board.setReview': (params, connection) => {
-      const p = paramsObject(params);
-      const who = caller(p, connection);
-      const me = who.kind === 'agent' ? agents.get(who.tileId) : undefined;
-      if (me === undefined) throw invalidParams('only an agent writes a review page; this is a shell tile');
+      const { p, me } = byAgent(params, connection, 'writes a review page');
       const { pr, agent, clear, ...rest } = p;
       const review = Object.fromEntries(Object.entries(rest).filter(([key]) => key !== 'token'));
-      if (agent !== undefined && !namesSelf(agent, me.sessionId, who.tileId, me.name)) {
+      if (agent !== undefined && !namesSelf(agent, me.sessionId, me.name)) {
         throw invalidParams(`only an agent writes its own review page; ${String(agent)} is not you`);
       }
       const key = reviewPullRequest(pr, agents.records.of(me.sessionId));
@@ -334,19 +357,11 @@ export function boardHandlers<Context extends BoardConnection>(
       return written;
     },
     'board.reviewReply': (params, connection) => {
-      const p = paramsObject(params);
-      const who = caller(p, connection);
-      const me = who.kind === 'agent' ? agents.get(who.tileId) : undefined;
-      if (me === undefined) throw invalidParams('only an agent answers a press of its review page; this is a shell tile');
+      const { p, me } = byAgent(params, connection, 'answers a press of its review page');
       return options.reviewReply(me.sessionId, p);
     },
     'board.needsYou': (params, connection) => {
-      const p = paramsObject(params);
-      const who = caller(p, connection);
-      const me = who.kind === 'agent' ? agents.get(who.tileId) : undefined;
-      if (me === undefined || !isOwnLiveSession(me, who.sessionId)) {
-        throw invalidParams("only a live agent flags for a look, from its own session: not a shell, nor an ended agent's shell");
-      }
+      const { p, me } = byLiveAgent(params, connection, 'flags for a look');
       const run = optionalStringParam(p, 'run');
       if (optionalBooleanParam(p, 'clear') === true) {
         if (run !== undefined) throw invalidParams('clear takes no run: a command goes with a flag');
@@ -364,21 +379,11 @@ export function boardHandlers<Context extends BoardConnection>(
       return options.events.unsubscribe(sessionId, kinds);
     },
     'board.alert': (params, connection) => {
-      const p = paramsObject(params);
-      const who = caller(p, connection);
-      const me = who.kind === 'agent' ? agents.get(who.tileId) : undefined;
-      if (me === undefined || !isOwnLiveSession(me, who.sessionId)) {
-        throw invalidParams("only a live agent alerts the user, from its own session: not a shell, nor an ended agent's shell");
-      }
+      const { p, me } = byLiveAgent(params, connection, 'alerts the user');
       return agents.alert(me.sessionId, stringParam(p, 'line'), optionalStringParam(p, 'link') ?? null);
     },
     'board.rest': (params, connection) => {
-      const p = paramsObject(params);
-      const who = caller(p, connection);
-      const me = who.kind === 'agent' ? agents.get(who.tileId) : undefined;
-      if (me === undefined || !isOwnLiveSession(me, who.sessionId)) {
-        throw invalidParams("only a live agent rests, from its own session: not a shell, nor an ended agent's shell");
-      }
+      const { p, me } = byLiveAgent(params, connection, 'rests');
       return agents.rest(me.sessionId, stringParam(p, 'line'));
     },
     'board.handoff': async (params, connection) => {
@@ -427,11 +432,11 @@ export function boardHandlers<Context extends BoardConnection>(
   };
 }
 
-/** Whether `ref` names the calling agent: its session id, its tile id, its name, or its `agent:` short ref. */
-function namesSelf(ref: unknown, sessionId: string, tileId: string, name: string): boolean {
+/** Whether `ref` names the calling agent: its session id, its name, or its `agent:` short ref. */
+function namesSelf(ref: unknown, sessionId: string, name: string): boolean {
   if (typeof ref !== 'string') return false;
   const given = ref.trim();
-  if (given === sessionId || given === tileId || given === name) return true;
+  if (given === sessionId || given === name) return true;
   const short = /^agent:([0-9a-f]{4,})$/i.exec(given);
   return short !== null && sessionId.toLowerCase().startsWith(short[1]!.toLowerCase());
 }

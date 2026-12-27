@@ -3,6 +3,7 @@ import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { invalidParams } from './params.ts';
 import { ENV_NAME, envPair, type Harness, type LaunchSettingKeys, type LaunchSettings } from './protocol.ts';
+import { isObject } from './json.ts';
 
 /**
  * The most an agent's launch settings may take, in bytes of JSON: what fits in one keychain item, which `security -i`
@@ -63,7 +64,7 @@ const AGENT_SETTINGS = new Set(['alwaysThinkingEnabled', 'outputStyle', 'include
 const agentMaySetEnv = (name: string) => AGENT_ENV.has(name);
 
 function agentEnvCheck(value: unknown, where: string): void {
-  if (!plainObject(value)) return;
+  if (!isObject(value)) return;
   const refused = Object.keys(value).find((name) => !agentMaySetEnv(name));
   if (refused !== undefined) {
     throw invalidParams(`${where}: ${refused} is not one an agent may set. An agent may set ${[...AGENT_ENV].join(', ')}; the user sets others from the app (New agent, Restart with…)`);
@@ -76,9 +77,9 @@ function agentEnvCheck(value: unknown, where: string): void {
  * read: the shape is `launchSettingsParam`'s to check.
  */
 export function checkAgentLaunchSettings(value: unknown): void {
-  if (!plainObject(value)) return;
+  if (!isObject(value)) return;
   agentEnvCheck(value.env, 'launchSettings.env');
-  if (!plainObject(value.settings)) return;
+  if (!isObject(value.settings)) return;
   const refused = Object.keys(value.settings).find((key) => !AGENT_SETTINGS.has(key));
   if (refused !== undefined) {
     throw invalidParams(`launchSettings.settings: ${refused} is not one an agent may set. An agent may set ${[...AGENT_SETTINGS].join(', ')}`);
@@ -86,12 +87,8 @@ export function checkAgentLaunchSettings(value: unknown): void {
   agentEnvCheck(value.settings.env, 'launchSettings.settings.env');
 }
 
-function plainObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
-}
-
 function envParam(value: unknown, where: string): Record<string, string> {
-  if (!plainObject(value)) throw invalidParams(`${where} must be an object of env var names and values`);
+  if (!isObject(value)) throw invalidParams(`${where} must be an object of env var names and values`);
   const env: Record<string, string> = {};
   for (const [name, each] of Object.entries(value)) {
     if (!ENV_NAME.test(name)) throw invalidParams(`${where}: ${JSON.stringify(name)} is not an env var name`);
@@ -111,7 +108,7 @@ function envParam(value: unknown, where: string): Record<string, string> {
  */
 export function launchSettingsParam(value: unknown, harness: Harness): LaunchSettings | undefined {
   if (value === undefined) return undefined;
-  if (!plainObject(value)) throw invalidParams('launchSettings must be an object with env and settings');
+  if (!isObject(value)) throw invalidParams('launchSettings must be an object with env and settings');
   const unknown = Object.keys(value).find((key) => key !== 'env' && key !== 'settings');
   if (unknown !== undefined) throw invalidParams(`launchSettings takes env and settings, not ${unknown}`);
   const out: LaunchSettings = {};
@@ -120,7 +117,7 @@ export function launchSettingsParam(value: unknown, harness: Harness): LaunchSet
     if (Object.keys(env).length > 0) out.env = env;
   }
   if (value.settings !== undefined) {
-    if (!plainObject(value.settings)) throw invalidParams('launchSettings.settings must be an object, as claude --settings takes');
+    if (!isObject(value.settings)) throw invalidParams('launchSettings.settings must be an object, as claude --settings takes');
     const keys = Object.keys(value.settings);
     if (harness === 'codex' && keys.length > 0) throw invalidParams('Codex takes no Claude settings: give it env vars alone');
     const reserved = keys.find((key) => RESERVED_SETTINGS.has(key));
@@ -171,7 +168,7 @@ function parseColumn(column: string | null): Record<string, unknown> | undefined
   if (column === null) return undefined;
   try {
     const value: unknown = JSON.parse(column);
-    return plainObject(value) ? value : undefined;
+    return isObject(value) ? value : undefined;
   } catch {
     return undefined;
   }
@@ -191,8 +188,8 @@ export function heldLaunchSettings(column: string | null): LaunchSettings | unde
   const value = parseColumn(column);
   if (value === undefined) return undefined;
   const settings: LaunchSettings = {
-    ...(plainObject(value.env) ? { env: value.env as Record<string, string> } : {}),
-    ...(plainObject(value.settings) ? { settings: value.settings } : {}),
+    ...(isObject(value.env) ? { env: value.env as Record<string, string> } : {}),
+    ...(isObject(value.settings) ? { settings: value.settings } : {}),
   };
   return isEmptyLaunchSettings(settings) ? undefined : settings;
 }
@@ -238,7 +235,7 @@ export function keepLaunchSettingNamesOnly(db: DatabaseSync): number {
 export function withOwnSettings(base: Record<string, unknown>, own: LaunchSettings | undefined): Record<string, unknown> {
   if (own === undefined) return base;
   const settings = own.settings ?? {};
-  const env = { ...(plainObject(settings.env) ? settings.env : {}), ...own.env };
+  const env = { ...(isObject(settings.env) ? settings.env : {}), ...own.env };
   return { ...base, ...settings, ...(Object.keys(env).length > 0 ? { env } : {}) };
 }
 

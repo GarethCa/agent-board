@@ -23,8 +23,7 @@ interface AppearanceSource {
 /**
  * Shows the theme on `root` (`data-theme`, which tokens.css and the terminal read, and `data-scheme`, its light or dark
  * mode, for what follows the mode rather than one theme), now and whenever it changes: the OS switching at sunset, or
- * the setting picked in any window. It is the same under either design: the Simplified design draws a theme pack in its
- * own shapes and type (theme-packs.css). Returns a stop function.
+ * the setting picked in any window. Returns a stop function.
  */
 export function followTheme(
   root: { dataset: DOMStringMap } = document.documentElement,

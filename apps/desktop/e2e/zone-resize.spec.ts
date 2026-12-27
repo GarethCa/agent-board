@@ -1,28 +1,12 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { centreOf, drag, settledBox } from './board-helpers.ts';
+import { bareWellPoint, centreOf, drag, isSelected, scaleOf, settledBox, storedZone } from './board-helpers.ts';
 import { launch, SHELL_ENV } from './agent-helpers.ts';
 import { addEmptyZone, newShellInZone, removeDataDir, stopDaemon, tempDataDir, test } from './launch.ts';
 
 type Point = { x: number; y: number };
 
-/** The one zone's layout, as the daemon stores it. */
-const storedZone = (page: Page) =>
-  page.evaluate(async () => {
-    const [zone] = await window.agentBoard.zones.list();
-    return { id: zone!.id, x: zone!.x, y: zone!.y, width: zone!.width, height: zone!.height };
-  });
-
-/** Whether the zone is selected. */
-const isSelected = (zone: Locator) => zone.evaluate((element) => element.closest('.react-flow__node')!.classList.contains('selected'));
-
-/** How many screen pixels a board pixel is. */
-const scaleOf = async (zone: Locator): Promise<number> => (await settledBox(zone)).width / Number(await zone.getAttribute('data-width'));
-
 /** How many rows its shelves sit in. */
 const shelfRows = (zone: Locator) => zone.getByTestId('shelf').evaluateAll((shelves) => new Set(shelves.map((shelf) => shelf.getBoundingClientRect().top)).size);
-
-/** Whether the shell's tile is selected. */
-const tileSelected = (tile: Locator) => tile.evaluate((element) => element.closest('.react-flow__node')!.classList.contains('selected'));
 
 /** A press at `at` that wobbles a pixel or two on the way, as a hand on a trackpad does. */
 async function wobblyPress(page: Page, at: Point): Promise<void> {
@@ -34,16 +18,7 @@ async function wobblyPress(page: Page, at: Point): Promise<void> {
 
 /** A wobbly press on the zone's well, on a point of it checked first to be the zone itself, nothing in it. */
 async function wobblyClick(page: Page, zone: Locator): Promise<void> {
-  const box = await settledBox(zone);
-  const candidates = [0.1, 0.5, 0.9].flatMap((across) => [box.height - 30, box.height / 2].map((down) => ({ x: box.x + box.width * across, y: box.y + down })));
-  const at = await page.evaluate((points) =>
-    points.find(({ x, y }) => {
-      const hit = document.elementFromPoint(x, y);
-      return hit?.closest('.react-flow__node-zone') !== null && hit?.closest('.react-flow__node-tile, .shelf-card, .shelf-row, .shelf-chip, .cluster, button') === null;
-    }),
-  candidates);
-  expect(at, 'a point of bare zone').toBeDefined();
-  await wobblyPress(page, at!);
+  await wobblyPress(page, await bareWellPoint(page, zone));
 }
 
 /** Drags the middle of the selected zone's `edge` handle by `by` board pixels at `scale`. */
@@ -82,7 +57,7 @@ test('one click on a zone’s well selects it, wobbling or not, a click on its t
     let zone = page.getByTestId('zone');
     // A tile in it, so the zone's well is clicked with a tile nearby.
     await newShellInZone(page);
-    await page.getByRole('button', { name: 'Close session window' }).click();
+    await page.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     const shell = page.getByTestId('shell-tile');
     await expect(shell).toHaveCount(1);
     const pane = page.locator('.react-flow__pane');
@@ -95,11 +70,11 @@ test('one click on a zone’s well selects it, wobbling or not, a click on its t
     await pane.click({ position: { x: 20, y: 300 } });
     await expect.poll(() => isSelected(zone)).toBe(false);
     await wobblyPress(page, centreOf(await settledBox(shell)));
-    await expect.poll(() => tileSelected(shell)).toBe(true);
+    await expect.poll(() => isSelected(shell)).toBe(true);
     expect(await isSelected(zone)).toBe(false);
     await wobblyClick(page, zone);
     await expect.poll(() => isSelected(zone)).toBe(true);
-    expect(await tileSelected(shell)).toBe(false);
+    expect(await isSelected(shell)).toBe(false);
     expect(await storedZone(page)).toEqual(placed);
     // Its right edge then drags it wider.
     await dragEdge(page, zone, 'right', { x: 120, y: 0 }, scale);
@@ -149,7 +124,7 @@ test('one click on a zone’s well selects it, wobbling or not, a click on its t
 
     // Arranging the board leaves its size as it was.
     await page.getByRole('button', { name: 'Board menu' }).click();
-    await page.getByRole('button', { name: 'Arrange the board' }).click();
+    await page.getByRole('button', { name: 'Tidy the board' }).click();
     await expect(zone).toHaveAttribute('data-width', String(least));
     expect(await storedZone(page)).toMatchObject({ width: kept.width, height: kept.height });
 

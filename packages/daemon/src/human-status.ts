@@ -1,5 +1,5 @@
-// The six statuses anyone can read an agent by, whatever its harness's own states: what it shows under the Simplified
-// design, and what arranging a zone by status lanes it by.
+// The six statuses anyone can read an agent by, whatever its harness's own states: what the app shows
+// it as at a glance, and what arranging a zone by status lanes it by.
 
 import { needsYouKind, REQUEST_WORDS, type Agent, type AgentState, type NeedsYouFacts, type NeedsYouShows } from './protocol.ts';
 

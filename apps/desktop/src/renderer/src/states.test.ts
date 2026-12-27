@@ -12,6 +12,15 @@ describe("an agent's pill", () => {
     expect(agentPill(agent({ state: 'idle', flag: { ...flag, to: 'orchestrator' } }), 'explicit')).toEqual({ state: 'idle', label: STATE_LABELS.idle });
   });
 
+  it('says an agent waits on a workflow where one runs, whatever command runs beside it, in the same colour', () => {
+    const workflows = [{ toolUseId: 'w', name: 'review-checkout', startedAt: '2026-01-01' }];
+    expect(agentPill(agent({ state: 'on-command', workflows }), 'turns', TILE_STATE_LABELS)).toEqual({ state: 'on-command', label: 'on a workflow' });
+    expect(agentPill(agent({ state: 'on-command', workflows: [] }), 'turns')).toEqual({ state: 'on-command', label: 'on a command' });
+    // An older daemon lists none at all.
+    expect(agentPill(agent({ state: 'on-command' }), 'turns')).toEqual({ state: 'on-command', label: 'on a command' });
+    expect(agentPill(agent({ state: 'running', workflows }), 'turns')).toEqual({ state: 'running', label: 'running' });
+  });
+
   it('shows an unseen waiting agent as waiting', () => {
     expect(agentPill(agent({}), 'turns')).toEqual({ state: 'waiting', label: STATE_LABELS.waiting });
   });

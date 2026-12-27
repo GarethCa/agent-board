@@ -1,6 +1,5 @@
 import { useSyncExternalStore } from 'react';
 import { DEFAULT_DOCK, dockFrom, type DockMode } from '../../shared/dock';
-import { observeRoot } from './design';
 
 // The Dock setting (shared/dock.ts): `data-dock` on the root while it is not Show everything, so a window opens with
 // the right dock and every pick shows at once. Show everything, the default, sets nothing, so what it draws is untouched.
@@ -24,7 +23,12 @@ export function followDock(root: { dataset: DOMStringMap } = document.documentEl
 /** The setting `root` shows. */
 const dockOf = (root: { dataset: DOMStringMap } = document.documentElement): DockMode => dockFrom(root.dataset.dock);
 
-const subscribe = observeRoot('data-dock');
+/** Calls `changed` whenever the root's setting changes. */
+function subscribe(changed: () => void): () => void {
+  const observer = new MutationObserver(changed);
+  observer.observe(document.documentElement, { attributes: true, attributeFilter: ['data-dock'] });
+  return () => observer.disconnect();
+}
 
 /** What this window's dock holds, for a component that draws or leaves out the dock. */
 export function useDock(): DockMode {

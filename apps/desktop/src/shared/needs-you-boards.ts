@@ -80,15 +80,6 @@ export function needsYouAcrossBoards(
 }
 
 /**
- * Whether an agent's board may reach the user outside the app (a notification, a sound, the dock): not while it is
- * muted, nor while it is paused, as a paused board never counts. A board not listed yet, or none, may.
- */
-export function boardAlerts(boards: readonly Board[], boardId: string | null | undefined): boolean {
-  const board = boards.find((each) => each.id === boardId);
-  return board?.muted !== true && runs(board);
-}
-
-/**
  * How many agents need the user on every board that isn't muted or paused: the dock badge and the menu-bar dot. An
  * agent on no board, or on one not listed yet, counts: nothing mutes it.
  */
@@ -100,15 +91,4 @@ export function alertingCount(boards: readonly Board[], agents: readonly Agent[]
     const board = byId.get(agent.boardId ?? '');
     return board?.muted !== true && runs(board) && needsYouNow(agent, shows);
   }).length;
-}
-
-/**
- * The name a notification about an agent on `boardId` leads with: its board's, when the user has more than one board
- * and it isn't the board shown (`shownId`, the daemon's `boards.summary` `open`; the first in order while it isn't
- * known). Undefined otherwise, and for a board not listed.
- */
-export function notificationBoardName(boards: readonly Board[], boardId: string | null | undefined, shownId: string | undefined): string | undefined {
-  const shown = boards.find((board) => board.id === shownId) ?? [...boards].sort((a, b) => a.position - b.position)[0];
-  if (boards.length < 2 || boardId === shown?.id) return undefined;
-  return boards.find((board) => board.id === boardId)?.name;
 }

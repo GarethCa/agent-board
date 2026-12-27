@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useState, type ReactNode } from 'react';
 import { ChevronRight, Copy, Lock, MessageSquareText, MoreHorizontal, Pencil, Plus, Upload } from 'lucide-react';
 import type { LibraryPrefab, PrefabMember } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
@@ -42,8 +42,35 @@ function PrefabShape({ members }: { members: readonly PrefabMember[] }) {
   );
 }
 
+interface PrefabRowProps {
+  icon: ReactNode;
+  name: ReactNode;
+  purpose: ReactNode;
+  members?: readonly PrefabMember[];
+  /** Its buttons show all the time, not only on hover or focus. */
+  shown?: true;
+  children: ReactNode;
+  'data-testid'?: string;
+  'data-built-in'?: true;
+}
+
+/** A prefab or a draft in its list: what it is, then its buttons (`children`). */
+const PrefabRow = ({ icon, name, purpose, members, shown, children, ...row }: PrefabRowProps) => (
+  <li className="prefabs-row" {...row}>
+    <span className="prefabs-icon">{icon}</span>
+    <span className="prefabs-words">
+      <span className="prefabs-name">{name}</span>
+      {purpose !== false && <span className="prefabs-purpose">{purpose}</span>}
+    </span>
+    {members && <PrefabShape members={members} />}
+    <span className="prefabs-row-actions" data-shown={shown}>
+      {children}
+    </span>
+  </li>
+);
+
 /**
- * Settings › Prefabs: your crew prefabs, newest first, each to open on its own board, duplicate, export as a file or
+ * Settings › Crew library: your crew prefabs, newest first, each to open on its own board, duplicate, export as a file or
  * delete (which asks first, in its row, as it can't be got back); the built-ins folded under them, to duplicate; and
  * + New prefab, Describe a crew… and Import a file… at the top, and the drafts agents made under yours. Every one opens
  * on its board in the board's window.
@@ -119,40 +146,35 @@ export function PrefabsSetting() {
                 </span>
               </li>
             ) : (
-              <li key={prefab.name} className="prefabs-row" data-testid="prefabs-row">
-                <span className="prefabs-icon">
-                  <PrefabIcon icon={prefab.icon} />
-                </span>
-                <span className="prefabs-words">
-                  <span className="prefabs-name">
+              <PrefabRow
+                key={prefab.name}
+                data-testid="prefabs-row"
+                icon={<PrefabIcon icon={prefab.icon} />}
+                name={
+                  <>
                     <Truncate text={prefab.name} />
                     {isNewPrefab(prefab, now) && <Badge tone="neutral">new</Badge>}
-                  </span>
-                  {prefab.purpose !== '' && (
-                    <span className="prefabs-purpose">
-                      <Truncate text={prefab.purpose} />
-                    </span>
-                  )}
-                </span>
-                <PrefabShape members={prefab.members} />
-                <span className="prefabs-row-actions">
-                  <Button size="sm" variant="primary" onClick={() => openBoard(libraryBoard(prefab))} data-testid="prefabs-open">
-                    Open
-                  </Button>
-                  <Button size="sm" variant="ghost" onClick={() => openBoard(libraryBoard(prefab, true))}>
-                    Duplicate
-                  </Button>
-                  <Menu
-                    align="end"
-                    entries={[
-                      { label: 'Export a file…', onSelect: () => exportFile(prefab) },
-                      { label: 'Delete…', danger: true, onSelect: () => setAsking(prefab.name) },
-                    ]}
-                  >
-                    <IconButton size="sm" variant="ghost" aria-label={`More for ${prefab.name}`} icon={<MoreHorizontal aria-hidden />} />
-                  </Menu>
-                </span>
-              </li>
+                  </>
+                }
+                purpose={prefab.purpose !== '' && <Truncate text={prefab.purpose} />}
+                members={prefab.members}
+              >
+                <Button size="sm" variant="primary" onClick={() => openBoard(libraryBoard(prefab))} data-testid="prefabs-open">
+                  Open
+                </Button>
+                <Button size="sm" variant="ghost" onClick={() => openBoard(libraryBoard(prefab, true))}>
+                  Duplicate
+                </Button>
+                <Menu
+                  align="end"
+                  entries={[
+                    { label: 'Export a file…', onSelect: () => exportFile(prefab) },
+                    { label: 'Delete…', danger: true, onSelect: () => setAsking(prefab.name) },
+                  ]}
+                >
+                  <IconButton size="sm" variant="ghost" aria-label={`More for ${prefab.name}`} icon={<MoreHorizontal aria-hidden />} />
+                </Menu>
+              </PrefabRow>
             ),
           )}
         </ul>
@@ -167,27 +189,25 @@ export function PrefabsSetting() {
           {shown && (
             <ul className="prefabs-list" aria-label="Built in">
               {builtIn.map((prefab) => (
-                <li key={prefab.name} className="prefabs-row" data-built-in>
-                  <span className="prefabs-icon">
-                    <PrefabIcon icon={prefab.icon} />
-                  </span>
-                  <span className="prefabs-words">
-                    <span className="prefabs-name">
-                      <Truncate text={prefab.name} />
-                    </span>
-                    <span className="prefabs-purpose">
+                <PrefabRow
+                  key={prefab.name}
+                  data-built-in
+                  icon={<PrefabIcon icon={prefab.icon} />}
+                  name={<Truncate text={prefab.name} />}
+                  purpose={
+                    <>
                       <Lock aria-hidden />
                       <Truncate text="Built in: duplicate it to change it" />
-                    </span>
-                  </span>
-                  <PrefabShape members={prefab.members} />
-                  <span className="prefabs-row-actions" data-shown>
-                    <Button size="sm" variant="ghost" onClick={() => openBoard(libraryBoard(prefab, true))}>
-                      <Copy aria-hidden />
-                      Duplicate
-                    </Button>
-                  </span>
-                </li>
+                    </>
+                  }
+                  members={prefab.members}
+                  shown
+                >
+                  <Button size="sm" variant="ghost" onClick={() => openBoard(libraryBoard(prefab, true))}>
+                    <Copy aria-hidden />
+                    Duplicate
+                  </Button>
+                </PrefabRow>
               ))}
             </ul>
           )}
@@ -198,7 +218,7 @@ export function PrefabsSetting() {
 }
 
 /**
- * Settings › Prefabs › Drafts: the prefabs agents drafted that the user hasn't saved or deleted, oldest first, each to
+ * Settings › Crew library › Drafts: the prefabs agents drafted that the user hasn't saved or deleted, oldest first, each to
  * open on its board in the board's window or delete. None is in the library until it is saved from its board.
  */
 function PrefabDrafts() {
@@ -219,44 +239,36 @@ function PrefabDrafts() {
       {failed && <ErrorText>Could not read the drafts.</ErrorText>}
       <ul className="prefabs-list" aria-label="Drafts">
         {drafts.map((draft) => (
-          <li key={draft.id} className="prefabs-row" data-testid="prefabs-draft">
-            <span className="prefabs-icon">
-              <Pencil aria-hidden />
-            </span>
-            <span className="prefabs-words">
-              <span className="prefabs-name">
-                <Truncate text={draft.prefab.name} />
-              </span>
-              <span className="prefabs-purpose">
-                <Truncate text={`Drafted by ${draft.drafter.name}`} />
-              </span>
-            </span>
-            <PrefabShape members={draft.prefab.members} />
-            <span className="prefabs-row-actions" data-shown>
-              <Button size="sm" variant="primary" data-testid="prefabs-draft-open" onClick={() => void window.agentBoard.windows.requestBoard({ kind: 'prefabDraft', id: draft.id })}>
-                Open
-              </Button>
-              <Button size="sm" variant="ghost" data-testid="prefabs-draft-delete" onClick={() => remove(draft.id)}>
-                Delete
-              </Button>
-            </span>
-          </li>
+          <PrefabRow
+            key={draft.id}
+            data-testid="prefabs-draft"
+            icon={<Pencil aria-hidden />}
+            name={<Truncate text={draft.prefab.name} />}
+            purpose={<Truncate text={`Drafted by ${draft.drafter.name}`} />}
+            members={draft.prefab.members}
+            shown
+          >
+            <Button size="sm" variant="primary" data-testid="prefabs-draft-open" onClick={() => void window.agentBoard.windows.requestBoard({ kind: 'prefabDraft', id: draft.id })}>
+              Open
+            </Button>
+            <Button size="sm" variant="ghost" data-testid="prefabs-draft-delete" onClick={() => remove(draft.id)}>
+              Delete
+            </Button>
+          </PrefabRow>
         ))}
         {unreadable.map((id) => (
-          <li key={id} className="prefabs-row" data-testid="prefabs-draft-unreadable">
-            <span className="prefabs-icon">
-              <Pencil aria-hidden />
-            </span>
-            <span className="prefabs-words">
-              <span className="prefabs-name">A draft this version can’t read</span>
-              <span className="prefabs-purpose">Made by a later version of the app, or changed outside it</span>
-            </span>
-            <span className="prefabs-row-actions" data-shown>
-              <Button size="sm" variant="ghost" onClick={() => remove(id)}>
-                Delete
-              </Button>
-            </span>
-          </li>
+          <PrefabRow
+            key={id}
+            data-testid="prefabs-draft-unreadable"
+            icon={<Pencil aria-hidden />}
+            name="A draft this version can’t read"
+            purpose="Made by a later version of the app, or changed outside it"
+            shown
+          >
+            <Button size="sm" variant="ghost" onClick={() => remove(id)}>
+              Delete
+            </Button>
+          </PrefabRow>
         ))}
       </ul>
     </section>

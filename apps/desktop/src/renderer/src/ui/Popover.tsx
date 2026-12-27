@@ -14,6 +14,8 @@ interface PopoverProps {
   open?: boolean;
   onOpenChange?(open: boolean): void;
   align?: 'start' | 'center' | 'end';
+  /** How far along from that it is moved, px, told where its button is. */
+  alignOffset?(button: DOMRect): number;
   side?: 'top' | 'right' | 'bottom' | 'left';
   className?: string;
   /** Hears a press outside it, which closes it, before it closes. */
@@ -38,6 +40,7 @@ export function Popover({
   open,
   onOpenChange,
   align = 'start',
+  alignOffset,
   side = 'bottom',
   className,
   onPointerDownOutside,
@@ -47,14 +50,16 @@ export function Popover({
   onEscapeKeyDown,
   ...rest
 }: PopoverProps) {
+  const button = useRef<HTMLButtonElement>(null);
   return (
     <RadixPopover.Root open={open} onOpenChange={onOpenChange}>
-      <RadixPopover.Trigger asChild>{children}</RadixPopover.Trigger>
+      <RadixPopover.Trigger ref={button} asChild>{children}</RadixPopover.Trigger>
       <RadixPopover.Portal>
         <FittedContent
           className={cx('ui-card ui-popover', className)}
           aria-label={rest['aria-label']}
           align={align}
+          alignOffset={open === true && button.current !== null ? alignOffset?.(button.current.getBoundingClientRect()) : undefined}
           side={side}
           sideOffset={6}
           onKeyDown={(event) => event.stopPropagation()}

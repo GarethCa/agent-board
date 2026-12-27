@@ -14,6 +14,9 @@ import { frameLook, WHITEBOARD_MIN_SIZE } from '../board/items/whiteboard-frame'
 import { WhiteboardFrame } from '../board/items/WhiteboardNode';
 import { PortholeTile } from '../board/PortholeTile';
 import { galleryAgent } from '../board/TileGallery';
+import { PopoverPreview } from '../ui/Popover';
+import { shownItems } from './mermaid-shapes';
+import { AskBox } from './SheetStarts';
 import { LeftBehindChoice } from './WhiteboardMoves';
 import { WhiteboardSheet } from './WhiteboardSheet';
 import { createWhiteboardStore, type WhiteboardStore } from './whiteboard-store';
@@ -106,7 +109,7 @@ const CONVERTED_ITEMS = [
   inPlace(line('packed', 'order', 'pack', '')),
   inPlace(line('shipped', 'pack', 'ship', '')),
 ];
-const CONVERTED = whiteboard('gallery-converted', 'Order shapes', CONVERTED_ITEMS.length);
+const CONVERTED = whiteboard('gallery-converted', 'Order shapes', shownItems(CONVERTED_ITEMS).length);
 
 /** What is on each of them, by its id. */
 const VIEWS = new Map([
@@ -174,7 +177,6 @@ export function WhiteboardGallery() {
             row={popUpRow(CHAT, [], [{ key: 'board', label: 'Board' }, ...LIST.map(({ id, title }) => ({ key: whiteboardTab(id), label: title }))], { everyHelper: true })}
             active={whiteboardTab(DRAWN.id)}
             from={CHAT.sessionId}
-            nodeId={`agent:${CHAT.sessionId}`}
             views={[{ key: 'board', label: 'Board' }, ...LIST.map(({ id, title }) => ({ key: whiteboardTab(id), label: title }))]}
             open={['board', ...LIST.map(({ id }) => whiteboardTab(id))]}
             label="The huddle's views, chat and whiteboards"
@@ -202,10 +204,19 @@ export function WhiteboardGallery() {
         <Frame of={DRAWN} testId="whiteboard-frame-full" />
         <Frame of={DRAWN} testId="whiteboard-frame-marks" marks />
         <Frame of={EMPTY} testId="whiteboard-frame-empty" />
+        <Frame of={EMPTY} testId="whiteboard-frame-empty-least" size={WHITEBOARD_MIN_SIZE} />
         <Frame of={DRAWN} testId="whiteboard-frame-named" zoom={0.35} />
         <Frame of={DRAWN} testId="whiteboard-frame-icon" zoom={0.15} />
         <Frame of={DRAWN} testId="whiteboard-frame-slim" size={{ width: 360, height: 240 }} board={LONG_NAMED} />
         <Frame of={DRAWN} testId="whiteboard-frame-least" size={WHITEBOARD_MIN_SIZE} board={LONG_NAMED} />
+        <div className="whiteboard-gallery-chips" data-testid="whiteboard-asking">
+          <PopoverPreview aria-label="Ask an agent to draw">
+            <AskBox offered={[CHAT]} to={CHAT} onTo={nothing} text="" onText={nothing} busy={false} error={undefined} onSend={nothing} />
+          </PopoverPreview>
+          <PopoverPreview aria-label="Ask an agent to draw, refused">
+            <AskBox offered={[CHAT]} to={CHAT} onTo={nothing} text="How an order moves from cart to paid" onText={nothing} busy={false} error="Checkout has ended." onSend={nothing} />
+          </PopoverPreview>
+        </div>
         <div style={{ width: NARROW.width }} data-testid="whiteboard-left-behind">
           <LeftBehindChoice list={[DRAWN]} drop={false} onDrop={nothing} />
           <LeftBehindChoice list={LIST} drop onDrop={nothing} />

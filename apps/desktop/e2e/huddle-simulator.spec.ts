@@ -1,11 +1,27 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { launch, openSubmenu } from './agent-helpers.ts';
 import { centreOf } from './board-helpers.ts';
 import { fakePhone, IPHONE } from './fake-phone.ts';
 import { removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
+import { addRepoZone, startAgent } from './huddle-helpers.ts';
 
 // A huddle's simulator is a tab of its pop-up, over the daemon tests' fake simctl and fake serve-sim: no Simulator runs.
+
+/** Opens the pop-up of the huddle whose chat is `chatId`, and adds the phone to it as a tab from its ⋯. */
+async function addPhone(window: Page, chatId: string) {
+  const tile = window.locator(`[data-huddle][data-session-id="${chatId}"]`);
+  await tile.dblclick({ timeout: 30_000 });
+  const popup = window.getByTestId('agent-popup');
+  await popup.getByRole('button', { name: 'More', exact: true }).click();
+  const devices = await openSubmenu(window, 'Add simulator');
+  // Then to the phone as a hand goes, in steps: Radix keeps a submenu open only for a pointer it has seen heading its way.
+  const iphone = devices.getByRole('menuitem', { name: /iPhone 17 Pro/ });
+  const centre = centreOf((await iphone.boundingBox())!);
+  await window.mouse.move(centre.x, centre.y, { steps: 8 });
+  await iphone.click();
+  return { tile, popup };
+}
 
 test("Add simulator puts the phone in a huddle's pop-up as a tab that takes taps, Split shows it beside the chat, and the split is there when the pop-up opens again", async () => {
   const { repo, env } = scratch('output');
@@ -14,25 +30,10 @@ test("Add simulator puts the phone in a huddle's pop-up as a tab that takes taps
   const { app, window } = await launch(dataDir, { ...env, ...phone.env, AGENT_BOARD_CLICK_OPENS: '' });
   try {
     await window.emulateMedia({ reducedMotion: 'reduce' });
-    const chat = await window.evaluate(async (path) => {
-      const { zones, agents } = globalThis.window.agentBoard;
-      const added = await zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
-      if (added.status !== 'added') throw new Error(added.message);
-      const started = await agents.spawn({ zoneId: added.zone.id, prompt: 'Watch settings for a zone', huddleChat: true, cols: 100, rows: 30 });
-      if (started.status !== 'started') throw new Error(started.message);
-      return started.agent;
-    }, repo);
-    const tile = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
-    await tile.dblclick({ timeout: 30_000 });
-    const popup = window.getByTestId('agent-popup');
+    const zone = await addRepoZone(window, repo);
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+    const { tile, popup } = await addPhone(window, chat.sessionId);
     const tabs = popup.getByTestId('agent-popup-tabs');
-    await popup.getByRole('button', { name: 'More', exact: true }).click();
-    const devices = await openSubmenu(window, 'Add simulator');
-    // Then to the phone as a hand goes, in steps: Radix keeps a submenu open only for a pointer it has seen heading its way.
-    const iphone = devices.getByRole('menuitem', { name: /iPhone 17 Pro/ });
-    const centre = centreOf((await iphone.boundingBox())!);
-    await window.mouse.move(centre.x, centre.y, { steps: 8 });
-    await iphone.click();
 
     const tab = tabs.locator(`[data-tab="simulator:${IPHONE}"]`);
     await expect(tab).toHaveAttribute('data-active', 'true');
@@ -71,23 +72,9 @@ test("Its tab dragged out of the pop-up puts the phone on the board beside the h
   const { app, window } = await launch(dataDir, { ...env, ...phone.env, AGENT_BOARD_CLICK_OPENS: '' });
   try {
     await window.emulateMedia({ reducedMotion: 'reduce' });
-    const chat = await window.evaluate(async (path) => {
-      const { zones, agents } = globalThis.window.agentBoard;
-      const added = await zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
-      if (added.status !== 'added') throw new Error(added.message);
-      const started = await agents.spawn({ zoneId: added.zone.id, prompt: 'Watch settings for a zone', huddleChat: true, cols: 100, rows: 30 });
-      if (started.status !== 'started') throw new Error(started.message);
-      return started.agent;
-    }, repo);
-    const tile = window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`);
-    await tile.dblclick({ timeout: 30_000 });
-    const popup = window.getByTestId('agent-popup');
-    await popup.getByRole('button', { name: 'More', exact: true }).click();
-    const devices = await openSubmenu(window, 'Add simulator');
-    const iphone = devices.getByRole('menuitem', { name: /iPhone 17 Pro/ });
-    const row = centreOf((await iphone.boundingBox())!);
-    await window.mouse.move(row.x, row.y, { steps: 8 });
-    await iphone.click();
+    const zone = await addRepoZone(window, repo);
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+    const { tile, popup } = await addPhone(window, chat.sessionId);
     const tab = popup.locator(`.session-tab[data-tab="simulator:${IPHONE}"]`);
     await expect(popup.locator('.simulator-tab .simulator-screen')).toBeVisible();
 

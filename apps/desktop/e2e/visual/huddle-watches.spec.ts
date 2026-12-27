@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
-import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
+import { pinFonts } from '../render.ts';
+import { needsBaselines, THEMES, launchGallery, gallerySection, shootAtRest } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -10,7 +10,7 @@ for (const { theme, suffix } of THEMES) {
   test(`a huddle's watches: a new review its one ask with Read, news told to its chat, checks failing, all four on, and its Watches menu, ${theme}`, async () => {
     needsBaselines(`huddle-watches${suffix}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('huddle-watch-gallery'));
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('huddle-watch-gallery'));
     try {
       const gallery = window.getByTestId('huddle-watch-gallery');
       await expect(gallery.locator('[data-huddle]')).toHaveCount(4);
@@ -22,9 +22,7 @@ for (const { theme, suffix } of THEMES) {
       const crowded = window.getByTestId('huddle-watch-crowded');
       await expect(crowded.getByTestId('huddle-watch-icon')).toHaveCount(0);
       await pinFonts(window);
-      await ignorePointer(window);
-      await settle(window);
-      await expect.soft(gallery).toHaveScreenshot(`huddle-watches${suffix}.png`, SHOT);
+      await shootAtRest(window, gallery, `huddle-watches${suffix}.png`);
     } finally {
       await app.close();
       await removeDataDir(dataDir);

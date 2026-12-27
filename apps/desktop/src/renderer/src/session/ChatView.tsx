@@ -2,7 +2,6 @@ import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, typ
 import { CircleAlert } from 'lucide-react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { Button, EmptyState } from '../ui';
-import { useSimplified } from '../design';
 import { foldAgentMessages, senderLook, type SenderLook } from './agent-message';
 import { agentAtWork, chatItems, type ChatItem, type RunsChoice } from './chat';
 import { holdAgentMessages, setIncludeAgents, useIncludeAgents } from './chat-filter';
@@ -11,21 +10,25 @@ import { ChatPlace, heldStill, onceDrawn } from './chat-place';
 import { ChatSettingContext, useChatSetting, type ChatSetting } from './chat-parts';
 import { useChatStyle } from './chat-style';
 import { chatWidthStyle, useDrawnChatWidth, type WidthPlace } from './chat-width';
-import { ChatAsksBelow, ChatDoing, ChatPrompt, isPrompt, LiveCard } from './ChatLive';
+import { AttachmentRow } from './AttachmentRow';
+import { ChatDoing, ChatPrompt, isPrompt, LiveCard } from './ChatLive';
 import { CHAT_LOOKS, type ChatLook } from './chat-looks';
 import { ChipsStream } from './ChatChips';
 import { RuledStream } from './ChatRuled';
 import { Beat, ChatStream, OwnWords } from './ChatStream';
 import { ChatTurns } from './ChatTurns';
+import { flash } from './flash';
 import { isShort } from './long-text';
 import { useReviewPages } from './PressMessage';
-import { TimelineLive, TimelineRail } from './TimelineRail';
+import { recordCopies, recordDiscarded, recordSending, useSentRecords } from './sent-attachments';
 import { sentLabel, sentMessages, settle, useSentMessages, type SentMessage } from './sent-messages';
 import { useLiveAgents } from './use-live-board';
 import { useTranscript } from './use-transcript';
 import { composerBlock } from './composer-block';
-import { paneAnswers } from './pane-decision';
 import { usePromptSeen, type PromptSeen } from './prompt-seen';
+import { findCall } from './shell-show';
+import { useChatShells } from './use-chat-shells';
+import type { ChatShellTray } from './use-shell-tray';
 import { chatJumpDone, findJumpTarget, jumpNeedles, useChatJump } from './chat-jump';
 
 export interface ChatViewProps {
@@ -42,12 +45,10 @@ export interface ChatViewProps {
   onOpenLink(url: string): void;
   /** Opens the agent's plans, from a plan's card or line; without it they have no Open plan. */
   onOpenPlan?(): void;
-  /** Drawn as the Simplified design's Timeline view, the rail with the time down the side, over the look picked for every chat. */
-  rail?: boolean;
   /** Told whether the prompt it draws is in sight, while its agent can take no message for one. */
   onPromptSeen?(seen: PromptSeen): void;
-  /** The pane has a card of its own under the chat for a question, plan or permission prompt, with its answers. */
-  asksBelow?: boolean;
+  /** The Background card under the chat, which its background commands' badges open; without it they have none. */
+  shellTray?: ChatShellTray;
 }
 
 /**
@@ -60,7 +61,7 @@ export interface ChatViewProps {
  * strict mode and tooltips and nothing else: its tree reads no other context from around it (no toasts), or it fails
  * only there.
  */
-export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOpenLink, onOpenPlan, rail = false, onPromptSeen, asksBelow = false }: ChatViewProps) {
+export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOpenLink, onOpenPlan, onPromptSeen, shellTray }: ChatViewProps) {
   const { sessionId, harness, name } = agent;
   const transcript = useTranscript(active, (since, generation) => window.agentBoard.agents.transcript(sessionId, since, generation), {
     // The daemon says when the transcript changes; a change of state (its hooks) may come before it can watch the file.
@@ -83,7 +84,12 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
       sentMessages.read(sessionId, { generation: transcript.generation, end: transcript.first + transcript.entries.length });
     }
   }, [sessionId, transcript]);
-  useEffect(() => sentMessages.confirm(sessionId, confirmed), [sessionId, confirmed]);
+  // Before it is painted, so a copy never shows its placeholder first.
+  useLayoutEffect(() => recordCopies(sessionId, sent, confirmed, transcript), [sessionId, sent, confirmed, transcript]);
+  useEffect(() => {
+    sentMessages.confirm(sessionId, confirmed);
+  }, [sessionId, confirmed]);
+  const sentRecords = useSentRecords();
   // A turn starting counts for the messages sent before it: one that ends with no copy of them was not seen.
   const atWork = agentAtWork(agent);
   const wasAtWork = useRef(atWork);
@@ -100,38 +106,36 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
     [runs.at],
   );
 
-  // Under the Simplified rail too, where its subagents' conversations, opened from a call, are drawn in it.
   const style = useChatStyle();
   const look = CHAT_LOOKS[style];
-  const drawnAs = rail ? 'rail' : style;
   // How wide its words run, when a width is set that its look takes where it is; the message box keeps its own.
-  const width = useDrawnChatWidth(style, widthPlace, rail);
+  const width = useDrawnChatWidth(style, widthPlace);
   // What the agent is doing now, from its hooks and its transcript, at the end of the chat.
   const live = useMemo(() => liveState(agent, items, transcript?.status === 'ok' ? transcript.entries : []), [agent, items, transcript]);
-  // The call the live state stands for is drawn there; a running one too, but for the rail, which keeps it in its row.
-  // Cards keeps a running call as its card in the stream.
-  const cards = look.work === 'cards' && !rail;
-  const standsAt = liveCallId(live) ?? (!rail && !cards && live?.kind === 'tool' ? live.call.id : undefined);
+  // The call the live state stands for is drawn there; a running one too, but in Cards, which keeps it as its card in
+  // the stream.
+  const cards = look.work === 'cards';
+  const standsAt = liveCallId(live) ?? (!cards && live?.kind === 'tool' ? live.call.id : undefined);
   // Who the messages other agents sent are from, as far as the board still has them; and whether to show them.
   const includeAgents = useIncludeAgents(sessionId);
   const shown = useMemo(() => foldAgentMessages(items, includeAgents), [items, includeAgents]);
   const holdsAgents = useMemo(() => items.some((item) => item.kind === 'user' && item.from !== undefined), [items]);
   useEffect(() => (holdsAgents ? holdAgentMessages(sessionId) : undefined), [sessionId, holdsAgents]);
-  const captainHat = useSimplified();
   const senderRefs = useMemo(() => [...new Set(items.flatMap((item) => (item.kind === 'user' && item.from ? [item.from.ref] : [])))], [items]);
   const onShowAgents = useCallback(() => setIncludeAgents(sessionId, true), [sessionId]);
   // What its presses of review page buttons were on: the pages are read only once the chat shows one.
   const holdsPresses = useMemo(() => items.some((item) => item.kind === 'user' && item.press !== undefined), [items]);
   const reviewPages = useReviewPages(sessionId, holdsPresses);
+  const shells = useChatShells(active, agent, transcript, shellTray);
   const setting = useMemo<ChatSetting>(
-    () => ({ style, rail, harness, sessionId, onOpenLink, onOpenPlan, runs: runs.mode, toggled, onToggle, atWork, liveCallId: standsAt, captainHat, onShowAgents, reviewPages }),
-    [style, rail, harness, sessionId, onOpenLink, onOpenPlan, runs.mode, toggled, onToggle, atWork, standsAt, captainHat, onShowAgents, reviewPages],
+    () => ({ style, harness, sessionId, onOpenLink, onOpenPlan, runs: runs.mode, toggled, onToggle, atWork, liveCallId: standsAt, onShowAgents, reviewPages, shells, sentRecords }),
+    [style, harness, sessionId, onOpenLink, onOpenPlan, runs.mode, toggled, onToggle, atWork, standsAt, onShowAgents, reviewPages, shells, sentRecords],
   );
 
   // Follows the conversation while the reader is at its end; leaves them be while they read back.
   useLayoutEffect(() => {
     if (log) place.gained(log);
-  }, [log, place, transcript, waiting, active, live?.kind, style, rail]);
+  }, [log, place, transcript, waiting, active, live?.kind, style]);
   // And while it shrinks, as when the Captain's For you is dragged taller, or what it holds grows after it is drawn, as
   // when a live row gains its button: a resize moves no scroll position.
   useEffect(() => {
@@ -169,18 +173,24 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
     const target = findJumpTarget(log, jump.messageAt, jumpNeedles(jump.text, jump.marks));
     if (target === undefined) return;
     chatJumpDone();
-    place.leave();
-    target.scrollIntoView?.({ block: 'center' });
-    target.removeAttribute('data-chat-jumped');
-    // Read between the two, for the flash to start again on a second jump to the same message.
-    void (target as HTMLElement).offsetWidth;
-    target.setAttribute('data-chat-jumped', '');
+    showAt(place, target);
   }, [log, place, jump, items]);
+  // A command the Background card asks to show: the fold it is in is opened first, and it is looked for again once drawn.
+  const show = active ? shellTray?.show : undefined;
+  const onShown = shellTray?.onShown;
+  useEffect(() => {
+    if (!log || show === undefined) return;
+    const found = findCall(log, show.callId);
+    if (found !== undefined && 'foldedIn' in found && toggled.get(found.foldedIn) !== true) {
+      onToggle(found.foldedIn, true);
+      return;
+    }
+    if (found !== undefined && 'line' in found) showAt(place, found.line);
+    onShown?.();
+  }, [log, place, show, onShown, toggled, onToggle]);
 
-  // The rail has its prompts over the message box, or in a row of its own.
   const asks = active && transcript !== undefined && composerBlock(agent) !== undefined;
-  const answersBelow = asksBelow && live !== undefined && paneAnswers(live);
-  const drawsPrompt = !rail && log !== null && live !== undefined && isPrompt(live) && !answersBelow;
+  const drawsPrompt = log !== null && live !== undefined && isPrompt(live);
   const onSeen = useCallback(
     (seen: PromptSeen) => {
       if (asks) onPromptSeen?.(seen);
@@ -219,24 +229,28 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
   const liveProps = live && { agent, live, onOpenPlan, onShowTerminal };
   const sentBubbles = waiting.map((message) => (
     <Beat key={message.id} part="user">
-      <SentBubble message={message} label={sentLabel(message, agent)} onRetry={() => void sentMessages.retry(sessionId, message.id, atWork)} onDrop={() => sentMessages.drop(sessionId, message.id)} />
+      <SentBubble
+        message={message}
+        label={sentLabel(message, agent)}
+        onRetry={() => void recordSending(sessionId, message.shown, () => sentMessages.retry(sessionId, message.id, atWork))}
+        onDrop={() => {
+          recordDiscarded(message);
+          sentMessages.drop(sessionId, message.id);
+        }}
+      />
     </Beat>
   ));
   const said = (children: ReactNode) => (senderRefs.length === 0 ? children : <WithSenders refs={senderRefs}>{children}</WithSenders>);
-  const stream = rail ? (
-    <ChatSettingContext.Provider value={setting}>
-      {said(<TimelineRail items={shown} after={sentBubbles} foot={liveProps && live?.kind !== 'interrupted' ? <TimelineLive {...liveProps} asksBelow={answersBelow} /> : undefined} />)}
-    </ChatSettingContext.Provider>
-  ) : (
+  const stream = (
     <>
       <ChatSettingContext.Provider value={setting}>
         {said(<LookStream work={look.work} items={shown} />)}
         {sentBubbles}
       </ChatSettingContext.Provider>
-      {liveProps && cards && !answersBelow && <LiveCard {...liveProps} />}
-      {liveProps && isPrompt(liveProps.live) && (!cards || answersBelow) && (
+      {liveProps && cards && <LiveCard {...liveProps} />}
+      {liveProps && isPrompt(liveProps.live) && !cards && (
         <Beat part="live">
-          {answersBelow ? <ChatAsksBelow live={liveProps.live} /> : <ChatPrompt {...liveProps} />}
+          <ChatPrompt {...liveProps} />
         </Beat>
       )}
       {liveProps && !isPrompt(liveProps.live) && liveProps.live.kind !== 'interrupted' && !cards && (
@@ -249,12 +263,12 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
     </>
   );
   return (
-    <div className="chat-frame" data-style={drawnAs} data-testid="chat-frame">
+    <div className="chat-frame" data-style={style} data-testid="chat-frame">
       <div
         ref={setLog}
         className="chat-view"
         data-testid="chat-view"
-        data-style={drawnAs}
+        data-style={style}
         data-width={width === undefined ? undefined : ''}
         style={chatWidthStyle(width)}
         role="log"
@@ -275,6 +289,13 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
       </div>
     </div>
   );
+}
+
+/** Shows part of the conversation in the middle, flashed; the chat stops following its end. */
+function showAt(place: ChatPlace, target: Element): void {
+  place.leave();
+  target.scrollIntoView?.({ block: 'center' });
+  flash(target);
 }
 
 /**
@@ -306,9 +327,11 @@ function WithSenders({ refs, children }: { refs: string[]; children: ReactNode }
  */
 function SentBubble({ message, label, onRetry, onDrop }: { message: SentMessage; label: string; onRetry(): void; onDrop(): void }) {
   const failed = message.status === 'failed';
+  const { words, attachments } = message.shown ?? { words: message.text, attachments: [] };
   return (
-    <div className="chat-user chat-sent" data-testid="chat-sent" data-short={isShort(message.text)} data-failed={failed}>
-      <OwnWords text={message.text} />
+    <div className="chat-user chat-sent" data-testid="chat-sent" data-short={isShort(words)} data-failed={failed}>
+      <AttachmentRow attachments={attachments} />
+      {words !== '' && <OwnWords text={words} />}
       <span className="chat-sent-status">
         {failed && <CircleAlert className="chat-tool-icon" aria-hidden />}
         <span data-testid="chat-sent-status">{label}</span>
@@ -328,7 +351,7 @@ function SentBubble({ message, label, onRetry, onDrop }: { message: SentMessage;
 }
 
 /** The conversation drawn the way its look puts the agent's work. */
-function LookStream({ work, items }: { work: ChatLook['work']; items: ChatItem[] }) {
+export function LookStream({ work, items }: { work: ChatLook['work']; items: ChatItem[] }) {
   switch (work) {
     case 'ruled':
       return <RuledStream items={items} />;

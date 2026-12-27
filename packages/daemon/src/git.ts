@@ -2,6 +2,7 @@ import { execFile } from 'node:child_process';
 import { constants, existsSync, statSync } from 'node:fs';
 import { open } from 'node:fs/promises';
 import { join, resolve } from 'node:path';
+import { copyConfig, type CopiedSetting } from './config-copy.ts';
 
 export interface GitResult {
   ok: boolean;
@@ -19,11 +20,13 @@ export interface RunGitOptions {
    */
   hooks?: true;
   /**
-   * Turns off every filter the repo's own config names (`repoFiltersOffEnv`), for a read whose clean filter would run as
+   * Turns off every filter the repo's own config names (`withRepoFiltersOff`), for a read whose clean filter would run as
    * the daemon: a status or diff of files changed in a worktree, or hashing them. It doesn't reach the repos inside the
    * worktree, whose own config git reads as it goes into them: a status or diff takes `STOP_AT_REPOS` for those. When they can't all be turned off, git isn't run, and the result is a failure.
    */
   repoFiltersOff?: true;
+  /** What git reads on its standard input. */
+  input?: string;
   /** The most output, in bytes, to take: past it, git is killed and fails. Node's own limit (1 MiB) otherwise. */
   maxBuffer?: number;
 }
@@ -54,11 +57,26 @@ const RUNS_NO_HOOK = [
   'merge-base', 'remote get-url', 'rev-list', 'rev-parse', 'show-ref', 'status', 'symbolic-ref --quiet --short', 'worktree list',
 ];
 
-/** Whether git runs no hook for `args` while it may not fetch (`RUNS_NO_HOOK`), past any `-c` settings before the subcommand. */
-function runsNoHook(args: readonly string[]): boolean {
+/** Has git take the files at `folder` for the worktree's, whatever folder the config names (`core.worktree`), which an agent can write. */
+export const filesAt = (folder: string) => `--work-tree=${folder}`;
+
+/** Has git write an index whole, in the one file it is given: with `core.splitIndex` it keeps most of it in another, in the shared `.git`. */
+export const WHOLE_INDEX = ['-c', 'core.splitIndex=false'] as const;
+
+/** `args` from the subcommand on, past any `-c` settings and `--work-tree=` before it. */
+function commandOf(args: readonly string[]): readonly string[] {
   let from = 0;
-  while (args[from] === '-c') from += 2;
-  const command = `${args.slice(from).join(' ')} `;
+  for (;;) {
+    if (args[from] === '-c') from += 2;
+    else if (args[from]?.startsWith('--work-tree=') === true) from += 1;
+    else break;
+  }
+  return args.slice(from);
+}
+
+/** Whether git runs no hook for `args` while it may not fetch (`RUNS_NO_HOOK`). */
+function runsNoHook(args: readonly string[]): boolean {
+  const command = `${commandOf(args).join(' ')} `;
   return RUNS_NO_HOOK.some((each) => command.startsWith(`${each} `));
 }
 
@@ -80,10 +98,60 @@ const NO_READ_PROGRAMS = ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature
 const NO_SUBMODULES = ['-c', 'submodule.recurse=false', '-c', 'fetch.recurseSubmodules=false', '-c', 'push.recurseSubmodules=no'] as const;
 
 /**
+ * Always on: no fetch, merge or commit starts git's own upkeep, whose `worktree prune` follows a link an agent put at
+ * `worktrees` in the shared `.git`, and deletes what is in the folder it leads to. The user's own git still does it.
+ * `gc.auto` is for git before 2.29, which has no `maintenance.auto`.
+ */
+const NO_UPKEEP = ['-c', 'maintenance.auto=false', '-c', 'gc.auto=0'] as const;
+
+/**
+ * Always on: no merge records its conflicts, or how they were solved, in `rr-cache` in the shared `.git`. Git does so
+ * wherever that folder is, and writes them through a link an agent put there, over the file it leads to. The board
+ * aborts a merge that conflicts, so it has no use for them. The user's own git still does it.
+ */
+const NO_RERERE = ['-c', 'rerere.enabled=false'] as const;
+
+/**
  * In `runGit`'s `extraEnv`, lets git fetch the objects a partial clone lacks as it needs them. Only a checked config gives
  * it (`programPins`), as the fetch runs the programs the config names.
  */
 const LAZY_FETCH = { GIT_NO_LAZY_FETCH: '' } as const;
+
+/**
+ * Who a log says moved a ref, whatever `user.name` the repo's config gives: git writes that name into the file, which may
+ * be one an agent chose. A merge's commit has it as its committer too, and the user, or whoever the board says, as its author.
+ */
+export const LOGGED_AS = { GIT_COMMITTER_NAME: 'agent-board', GIT_COMMITTER_EMAIL: 'agent-board@localhost' } as const;
+
+/** Whether `args` only makes a commit, which keeps the committer it would have: `commit-tree` writes no log, and `commit` is run in a repo just made. */
+const keepsCommitter = (args: readonly string[]): boolean => ['commit-tree', 'commit'].includes(commandOf(args)[0] ?? '');
+
+/** Why git failed: what it said, or, when it was ended at its time limit and said nothing, that. */
+export const gitSaid = ({ stderr, exitCode }: GitResult, timeoutMs: number): string => (stderr === '' && exitCode === null ? `git had not finished after ${timeoutMs / 1000} s` : stderr);
+
+/** Whether `extraEnv` lets git fetch what a partial clone lacks (`LAZY_FETCH`). */
+const allowsFetch = (extraEnv: Record<string, string>) => extraEnv.GIT_NO_LAZY_FETCH === LAZY_FETCH.GIT_NO_LAZY_FETCH;
+
+/** A git command as `runGit` runs it: its arguments, and the whole of its environment. */
+export interface GitCommand {
+  args: string[];
+  env: NodeJS.ProcessEnv;
+}
+
+/**
+ * `git -C <dir> <args>` with all that `runGit` always sets. Given out only for a process of the daemon's own that starts
+ * git itself, and only for a command that runs no hook, as it doesn't turn off those a config names.
+ */
+export function gitCommand(dir: string, args: readonly string[], extraEnv: Record<string, string> = {}, hooks?: true): GitCommand {
+  const env: NodeJS.ProcessEnv = { ...process.env, ...extraEnv, ...(keepsCommitter(args) ? {} : LOGGED_AS) };
+  delete env.GIT_DIR;
+  delete env.GIT_WORK_TREE;
+  env.GIT_OPTIONAL_LOCKS = '0';
+  // Allowed, it is unset, not `0`: a remote that is a local folder then still sets it for its own `upload-pack`.
+  if (allowsFetch(extraEnv)) delete env.GIT_NO_LAZY_FETCH;
+  else env.GIT_NO_LAZY_FETCH = '1';
+  return { args: ['-C', dir, ...NO_READ_PROGRAMS, ...NO_SUBMODULES, ...NO_UPKEEP, ...NO_RERERE, ...(hooks === true ? [] : NO_HOOKS), ...args], env };
+}
 
 /**
  * Runs `git -C <dir> <args>`. Resolves whether or not git succeeds; rejects only when git itself can't be run. Any
@@ -105,28 +173,28 @@ const LAZY_FETCH = { GIT_NO_LAZY_FETCH: '' } as const;
  * that needs an object the repo lacks fails, with git's words. Only a checked config lets one fetch (`LAZY_FETCH`).
  */
 export async function runGit(dir: string, args: string[], timeoutMs?: number, extraEnv: Record<string, string> = {}, options: RunGitOptions = {}): Promise<GitResult> {
+  if (options.repoFiltersOff === true) {
+    const run = (env: Record<string, string>) => runGit(dir, args, timeoutMs, { ...extraEnv, ...env }, { ...options, repoFiltersOff: undefined });
+    const result = await withRepoFiltersOff(dir, run, { ...process.env, ...extraEnv }, timeoutMs);
+    return 'error' in result ? { ok: false, stdout: '', stderr: result.error, exitCode: null } : result;
+  }
   const given = { ...process.env, ...extraEnv };
-  const filtersOff = options.repoFiltersOff === true ? await repoFiltersOffEnv(dir, given, timeoutMs) : { env: {} };
-  if ('error' in filtersOff) return { ok: false, stdout: '', stderr: filtersOff.error, exitCode: null };
-  const withFiltersOff = { ...given, ...filtersOff.env };
   // Allowed to fetch what it lacks, even a read can run a hook: the fetch writes refs.
-  const mayFetch = extraEnv.GIT_NO_LAZY_FETCH === LAZY_FETCH.GIT_NO_LAZY_FETCH;
-  const hooks = options.hooks === true || (runsNoHook(args) && !mayFetch) ? { env: {} } : await readHooksOff(dir, withFiltersOff, timeoutMs, extraEnv);
+  const mayFetch = allowsFetch(extraEnv);
+  const hooks = options.hooks === true || (runsNoHook(args) && !mayFetch) ? { env: {} } : await readHooksOff(dir, given, timeoutMs, extraEnv);
   // 128, as when git itself says no before it starts: the command never ran.
   if ('error' in hooks) return { ok: false, stdout: '', stderr: hooks.error, exitCode: 128 };
-  const env: NodeJS.ProcessEnv = { ...withFiltersOff, ...hooks.env };
-  delete env.GIT_DIR;
-  delete env.GIT_WORK_TREE;
-  env.GIT_OPTIONAL_LOCKS = '0';
-  // Allowed, it is unset, not `0`: a remote that is a local folder then still sets it for its own `upload-pack`.
-  if (mayFetch) delete env.GIT_NO_LAZY_FETCH;
-  else env.GIT_NO_LAZY_FETCH = '1';
+  const command = gitCommand(dir, args, { ...extraEnv, ...hooks.env }, options.hooks);
   return new Promise((resolve, reject) => {
-    execFile('git', ['-C', dir, ...NO_READ_PROGRAMS, ...NO_SUBMODULES, ...(options.hooks === true ? [] : NO_HOOKS), ...args], { env, timeout: timeoutMs, maxBuffer: options.maxBuffer }, (error, stdout, stderr) => {
+    const child = execFile('git', command.args, { env: command.env, timeout: timeoutMs, maxBuffer: options.maxBuffer }, (error, stdout, stderr) => {
       const code = (error as NodeJS.ErrnoException | null)?.code;
       if (code === 'ENOENT') reject(new Error('git was not found on PATH'));
       else resolve({ ok: !error, stdout: stdout.trim(), stderr: stderr.trim(), exitCode: error === null ? 0 : typeof code === 'number' && !error.killed ? code : null });
     });
+    if (options.input === undefined) return;
+    // Git may end before it has read it all: what it says and its exit code tell why, not the broken pipe.
+    child.stdin?.on('error', () => undefined);
+    child.stdin?.end(options.input);
   });
 }
 
@@ -158,17 +226,15 @@ const REPO_SCOPES = new Set(['local', 'worktree']);
 /** The config scopes that are the user's own: what an agent can't write from its worktree. */
 const USER_SCOPES = new Set(['global', 'system']);
 
-/** One entry of a repo's config: its scope, its name, and its value. */
-interface ConfigEntry {
+/** One entry of a repo's config: its scope, its name, and its value: empty, and `alone`, for a key written with none. */
+interface ConfigEntry extends CopiedSetting {
   scope: string;
-  key: string;
-  value: string;
 }
 
 /** Every entry of the config git reads in `dir` (with `env` added to its environment), each with its scope; git's words when it can't read it. */
 async function configEntries(dir: string, timeoutMs?: number, env?: Record<string, string>): Promise<{ entries: ConfigEntry[] } | { error: string }> {
   const listed = await runGit(dir, ['config', '--show-scope', '--list', '-z'], timeoutMs, env);
-  return listed.ok ? { entries: configEntriesOf(listed.stdout) } : { error: listed.stderr || 'git config failed' };
+  return listed.ok ? { entries: configEntriesOf(listed.stdout) } : { error: (timeoutMs === undefined ? listed.stderr : gitSaid(listed, timeoutMs)) || 'git config failed' };
 }
 
 /** The entries `git config --show-scope --list -z` prints. */
@@ -178,7 +244,7 @@ function configEntriesOf(printed: string): ConfigEntry[] {
   const entries: ConfigEntry[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const { key, value } = splitConfigEntry(fields[i + 1] ?? '');
-    entries.push({ scope: fields[i] ?? '', key, value: value ?? '' });
+    entries.push({ scope: fields[i] ?? '', key, value: value ?? '', alone: value === undefined });
   }
   return entries;
 }
@@ -299,7 +365,7 @@ function refusedKeys(entries: ConfigEntry[], refused: (entries: ConfigEntry[]) =
  * Checks the config git reads in `dir` before the board goes to `doing`: refused when the repo's own config (local or
  * worktree, or a file they include) sets a key `refused` says names a program, given every entry of the config;
  * `because` adds why, for the keys found and those entries. A config that can't be read could set anything, so it is refused too.
- * Otherwise checked, with `pins` from the entries read.
+ * Otherwise checked, with `pins` from the entries read. Each read of the config may take `timeoutMs`.
  */
 async function checkConfig(
   dir: string,
@@ -308,8 +374,9 @@ async function checkConfig(
   because: (keys: string[], entries: ConfigEntry[]) => string,
   pins: (entries: ConfigEntry[]) => Pins | Promise<Pins | { refused: string }>,
   given: NodeJS.ProcessEnv,
+  timeoutMs?: number,
 ): Promise<ConfigCheck> {
-  const listed = await configEntries(dir);
+  const listed = await configEntries(dir, timeoutMs);
   if ('error' in listed) return { refused: `could not read the repo's config, so the board won't ${doing}: ${listed.error}` };
   const keys = refusedKeys(listed.entries, refused);
   if (keys.length > 0) {
@@ -322,7 +389,7 @@ async function checkConfig(
   const heldHooks = hookNames(listed.entries);
   /** Why a program the config names, that no pin `holds`, may have run since it was read; undefined when it names none. */
   const changedSince = async (holds: (key: string) => boolean): Promise<string | undefined> => {
-    const again = await configEntries(dir);
+    const again = await configEntries(dir, timeoutMs);
     if ('error' in again) return `could not read the repo's config again once the board went to ${doing}, so a program it names may have run: ${again.error}`;
     const newHook = ({ key }: ConfigEntry) => HOOK_COMMAND_KEY.test(key) && !heldHooks.has(HOOK_KEY.exec(key)![1]!);
     const changed = [...refusedKeys(again.entries, refused).filter((key) => !holds(key)), ...refusedKeys(again.entries, () => newHook)];
@@ -504,18 +571,25 @@ export const saysNoMatch = ({ exitCode, stdout, stderr }: GitResult): boolean =>
  * `sources`, the repo's `info/attributes`, and the attributes file the config names (`core.attributesFile`, else
  * git's default), which is returned too. A name read where none is picked costs only a pin.
  */
-async function attributePicks(dir: string, entries: ConfigEntry[], given: NodeJS.ProcessEnv, sources: AttributeSources, env: Record<string, string>): Promise<AttributePicks | { error: string }> {
+async function attributePicks(
+  dir: string,
+  entries: ConfigEntry[],
+  given: NodeJS.ProcessEnv,
+  sources: AttributeSources,
+  env: Record<string, string>,
+  timeoutMs?: number,
+): Promise<AttributePicks | { error: string }> {
   // As text (`-a`): git reads a `.gitattributes` that grep would call binary (one with a NUL, or marked `-diff`).
   // As bytes (`LC_ALL=C`): in a UTF-8 locale grep passes over a line with a byte that isn't UTF-8, which git reads.
   const grep = (flags: string[], trees: string[] = []) =>
-    runGit(dir, ['grep', '-h', '-o', '-a', ...flags, '-E', PICKS, ...trees, '--', ':(glob)**/.gitattributes'], undefined, { ...env, LC_ALL: 'C' }, { maxBuffer: ATTRIBUTES_LIMIT });
+    runGit(dir, ['grep', '-h', '-o', '-a', ...flags, '-E', PICKS, ...trees, '--', ':(glob)**/.gitattributes'], timeoutMs, { ...env, LC_ALL: 'C' }, { maxBuffer: ATTRIBUTES_LIMIT });
   const configured = lastValue(entries, 'core.attributesfile');
   const home = given.HOME ?? '';
   const defaultFile = given.XDG_CONFIG_HOME ? join(given.XDG_CONFIG_HOME, 'git', 'attributes') : home === '' ? undefined : join(home, '.config', 'git', 'attributes');
   if (configured !== undefined && configured.startsWith('~') && !configured.startsWith('~/')) return { error: `the board can't read core.attributesFile ${configured}, another user's` };
   const attributesFile = configured === undefined ? defaultFile : configured.startsWith('~/') ? join(home, configured.slice(2)) : resolve(dir, configured);
-  const infoPath = await runGit(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'info/attributes']);
-  if (!infoPath.ok) return { error: `could not find the repo's info/attributes: ${infoPath.stderr}` };
+  const infoPath = await runGit(dir, ['rev-parse', '--path-format=absolute', '--git-path', 'info/attributes'], timeoutMs);
+  if (!infoPath.ok) return { error: `could not find the repo's info/attributes: ${infoPath.stderr || 'git rev-parse failed'}` };
   const found = await Promise.all([
     ...(sources.trees.length > 0 ? [grep([], sources.trees)] : []),
     ...(sources.worktree === true ? [grep(['--untracked', '--no-exclude-standard']), grep(['--cached'])] : []),
@@ -552,9 +626,9 @@ interface AttributePicks {
  * driver for a file the attributes pick none for) are pinned too, as git read them. Refused when the attributes can't
  * be read whole, as a name in them would go unpinned. Not held: a Git LFS extension, which a pointer lists.
  */
-async function checkoutPins(dir: string, entries: ConfigEntry[], given: NodeJS.ProcessEnv, sources: AttributeSources): Promise<Pins | { refused: string }> {
+async function checkoutPins(dir: string, entries: ConfigEntry[], given: NodeJS.ProcessEnv, sources: AttributeSources, timeoutMs?: number): Promise<Pins | { refused: string }> {
   const programs = programPins(entries, given);
-  const picks = await attributePicks(dir, entries, given, sources, { ...programs.env, ...configCountEnv(programs.settings, given) });
+  const picks = await attributePicks(dir, entries, given, sources, { ...programs.env, ...configCountEnv(programs.settings, given) }, timeoutMs);
   if ('error' in picks) return { refused: picks.error };
   const { filters, merges, attributesFile } = picks;
   const mergeDefault = lastValue(entries, 'merge.default') ?? 'text';
@@ -599,7 +673,7 @@ async function checkoutPins(dir: string, entries: ConfigEntry[], given: NodeJS.P
  * ssh the config names: so then the keys a fetch is refused for (`REPO_PROGRAM_KEY`) are refused too. So are they in a
  * partial clone, where git fetches the files it lacks. Checked, the command runs with `checkoutPins`.
  */
-export function checkCheckoutConfig(dir: string, doing: string, sources: AttributeSources, given: NodeJS.ProcessEnv = process.env): Promise<ConfigCheck> {
+export function checkCheckoutConfig(dir: string, doing: string, sources: AttributeSources, given: NodeJS.ProcessEnv = process.env, timeoutMs?: number): Promise<ConfigCheck> {
   return checkConfig(
     dir,
     doing,
@@ -613,8 +687,9 @@ export function checkCheckoutConfig(dir: string, doing: string, sources: Attribu
         ? ' (as this is a partial clone, and git fetches the files it lacks as it needs them)'
         : " (as Git LFS's filter is on, and a checkout downloads its files the way a fetch does)";
     },
-    (entries) => checkoutPins(dir, entries, given, sources),
+    (entries) => checkoutPins(dir, entries, given, sources, timeoutMs),
     given,
+    timeoutMs,
   );
 }
 
@@ -635,27 +710,19 @@ const FILTER_KEY = /^filter\.(.*)\.(clean|smudge|process|required)$/is;
 /**
  * The environment that turns off, for one git command, each filter program the repo's own config (local or worktree)
  * sets: that filter's `clean`, `smudge` or `process`, as the user's global or system config has it, or empty, which runs
- * nothing. Git LFS's own is the filter named `lfs` exactly: a filter's name is case-sensitive, so `LFS` is another
- * one, with no extensions of Git LFS's turned off with it. Only those the repo sets, as an empty `process` would stop the user's own `clean` too. The filter's
- * `required` is the user's, or false, so a status needn't fail for a filter turned off. When the repo's config sets a
- * Git LFS extension's program (`lfs.extension.<name>.clean` or `smudge`), which Git LFS's filter would run, that
- * filter is off too, the user's own included. Git LFS's own filter, as it installs
- * itself (`LFS_FILTER`), is left on, as is every filter only the user's config names. The settings go through
- * `GIT_CONFIG_COUNT` (after any in `given`, the environment the command runs with), not `-c`, as a filter's name may hold an `=`.
+ * nothing. Only those the repo sets, as an empty `process` would stop the user's own `clean` too. The filter's `required`
+ * is the user's, or false, so a status needn't fail for a filter turned off.
  *
- * An error when they can't all be turned off: the config can't be listed, or the repo's names a filter whose name isn't
- * UTF-8, which can't be named back to git. The command must not run then, as git may still run that filter.
+ * Git LFS's own filter, as it installs itself (`LFS_FILTER`), is left on, as is every filter only the user's config
+ * names. It is the filter named `lfs` exactly: a filter's name is case-sensitive, so `LFS` is another one, with no
+ * extensions of Git LFS's turned off with it. When the repo's config sets a Git LFS extension's program
+ * (`lfs.extension.<name>.clean` or `smudge`), which Git LFS's filter would run, that filter is off too, the user's own
+ * included.
+ *
+ * The settings go through `GIT_CONFIG_COUNT` (after any in `given`, the environment the command runs with), not `-c`, as
+ * a filter's name may hold an `=`.
+ * Undefined when the repo's names a filter whose name isn't UTF-8, which can't be named back to git.
  */
-export async function repoFiltersOffEnv(dir: string, given: NodeJS.ProcessEnv = process.env, timeoutMs?: number): Promise<{ env: Record<string, string> } | { error: string }> {
-  const listed = await configEntries(dir, timeoutMs);
-  if ('error' in listed) return { error: `could not read the repo's config: ${listed.error}` };
-  const env = filtersOffEnv(listed.entries, given);
-  return env === undefined ? { error: "the repo's config names a filter whose name isn't UTF-8, which can't be turned off" } : { env };
-}
-
-/** `repoFiltersOffEnv` for a caller that can't wait, from what `git config --show-scope --list -z` printed in the repo; undefined when they can't all be turned off. */
-export const repoFiltersOffEnvOf = (printed: string, given: NodeJS.ProcessEnv): Record<string, string> | undefined => filtersOffEnv(configEntriesOf(printed), given);
-
 function filtersOffEnv(entries: readonly ConfigEntry[], given: NodeJS.ProcessEnv): Record<string, string> | undefined {
   if (entries.some(({ scope, key }) => REPO_SCOPES.has(scope) && FILTER_KEY.test(key) && key.includes(NOT_UTF8))) return undefined;
   const user = new Map<string, string>();
@@ -688,6 +755,94 @@ function filtersOffEnv(entries: readonly ConfigEntry[], given: NodeJS.ProcessEnv
   return configCountEnv(settings, given);
 }
 
+/** What a read's environment is made from: what `git config --show-scope --list -z` and `git rev-parse --path-format=absolute --git-common-dir` printed in the repo. */
+export interface ReadConfig {
+  config: string;
+  commonDir: string;
+}
+
+/**
+ * The environment for one git command that reads a repo with its own filters off, and `remove` for once it has run. Git
+ * reads the config again as it starts, so turning off the filters named by now (`filtersOffEnv`) isn't enough: an agent
+ * could name another in between. So git gets a copy of the config read here in place of the live one (`copyConfig`).
+ *
+ * An error when a filter can't be turned off, or the copy can't be made. The command must not run then.
+ */
+function filtersOff({ config, commonDir }: ReadConfig, given: NodeJS.ProcessEnv): { env: Record<string, string>; remove: () => void } | { error: string } {
+  const entries = configEntriesOf(config);
+  const off = filtersOffEnv(entries, given);
+  if (off === undefined) return { error: "the repo's config names a filter whose name isn't UTF-8, which can't be turned off" };
+  try {
+    const copy = copyConfig(commonDir, entries.filter(({ scope }) => REPO_SCOPES.has(scope)), lastValue(entries, 'lfs.storage'));
+    return { env: { ...off, ...copy.env }, remove: copy.remove };
+  } catch (error) {
+    return { error: `could not copy the repo's config: ${(error as Error).message}` };
+  }
+}
+
+/**
+ * Runs `run`, which runs a git command that reads the repo at `dir`, with the environment that turns off the filters the
+ * repo's own config names, whatever is written there meanwhile (`filtersOff`). Good only until `run` settles. An error,
+ * with `run` never called, when the config can't be read or they can't all be turned off, as git may still run one.
+ *
+ * Git then takes `dir`'s repo from the environment, so a `run` that works from another folder must check that the
+ * `commonDir` it is given, the one git will use, is the repo it means.
+ */
+export async function withRepoFiltersOff<T extends object>(dir: string, run: (env: Record<string, string>, commonDir: string) => Promise<T>, given: NodeJS.ProcessEnv = process.env, timeoutMs?: number): Promise<T | { error: string }> {
+  const [config, commonDir] = await Promise.all([
+    runGit(dir, ['config', '--show-scope', '--list', '-z'], timeoutMs),
+    runGit(dir, ['rev-parse', '--path-format=absolute', '--git-common-dir'], timeoutMs),
+  ]);
+  const failed = [config, commonDir].find(({ ok }) => !ok);
+  if (failed !== undefined) return { error: `could not read the repo's config: ${failed.stderr || 'git config failed'}` };
+  const off = filtersOff({ config: config.stdout, commonDir: commonDir.stdout }, given);
+  if ('error' in off) return off;
+  try {
+    return await run(off.env, commonDir.stdout);
+  } finally {
+    off.remove();
+  }
+}
+
+/** The keys whose value git takes from the folder it runs in: a filter's programs, which it starts there, and the user's attributes file. */
+const FROM_ITS_FOLDER = /^(filter\..*\.(clean|process)|core\.attributesfile)$/is;
+
+/**
+ * Runs `run` with the environment (`runGit`'s `extraEnv`) in which git, run in another folder on copies of files of the
+ * worktree at `dir`, makes of them what it would there. The repo's own filters are off (`withRepoFiltersOff`), and the
+ * user's start in the worktree, where one may be given by a relative path, or read a file beside those it cleans. Without
+ * that git finds no such program, and takes a file as it is unless the filter is `required`.
+ */
+export function withCopiesAsIn<T extends object>(dir: string, run: (env: Record<string, string>) => Promise<T>, timeoutMs?: number): Promise<T | { error: string }> {
+  return withRepoFiltersOff<T | { error: string }>(
+    dir,
+    async (off) => {
+      const listed = await configEntries(dir, timeoutMs, off);
+      if ('error' in listed) return listed;
+      // The last of each counts, an empty one too: that is how a filter of the repo's is turned off.
+      const last = new Map(listed.entries.filter(({ key }) => FROM_ITS_FOLDER.test(key)).map(({ key, value }) => [key, value]));
+      const settings = [...last].filter(([, value]) => value !== '').map(([key, value]): Setting => {
+        if (key === 'core.attributesfile') return [key, /^[~%:]/.test(value) ? value : resolve(dir, value)];
+        return [key, `cd "$AGENT_BOARD_FILTERS_IN" && export GIT_WORK_TREE="$AGENT_BOARD_FILTERS_IN" || exit 1\n${value}`];
+      });
+      return run({ ...off, AGENT_BOARD_FILTERS_IN: resolve(dir), ...configCountEnv(settings, { ...process.env, ...off }) });
+    },
+    process.env,
+    timeoutMs,
+  );
+}
+
+/** `withRepoFiltersOff` for a caller that can't wait and has `read` the config itself; undefined, with `run` never called, when they can't all be turned off. */
+export function withRepoFiltersOffSync<T>(read: ReadConfig, run: (env: Record<string, string>) => T, given: NodeJS.ProcessEnv = process.env): T | undefined {
+  const off = filtersOff(read, given);
+  if ('error' in off) return undefined;
+  try {
+    return run(off.env);
+  } finally {
+    off.remove();
+  }
+}
+
 /**
  * Runs `receive-pack` with hooks and fsmonitor off, for a push to a remote that is a local folder the user's own config
  * names (`localPushWhy`). Git runs that remote's `receive-pack` here, in a git of its own that doesn't get the daemon's
@@ -714,7 +869,7 @@ const LOCAL_RECEIVE_PACK = `--receive-pack=receive() {
 $keys
 END
   export GIT_CONFIG_COUNT=$count
-  git ${NO_HOOKS.join(' ')} -c core.fsmonitor=false receive-pack "$1"
+  git ${[...NO_HOOKS, ...NO_UPKEEP].join(' ')} -c core.fsmonitor=false receive-pack "$1"
 }; receive`;
 
 /**

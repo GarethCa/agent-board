@@ -14,7 +14,7 @@ import { chmodSync, mkdirSync, readdirSync, readFileSync, symlinkSync, writeFile
 import { join } from 'node:path';
 import type { FakeNotification } from '../src/main/notifications.ts';
 import { launch, LINEAR_API_KEY, unfoldMenuSection } from './agent-helpers.ts';
-import { test, classicOnly, pickFolderNext, tempDataDir, newShell } from './launch.ts';
+import { test, pickFolderNext, tempDataDir, newShell } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 // First-run onboarding. The app runs on a bare PATH with an empty bin dir first, so it finds none of the CLIs
@@ -69,8 +69,6 @@ async function shot(window: Page, name: string) {
 }
 
 test('first run: everything missing, then fixed through the fakes, then the tour, then a zone', async () => {
-  // Classic's four steps; the Simplified design's two are onboarding-simplified.spec.ts's.
-  classicOnly();
   const run = firstRun();
   const dataDir = tempDataDir();
   // Linear's part needs a throwaway keychain file, which only macOS has.
@@ -178,7 +176,7 @@ test('first run: everything missing, then fixed through the fakes, then the tour
     await expect(window.getByRole('dialog', { name: 'Your zones, agents and settings' })).toBeVisible();
     await expect(tour.getByRole('progressbar', { name: 'Setup progress' })).toHaveAttribute('aria-valuenow', '3');
     await tour.getByRole('button', { name: 'Next' }).click();
-    await expect(window.getByRole('dialog', { name: 'Add a zone: a group, or one for a repo' })).toBeVisible();
+    await expect(window.getByRole('dialog', { name: 'Add a zone, with a repo or without' })).toBeVisible();
     await shot(window, '3-tour');
     for (const title of ['Agents waiting on you collect here', 'Double-click a tile to open it', 'Start an agent, and the keys to know']) {
       await tour.getByRole('button', { name: 'Next' }).click();
@@ -209,8 +207,6 @@ test('first run: everything missing, then fixed through the fakes, then the tour
 });
 
 test('onboarding can be skipped, stays closed on later launches, and Getting started reopens it', async () => {
-  // Classic's four steps; the Simplified design's two are onboarding-simplified.spec.ts's.
-  classicOnly();
   const run = firstRun();
   const dataDir = tempDataDir();
   try {
@@ -261,8 +257,6 @@ test('onboarding can be skipped, stays closed on later launches, and Getting sta
 });
 
 test('the sample board shows agents in every state, and leaving it shows the real board', async () => {
-  // Classic's four steps; the Simplified design's two are onboarding-simplified.spec.ts's.
-  classicOnly();
   const run = firstRun();
   const dataDir = tempDataDir();
   try {
@@ -304,8 +298,6 @@ test('a board that holds only a session is not a first run: onboarding stays clo
 });
 
 test('a Linear key Linear refuses is said so, and nothing is stored', async () => {
-  // Classic's four steps; the Simplified design's two are onboarding-simplified.spec.ts's.
-  classicOnly();
   const run = firstRun();
   const dataDir = tempDataDir();
   const { interactions } = JSON.parse(readFileSync(RECORDED_LINEAR_FIXTURES, 'utf8')) as { interactions: HttpInteraction[] };

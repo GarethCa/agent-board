@@ -1,23 +1,20 @@
-// Whether an agent's pane shows its terminal, its chat or its timeline, remembered per session: one choice for its
+// Whether an agent's pane shows its terminal or its chat, remembered per session: one choice for its
 // session window, pop-out and expanded tile, so switching in one carries to the others. A session with no pick shows
-// the view windows open on: the terminal, or under the Simplified design the one its setting names.
+// the terminal.
 //
 // The one place it lives is the app's local storage, shared by every window of the app. It is read each time and never
 // held between reads, so a window with no session open still sees what a pop-out picked, and a write changes only its
-// own session's entry in what is stored now. Until the first pick is stored, the chats picked before there were three
-// views are read from where they were kept, which is never written, so an older build still finds them.
+// own session's entry in what is stored now. Until the first pick is stored, the chats picked by an older
+// version are read from where it kept them, which is never written, so that build still finds them.
 
 import { useCallback, useSyncExternalStore } from 'react';
 
-/**
- * What an agent's session shows of it: its terminal (the harness's own TUI), its conversation as a chat, or (under the
- * Simplified design) its conversation as a timeline rail.
- */
-export const SESSION_VIEWS = ['chat', 'timeline', 'terminal'] as const;
+/** What an agent's session shows of it: its terminal (the harness's own TUI), or its conversation as a chat. */
+const SESSION_VIEWS = ['chat', 'terminal'] as const;
 export type SessionView = (typeof SESSION_VIEWS)[number];
 
 const STORAGE_KEY = 'agent-board.session-views';
-/** The ids of the chats picked, as kept before there were three views. */
+/** The ids of the chats picked, as an older version kept them. */
 const OLD_KEY = 'agent-board.chat-sessions';
 
 type Picks = ReadonlyMap<string, SessionView>;
@@ -30,14 +27,20 @@ const listeners = new Set<() => void>();
 
 const isView = (value: unknown): value is SessionView => SESSION_VIEWS.includes(value as SessionView);
 
-/** The stored text's picks: a session id to its view, or, as kept before there were three views, the ids of chats. */
+/** What an older version called a second view of the conversation: a pick of it reads as the chat. */
+const OLD_CONVERSATION_VIEW = 'timeline';
+
+/** The stored text's picks: a session id to its view, or, as an older version kept them, the ids of chats. */
 function parse(text: string | null): Picks {
   const picks = new Map<string, SessionView>();
   try {
     const stored: unknown = JSON.parse(text ?? '{}');
     if (Array.isArray(stored)) for (const id of stored) if (typeof id === 'string') picks.set(id, 'chat');
     if (stored !== null && typeof stored === 'object' && !Array.isArray(stored)) {
-      for (const [id, view] of Object.entries(stored)) if (isView(view)) picks.set(id, view);
+      for (const [id, kept] of Object.entries(stored)) {
+        const view: unknown = kept === OLD_CONVERSATION_VIEW ? 'chat' : kept;
+        if (isView(view)) picks.set(id, view);
+      }
     }
   } catch {
     // Unreadable text is no choices.
@@ -95,11 +98,11 @@ export function paneShows(pick: SessionView, pane: { own: boolean; agent: boolea
 /** The session a key is of: its own, or a huddle pop-up's chat. */
 const sessionOfKey = (key: string): string => (key.startsWith(POP_UP_PREFIX) ? key.slice(POP_UP_PREFIX.length) : key);
 
-/** The view picked for a session (or a huddle's pop-up, its chat's until then): `opensOn`, the terminal unless given, until one is. */
-export function chosenView(sessionId: string | undefined, opensOn: SessionView = 'terminal'): SessionView {
-  if (sessionId === undefined) return opensOn;
+/** The view picked for a session (or a huddle's pop-up, its chat's until then): the terminal until one is. */
+export function chosenView(sessionId: string | undefined): SessionView {
+  if (sessionId === undefined) return 'terminal';
   const picks = read();
-  return picks.get(sessionId) ?? picks.get(sessionOfKey(sessionId)) ?? opensOn;
+  return picks.get(sessionId) ?? picks.get(sessionOfKey(sessionId)) ?? 'terminal';
 }
 
 /** Picks a session's view and tells every pane showing it. */
@@ -142,9 +145,9 @@ export function onSessionViews(listener: () => void): () => void {
   };
 }
 
-/** A session's view and how to pick it, live across the windows of the app; `opensOn` until one is picked. */
-export function useSessionView(sessionId: string | undefined, opensOn: SessionView = 'terminal'): [SessionView, (view: SessionView) => void] {
-  const view = useSyncExternalStore(onSessionViews, () => chosenView(sessionId, opensOn), () => opensOn);
+/** A session's view and how to pick it, live across the windows of the app; the terminal until one is picked. */
+export function useSessionView(sessionId: string | undefined): [SessionView, (view: SessionView) => void] {
+  const view = useSyncExternalStore(onSessionViews, () => chosenView(sessionId), () => 'terminal' as const);
   const pick = useCallback((next: SessionView) => sessionId !== undefined && setChosenView(sessionId, next), [sessionId]);
   return [view, pick];
 }

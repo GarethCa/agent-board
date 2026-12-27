@@ -1,9 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { rmSync } from 'node:fs';
-import { launch, screen, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
-import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
-import { scratch } from './scratch.ts';
+import { screen, sessionWindow, spawnNew, tile, withApp } from './agent-helpers.ts';
+import { test } from './launch.ts';
 
 // The quick ask on an agent's tile: the fake claude's `Ask several: …` asks up to four questions and waits. The chip
 // on its tile opens the ask beside it, never the ask arriving; its answers go back in the agent's waiting call.
@@ -13,30 +11,6 @@ const QUESTIONS = 'Ask several: Which store? | Redis | SQLite ;; Keep the old li
 const chip = (window: Page) => window.getByTestId('ask-chip');
 const quickAsk = (window: Page) => window.getByTestId('quick-ask');
 
-/** Runs `body` with the app open on a fresh repo zone whose agents run the fake claude's `ask-plan` scenario. */
-async function withApp(body: (window: Page) => Promise<void>): Promise<void> {
-  const setup = scratch('ask-plan');
-  const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, setup.env);
-  try {
-    await pickFolderNext(app, setup.repo);
-    await browseForZone(window);
-    await body(window);
-  } finally {
-    await app.close();
-    await removeDataDir(dataDir);
-    rmSync(setup.dir, { recursive: true, force: true });
-  }
-}
-
-/** Starts an agent in the repo's zone with `prompt`, and returns it. */
-async function spawn(page: Page, prompt: string): Promise<Agent> {
-  const before = await page.evaluate(() => window.agentBoard.agents.list());
-  await spawnAgent(page, 'monorepo', prompt);
-  const after = await page.evaluate(() => window.agentBoard.agents.list());
-  return after.find((agent) => !before.some((known) => known.sessionId === agent.sessionId))!;
-}
-
 /** Opens the agent's session window, to read what its waiting call was answered with. */
 async function openSession(window: Page, agent: Agent) {
   await tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`)).dblclick();
@@ -45,7 +19,7 @@ async function openSession(window: Page, agent: Agent) {
 
 test('the chip on an asking tile opens its ask, stepped through by key, and Send answers the waiting agent', async () => {
   await withApp(async (window) => {
-    const agent = await spawn(window, QUESTIONS);
+    const agent = await spawnNew(window, QUESTIONS);
 
     // The tile says it asks, with a dot for each question; nothing opens by itself.
     await expect(chip(window)).toBeVisible();
@@ -97,7 +71,7 @@ test('the chip on an asking tile opens its ask, stepped through by key, and Send
 
 test('two questions in words each start empty, and ↵ on ⋯ opens its menu rather than sending', async () => {
   await withApp(async (window) => {
-    await spawn(window, 'Ask several: Anything else? ;; Any risks?');
+    await spawnNew(window, 'Ask several: Anything else? ;; Any risks?');
     await chip(window).click();
     const first = quickAsk(window).getByLabel('Anything else?');
     await expect(first).toBeFocused();
@@ -122,7 +96,7 @@ test('two questions in words each start empty, and ↵ on ⋯ opens its menu rat
 
 test('⋯ › Put on the board turns the ask into a steps card, whose Send answers the agent still waiting', async () => {
   await withApp(async (window) => {
-    const agent = await spawn(window, QUESTIONS);
+    const agent = await spawnNew(window, QUESTIONS);
     await chip(window).click();
     await window.keyboard.press('1');
 

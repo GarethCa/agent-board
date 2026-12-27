@@ -1,7 +1,8 @@
 import { randomBytes } from 'node:crypto';
 import { isAbsolute, join } from 'node:path';
 import type { DatabaseSync, SQLInputValue } from 'node:sqlite';
-import { invalidParams, optionalBooleanParam, optionalStringParam, paramsObject, stringParam } from './params.ts';
+import { transaction } from './db-transaction.ts';
+import { absolutePathParam, colorParam, invalidParams, optionalBooleanParam, optionalStringParam, paramsObject, stringParam } from './params.ts';
 import { BOARD_DELETE_UNDO_MS, BOARD_KINDS, BOARDS_ERROR, lastUsedBoard, MAX_BOARD_ICON, MAX_BOARD_NAME, ZONE_COLORS, type Board, type BoardKind, type BoardSummary, type DaemonEvent, type DeleteBoardResult, type DaemonMethods, type MoveToBoardResult, type ArrangeSpacing, type BoardPausePreview } from './protocol.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import { AGENT_TILE_SIZE, tileSlot, zoneGrid } from './board-layout.ts';
@@ -23,6 +24,10 @@ export interface MovedRows {
 
 /** What deleting and moving do outside this table: the daemon's own removals, and the updates moved rows send. */
 export interface BoardEffects {
+  /** How many of the agents and shells on the board are held behind an Undo of their own: to the user, off it already. */
+  held(boardId: string): { agents: number; shells: number };
+  /** Removes those now, their Undo with them. */
+  removeHeld(boardId: string): Promise<void>;
   /** Removes a zone as `zone.remove` does, its own clean-up included. */
   removeZone(id: string): unknown;
   /** Deletes an item as `item.delete` does, its connectors included. */
@@ -109,6 +114,8 @@ export interface Boards {
   get(id: string): Board;
   /** Whether the board is hidden by a delete that can still be undone. */
   hidden(id: string): boolean;
+  /** The board the app shows: the one last opened, else the first. */
+  shown(): Board | undefined;
   /**
    * The board a new row goes on: the one given, else its zone's, else its agent's, else the board last opened, else the
    * first. A board given that isn't its zone's is refused.
@@ -146,6 +153,12 @@ function newBoardId(now = Date.now()): string {
 /** Refuses a flow board where a zone, agent, shell or item would go: it holds only intake flows. */
 function notFlowBoard(board: { name: string; kind: string }): void {
   if (board.kind === 'flow') throw invalidParams(`${board.name} is a flow board: it holds intake flows, not zones, agents, shells or items`);
+}
+
+/** The first of the zone colours with the fewest `rows`, each a colour and how many have it. */
+export function leastUsedColor(rows: unknown[]): string {
+  const uses = new Map((rows as { color: string; n: number }[]).map((row) => [row.color, row.n]));
+  return ZONE_COLORS.reduce((best, color) => ((uses.get(color) ?? 0) < (uses.get(best) ?? 0) ? color : best));
 }
 
 /**
@@ -277,10 +290,6 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
     broadcast({ type: 'boards.changed', boards: list() });
     return id === undefined ? undefined : get(id);
   };
-  const leastUsedColor = () => {
-    const uses = new Map((colorUse.all() as { color: string; n: number }[]).map((row) => [row.color, row.n]));
-    return ZONE_COLORS.reduce((best, color) => ((uses.get(color) ?? 0) < (uses.get(best) ?? 0) ? color : best));
-  };
   const boardFor = boardPlacer(db);
 
   /** Runs `run` in a transaction that is always rolled back: what it would do, with nothing done. */
@@ -290,18 +299,6 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
       return run();
     } finally {
       db.exec('ROLLBACK');
-    }
-  };
-
-  const transaction = <T>(run: () => T): T => {
-    db.exec('BEGIN');
-    try {
-      const result = run();
-      db.exec('COMMIT');
-      return result;
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
     }
   };
 
@@ -592,6 +589,11 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
     const last = selectView.get(LAST_BOARD) as { value: string } | undefined;
     return last === undefined ? undefined : (JSON.parse(last.value) as unknown);
   };
+  /** The one of `boards` the app shows: the one last opened, else the first. */
+  const shownOf = (boards: readonly Board[]): Board | undefined => {
+    const last = shownBoard();
+    return boards.find((board) => board.id === last) ?? boards[0];
+  };
   /** Shows `next` (by default the board used last) in place of `id` if `id` is the one shown: the board shown then, else null. */
   const showNextIfShown = (id: string, next = lastUsedBoard(list(), id)!.id): string | null => {
     if (shownBoard() !== id) return null;
@@ -603,10 +605,14 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
     notFlowBoard(board);
     return board;
   };
-  /** Refuses while agents or shells are on the board, and (`all`) zones or items, which should have gone by then. */
+  /**
+   * Refuses while agents or shells are on the board, but for ones the user deleted (`held`) until they are removed, and
+   * (`all`) zones or items, which should have gone by then.
+   */
   const checkEmpty = (board: Board, all: boolean) => {
     const on = tiles.get(board.id) as { agents: number; shells: number; zones: number; items: number };
-    const left = [plural(on.agents, 'agent'), plural(on.shells, 'shell'), ...(all ? [plural(on.zones, 'zone'), plural(on.items, 'item')] : [])];
+    const held = all ? { agents: 0, shells: 0 } : effects.held(board.id);
+    const left = [plural(on.agents - held.agents, 'agent'), plural(on.shells - held.shells, 'shell'), ...(all ? [plural(on.zones, 'zone'), plural(on.items, 'item')] : [])];
     const named = left.filter((each) => each !== null);
     if (named.length > 0) throw new RpcMethodError(BOARDS_ERROR.notEmpty, `${board.name} still has ${named.join(', ')}: move them or close them first`);
   };
@@ -626,11 +632,14 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
     checkEmpty(board, false);
     const landed = had === undefined ? [] : [...whatIsOn(board.id)].filter((each) => !had.has(each));
     if (landed.length > 0) throw new RpcMethodError(BOARDS_ERROR.notEmpty, `${landed.join(', ')} landed on ${board.name} since it was deleted`);
+    // Only now that the board is sure to go. One whose removal is refused is back on it, and keeps it.
+    await effects.removeHeld(board.id);
+    checkEmpty(board, false);
     for (const { id } of zonesOn.all(board.id) as { id: string }[]) await effects.removeZone(id);
     for (const { id } of itemsOn.all(board.id) as { id: string }[]) await effects.removeItem(id);
     if (board.kind === 'flow') await effects.removeFlows(board.id);
     // Checked again with the delete in one step: something may have landed on the board while its zones went.
-    return transaction(() => {
+    return transaction(db, () => {
       checkEmpty(board, true);
       remove.run(board.id);
       deleteView.run(`camera:${board.id}`);
@@ -671,6 +680,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
   const closeKeepingWhiteboards = async (board: Board) => {
     const whiteboards = () => (whiteboardsOn.all(board.id) as { id: string }[]).map((row) => row.id);
     const own = new Set(whiteboards());
+    await effects.removeHeld(board.id);
     await closeEverything(board.id);
     await effects.whiteboardsSettled();
     const items = whiteboards().filter((id) => !own.has(id));
@@ -717,7 +727,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
     const target = () => {
       if (newName === undefined) return boardOfZones(get(stringParam(fields, 'to'))).id;
       const id = newBoardId();
-      insert.run(id, newName, null, leastUsedColor(), null, null, installId, 'board');
+      insert.run(id, newName, null, leastUsedColor(colorUse.all()), null, null, installId, 'board');
       return id;
     };
     const asked: MovedRows = { zones: idsParam(fields, 'zones'), agents: idsParam(fields, 'agents'), shells: idsParam(fields, 'shells'), items: idsParam(fields, 'items') };
@@ -730,7 +740,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
         return { to: get(to), moved: shown(moved), crew, pruned: crossings(moved), undo: null };
       });
     }
-    const { to, moved, crew, crossing, undo } = transaction(() => {
+    const { to, moved, crew, crossing, undo } = transaction(db, () => {
       const to = target();
       const done = moveItems(to, asked, withCrew!);
       place(to, done.moved);
@@ -769,6 +779,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
     list,
     get,
     hidden,
+    shown: () => shownOf(list()),
     boardFor,
     close: async () => {
       await Promise.all([...deleting.keys()].map(finishDelete));
@@ -777,14 +788,12 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
       'boards.list': () => list(),
       'boards.summary': (): BoardSummary[] => {
         const boards = list();
-        const last = selectView.get(LAST_BOARD) as { value: string } | undefined;
-        const lastId = last === undefined ? undefined : (JSON.parse(last.value) as unknown);
-        const open = boards.find((board) => board.id === lastId) ?? boards[0];
+        const open = shownOf(boards);
         return boards.map((board) => ({ id: board.id, name: board.name, kind: board.kind, muted: board.muted, paused: board.pausedAt !== null, open: board === open }));
       },
       'boards.create': (params) => {
         const fields = paramsObject(params);
-        const look = boardLook(fields, { color: leastUsedColor(), icon: null });
+        const look = boardLook(fields, { color: leastUsedColor(colorUse.all()), icon: null });
         const where = defaultPlace(fields, { repo: null, folder: null });
         const kind = fields.kind === undefined ? 'board' : fields.kind;
         if (!BOARD_KINDS.includes(kind as BoardKind)) throw invalidParams(`kind must be one of ${BOARD_KINDS.join(', ')}`);
@@ -807,7 +816,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
         if (!Array.isArray(ids) || ids.length !== known.length || new Set(ids).size !== ids.length || !ids.every((id) => known.includes(id as string))) {
           throw invalidParams('ids must name every board once');
         }
-        transaction(() => ids.forEach((id, position) => setPosition.run(position, id as string)));
+        transaction(db, () => ids.forEach((id, position) => setPosition.run(position, id as string)));
         changed();
         return list();
       },
@@ -873,7 +882,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
         const token = stringParam(paramsObject(params), 'undo');
         const record = undos.get(token);
         if (record === undefined) throw new RpcMethodError(BOARDS_ERROR.undoGone, 'that move is too old to put back, or already was');
-        const restored = transaction(() => undoMove(record));
+        const restored = transaction(db, () => undoMove(record));
         undos.delete(token);
         effects.announce(restored);
         return { restored: shown(restored) };
@@ -918,15 +927,13 @@ function requiredBoolean(fields: Record<string, unknown>, name: string): boolean
 function boardLook(fields: Record<string, unknown>, current: { icon: string | null; color: string }): { icon: string | null; color: string } {
   const icon = fields.icon === undefined ? current.icon : fields.icon === null ? null : stringParam(fields, 'icon').trim() || null;
   if (icon !== null && [...icon].length > MAX_BOARD_ICON) throw invalidParams('icon must be an emoji or a letter');
-  const color = fields.color === undefined ? current.color : stringParam(fields, 'color').toLowerCase();
-  if (!/^#[0-9a-f]{6}$/.test(color)) throw invalidParams(`color must be #rrggbb, got ${color}`);
+  const color = fields.color === undefined ? current.color : colorParam(fields);
   return { icon, color };
 }
 
 /** A board's default repo and folder from params, each kept when not given; no repo has no folder. */
 function defaultPlace(fields: Record<string, unknown>, current: { repo: string | null; folder: string | null }): { repo: string | null; folder: string | null } {
-  const repo = fields.defaultRepo === undefined ? current.repo : fields.defaultRepo === null ? null : stringParam(fields, 'defaultRepo');
-  if (repo !== null && !isAbsolute(repo)) throw invalidParams(`defaultRepo must be absolute, got ${repo}`);
+  const repo = fields.defaultRepo === undefined ? current.repo : fields.defaultRepo === null ? null : absolutePathParam(fields, 'defaultRepo');
   const folder = fields.defaultFolder === undefined ? current.folder : fields.defaultFolder === null ? null : (optionalStringParam(fields, 'defaultFolder') ?? null);
   if (folder !== null && (isAbsolute(folder) || folder.split('/').includes('..'))) throw invalidParams(`defaultFolder must be inside the repo, got ${folder}`);
   return repo === null ? { repo: null, folder: null } : { repo, folder: folder === '' ? null : folder };

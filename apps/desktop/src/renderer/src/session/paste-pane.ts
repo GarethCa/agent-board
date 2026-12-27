@@ -1,4 +1,4 @@
-import { pastedImages } from './composer-input';
+import { attachmentTools, pastedFiles } from './attachments';
 import { isTyping } from '../keys/typing';
 
 /** The panes an agent's session shows in: the session window over the board, and a tile expanded in place on it. */
@@ -49,8 +49,8 @@ function route(event: ClipboardEvent, pane: Element): void {
   const view = viewIn(pane);
   if (view === undefined) return;
   if (view instanceof HTMLTextAreaElement) {
-    if (pastedImages(data).length > 0) return void view.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
-    // The composer's own paste handles images. Text goes in through the editing command, not a value set, so it keeps
+    if (pastedFiles(data, attachmentTools.pathOf).length > 0) return void view.dispatchEvent(new ClipboardEvent('paste', { clipboardData: data, bubbles: true, cancelable: true }));
+    // The composer's own paste handles files. Text goes in through the editing command, not a value set, so it keeps
     // the field's undo and React's onChange.
     view.focus();
     document.execCommand('insertText', false, data.getData('text/plain'));

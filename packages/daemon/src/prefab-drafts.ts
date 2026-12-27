@@ -19,7 +19,7 @@ import {
   type DaemonMethods,
   type OrchestratorSpawned,
   type OrchestratorSpawnParams,
-  type PrefabAssumption,
+  type Assumption,
   type PrefabDraft,
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
@@ -53,7 +53,7 @@ export interface PrefabDraftOptions<Context> extends BoardCallerSources {
 const graphIds = (prefab: CrewPrefab): Set<string> => new Set([...prefab.members, ...(prefab.inputs ?? []), ...(prefab.gates ?? [])].map((node) => node.id));
 
 /** One line of a drafter's assumptions, as it gave it: a line, or `{ text, about }`. */
-function assumption(raw: unknown, ids: ReadonlySet<string>): PrefabAssumption {
+function assumption(raw: unknown, ids: ReadonlySet<string>): Assumption {
   const fields = typeof raw === 'string' ? { text: raw } : raw !== null && typeof raw === 'object' && !Array.isArray(raw) ? (raw as Record<string, unknown>) : undefined;
   if (fields === undefined || typeof fields.text !== 'string') throw invalidParams('an assumption is a line of text, or an object of text and about');
   const text = fields.text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
@@ -96,7 +96,7 @@ export function createPrefabDrafts(db: DatabaseSync) {
   const draftOf = (row: DraftRow): PrefabDraft => ({
     id: row.id,
     prefab: parsePrefab(row.body),
-    assumptions: JSON.parse(row.assumptions) as PrefabAssumption[],
+    assumptions: JSON.parse(row.assumptions) as Assumption[],
     drafter: { tileId: row.drafter_tile, name: row.drafter_name },
     closesDrafter: row.closes_drafter === 1,
     createdAt: row.created_at,
@@ -130,7 +130,7 @@ export function createPrefabDrafts(db: DatabaseSync) {
           const ids = graphIds(prefab);
           const assumptions = given.map((each) => assumption(each, ids));
           if ((count.get() as { n: number }).n >= MAX_PREFAB_DRAFTS) {
-            throw invalidParams(`the user has ${MAX_PREFAB_DRAFTS} prefab drafts waiting already: ask them to open or delete some in Settings › Prefabs › Drafts`);
+            throw invalidParams(`the user has ${MAX_PREFAB_DRAFTS} prefab drafts waiting already: ask them to open or delete some in Settings › Crew library › Drafts`);
           }
           // Only an agent the user started to draft closes as its draft opens, and only from its own live session.
           const agent = who.kind === 'agent' ? options.agents.get(who.tileId) : undefined;
@@ -161,8 +161,8 @@ export function createPrefabDrafts(db: DatabaseSync) {
         },
         'prefabDraft.remove': async (params, connection) => {
           const id = stringParam(paramsObject(params), 'id');
-          const row = selectOne.get(id) as DraftRow | undefined;
-          if (row === undefined || remove.run(id).changes === 0) throw invalidParams(`there is no prefab draft ${id}: it was saved or deleted`);
+          const row = rowNamed(id);
+          remove.run(id);
           options.broadcast({ type: 'prefabDraft.removed', id });
           // Deleted unopened, a drafter started for it is done too.
           if (row.closes_drafter === 1) await doneDrafting(row.drafter_tile, connection);

@@ -3,12 +3,11 @@
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { createIntakeEngine, IntakeDestinationGone, type IntakeOutcomeInput, type IntakeOutcomeResult } from '../src/intake-engine.ts';
-import { createIntakeStore, intakeHandlers, type IntakeStore } from '../src/intake-flows.ts';
+import { intakeHandlers, type IntakeStore } from '../src/intake-flows.ts';
 import { intakeFlowLive } from '../src/intake-live.ts';
-import { migrate } from '../src/migrate.ts';
 import type { DaemonEvent, IntakeFlow, IntakeGraph, IntakeItem } from '../src/protocol.ts';
-import { createFakeClock, type FakeClock } from './fake-clock.ts';
-import { insertFlowBoard } from './helpers.ts';
+import type { FakeClock } from './fake-clock.ts';
+import { intakeStore } from './helpers.ts';
 
 /** Checks each item first, then sorts it: bugs start huddles through a limit of one at a time, the rest wait for the user. */
 const GRAPH: IntakeGraph = {
@@ -78,12 +77,7 @@ describe('a held item the user lets go', () => {
   const trail = (itemId: string) => store.steps(itemId).map((step) => [step.kind, step.nodeId, step.answer, step.reason]);
 
   beforeEach(() => {
-    db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    migrate(db);
-    insertFlowBoard(db);
-    clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
-    store = createIntakeStore(db, clock);
+    ({ db, clock, store } = intakeStore('2026-11-29T09:00:00Z'));
     events = [];
     asked = [];
     huddle = () => STARTED;

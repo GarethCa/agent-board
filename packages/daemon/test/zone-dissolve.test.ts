@@ -7,7 +7,7 @@ const zone = { id: 'z', name: 'Strays', kind: 'unbound', repoRoot: null, clone: 
 const tile = (id: string, position: { x: number; y: number } | null) => ({ id, sessionId: id, zoneId: 'z', position: position && { ...position, z: null } });
 
 /** Hosts whose moves are rows of one table, so that a rollback can be seen. */
-function setup(removeZone: () => Promise<unknown>, options: { zone?: Zone; agentRepos?: string[]; removeClone?: (path: string) => Promise<void>; worktrees?: string[]; others?: Zone[] } = {}) {
+function setup(removeZone: () => Promise<unknown>, options: { zone?: Zone; agentRepos?: string[]; removeClone?: (path: string) => Promise<void>; worktrees?: string[]; removeHeld?: (path: string) => void; others?: Zone[] } = {}) {
   const db = new DatabaseSync(':memory:');
   db.exec("CREATE TABLE places (id TEXT PRIMARY KEY, zone TEXT, x REAL, y REAL); INSERT INTO places VALUES ('a', 'z', 10, 20), ('s', 'z', 30, 40), ('e', 'z', NULL, NULL)");
   const events: DaemonEvent[] = [];
@@ -33,6 +33,9 @@ function setup(removeZone: () => Promise<unknown>, options: { zone?: Zone; agent
     },
     broadcast: (event) => events.push(event),
     removeZone,
+    // Those of `agentRepos` are held while there is a way to remove them.
+    held: (sessionId) => options.removeHeld !== undefined && sessionId.startsWith('r'),
+    removeHeld: async (path) => options.removeHeld?.(path),
     removeClone: options.removeClone ?? (async () => {}),
     linkedWorktrees: async () => options.worktrees ?? [],
   });
@@ -94,6 +97,21 @@ describe('zone.dissolve', () => {
     // Without deleting the clone it dissolves as ever: the agent keeps its worktree.
     await handlers['zone.dissolve']({ id: 'z' }, undefined);
     expect(removed).toEqual(['z']);
+  });
+
+  it('removes the held agents of a clone only once it is sure to be deleted', async () => {
+    const [agentRepos, removed]: [string[], string[]] = [['/repos/acme/app'], []];
+    const removeHeld = (path: string) => {
+      removed.push(path);
+      agentRepos.length = 0;
+    };
+    const refused = setup(async () => {}, { zone: clone, agentRepos, removeHeld, worktrees: ['/worktrees/kept'] });
+    await expect(refused.handlers['zone.dissolve']({ id: 'z', deleteClone: true }, undefined)).rejects.toThrow(/\/worktrees\/kept/);
+    expect(removed).toEqual([]);
+
+    const { handlers } = setup(async () => {}, { zone: clone, agentRepos, removeHeld });
+    await expect(handlers['zone.dissolve']({ id: 'z', deleteClone: true }, undefined)).resolves.toEqual({ cloneError: null });
+    expect(removed).toEqual(['/repos/acme/app']);
   });
 
   it('refuses to delete the clone of a zone that is not one', async () => {

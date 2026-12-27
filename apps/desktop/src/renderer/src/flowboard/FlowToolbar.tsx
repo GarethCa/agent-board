@@ -1,7 +1,6 @@
 // A flow board's toolbar: the main board's creation toolbar, in its place and made of its parts, with the flow tools
 // where that has New agent and Shell. How a drag acts, then the steps to add, then a new flow.
 import { Ban, Bot, ChevronDown, CirclePlus, Gauge, Hand, ListChecks, Plus, Signpost, Spline, Sparkles, Split, Webhook, type LucideIcon } from 'lucide-react';
-import { useSimplified } from '../design';
 import { PointerTools, type PointerMode } from '../chrome/toolbar-parts';
 import { Button, Island, IslandSeparator, Menu, ToolButton, type MenuEntry } from '../ui';
 import { ADD_HINTS, ADD_NAMES, type AddKind } from './flow-board-edit';
@@ -18,7 +17,7 @@ const ADDS: readonly { kind: AddKind; icon: LucideIcon }[] = [
   { kind: 'hold', icon: Hand },
   { kind: 'drop', icon: Ban },
 ];
-/** Those with a button of their own in Classic: where items come from and what decides. Where they end is in More to add. */
+/** Those with a button of their own: where items come from and what decides. Where they end is in More to add. */
 const OWN_BUTTONS = 5;
 
 /** What the toolbar adds, and to where. */
@@ -65,7 +64,7 @@ export function nextEntries(likely: AddKind, onAdd: (kind: AddKind) => void, onJ
   ];
 }
 
-/** Every step to add in one menu: the Simplified design's, and Classic's where the top row is too narrow for the buttons. */
+/** Every step to add in one menu, where the top row is too narrow for the buttons. */
 function AddMenu({ adds }: { adds: FlowAdds }) {
   return (
     <span className="create-toolbar-draw">
@@ -105,25 +104,18 @@ interface FlowToolbarProps {
 }
 
 export function FlowToolbar({ mode, onMode, adds }: FlowToolbarProps) {
-  const simplified = useSimplified();
   return (
     <Island className="create-toolbar island-top-centre" data-testid="flow-board-tools" role="toolbar" aria-label="Edit flows">
       <PointerTools mode={mode === 'hand' ? 'hand' : 'select'} onMode={onMode} box={false} />
       {adds !== undefined && (
         <>
           <IslandSeparator />
-          {simplified ? (
+          <span className="create-toolbar-drawing">
+            <AddButtons adds={adds} />
+          </span>
+          <span className="create-toolbar-drawing-folded">
             <AddMenu adds={adds} />
-          ) : (
-            <>
-              <span className="create-toolbar-drawing">
-                <AddButtons adds={adds} />
-              </span>
-              <span className="create-toolbar-drawing-folded">
-                <AddMenu adds={adds} />
-              </span>
-            </>
-          )}
+          </span>
           <IslandSeparator />
           <Button variant="primary" icon={<Plus />} aria-label="New flow" tooltip="Add a flow, with a name of its own" onClick={adds.onNewFlow}>
             <span className="create-toolbar-word">New flow</span>

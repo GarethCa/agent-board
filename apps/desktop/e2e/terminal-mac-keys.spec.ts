@@ -52,7 +52,7 @@ test("⌘⌫ in a terminal clears its line and doesn't delete the selected tile,
     await newShell(window);
     const shell = window.getByTestId('shell-tile');
     // The new shell opens in a window over the board; closing it leaves the tile, which the click selects.
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await shell.click();
     const node = window.locator('.react-flow__node.selected');
     await expect(node).toHaveCount(1);

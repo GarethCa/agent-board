@@ -16,6 +16,7 @@ import { openAddZone, OWN_TAB, removeDataDir, tempDataDir, test } from './launch
 import { ignorePointer, RENDER_ARGS, RENDER_ENV, settle, VIEWPORT } from './render.ts';
 import { scratch } from './scratch.ts';
 import { putDocsOnBoard, showTileParts } from './settings-helpers.ts';
+import { startAgent } from './huddle-helpers.ts';
 
 // The README's screenshots, made by `pnpm readme:screenshots`. The app runs on the fake claude with a seeded demo
 // board, drawn the way the visual spec draws it (./render.ts: software rendering, one device pixel per CSS pixel, motion
@@ -128,7 +129,7 @@ test('the README screenshots: the board, an expanded tile, the session window, t
     await expect(screen(window)).toContainText('12 passed');
     await pinRandomLooks(window);
     await shoot(window, 'session-window');
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
 
     await setClickOpens(window, 'Expand in place');
     // The tile expanded in place pushes the api-service zone up above it, and that zone's sticky would land under the
@@ -374,7 +375,7 @@ test('the README screenshots: flows, the review doc and the chat view', async ()
     const coderTile = page.locator(`[data-testid="agent-tile"][data-session-id="${coder.sessionId}"]`);
     // Its buttons take a click once the pointer is on it.
     await coderTile.hover();
-    await tileAction(coderTile, 'Review its work', 'Review & gate');
+    await tileAction(coderTile, 'Review its work', 'Agent');
     const reviewer = page.locator('[data-testid="agent-tile"][data-reviewer]');
     await expect(reviewer).toHaveAttribute('data-state', 'done', { timeout: 60_000 });
     await expect.poll(async () => (await page.evaluate(() => window.agentBoard.reviews.list()))[0]?.status).toBe('ready');
@@ -429,14 +430,14 @@ test('the README screenshots: flows, the review doc and the chat view', async ()
 
     // The review doc is a tab of the implementer's window.
     await coderTile.hover();
-    await tileAction(coderTile, 'Open review', 'Review & gate');
+    await tileAction(coderTile, 'Open review', 'Agent');
     const win = sessionWindow(page);
     await expect(win.getByRole('tab', { name: 'Review · round 1' })).toHaveAttribute('aria-selected', 'true');
     await expect(win.getByTestId('review-verdict')).toContainText('Changes requested');
     await pinRandomLooks(page);
     await pinPaths(page);
     await shoot(page, 'review-doc');
-    await win.getByRole('button', { name: 'Close session window' }).click();
+    await win.getByRole('button', { name: 'Back to its tile' }).click();
 
     // The chat view reads the agent's transcript.
     await coderTile.dblclick();
@@ -785,9 +786,9 @@ test('the README screenshots: a session window with two panes, a PR tab and a we
     await pinPullRequestLooks(page, agent.branch);
     await shoot(page, 'session-panes');
 
-    // A web tab from + › Web…, showing the agent's dev server.
+    // A web tab from + › Web page…, showing the agent's dev server.
     await agentPane.getByRole('button', { name: 'New tab' }).click();
-    await page.getByRole('menuitem', { name: /^Web…/ }).click();
+    await page.getByRole('menuitem', { name: /^Web page…/ }).click();
     const address = page.getByTestId('web-address');
     await expect(address).toBeFocused();
     await address.fill(devUrl);
@@ -920,14 +921,6 @@ const addZone = (page: Page, path: string, size: { x?: number; y?: number; width
     },
     { path, params: { x: 0, y: 0, ...size, color } },
   );
-
-/** Starts an agent through the daemon: in a zone, as a huddle's chat or one of its helpers. */
-const startAgent = (page: Page, params: { zoneId: string; prompt: string; name?: string; position?: { x: number; y: number }; huddleChat?: boolean; huddle?: string; role?: string }) =>
-  page.evaluate(async (asked) => {
-    const result = await window.agentBoard.agents.spawn({ ...asked, cols: 100, rows: 30 });
-    if (result.status !== 'started') throw new Error(result.message);
-    return result.agent;
-  }, params);
 
 /** Launches the app on the fake claude steered by each agent's name (`scenarioPicker`), drawn for the README. */
 async function launchForShots(more: Record<string, string> = {}): Promise<{ dir: string; dataDir: string; app: Awaited<ReturnType<typeof launch>>['app']; page: Page }> {
@@ -1171,7 +1164,7 @@ test('the README screenshots: a crew started from a prefab, the crew library and
     await page.getByRole('button', { name: 'Fit View' }).click();
     await stillBoard(page);
     // The zone's plus: a prefab picked, its task typed, the crew started.
-    await page.getByRole('button', { name: 'Blank huddle or prefab' }).click();
+    await page.getByRole('button', { name: 'More ways to start' }).click();
     await page.getByRole('menuitem', { name: /^Implementer \+ reviewer/ }).click();
     const box = page.getByRole('dialog', { name: 'Start a crew', exact: true });
     await box.getByRole('textbox', { name: 'Prompt' }).fill('Add CSV exports');

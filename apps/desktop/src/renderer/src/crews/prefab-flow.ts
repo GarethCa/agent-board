@@ -7,12 +7,14 @@ import {
   REVIEWER_ROLES,
   type CrewPrefab,
   type Harness,
+  type LibraryPrefab,
   type PrefabGate,
   type PrefabInput,
   type PrefabInputKind,
   type PrefabLine,
   type PrefabMember,
 } from '@agent-board/daemon/protocol';
+import { upperFirst } from '../upper-first';
 
 /** How heavy a prefab runs, on its card: `no loop`, `lead decides`, `3 rounds`. */
 export function prefabWeight(prefab: Pick<CrewPrefab, 'members' | 'roundLimit'>): string {
@@ -21,12 +23,26 @@ export function prefabWeight(prefab: Pick<CrewPrefab, 'members' | 'roundLimit'>)
   return `${prefab.roundLimit} ${prefab.roundLimit === 1 ? 'round' : 'rounds'}`;
 }
 
+/** What each built-in gets you, shorter than its card's purpose, for a menu's row. */
+const BUILT_IN_WORDS: Readonly<Record<string, string>> = {
+  'Implementer + reviewer': 'One builds, one checks until it approves',
+  'Implementer + code + design reviewers': 'One builds, two check: the code and the design',
+  'Spike + reviewer': 'A quick answer, then a check of it',
+  'Lead and crew': 'A lead that runs a builder and a reviewer',
+  Huddle: 'One chat that builds and starts its reviewer',
+  'Design, build, review': 'One chat that runs a designer, a builder and a reviewer',
+};
+
+/** A few words on what a prefab gets you, under its name in a menu: one of yours says its purpose, or else who is in it. */
+export const prefabWords = (prefab: Pick<LibraryPrefab, 'name' | 'builtIn' | 'purpose' | 'members'>): string =>
+  (prefab.builtIn ? BUILT_IN_WORDS[prefab.name] : undefined) ?? (prefab.purpose || prefab.members.map(memberLabel).join(', '));
+
 /** What a member does and when, as the prompt box lists it. */
-export function memberRun(member: PrefabMember, prefab: Pick<CrewPrefab, 'members'>, technical = true): { does: string; detail: string; when: string } {
+export function memberRun(member: PrefabMember, prefab: Pick<CrewPrefab, 'members'>): { does: string; detail: string; when: string } {
   const first = promptMember(prefab);
   if (member.starts === 'prompt') {
     if (isOrchestratorRole(member.role)) return { does: 'runs the crew', detail: 'Gets your prompt, then starts its crew.', when: 'starts now' };
-    const detail = technical ? 'Gets your prompt, on a new branch in its own worktree.' : 'Gets your prompt, and works on its own copy of the code.';
+    const detail = 'Gets your prompt, on a new branch in its own worktree.';
     return { does: member.role === 'implementer' ? 'builds it' : 'works on it', detail, when: 'starts now' };
   }
   if (member.starts === 'lead') return { does: 'works for the lead', detail: 'Starts when the lead has work ready for it.', when: 'by the lead' };
@@ -51,7 +67,7 @@ export const MAX_PREFAB_NAME = 48;
 export function memberLabel(member: Pick<PrefabMember, 'id' | 'name'>): string {
   if (member.name !== null && member.name.trim() !== '') return member.name.trim();
   const words = member.id.replace(/-/g, ' ');
-  return words.charAt(0).toUpperCase() + words.slice(1);
+  return upperFirst(words);
 }
 
 /** Its model and reasoning, as under its bubble, leaving out what is its default: `opus · high`, `high`, `Its defaults`. */
@@ -407,8 +423,6 @@ export function memberBranch(members: readonly PrefabMember[], id: string): 'own
 
 const unique = <T>(items: readonly T[]): T[] => [...new Set(items)];
 
-const capital = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
-
 /** The graph in words, as under the board: where work comes from, who gets it, how each loop goes round, where it stops. */
 export function graphSentence(prefab: GraphPrefab): Words[] {
   const members = new Map(prefab.members.map((member) => [member.id, member]));
@@ -447,7 +461,7 @@ export function graphSentence(prefab: GraphPrefab): Words[] {
       const pending = into(id).some((line) => line.way !== 'again' && members.has(line.from) && !said.has(line.from));
       if (pending) continue;
       const join = joinOf(id);
-      if (join !== '') say(' ', { text: capital(name(id)), bold: true }, ` ${join}.`);
+      if (join !== '') say(' ', { text: upperFirst(name(id)), bold: true }, ` ${join}.`);
     }
   };
   // Where the crew stops, each end once, said last of all, after every agent's work.
@@ -482,7 +496,7 @@ export function graphSentence(prefab: GraphPrefab): Words[] {
     if (said.has(id)) return;
     const branch = memberBranch(prefab.members, id);
     const join = past ? joins(id) : '';
-    say(' ', { text: capital(name(id)), bold: true }, ` gets it${join}${branch === null ? '' : `${join === '' ? '' : ','} and works on ${branch === 'own' ? 'its own branch' : 'the crew branch'}`}.`);
+    say(' ', { text: upperFirst(name(id)), bold: true }, ` gets it${join}${branch === null ? '' : `${join === '' ? '' : ','} and works on ${branch === 'own' ? 'its own branch' : 'the crew branch'}`}.`);
     subject = id;
     follow(id);
   };
@@ -516,7 +530,7 @@ export function graphSentence(prefab: GraphPrefab): Words[] {
     const work = unique(lines.filter((line) => line.lead !== true && members.has(line.to)).map((line) => line.to));
     const gate = [...ids, ...work].flatMap((each) => out(each)).find((line) => gates.has(line.to) && !said.has(line.to))?.to;
     if (work.length > 0) {
-      const whose = ids.length > 1 ? [' Their work goes to '] : subject === ids[0] ? [' Its work goes to '] : [' ', { text: capital(name(ids[0]!)), bold: true }, `${name(ids[0]!).endsWith('s') ? "'" : "'s"} work goes to `];
+      const whose = ids.length > 1 ? [' Their work goes to '] : subject === ids[0] ? [' Its work goes to '] : [' ', { text: upperFirst(name(ids[0]!)), bold: true }, `${name(ids[0]!).endsWith('s') ? "'" : "'s"} work goes to `];
       subject = work.length === 1 ? work[0]! : null;
       say(...whose, ...listed(work.map(name)), work.length === 1 ? joins(work[0]!) : '');
       if (gate === undefined) say('.');

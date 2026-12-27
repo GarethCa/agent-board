@@ -1,11 +1,10 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
 import { run } from './board-helpers.ts';
-import { launch, sessionWindow, SHELL_ENV, tileAction } from './agent-helpers.ts';
+import { launch, sessionWindow, SHELL_ENV, tileAction, clickPopOut } from './agent-helpers.ts';
 import { test, connectedDaemonPid, launchApp, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { clickClosing } from './windows.ts';
-import { clickPopOut } from './agent-helpers';
 
 const panes = (page: Page) => page.getByTestId('shell-pane');
 const controls = (page: Page) => sessionWindow(page).getByRole('navigation', { name: 'Session controls' });
@@ -126,7 +125,7 @@ test('a split shell pops out with its panes and back in, and deleting a tile wit
 
     // Deleting the tile while its panes are live asks first; Cancel keeps it, Delete anyway ends both panes. Its
     // window is closed first, as it sits over the tile; the panes keep running.
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toBeHidden();
     const tile = window.getByTestId('shell-tile');
     await tileAction(tile, 'Delete shell');

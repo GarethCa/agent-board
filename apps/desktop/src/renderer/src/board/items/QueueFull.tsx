@@ -3,14 +3,15 @@
 // one. It takes what to show and what to do as props, so the gallery draws it as the board does.
 import { useContext, useEffect, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowUpFromLine, ArrowUpToLine, Bot, Check, ClockArrowDown, ExternalLink, Hand, Play, Plus, Search, Trash2, Undo2 } from 'lucide-react';
-import { jobsFrom } from '@agent-board/daemon/queue-lines';
 import { isQueueWork, MAX_JOB_TEXT, queueKindOn, type Agent, type HistoryVersion, type QueueAudience, type QueueJob, type StepsWho } from '@agent-board/daemon/protocol';
 import { Button, IconButton, Kbd } from '../../ui';
 import { isTyping } from '../../keys/typing';
 import type { NeedsYouEntry } from '../../../../shared/needs-you';
 import { FullScreen, type FullScreenKey } from './FullScreen';
-import { editText, QueueAddBox, queueGlyph, rowChip, type JobActions } from './QueueCard';
-import { handable, isLaterRow, jobLine, nextJob, puttable } from './queue-card';
+import { editText, QueueAddBox, queueGlyph, rowChip, saveEdit, type JobActions } from './QueueCard';
+import { handable, isLaterRow, jobLine, isWaiting, nextJob } from './queue-card';
+import { focusLost } from './full-screen';
+import { OneLineEdit } from './OneLineEdit';
 import { itemKind, lookCount, needsLine } from './to-look-at';
 import { FlowLinksContext } from '../../flowboard/flow-links';
 import { trailOf } from '../../flowboard/FlowLinkChips';
@@ -51,12 +52,6 @@ export interface QueueFullProps extends JobActions {
 /** Esc in an edit or the add box cancels it, and in a search with text clears it: not the whole view. */
 const escapeStays = (focused: Element | null) =>
   focused instanceof HTMLElement && (focused.closest('.queue-full-edit, .queue-full-add') !== null || (focused.closest('.list-full-search') !== null && (focused as HTMLInputElement).value !== ''));
-
-/** The focus has gone nowhere a user put it: to the page, out of the document, or to the dialog itself. */
-function focusLost(): boolean {
-  const active = document.activeElement;
-  return !(active instanceof HTMLElement) || active === document.body || !active.isConnected || active.getAttribute('role') === 'dialog';
-}
 
 /** A queue full screen, over the board: Esc, the close button or a click outside closes it. */
 export function QueueFull(props: QueueFullProps) {
@@ -114,8 +109,7 @@ export function QueueFull(props: QueueFullProps) {
 
   const startEditing = (job: QueueJob) => setEditing({ job, text: editText(job) });
   const save = (job: QueueJob) => {
-    const line = jobsFrom(editing?.text ?? '')[0];
-    if (line !== undefined && (line.text !== job.text || line.link !== job.link)) onEdit(job, line);
+    saveEdit(job, editing?.text, onEdit);
     setEditing(undefined);
   };
   const run = (action: FullAction | SentAction | undefined) => {
@@ -411,15 +405,6 @@ function JobDetail({ job, place, audience, of, first, now, editing, onEditing, o
   const who = job.state === 'taken' ? job.takenBy : job.state === 'done' ? job.doneBy : null;
   const agent = who === null ? undefined : agentOf?.(who);
   const kind = job.link === null ? undefined : itemKind(job);
-  const fieldKeys = (event: KeyboardEvent<HTMLTextAreaElement>) => {
-    if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-      event.preventDefault();
-      onSave();
-    } else if (event.key === 'Escape') {
-      event.preventDefault();
-      onEditing(undefined);
-    }
-  };
   return (
     <article className="list-full-entry" aria-label={jobLine(job)}>
       <div className="list-full-entry-head">
@@ -436,16 +421,14 @@ function JobDetail({ job, place, audience, of, first, now, editing, onEditing, o
           {jobLine(job)}
         </button>
       ) : (
-        <textarea
+        <OneLineEdit
           className="list-full-name queue-full-edit"
           value={editing}
           maxLength={MAX_JOB_TEXT}
-          autoFocus
-          aria-label={`Edit ${jobLine(job)}`}
-          // A row is one line: a line break typed or pasted becomes a space, so nothing after it is lost.
-          onChange={(event) => onEditing(event.target.value.replace(/\s*\n\s*/g, ' '))}
-          onKeyDown={fieldKeys}
-          onBlur={onSave}
+          label={`Edit ${jobLine(job)}`}
+          onChange={onEditing}
+          onSave={onSave}
+          onCancel={() => onEditing(undefined)}
         />
       )}
       {job.link !== null && (
@@ -470,7 +453,7 @@ function JobDetail({ job, place, audience, of, first, now, editing, onEditing, o
             Done
           </Button>
         )}
-        {onLater !== undefined && puttable(job) && (
+        {onLater !== undefined && isWaiting(job) && (
           <Button size="sm" icon={<ClockArrowDown />} onClick={onLater}>
             Later
           </Button>

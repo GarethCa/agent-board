@@ -1,7 +1,6 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { isProcessAlive } from '@agent-board/daemon/pid';
-import type { SessionInfo } from '@agent-board/daemon/protocol';
-import { sessionItems, sessionWindow, SHELL_ENV } from './agent-helpers.ts';
+import { liveSessions, screen, sessionItems, sessionWindow, SHELL_ENV } from './agent-helpers.ts';
 import { test, connectedDaemonPid, launchApp, removeDataDir, tempDataDir, newShell } from './launch.ts';
 
 async function launch(dataDir: string): Promise<{ app: ElectronApplication; window: Page }> {
@@ -11,7 +10,6 @@ async function launch(dataDir: string): Promise<{ app: ElectronApplication; wind
   return { app, window };
 }
 
-const liveSessions = (page: Page): Promise<SessionInfo[]> => page.evaluate(() => window.agentBoard.sessions.list());
 
 /** Types a command into the open session window's terminal. */
 async function run(window: Page, command: string): Promise<void> {
@@ -19,8 +17,6 @@ async function run(window: Page, command: string): Promise<void> {
   await window.keyboard.type(command);
   await window.keyboard.press('Enter');
 }
-
-const screen = (window: Page) => window.getByTestId('session-terminal').locator('.xterm-rows');
 
 test('a shell session takes input, shows output and follows the window size; closing the window leaves it running', async () => {
   const dataDir = tempDataDir();
@@ -39,7 +35,7 @@ test('a shell session takes input, shows output and follows the window size; clo
     await run(window, 'stty size');
     await expect(screen(window)).toContainText(`${resized!.rows} ${resized!.cols}`);
 
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toBeHidden();
     await expect(await sessionItems(window)).toHaveCount(1);
     expect(isProcessAlive(resized!.pid)).toBe(true);
@@ -81,7 +77,7 @@ test('a session that ends while its window is closed drops off the list', async 
   try {
     await newShell(window);
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(await sessionItems(window)).toHaveCount(1);
     const [session] = await liveSessions(window);
 

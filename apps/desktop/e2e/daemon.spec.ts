@@ -50,7 +50,7 @@ test('a daemon that cannot start is reported in the window with its reason, with
     fixed.exec('PRAGMA user_version = 0');
     fixed.close();
     await window.getByRole('button', { name: 'Retry' }).click();
-    await expect(window.getByRole('button', { name: 'Zone', exact: true })).toBeVisible();
+    await expect(window.getByRole('toolbar', { name: 'Create' }).getByRole('button', { name: 'Zone', exact: true })).toBeVisible();
     await expect(window.getByRole('alert')).toHaveCount(0);
   } finally {
     await app.close();

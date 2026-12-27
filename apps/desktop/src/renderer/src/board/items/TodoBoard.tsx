@@ -2,11 +2,13 @@
 // as its list. Drag a card up or down a lane to reorder it, or to another lane to move it: into Done ticks it, out of
 // Done unticks it. The arrows move between cards, ⌥ with them moves the card.
 import { useEffect, useRef, useState, type DragEvent, type KeyboardEvent, type MouseEvent } from 'react';
-import { Check, Circle, CircleCheck, CircleDashed, Copy, Eye, Pencil, Plus, Trash2 } from 'lucide-react';
+import { Circle, CircleCheck, CircleDashed, Pencil, Plus, Trash2 } from 'lucide-react';
 import type { TodoLine } from '@agent-board/daemon/protocol';
-import { Button, ContextMenu, IconButton, type MenuEntry } from '../../ui';
+import { Button, ContextMenu, IconButton } from '../../ui';
 import { isTyping } from '../../keys/typing';
-import { Box, WriterChip, type TodoCardActions } from './TodoCard';
+import { Box, todoLineEntries, WriterChip, type TodoCardActions } from './TodoCard';
+import { focusLost } from './full-screen';
+import { OneLineEdit } from './OneLineEdit';
 import { todoFullKey } from './todo-full';
 import { boardCursor, boardLanes, cardStep, DONE_LANE_ID, laneStep, placeFor, TODO_LANE_ID, type CardTarget } from './todo-lanes';
 import { writerOf, type TodoLookup } from './todo-view';
@@ -48,9 +50,7 @@ export function TodoBoard({ lines, shown, lookup, actions, picked, onPick, addin
   useEffect(() => {
     if (refocus.current === undefined || refocus.current === lines) return;
     refocus.current = undefined;
-    const active = document.activeElement;
-    const lost = !(active instanceof HTMLElement) || active === document.body || !active.isConnected || active.getAttribute('role') === 'dialog';
-    if (lost) root.current?.querySelector<HTMLElement>('.todo-board-card[aria-current="true"]')?.focus();
+    if (focusLost()) root.current?.querySelector<HTMLElement>('.todo-board-card[aria-current="true"]')?.focus();
   });
 
   const focusCard = (id: string | undefined) => {
@@ -94,17 +94,7 @@ export function TodoBoard({ lines, shown, lookup, actions, picked, onPick, addin
     onPick(line.id);
     setMenu({ at: { x: event.clientX, y: event.clientY }, line });
   };
-  const menuEntries = (line: TodoLine): MenuEntry[] => {
-    const writer = writerOf(line.by, lookup);
-    return [
-      { label: line.done === null ? 'Tick' : 'Untick', icon: <Check />, shortcut: 'Space', onSelect: () => tick(line) },
-      { label: 'Edit', icon: <Pencil />, shortcut: '↵', onSelect: () => startEdit(line) },
-      { label: 'Copy text', icon: <Copy />, onSelect: () => actions.copy(line.text) },
-      ...(writer.kind === 'agent' && actions.showAgent ? [{ label: `Show ${writer.name}`, icon: <Eye />, onSelect: () => actions.showAgent?.(writer.sessionId) }] : []),
-      'separator',
-      { label: 'Delete', icon: <Trash2 />, shortcut: '⌫', danger: true, onSelect: () => remove(line) },
-    ];
-  };
+  const menuEntries = (line: TodoLine) => todoLineEntries(line, lookup, { ...actions, tick: () => tick(line), edit: () => startEdit(line), remove: () => remove(line) }, { remove: 'Delete' });
   const add = async () => {
     const text = draft.trim();
     if (text === '') return onAdding(false);
@@ -186,26 +176,20 @@ export function TodoBoard({ lines, shown, lookup, actions, picked, onPick, addin
           <Box done={line.done !== null} />
         </button>
         {editing?.line === line.id ? (
-          <textarea
+          <OneLineEdit
             className="todo-board-card-text todo-full-edit"
             value={editing.text}
             maxLength={500}
-            autoFocus
-            aria-label={`Edit ${line.text}`}
-            // A line is one line: a line break typed or pasted becomes a space.
-            onChange={(event) => setEditing({ line: line.id, text: event.target.value.replace(/\s*\n\s*/g, ' ') })}
-            onKeyDown={(event) => {
-              if (event.key === 'Enter' && !event.nativeEvent.isComposing) {
-                event.preventDefault();
-                // Nothing to save: the card takes the focus back now, as no saved lines will bring it.
-                if (!save(line)) focusCard(line.id);
-              } else if (event.key === 'Escape') {
-                event.preventDefault();
-                setEditing(undefined);
-                focusCard(line.id);
-              }
+            label={`Edit ${line.text}`}
+            onChange={(text) => setEditing({ line: line.id, text })}
+            onSave={(entered) => {
+              // Nothing to save: the card takes the focus back now, as no saved lines will bring it.
+              if (!save(line) && entered) focusCard(line.id);
             }}
-            onBlur={() => save(line)}
+            onCancel={() => {
+              setEditing(undefined);
+              focusCard(line.id);
+            }}
           />
         ) : (
           <>

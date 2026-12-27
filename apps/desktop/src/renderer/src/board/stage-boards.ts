@@ -10,7 +10,7 @@ import { layOutStageBoard, leads, stageBoardData, stageBoardDrop, stageBoardMemb
 import { agentNoteData } from './items/agent-note';
 import { isItemNode, type ItemNodeType } from './items/items';
 import type { TileNodeType } from './tile';
-import { AGENT_NODE_PREFIX, isSessionTile, isZone, sizeOfNode, type BoardNode } from './tiles';
+import { AGENT_NODE_PREFIX, isSessionTile, isZone, sizeOfNode, tileNodeId, type BoardNode } from './tiles';
 import type { ZoneNodeType } from './ZoneNode';
 
 /** A ticket as the block draws it: with its agents, and how many agent notes they wrote that its card stands for. */
@@ -61,13 +61,7 @@ export function withStageBoards(
     }
     const tiles = nodes.filter((node): node is TileNodeType => node.type === 'tile' && node.parentId === zone.id);
     const sizes = new Map(tiles.map((node) => [node.id, sizeOfNode(node)]));
-    const notes = new Map<string, string[]>();
-    for (const node of nodes) {
-      if (!isItemNode(node) || node.parentId !== zone.id || node.data.item.kind !== 'agent-note') continue;
-      const note = agentNoteData(node.data.item.data);
-      const owner = note.about ?? note.agent.sessionId;
-      notes.set(owner, [...(notes.get(owner) ?? []), node.id]);
-    }
+    const notes = notesByOwner(nodes, zone.id);
     const layout = layOutStageBoard({
       agents,
       zoneId: zone.id,
@@ -83,7 +77,7 @@ export function withStageBoards(
     const origin = block.position;
     for (const ticket of layout.tickets) {
       for (const sessionId of ticket.members) {
-        const id = `agent:${sessionId}`;
+        const id = tileNodeId('agent', sessionId);
         const at = layout.tiles.get(id);
         if (at === undefined) {
           drawn.set(id, { hidden: true });
@@ -113,11 +107,32 @@ export function withStageBoards(
       data: { ...zone.data, stageBoard: true },
     } as Partial<ZoneNodeType>);
   }
-  return nodes.map((node) => {
+  return drawnOver(nodes, drawn);
+}
+
+/** Whose agent's note `node` is: a lead's note about one of its crew is that agent's, as its tether says. Undefined for any other node. */
+function noteOwner(node: BoardNode): string | undefined {
+  if (!isItemNode(node) || node.data.item.kind !== 'agent-note') return undefined;
+  const note = agentNoteData(node.data.item.data);
+  return note.about ?? note.agent.sessionId;
+}
+
+/** The node ids of each agent's notes in the zone, by its session id. */
+export function notesByOwner(nodes: readonly BoardNode[], zoneId: string): Map<string, string[]> {
+  const notes = new Map<string, string[]>();
+  for (const node of nodes) {
+    const owner = node.parentId === zoneId ? noteOwner(node) : undefined;
+    if (owner !== undefined) notes.set(owner, [...(notes.get(owner) ?? []), node.id]);
+  }
+  return notes;
+}
+
+/** `nodes` with what `drawn` changes of each, by its id. */
+export const drawnOver = (nodes: readonly BoardNode[], drawn: ReadonlyMap<string, Partial<BoardNode>>): BoardNode[] =>
+  nodes.map((node) => {
     const change = drawn.get(node.id);
     return change === undefined ? node : ({ ...node, ...change } as BoardNode);
   });
-}
 
 /** Whether `node` is a session tile a stage board draws on its block, where nothing may save its place from. */
 export function stagedTile(node: BoardNode, nodes: readonly BoardNode[]): boolean {
@@ -185,11 +200,8 @@ export function newStageBoardPlace(zoneId: string, nodes: readonly BoardNode[], 
   const stays = nodes.filter((node) => {
     if (node.parentId !== zoneId || node.hidden === true) return false;
     if (node.id.startsWith(AGENT_NODE_PREFIX)) return !held.has(node.id.slice(AGENT_NODE_PREFIX.length));
-    if (isItemNode(node) && node.data.item.kind === 'agent-note') {
-      const note = agentNoteData(node.data.item.data);
-      return !held.has(note.about ?? note.agent.sessionId);
-    }
-    return true;
+    const owner = noteOwner(node);
+    return owner === undefined || !held.has(owner);
   });
   const bottom = Math.max(0, ...stays.map((node) => node.position.y + sizeOfNode(node).height));
   return { x: padding, y: stays.length === 0 ? padding : bottom + lane };

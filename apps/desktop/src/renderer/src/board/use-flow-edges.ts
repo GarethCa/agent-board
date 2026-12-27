@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { FLOW_EDGE_SHAPE_KEYS, type FlowEdge, type FlowEdgeShape } from '@agent-board/daemon/protocol';
 import type { FlowEdgeChange } from '../../../preload/api';
+import { changeBacklog } from './change-backlog';
 import type { FlowEdgeActions } from './FlowEdge';
 import { tokenNumber } from '../theme';
 import { liveHandoffs, sendOutcome, withFlowEdgeChange, withChanges, withChangesUndone } from './flow-edges';
@@ -36,16 +37,14 @@ export function useFlowEdges(
 
   // Subscribed before the list: a change that crossed it is applied again on top.
   useEffect(() => {
-    let backlog: FlowEdgeChange[] | undefined = [];
+    const backlog = changeBacklog<FlowEdgeChange>();
     let cancelled = false;
     const unsubscribe = window.agentBoard.flowEdges.onChanged((change) => {
-      if (backlog !== undefined) backlog.push(change);
-      else setEdges((current) => withFlowEdgeChange(current, change));
+      if (!backlog.hold(change)) setEdges((current) => withFlowEdgeChange(current, change));
     });
     window.agentBoard.flowEdges.list().then((listed) => {
       if (cancelled) return;
-      setEdges(backlog!.reduce(withFlowEdgeChange, listed));
-      backlog = undefined;
+      setEdges(backlog.replayOver(listed, withFlowEdgeChange));
     }, report('load the flow edges'));
     return () => {
       cancelled = true;

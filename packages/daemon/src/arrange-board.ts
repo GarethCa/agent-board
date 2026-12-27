@@ -1,7 +1,7 @@
 // Arranging the board: whole zones laid out in tidy rows a gap apart, and the tiles loose on the board gathered in rows
 // below them. What is in a zone moves with it and is never laid out afresh (that is the zone's own arrange), and the
 // notes, shapes and text loose on the board stay where they are. Pure, so every case is unit-tested.
-import { MAX_SEARCH_STEPS, overlaps, PERCH_ROOM, rotatedBounds, sizedFootprint, sizeOfZoneTile, TILE_GAP, type Point, type Rect, type ZoneTile } from './board-layout.ts';
+import { grown, MAX_SEARCH_STEPS, overlaps, PERCH_ROOM, type Point, type Rect, rotatedBounds, sizedFootprint, sizeOfZoneTile, TILE_GAP, type ZoneTile } from './board-layout.ts';
 import { looseGrid } from './board-tidy.ts';
 import { drawnZoneSize, type Zone } from './protocol.ts';
 
@@ -91,9 +91,6 @@ function zonesInReadingOrder(zones: readonly BoardZone[]): BoardZone[] {
   }
   return rows.flatMap((row) => row.toSorted((a, b) => a.x - b.x || byId(a, b)));
 }
-
-/** `rect` grown by `by` on every side. */
-const grown = (rect: Rect, by: number): Rect => ({ x: rect.x - by, y: rect.y - by, width: rect.width + 2 * by, height: rect.height + 2 * by });
 
 /**
  * One row of `zones`, left to right from `x` a gap apart, top-aligned at `top` or lower: a zone that would come within

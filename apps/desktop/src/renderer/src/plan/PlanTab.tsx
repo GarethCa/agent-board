@@ -1,9 +1,10 @@
-import { useEffect, useMemo, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { ClipboardList } from 'lucide-react';
 import type { Agent, Plan, PlanOutcome, PlanSummary } from '@agent-board/daemon/protocol';
 import type { WebTabKey, WebTabState } from '../../../preload/api';
 import { errorMessage } from '../../../shared/errors';
 import { changedLineCount, editHint } from '../doc/doc-view';
+import { draftOf, edited, setDraft as setDraftOf, undecided, useDraft } from '../doc/drafts';
 import { FindBar } from '../find/FindBar';
 import { pageFinder } from '../find/page-find';
 import { useFindKey } from '../find/use-find';
@@ -11,11 +12,12 @@ import { binding, isActive, keyText, pressed } from '../keys/registry';
 import { Markdown } from '../session/Markdown';
 import { planSurfaceOf } from '../session/tabs';
 import { useWebViewBounds } from '../session/use-web-view';
-import { Button, ErrorText, Kbd, Segmented, Tag, Textarea, type SegmentedOption } from '../ui';
+import { Button, ErrorText, Segmented, Tag, Textarea, type SegmentedOption } from '../ui';
 import { useAction } from '../use-action';
 import { shortWhen } from '../when';
 import { approveLabel, planStamp, shownPlan, versionAuthor } from './plan-view';
-import { markUnsavedEdit, useUnsavedEdit } from './unsaved-edits';
+import { useUnsavedEdit } from './unsaved-edits';
+import { useCopyText } from '../board/use-copy-text';
 import { AnswerKey } from '../inbox/answer-key';
 
 const openLink = (url: string) => void window.agentBoard.trackers.openLink(url).catch(() => {});
@@ -65,13 +67,30 @@ const MODES: readonly SegmentedOption<PlanMode>[] = [
  * decision and whose it is; the one picked rendered (Markdown as the PR tab renders it; HTML in a locked-down view of its
  * own); and, while the agent waits on it, comments and Reject / Request changes / Approve under it. A Markdown plan the
  * agent waits on can be edited first: Edit splits it into its source and the live render, and Save makes the user's
- * version the next one, which the decision then applies to.
+ * version the next one, which the decision then applies to. A changed draft outlives the tab (doc/drafts.ts): opened
+ * again, it is on that version, back in Edit. It outlives its version too, when that ends without the
+ * user: a line on the newest says so, and it can be read, copied and discarded on its own.
  */
 export function PlanTab({ agent, visible, onFocus, onPaneKey }: PlanTabProps) {
   const { plans, problem } = usePlans(agent);
   const [picked, setPicked] = useState<string>();
-  const [draft, setDraft] = useState<{ planId: string; text: string; from: string }>();
-  if (plans === undefined || plans.length === 0) {
+  const copy = useCopyText();
+  const { sessionId } = agent;
+  const plan = plans && shownPlan(plans, picked);
+  const [draft, setDraft] = useDraft({ kind: 'plan', sessionId, id: plan?.id ?? '' });
+  /** Edit was pressed here: its source takes the keyboard. */
+  const pressedEdit = useRef(false);
+  const editable = plan?.decision === null && plan.format === 'markdown';
+  // A draft goes once the user decides or edits its version, and an unchanged one however it ends: every version's, not
+  // only the one shown.
+  useEffect(() => {
+    for (const each of plans ?? []) {
+      const of = { kind: 'plan', sessionId, id: each.id } as const;
+      const left = draftOf(of);
+      if (left !== undefined && !(undecided(each.decision) && (each.decision === null || edited(left)))) setDraftOf(of, undefined);
+    }
+  }, [plans, sessionId]);
+  if (plans === undefined || plan === undefined) {
     return (
       <div className="review-viewer plan-viewer" data-testid="plan-view">
         <div className="plan-doc">
@@ -80,10 +99,10 @@ export function PlanTab({ agent, visible, onFocus, onPaneKey }: PlanTabProps) {
       </div>
     );
   }
-  const plan = shownPlan(plans, picked)!;
-  const editable = plan.decision === null && plan.format === 'markdown';
-  // A draft is of the version it began on: once that one is decided or edited, it goes.
-  const editing = draft !== undefined && draft.planId === plan.id && editable;
+  const editing = draft !== undefined && editable;
+  /** The unsaved edit of this version, which ended without the user: to read and copy, no longer to save. */
+  const left = !editable && edited(draft) ? draft : undefined;
+  const elsewhere = plans.findLast((each) => each.id !== plan.id && edited(draftOf({ kind: 'plan', sessionId, id: each.id })));
   return (
     <div className="review-viewer plan-viewer" data-testid="plan-view">
       <nav className="review-rounds" aria-label="Versions">
@@ -118,17 +137,29 @@ export function PlanTab({ agent, visible, onFocus, onPaneKey }: PlanTabProps) {
               <Segmented<PlanMode>
                 aria-label="Read or edit"
                 value={editing ? 'edit' : 'read'}
-                onChange={(next) => setDraft(next === 'edit' ? { planId: plan.id, text: plan.body, from: plan.body } : undefined)}
+                onChange={(next) => {
+                  pressedEdit.current = next === 'edit';
+                  setDraft(next === 'edit' ? { text: plan.body, from: plan.body, base: plan.version } : undefined);
+                }}
                 options={MODES}
               />
             )}
           </header>
+          {elsewhere && (
+            <div className="doc-banner" role="status" data-testid="plan-draft-elsewhere">
+              <span>{`You have unsaved changes to v${elsewhere.version}.`}</span>
+              <Button size="sm" onClick={() => setPicked(elsewhere.id)}>
+                {`Show v${elsewhere.version}`}
+              </Button>
+            </div>
+          )}
           {editing ? (
             <PlanEditor
               agent={agent}
               plan={plan}
               draft={draft.text}
               from={draft.from}
+              takesKeys={pressedEdit}
               onChange={(text) => setDraft({ ...draft, text })}
               onLeave={() => setDraft(undefined)}
               onSaved={(mine) => {
@@ -136,6 +167,24 @@ export function PlanTab({ agent, visible, onFocus, onPaneKey }: PlanTabProps) {
                 setPicked(mine.id);
               }}
             />
+          ) : left !== undefined ? (
+            <>
+              <div className="doc-banner" role="status" data-testid="plan-left-draft">
+                <span>{`You have unsaved changes to v${plan.version}, which ${plan.decision?.outcome === 'timed-out' ? 'ran out of time' : 'was withdrawn'}: they can’t be saved now.`}</span>
+                <Button size="sm" onClick={() => copy(left.text, `Your edit of v${plan.version}`)}>
+                  Copy
+                </Button>
+                <Button size="sm" onClick={() => setDraft(undefined)}>
+                  Discard
+                </Button>
+              </div>
+              <div className="doc-split plan-split">
+                <Textarea className="doc-source" aria-label={`Your unsaved edit of v${plan.version}`} readOnly spellCheck={false} value={left.text} />
+                <div className="doc-render doc-markdown" aria-label="Preview">
+                  <Markdown text={left.text} onOpenLink={openLink} />
+                </div>
+              </div>
+            </>
           ) : plan.format === 'html' ? (
             <PlanPage key={plan.id} html={plan.body} visible={visible} onFocus={onFocus} onPaneKey={onPaneKey} />
           ) : (
@@ -160,6 +209,8 @@ interface PlanEditorProps {
   draft: string;
   /** The text the draft began from. */
   from: string;
+  /** Whether its source takes the keyboard as it opens: Edit was pressed, not a draft back with its tab. */
+  takesKeys: RefObject<boolean>;
   onChange(text: string): void;
   onLeave(): void;
   /** Saved as the user's version, `mine`. */
@@ -170,18 +221,16 @@ interface PlanEditorProps {
  * Edit, for a Markdown plan the agent waits on: its source beside the live render. ⌘S saves it as the user's version,
  * the plan's next, and esc leaves Edit, as in a document.
  */
-function PlanEditor({ agent, plan, draft, from, onChange, onLeave, onSaved }: PlanEditorProps) {
+function PlanEditor({ agent, plan, draft, from, takesKeys, onChange, onLeave, onSaved }: PlanEditorProps) {
   const save = useAction();
   const source = useRef<HTMLTextAreaElement>(null);
-  useEffect(() => source.current?.focus(), []);
+  useEffect(() => {
+    if (takesKeys.current) source.current?.focus();
+    takesKeys.current = false;
+  }, [takesKeys]);
   const changed = changedLineCount(from, draft);
-  // A changed draft holds every decision on this version, wherever it is made, until it is saved or dropped.
   const { sessionId } = agent;
   const unsaved = changed > 0;
-  useEffect(() => {
-    markUnsavedEdit(sessionId, plan.id, unsaved);
-    return () => markUnsavedEdit(sessionId, plan.id, false);
-  }, [sessionId, plan.id, unsaved]);
   const saveDraft = () => {
     if (changed > 0) save.run(() => window.agentBoard.asks.editPlan(agent.sessionId, plan.id, draft), onSaved);
   };
@@ -243,17 +292,15 @@ interface PlanDecisionBarProps {
   plan: PlanSummary;
   /** The inbox's single row, with a one-line field; the tab's field is taller. */
   compact?: boolean;
-  /** Approve is pressed with its key (⌘↵) too, while the bar has focus, and shows it: the pane's, under the Simplified design. */
-  approveKey?: boolean;
 }
 
 /**
  * The decision on a plan the agent waits on: comments for it, then Reject, Request changes and Approve, which each send
  * them. Request changes needs comments, unless the version is the user's own edit, whose diff says what to change; and
  * Approve then approves their edits. Held while the Plan tab has an unsaved edit of it. Shared by the Plan tab, the
- * inbox, a plan card and the pane under the Simplified design.
+ * inbox and a plan card.
  */
-export function PlanDecisionBar({ agent, plan, compact = false, approveKey = false }: PlanDecisionBarProps) {
+export function PlanDecisionBar({ agent, plan, compact = false }: PlanDecisionBarProps) {
   const [comments, setComments] = useState('');
   const { busy, error, run } = useAction();
   const decide = (outcome: PlanOutcome) => run(() => window.agentBoard.asks.decide(agent.sessionId, plan.id, outcome, comments).then(() => {}), () => setComments(''));
@@ -263,13 +310,8 @@ export function PlanDecisionBar({ agent, plan, compact = false, approveKey = fal
   // Never decided past an edit the user hasn't saved: the decision would drop it.
   const held = useUnsavedEdit(agent.sessionId, plan.id) ? 'Save or cancel your edit in the Plan tab first' : undefined;
   const stopped = busy || held !== undefined;
-  const onKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (!approveKey || !pressed('window.approvePlan', event)) return;
-    event.preventDefault();
-    if (!stopped) decide('approved');
-  };
   return (
-    <footer className="plan-decision" data-compact={compact || undefined} data-testid="plan-decision" data-author={plan.author} onKeyDown={onKey}>
+    <footer className="plan-decision" data-compact={compact || undefined} data-testid="plan-decision" data-author={plan.author}>
       <Textarea
         className="plan-decision-comments"
         rows={compact ? 1 : 3}
@@ -297,7 +339,6 @@ export function PlanDecisionBar({ agent, plan, compact = false, approveKey = fal
         <Button size="sm" variant="primary" disabled={stopped} tooltip={held} aria-label={`Approve ${named}`} data-answer="1" onClick={() => decide('approved')}>
           {approveLabel(plan)}
           <AnswerKey n={1} />
-          {approveKey && <Kbd aria-hidden>{keyText('window.approvePlan')}</Kbd>}
         </Button>
       </div>
       {held !== undefined && (

@@ -2,15 +2,15 @@
 // limit's counts and a source's origin. Read from each step's config as saved; a config it can't read says less, never throws.
 import { cronWords } from '@agent-board/daemon/cron';
 import type { UsagePause } from '@agent-board/daemon/usage-pacing';
-import { QUICK_AGENT_DEFAULTS, type IntakeDeciderNode, type IntakeGraph, type IntakeLimitConfig, type IntakeLimitState, type IntakeSource, type IntakeSourceKind } from '@agent-board/daemon/protocol';
+import { QUICK_AGENT_DEFAULTS, type IntakeDeciderNode, type IntakeGraph, type IntakeLimitConfig, type IntakeLimitState, type IntakeRuleTest, type IntakeSource, type IntakeSourceKind } from '@agent-board/daemon/protocol';
+import { isObject } from '@agent-board/daemon/json';
 import { usagePauseText } from '../usage-pause';
 import { blanksOf } from './flow-blanks';
 
-const isObject = (value: unknown): value is Record<string, unknown> => typeof value === 'object' && value !== null && !Array.isArray(value);
 const strings = (value: unknown): string[] => (typeof value === 'string' ? [value] : Array.isArray(value) ? value.filter((each): each is string => typeof each === 'string') : []);
 
 /** The words for each way a rule tests a field, as the item's trail says them. */
-export const TEST_WORDS: Record<string, string> = {
+export const TEST_WORDS: Record<IntakeRuleTest, string> = {
   is: 'is',
   isAnyOf: 'is any of',
   has: 'has',
@@ -27,7 +27,7 @@ function conditionText(raw: unknown): string {
   if (Array.isArray(raw.any)) return raw.any.map(conditionText).join(' or ');
   if (typeof raw.field !== 'string' || typeof raw.test !== 'string' || !(raw.test in TEST_WORDS)) return '?';
   const value = raw.test === 'exists' ? '' : ` ${strings(raw.value).join(', ')}`;
-  return `${raw.field} ${raw.not === true ? 'not ' : ''}${TEST_WORDS[raw.test]}${value}`;
+  return `${raw.field} ${raw.not === true ? 'not ' : ''}${TEST_WORDS[raw.test as IntakeRuleTest]}${value}`;
 }
 
 /** A rule's answers in the order it tries them, each with the test that gives it, and last where everything else goes. */
@@ -38,11 +38,14 @@ export function ruleLines(rule: IntakeDeciderNode): { answer: string; text: stri
   return typeof otherwise === 'string' ? [...lines, { answer: otherwise, text: 'otherwise' }] : lines;
 }
 
-/** A cap in dollars as the card says it: cents under a dollar. */
-function costCap(dollars: number): string {
-  if (dollars < 1) return `≤ ${Math.round(dollars * 100)}¢`;
-  return `≤ $${Number.isInteger(dollars) ? dollars : dollars.toFixed(2)}`;
+/** A cost in dollars: in cents under a dollar (`0.4¢`), else in dollars (`$1`, `$1.50`). */
+export function centsWords(dollars: number): string {
+  if (dollars >= 1) return `$${dollars.toFixed(2).replace('.00', '')}`;
+  return `${Number((dollars * 100).toFixed(1))}¢`;
 }
+
+/** A number of seconds: `30 s`, `1 min`. */
+export const secondsWords = (seconds: number): string => (seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} s`);
 
 /** The model a quick agent asks, its cost cap an item and its time limit, its defaults where the step sets none. */
 export function quickAgentChips(step: IntakeDeciderNode): string[] {
@@ -50,8 +53,8 @@ export function quickAgentChips(step: IntakeDeciderNode): string[] {
   const seconds = typeof timeoutSeconds === 'number' ? timeoutSeconds : QUICK_AGENT_DEFAULTS.timeoutSeconds;
   return [
     typeof model === 'string' ? model : QUICK_AGENT_DEFAULTS.model,
-    costCap(typeof maxCost === 'number' ? maxCost : QUICK_AGENT_DEFAULTS.maxCost),
-    seconds % 60 === 0 ? `${seconds / 60} min` : `${seconds} s`,
+    `≤ ${centsWords(typeof maxCost === 'number' ? maxCost : QUICK_AGENT_DEFAULTS.maxCost)}`,
+    secondsWords(seconds),
   ];
 }
 

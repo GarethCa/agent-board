@@ -199,12 +199,17 @@ function parseJsonObject(text: string): HookOutput | undefined {
 
 export type PermissionDecision = 'allow' | 'deny' | undefined;
 
+/** What a PermissionRequest hook decided, if it did: `behavior` is `allow` or `deny`, the rest what either may carry. */
+function decisionOf(output: HookOutput) {
+  const specific = output.hookSpecificOutput as
+    | { decision?: { behavior?: string; updatedInput?: { answers?: unknown } | null; message?: unknown; updatedPermissions?: unknown } }
+    | undefined;
+  return specific?.decision;
+}
+
 /** Any deny wins; otherwise any allow; otherwise nobody decided and the TUI asks the user. */
 export function permissionDecision(outputs: HookOutput[]): PermissionDecision {
-  const behaviours = outputs.map((output) => {
-    const specific = output.hookSpecificOutput as { decision?: { behavior?: string } } | undefined;
-    return specific?.decision?.behavior;
-  });
+  const behaviours = outputs.map((output) => decisionOf(output)?.behavior);
   if (behaviours.includes('deny')) return 'deny';
   if (behaviours.includes('allow')) return 'allow';
   return undefined;
@@ -218,9 +223,9 @@ export function planDecision(outputs: HookOutput[]): PermissionDecision {
   const decision = permissionDecision(outputs);
   if (decision !== 'allow') return decision;
   const withInput = outputs.some((output) => {
-    const specific = output.hookSpecificOutput as { decision?: { behavior?: string; updatedInput?: unknown } } | undefined;
-    const input = specific?.decision?.updatedInput;
-    return specific?.decision?.behavior === 'allow' && typeof input === 'object' && input !== null && !Array.isArray(input);
+    const allow = decisionOf(output);
+    const input = allow?.updatedInput;
+    return allow?.behavior === 'allow' && typeof input === 'object' && input !== null && !Array.isArray(input);
   });
   return withInput ? 'allow' : undefined;
 }
@@ -228,8 +233,8 @@ export function planDecision(outputs: HookOutput[]): PermissionDecision {
 /** The answers an allow of a question-tool call carries (`updatedInput.answers`), by question; none without them. */
 export function hookAnswers(outputs: HookOutput[]): Record<string, string> {
   for (const output of outputs) {
-    const specific = output.hookSpecificOutput as { decision?: { behavior?: string; updatedInput?: { answers?: unknown } } } | undefined;
-    const answers = specific?.decision?.behavior === 'allow' ? specific.decision.updatedInput?.answers : undefined;
+    const decision = decisionOf(output);
+    const answers = decision?.behavior === 'allow' ? decision.updatedInput?.answers : undefined;
     if (typeof answers === 'object' && answers !== null) {
       return Object.fromEntries(Object.entries(answers).filter((entry): entry is [string, string] => typeof entry[1] === 'string'));
     }
@@ -240,8 +245,8 @@ export function hookAnswers(outputs: HookOutput[]): Record<string, string> {
 /** The message a deny carries, if any. */
 export function denyMessage(outputs: HookOutput[]): string | undefined {
   for (const output of outputs) {
-    const specific = output.hookSpecificOutput as { decision?: { behavior?: string; message?: unknown } } | undefined;
-    if (specific?.decision?.behavior === 'deny' && typeof specific.decision.message === 'string') return specific.decision.message;
+    const decision = decisionOf(output);
+    if (decision?.behavior === 'deny' && typeof decision.message === 'string') return decision.message;
   }
   return undefined;
 }
@@ -249,8 +254,8 @@ export function denyMessage(outputs: HookOutput[]): string | undefined {
 /** The permission updates an allow carries (`updatedPermissions`), as the harness would apply them. */
 export function permissionUpdates(outputs: HookOutput[]): { destination?: string; type?: string; mode?: string }[] {
   return outputs.flatMap((output) => {
-    const specific = output.hookSpecificOutput as { decision?: { behavior?: string; updatedPermissions?: unknown } } | undefined;
-    const updates = specific?.decision?.behavior === 'allow' ? specific.decision.updatedPermissions : undefined;
+    const decision = decisionOf(output);
+    const updates = decision?.behavior === 'allow' ? decision.updatedPermissions : undefined;
     return Array.isArray(updates) ? (updates as { destination?: string; type?: string; mode?: string }[]) : [];
   });
 }

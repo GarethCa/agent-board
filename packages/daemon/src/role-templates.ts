@@ -21,6 +21,7 @@ import {
   type Zone,
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
+import { asciiFolded } from './text-words.ts';
 import { resolveZoneFolder } from './zones.ts';
 
 /** What a template's `{{name}}`s are filled with. The first four are the ones offered to write; the rest serve the seeds. */
@@ -203,9 +204,6 @@ interface DefaultRoleRow {
 
 const toDefaultRole = (row: DefaultRoleRow): DefaultRole => ({ name: row.name, body: row.body, editedAt: row.edited_at });
 
-/** A name as the database's NOCASE compares it: ASCII letters in either case, anything else as it is. */
-const asciiFolded = (name: string) => name.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
-
 /** The names a zone's role templates list besides the built-in roles, one per name in any case, in name order. */
 function namedRoles(...lists: string[][]): string[] {
   const byKey = new Map<string, string>();
@@ -339,46 +337,41 @@ export function createRoleTemplates(db: DatabaseSync): RoleTemplates {
     defaultRoleHandlers<Context extends BoardConnection>(access: OrchestratorAccess, zones: () => Zone[]): RpcHandlers<DefaultRoleMethods, Context> {
       /** What the log names: the role, and the zone whose template it is. */
       const logged = (name: string, zone: Zone | undefined) => ({ id: `role:${name}`, name: zone === undefined ? name : `${name} (${zone.name})` });
+      /** Runs `act` on the role and the zone (none for the app's default) that `params` name, logged as `action`. */
+      const change = <T>(method: 'orchestrator.setRole' | 'orchestrator.removeRole', action: 'set-role' | 'remove-role', act: (name: string, zone: Zone | undefined, fields: Record<string, unknown>) => T) =>
+        (params: unknown, connection: Context): Promise<T> => {
+          const fields = paramsObject(params);
+          const me = access.caller(method, fields, connection);
+          const entry: ActivityEntry = { detail: typeof fields.name === 'string' ? fields.name.trim() : '' };
+          return access.logged(me, action, entry, () => {
+            const name = defaultName(fields);
+            entry.detail = name;
+            entry.on = logged(name, undefined);
+            const zone = target(fields, zones);
+            entry.on = logged(name, zone);
+            return act(name, zone, fields);
+          });
+        };
       return {
         'orchestrator.roles': (params, connection) => {
           access.caller('orchestrator.roles', paramsObject(params), connection);
           return (selectDefaults.all() as unknown as DefaultRoleRow[]).map(toDefaultRole);
         },
-        'orchestrator.setRole': (params, connection) => {
-          const fields = paramsObject(params);
-          const me = access.caller('orchestrator.setRole', fields, connection);
-          const entry: ActivityEntry = { detail: typeof fields.name === 'string' ? fields.name.trim() : '' };
-          return access.logged(me, 'set-role', entry, () => {
-            const name = defaultName(fields);
-            entry.detail = name;
-            entry.on = logged(name, undefined);
-            const zone = target(fields, zones);
-            entry.on = logged(name, zone);
-            const body = templateBody(fields);
-            checkNamedTemplate(name, body);
-            if (zone === undefined) return toDefaultRole(upsertDefault.get(name, body) as unknown as DefaultRoleRow);
-            removeOne.run(zone.id, name);
-            const { edited_at } = insertOne.get(zone.id, name, body) as { edited_at: string };
-            return { name, body, editedAt: edited_at };
-          });
-        },
-        'orchestrator.removeRole': (params, connection) => {
-          const fields = paramsObject(params);
-          const me = access.caller('orchestrator.removeRole', fields, connection);
-          const entry: ActivityEntry = { detail: typeof fields.name === 'string' ? fields.name.trim() : '' };
-          return access.logged(me, 'remove-role', entry, () => {
-            // Read as `setRole` reads it, so what was set can be removed as it was typed. A built-in role is refused: its
-            // zone templates are the user's, never an orchestrator's to reset.
-            const name = defaultName(fields);
-            entry.detail = name;
-            entry.on = logged(name, undefined);
-            const zone = target(fields, zones);
-            entry.on = logged(name, zone);
-            const removed = zone === undefined ? removeDefault.run(name).changes : removeOne.run(zone.id, name).changes;
-            if (removed === 0) throw invalidParams(zone === undefined ? `the app has no default role ${name}` : `${zone.name} has no template of its own for ${name}`);
-            return null;
-          });
-        },
+        'orchestrator.setRole': change('orchestrator.setRole', 'set-role', (name, zone, fields) => {
+          const body = templateBody(fields);
+          checkNamedTemplate(name, body);
+          if (zone === undefined) return toDefaultRole(upsertDefault.get(name, body) as unknown as DefaultRoleRow);
+          removeOne.run(zone.id, name);
+          const { edited_at } = insertOne.get(zone.id, name, body) as { edited_at: string };
+          return { name, body, editedAt: edited_at };
+        }),
+        // Read as `setRole` reads it, so what was set can be removed as it was typed. A built-in role is refused: its
+        // zone templates are the user's, never an orchestrator's to reset.
+        'orchestrator.removeRole': change('orchestrator.removeRole', 'remove-role', (name, zone) => {
+          const removed = zone === undefined ? removeDefault.run(name).changes : removeOne.run(zone.id, name).changes;
+          if (removed === 0) throw invalidParams(zone === undefined ? `the app has no default role ${name}` : `${zone.name} has no template of its own for ${name}`);
+          return null;
+        }),
       };
     },
   };

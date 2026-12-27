@@ -12,7 +12,6 @@ describe('stepsFor with quick', () => {
     const full = stepsFor(heavy, context).map((s) => s.name);
     expect(full).toEqual(expect.arrayContaining(['build', 'e2e', 'visual']));
     const quick = stepsFor(heavy, { ...context, quick: true }).map((s) => s.name);
-    expect(quick).not.toEqual(expect.arrayContaining(['build']));
     for (const name of ['build', 'e2e', 'visual']) expect(quick).not.toContain(name);
     expect(quick).toEqual(expect.arrayContaining(['preflight', 'lint', 'typecheck', 'knip', 'unit', 'release-leaks']));
   });

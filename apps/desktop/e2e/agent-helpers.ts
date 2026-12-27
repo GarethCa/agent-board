@@ -1,13 +1,14 @@
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
-import type { Agent, AgentState, Zone } from '@agent-board/daemon/protocol';
+import type { Agent, AgentState, SessionInfo, Zone } from '@agent-board/daemon/protocol';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { LINEAR_API_URL, type TrackerIssue } from '@agent-board/tracker';
 import { RECORDED_LINEAR_FIXTURES, serveFixtures, type HttpInteraction } from '@agent-board/tracker/testing';
 import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
-import { readdirSync, readFileSync } from 'node:fs';
+import { readdirSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { drag } from './board-helpers.ts';
-import { connectedDaemonPid, launchApp, runDesign, type LaunchOptions } from './launch.ts';
+import { drag, dragBy } from './board-helpers.ts';
+import { browseForZone, connectedDaemonPid, launchApp, newShellInZone, pickFolderNext, removeDataDir, stopDaemon, tempDataDir, type LaunchOptions } from './launch.ts';
+import { scratch, type Scratch } from './scratch.ts';
 import { isSettingsWindow, openSettings } from './settings-helpers.ts';
 import { TEST_SHELL } from './test-shell.ts';
 
@@ -17,6 +18,37 @@ export async function launch(dataDir: string, env: Record<string, string>, args:
   const window = await app.firstWindow();
   await connectedDaemonPid(window);
   return { app, window };
+}
+
+/**
+ * Runs `body` with the app open on a fresh repo zone whose agents run the fake claude's `ask-plan` scenario, or on
+ * `setup`, with `env` added. `before` runs on the new window, before the zone is added.
+ */
+export async function withApp(
+  body: (window: Page, app: ElectronApplication, dataDir: string) => Promise<void>,
+  { setup = scratch('ask-plan'), env = {}, before }: { setup?: Scratch; env?: Record<string, string>; before?: (window: Page) => Promise<void> } = {},
+): Promise<void> {
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...setup.env, ...env });
+  try {
+    await before?.(window);
+    await pickFolderNext(app, setup.repo);
+    await browseForZone(window);
+    await body(window, app, dataDir);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(setup.dir, { recursive: true, force: true });
+  }
+}
+
+/** Quits the app and its daemon, and launches it again on the same `dataDir`. */
+export async function restartApp(app: ElectronApplication, window: Page, dataDir: string, env: Record<string, string>): Promise<{ app: ElectronApplication; window: Page }> {
+  const firstDaemon = await connectedDaemonPid(window);
+  await app.close();
+  // Stopped here, unless a slow quit (Linux) already let it idle out on its own.
+  expect([firstDaemon, undefined]).toContain(await stopDaemon(dataDir));
+  return launch(dataDir, env);
 }
 
 /** The one transcript a fake harness wrote under `home`: Claude's under `.claude/projects`, Codex's rollout under `.codex/sessions`. */
@@ -53,7 +85,7 @@ export const LINEAR_API_KEY = 'lin_api_e2e0123456789';
  */
 export async function serveLinearFixtures(edit?: (interactions: HttpInteraction[]) => void) {
   const { subject, interactions } = JSON.parse(readFileSync(RECORDED_LINEAR_FIXTURES, 'utf8')) as {
-    subject: { scope: string; knownIssue: TrackerIssue; searchTerm: string };
+    subject: { scope: string; knownIssue: TrackerIssue; searchTerm: string; project: string };
     interactions: HttpInteraction[];
   };
   edit?.(interactions);
@@ -67,38 +99,54 @@ export async function serveLinearFixtures(edit?: (interactions: HttpInteraction[
 
 export const agents = (page: Page): Promise<Agent[]> => page.evaluate(() => window.agentBoard.agents.list());
 export const zones = (page: Page): Promise<Zone[]> => page.evaluate(() => window.agentBoard.zones.list());
-/**
- * Pops the session window in `scope` out into a window of its own: a shell's window's header button, or an agent's ⋯
- * menu, Pop out, as its pop-up has it.
- */
-export async function clickPopOut(scope: Locator): Promise<void> {
-  const button = scope.getByRole('button', { name: 'Pop out session window' });
-  if (await button.count()) return button.click();
+export const liveSessions = (page: Page): Promise<SessionInfo[]> => page.evaluate(() => window.agentBoard.sessions.list());
+
+/** The agent as the daemon has it now. */
+export const latestAgent = async (page: Page, agent: Agent): Promise<Agent> => (await agents(page)).find((each) => each.sessionId === agent.sessionId)!;
+
+/** Picks a row of the ⋯ menu in the header of the session window or pop-up in `scope`. */
+async function pickInMore(scope: Locator, name: RegExp): Promise<void> {
   await scope.getByRole('button', { name: 'More', exact: true }).click();
-  await scope.page().getByRole('menuitem', { name: 'Pop out', exact: true }).click();
+  await scope.page().getByRole('menuitem', { name }).click();
+}
+
+/** Pops the session window in `scope` out into a window of its own, from its ⋯ menu. */
+export const clickPopOut = (scope: Locator): Promise<void> => pickInMore(scope, /^Pop out/);
+
+/** Minimises the page's session window to the dock, from its ⋯ menu. */
+export const minimiseWindow = (page: Page): Promise<void> => pickInMore(sessionWindow(page), /^Minimise/);
+
+/** Restores the window and drags its bottom-right corner in, leaving the board's right and bottom showing. */
+export async function shrinkWindow(page: Page): Promise<void> {
+  await page.getByRole('button', { name: 'Restore session window' }).click();
+  await dragBy(page, sessionWindow(page).locator('[data-edge="se"]'), -300, -300, 12);
 }
 
 /**
- * The count of shells an agent's tile holds, read from the daemon: the tile's chip counts them under Classic and the
- * calm tile has none. A tab dragged onto the tile joins them.
+ * The count of shells an agent's tile holds, read from the daemon. A tab dragged onto the tile joins them.
  */
 export async function expectShellsHeldBy(page: Page, sessionId: string, count: number): Promise<void> {
   await expect.poll(async () => (await page.evaluate(() => window.agentBoard.shells.list())).filter((shell) => shell.owner?.id === sessionId).length).toBe(count);
 }
 
-/**
- * Shows the agent's terminal in its window: under the Simplified design a window opens on its chat, so a spec that reads
- * the terminal picks the Terminal view first. A no-op under Classic.
- */
-export async function showTerminalView(page: Page): Promise<void> {
-  if (runDesign() !== 'simplified') return;
-  const terminal = sessionWindow(page).getByRole('button', { name: 'Terminal', exact: true });
-  // A shell's window has no view switch: its terminal is all it shows.
-  if ((await terminal.count()) === 0) return;
-  if ((await terminal.getAttribute('aria-pressed')) !== 'true') await terminal.click();
-}
-
 export const sessionWindow = (page: Page) => page.getByTestId('session-window');
+export const expandedTile = (page: Page) => page.getByTestId('expanded-tile');
+
+/** The tab named `name` of the window or tile `scope`. */
+export const tabNamedIn = (scope: Locator, name: string | RegExp) =>
+  scope.getByTestId('session-tab').filter({ has: scope.page().getByRole('tab', { name, exact: true }) });
+/** The tab named `name` of the session window. */
+export const tabNamed = (page: Page, name: string | RegExp) => tabNamedIn(sessionWindow(page), name);
+
+/** Makes `count` shells in the board's one zone, empty until now, closing each one's session window. */
+export async function shellsInZone(page: Page, count: number): Promise<void> {
+  for (let made = 1; made <= count; made++) {
+    await newShellInZone(page);
+    await expect(sessionWindow(page)).toHaveAttribute('data-state', 'attached');
+    await page.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
+    await expect(page.getByTestId('shell-tile')).toHaveCount(made);
+  }
+}
 
 /** Opens View over the chat in `scope` (a session window, the Captain's panel), and returns its menu. The button closes it again. */
 export async function openChatView(scope: Locator): Promise<Locator> {
@@ -106,6 +154,13 @@ export async function openChatView(scope: Locator): Promise<Locator> {
   const menu = scope.page().getByRole('dialog', { name: 'View', exact: true });
   await expect(menu).toBeVisible();
   return menu;
+}
+
+/** Opens the session window of the agent whose tile is `opened` on its chat, and returns the chat's frame. */
+export async function openChat(window: Page, opened = tile(window)): Promise<Locator> {
+  await opened.dblclick();
+  await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+  return sessionWindow(window).getByTestId('chat-frame');
 }
 
 /** Closes the View menu `openChatView` opened. */
@@ -136,17 +191,6 @@ export const zoneNamed = (window: Page, name: string): Locator =>
   window.getByTestId('zone').filter({ has: window.getByTestId('zone-tab').getByText(name, { exact: true }) });
 
 /**
- * Uses a control of the zone `zoneName`: the button `button` on its tab, or under the Simplified design, where the tab has
- * none, the row `row` of its project's ⋯ menu.
- */
-export async function zoneControl(window: Page, zoneName: string, button: string, row: string): Promise<void> {
-  const zone = zoneNamed(window, zoneName);
-  if ((await window.locator('html').getAttribute('data-design')) !== 'simplified') return zone.getByRole('button', { name: button }).click();
-  await zone.getByRole('button', { name: 'Project options' }).click();
-  await window.getByRole('menuitem', { name: row, exact: true }).click();
-}
-
-/**
  * Starts an agent with `prompt` from the zone named `zoneName`'s New agent button: a Claude one unless `harness` says
  * Codex (past Codex's one-time hooks notice), working on the zone tracker's issue `issue` if given. It starts a plain
  * agent tile, picking Plain agent, unless `huddle` asks for a huddle: then it leaves the sheet as it opens, on Huddle
@@ -158,7 +202,7 @@ export async function spawnAgent(
   prompt: string,
   { harness = 'Claude', issue, name, started = true, huddle = false }: { harness?: 'Claude' | 'Codex'; issue?: string; name?: string; started?: boolean; huddle?: boolean } = {},
 ): Promise<void> {
-  await zoneControl(window, zoneName, 'New agent', 'New agent');
+  await zoneNamed(window, zoneName).getByRole('button', { name: 'New agent' }).click();
   const form = window.getByRole('dialog', { name: 'New agent' });
   await pickInChip(form, 'Harness', harness);
   // The sheet opens on Huddle: a plain agent tile unless the test asks for a huddle.
@@ -182,6 +226,24 @@ export async function spawnAgent(
   }
   if (started) await untilStarted(window);
 }
+
+/** Starts an agent with `prompt` in the zone of `scratch`'s repo, as `spawnAgent` does, and returns it. */
+export async function spawnNew(page: Page, prompt: string, options: { name?: string } = {}): Promise<Agent> {
+  const before = await agents(page);
+  await spawnAgent(page, 'monorepo', prompt, options);
+  return (await agents(page)).find((agent) => !before.some((known) => known.sessionId === agent.sessionId))!;
+}
+
+/** Starts an agent straight through the window's API, with no New agent dialog, and gives the agent. */
+export const spawnAt = (page: Page, params: Omit<Parameters<typeof window.agentBoard.agents.spawn>[0], 'cols' | 'rows'>): Promise<Agent> =>
+  page.evaluate(
+    async (params) => {
+      const result = await window.agentBoard.agents.spawn(params);
+      if (result.status !== 'started') throw new Error(result.message);
+      return result.agent;
+    },
+    { ...params, cols: 100, rows: 30 },
+  );
 
 /**
  * How long a start may take: it adds a worktree, runs the zone's setup and launches the harness, about a second on a
@@ -300,12 +362,12 @@ export async function sessionItems(window: Page): Promise<Locator> {
 
 /**
  * Picks the row whose name starts with `action` from a tile's More menu, inside the group `within` names where an agent's menu puts it there: Delete
- * agent at the top; Schedule…, Link issue… or Mute notifications in Settings; Run gate or Review
- * its work in Review & gate; Fold in Arrange. A shell's menu has no groups.
+ * agent and Rename at the top; Run gate and End session in Run; Schedule…, Link issue…, Mute notifications or Review its
+ * work in Agent; Fold in Board. A shell's menu has no groups.
  */
 export async function tileAction(tile: Locator, action: string, within?: string): Promise<void> {
   await tile.getByRole('button', { name: 'More', exact: true }).click();
-  if (within !== undefined) await openSubmenu(tile.page(), tileGroup(within));
+  if (within !== undefined) await openSubmenu(tile.page(), within);
   await (await menuRow(tile.page(), action)).click();
 }
 
@@ -321,25 +383,18 @@ async function menuRow(page: Page, action: string): Promise<Locator> {
   return (await exact.count()) > 0 ? exact : rows;
 }
 
-/**
- * The group of an agent tile's menu that holds what Simplified's group `name` holds: under Classic (M3), Settings,
- * Review & gate and Copy are in Agent, and Arrange is in Board.
- */
-export function tileGroup(name: string): string {
-  if (runDesign() === 'simplified') return name;
-  const classic: Record<string, string> = { Settings: 'Agent', 'Review & gate': 'Agent', Copy: 'Agent', Arrange: 'Board' };
-  return classic[name] ?? name;
-}
-
-/**
- * The row of the tile menu's group that holds what Simplified's group `name` holds (see `tileGroup`), by the start of
- * its name: Classic's Agent, as a bare name, would also find Delete agent.
- */
-export function groupName(name: string): RegExp {
-  return startsWith(tileGroup(name));
-}
-
 const startsWith = (name: string) => new RegExp(`^${name.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')}`);
+
+/**
+ * The row `name` of the agent's menu open, one of what runs or stops it: Pause leads an idle agent's menu, and is in
+ * Run otherwise, as End session always is. Opens Run when the row is not in the first ones.
+ */
+export async function runRow(page: Page, name: string): Promise<Locator> {
+  const row = page.getByRole('menuitem', { name: startsWith(name) });
+  await page.getByRole('menuitem', { name: 'Delete agent' }).waitFor();
+  if ((await row.count()) === 0) await openSubmenu(page, 'Run');
+  return row;
+}
 
 /**
  * Opens the group `name` of the menu open, as a click on its row does, and waits for its rows to be placed in the
@@ -348,11 +403,16 @@ const startsWith = (name: string) => new RegExp(`^${name.replace(/[.*+?^${}()|[\
  * never from the menu under it, which may hold a row of the same name.
  */
 export async function openSubmenu(page: Page, name: string): Promise<Locator> {
-  const row = page.getByRole('menuitem', { name: startsWith(name) });
+  // A group's own row, not one inside it whose name starts the same: Run has Run gate.
+  const row = page.getByRole('menuitem', { name: startsWith(name) }).and(page.locator('[aria-haspopup="menu"]'));
   await row.click();
   await expect(row).toHaveAttribute('aria-expanded', 'true');
   const menu = page.getByRole('menu', { name: startsWith(name) });
   await expect(menu).toBeInViewport();
+  // Radix keeps a menu that opened to the left open only while the pointer heads left, and Playwright jumps straight to
+  // the next row: move that way first, as a hand does.
+  const [from, to] = [(await row.boundingBox())!, (await menu.boundingBox())!];
+  if (to.x < from.x) await page.mouse.move(from.x + from.width / 2 - 8, from.y + from.height / 2);
   return menu;
 }
 
@@ -407,10 +467,14 @@ export const recordedCharacters = (page: Page): Promise<string[]> =>
 
 /** Starts the fake claude as if typed into another terminal: not through the app, with `home` as `~`. */
 export function claudeInTerminal(cwd: string, home: string, args: string[], scenario: 'waiting' | 'output' | 'permission') {
-  return spawn('claude', args, {
+  const session = spawn('claude', args, {
     cwd,
     env: fakeHarnessEnv({ scenario, home, stepDelayMs: 100, idleNotifyMs: 300 }),
   }) as ChildProcessWithoutNullStreams;
+  // Read, so that a full pipe never holds the session up.
+  session.stdout.resume();
+  session.stderr.resume();
+  return session;
 }
 
 /**
@@ -439,21 +503,26 @@ export async function expectCardBesideTile(window: Page, issueId: string, agentT
 /** A model id of the length a typed one can have ("Other…"). */
 export const LONG_MODEL = 'claude-opus-5-5-20261001-experimental';
 
+/** Starts a plain agent, the board's only one, in the zone `monorepo` on the typed model id `model` and as `role`. */
+async function startPlainAgent(page: Page, model: string, role: string): Promise<void> {
+  await zoneNamed(page, 'monorepo').getByRole('button', { name: 'New agent' }).click();
+  const form = page.getByRole('dialog', { name: 'New agent' });
+  await form.getByRole('group', { name: 'Start' }).getByRole('button', { name: 'Plain agent' }).click();
+  await pickInChip(form, 'Model', 'Other…');
+  await form.getByRole('textbox', { name: 'Model id' }).fill(model);
+  await pickInChip(form, 'Role', role);
+  await form.getByLabel('Task').fill('Build it');
+  await form.getByRole('button', { name: 'Start' }).click();
+  await expect(form).toBeHidden();
+  await expect(tile(page)).toHaveCount(1);
+}
+
 /**
  * Starts a plain agent in the zone `monorepo` on `LONG_MODEL` and as a follow-up reviewer, then mutes it and gives it a
  * schedule: its tile's footer has a model badge, a role badge, a clock and a bell, as crowded as the app lets a test make it.
  */
 export async function startCrowdedAgent(page: Page): Promise<void> {
-  await zoneNamed(page, 'monorepo').getByRole('button', { name: 'New agent' }).click();
-  const form = page.getByRole('dialog', { name: 'New agent' });
-  await form.getByRole('group', { name: 'Start' }).getByRole('button', { name: 'Plain agent' }).click();
-  await pickInChip(form, 'Model', 'Other…');
-  await form.getByRole('textbox', { name: 'Model id' }).fill(LONG_MODEL);
-  await pickInChip(form, 'Role', 'Follow-up reviewer');
-  await form.getByLabel('Task').fill('Build it');
-  await form.getByRole('button', { name: 'Start' }).click();
-  await expect(form).toBeHidden();
-  await expect(tile(page)).toHaveCount(1);
+  await startPlainAgent(page, LONG_MODEL, 'Follow-up reviewer');
   const [agent] = await agents(page);
   await page.evaluate(async (sessionId) => {
     await window.agentBoard.agents.setMuted(sessionId, true);
@@ -463,16 +532,7 @@ export async function startCrowdedAgent(page: Page): Promise<void> {
 
 /** Starts a plain agent in the zone `monorepo` on a short model id and as an implementer: a tile whose footer has room for its badges and little more. */
 export async function startBadgedAgent(page: Page): Promise<void> {
-  await zoneNamed(page, 'monorepo').getByRole('button', { name: 'New agent' }).click();
-  const form = page.getByRole('dialog', { name: 'New agent' });
-  await form.getByRole('group', { name: 'Start' }).getByRole('button', { name: 'Plain agent' }).click();
-  await pickInChip(form, 'Model', 'Other…');
-  await form.getByRole('textbox', { name: 'Model id' }).fill('claude-opus-5-5');
-  await pickInChip(form, 'Role', 'Implementer');
-  await form.getByLabel('Task').fill('Build it');
-  await form.getByRole('button', { name: 'Start' }).click();
-  await expect(form).toBeHidden();
-  await expect(tile(page)).toHaveCount(1);
+  await startPlainAgent(page, 'claude-opus-5-5', 'Implementer');
 }
 
 /** Selects the tile `of` with a click on its body and drags its right edge by `dx` screen pixels (negative narrows it). */

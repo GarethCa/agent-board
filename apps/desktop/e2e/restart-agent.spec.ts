@@ -1,12 +1,10 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { agents, launch, setClickOpens, SHELL_ENV, spawnAgent, tile, tileAction } from './agent-helpers.ts';
+import { agents, expandedTile, launch, liveSessions, setClickOpens, SHELL_ENV, spawnAgent, tile, tileAction } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { showTileParts } from './settings-helpers.ts';
 
-const expandedTile = (page: Page) => page.getByTestId('expanded-tile');
-const liveSessions = (page: Page) => page.evaluate(() => window.agentBoard.sessions.list());
 const expandedScreen = (page: Page) => expandedTile(page).getByTestId('session-terminal').locator('.xterm-rows');
 
 test('an agent that exits drops its pane into a shell in its worktree, and Wake brings the agent back there, asking first while the shell runs something', async () => {

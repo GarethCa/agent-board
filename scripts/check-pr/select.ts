@@ -26,6 +26,11 @@ import { matchesGlob } from 'node:path';
  */
 export const SCANNERS: ReadonlyArray<{ tests: readonly string[]; globs: readonly string[] | 'always' | 'release'; why: string }> = [
   {
+    tests: ['apps/desktop/src/renderer/src/ui/toast-place.test.ts'],
+    globs: ['apps/desktop/src/renderer/src/**/*.tsx', 'apps/desktop/src/renderer/src/ui/ui.css'],
+    why: 'the bars the toasts sit under, named by their classes',
+  },
+  {
     tests: [
       'apps/desktop/src/renderer/src/tokens.test.ts',
       'apps/desktop/src/renderer/src/swatch-folding.test.ts',
@@ -43,9 +48,9 @@ export const SCANNERS: ReadonlyArray<{ tests: readonly string[]; globs: readonly
       'apps/desktop/src/renderer/src/board/use-shrinking-line.test.ts',
       'apps/desktop/src/renderer/src/board/zone-cluster-css.test.ts',
       'apps/desktop/src/renderer/src/board/zone-tab-layer.test.ts',
+      'apps/desktop/src/renderer/src/board/zone-tab-presses.test.ts',
       'apps/desktop/src/renderer/src/board/zone-tab-tools.test.ts',
       'apps/desktop/src/renderer/src/board/items/shape-label.test.ts',
-      'apps/desktop/src/renderer/src/review/blocks/review-words.test.ts',
       'apps/desktop/src/renderer/src/session/tab-row-look.test.ts',
     ],
     // The `shared/` theme sources are a full gate today (`FULL_GATE_GLOBS`); the glob takes effect when that narrows.
@@ -64,7 +69,6 @@ export const SCANNERS: ReadonlyArray<{ tests: readonly string[]; globs: readonly
   { tests: ['scripts/worker-hooks/test-budget.test.ts'], globs: ['.claude/worker-hooks/**'], why: 'the worker hooks it runs' },
   { tests: ['packages/daemon/test/recorded-startup-screens.test.ts'], globs: ['fixtures/claude/tui/**'], why: "Claude Code's start-up screens it replays" },
   { tests: ['scripts/gate-stamp/stamp.test.ts'], globs: ['scripts/**/*.{ts,sh}'], why: 'the scripts it scans for a writer of green stamps' },
-  { tests: ['scripts/try-accounts/try-accounts.test.ts'], globs: ['scripts/try-accounts.sh'], why: 'the second-account script it runs' },
 ];
 
 /** Files whose change falls back to the full gate. */
@@ -168,6 +172,7 @@ export const SMOKE_SPECS = ['acceptance.spec.ts', 'app.spec.ts', 'tiles.spec.ts'
 
 /** Source globs to the specs that cover them. Every glob that matches a file adds its specs. */
 export const E2E_MAP: ReadonlyArray<readonly [glob: string, specs: readonly string[]]> = [
+  ['apps/desktop/src/renderer/src/ui/{ui.css,Toast.tsx,toast-*}', ['toast-place.spec.ts']],
   ['apps/desktop/src/renderer/src/session/terminal-{gpu,sharpness}*', ['gpu-terminals.spec.ts', 'expanded-tile.spec.ts']],
   ['apps/desktop/src/renderer/src/board/*zone*', ['zones.spec.ts', 'add-zone.spec.ts', 'zoneless-agents.spec.ts', 'zone-fold.spec.ts']],
   ['apps/desktop/src/renderer/src/board/*Zone*', ['zones.spec.ts', 'add-zone.spec.ts', 'zoneless-agents.spec.ts', 'zone-fold.spec.ts']],
@@ -196,6 +201,7 @@ export const E2E_MAP: ReadonlyArray<readonly [glob: string, specs: readonly stri
   ['apps/desktop/src/renderer/src/onboarding/**', ['onboarding.spec.ts']],
   ['apps/desktop/src/renderer/src/review/**', ['reviews.spec.ts']],
   ['apps/desktop/src/renderer/src/session/Shell*', ['shell-panes.spec.ts']],
+  ['apps/desktop/src/renderer/src/session/{ShellBadge,ShellBar,ShellTray,ShellsCard,shells,shell-card,shell-show,use-shell-output,use-shell-tray,use-chat-shells,WorkflowBody,workflow-words}*', ['chat-shells.spec.ts']],
   ['apps/desktop/src/renderer/src/board/ShellsChip.tsx', ['agent-tabs.spec.ts']],
   ['apps/desktop/src/renderer/src/session/{SessionBody.tsx,TerminalPane.tsx,newline-keys.ts}', ['terminal-newline.spec.ts']],
   ['apps/desktop/src/renderer/src/session/**', ['session.spec.ts', 'session-window.spec.ts', 'shell-panes.spec.ts', 'chat-view.spec.ts', 'agent-tabs.spec.ts', 'shell-tile-tabs.spec.ts', 'tab-moves.spec.ts', 'popout-moves.spec.ts']],
@@ -213,6 +219,7 @@ export const E2E_MAP: ReadonlyArray<readonly [glob: string, specs: readonly stri
   ['apps/desktop/src/main/{windows,chrome}.ts', ['session-window.spec.ts']],
   ['apps/desktop/src/main/{windows,tab-drags,web-tabs}.ts', ['popout-moves.spec.ts']],
   ['apps/desktop/src/main/appearance.ts', ['appearance.spec.ts']],
+  ['apps/desktop/src/main/interface-size.ts', ['interface-size.spec.ts']],
   ['apps/desktop/src/renderer/src/themes.ts', ['appearance.spec.ts']],
   ['apps/desktop/src/main/{daemon,background}.ts', ['daemon.spec.ts', 'daemon-reaping.spec.ts', 'reboot.spec.ts', 'app.spec.ts', 'notifications.spec.ts']],
   ['packages/daemon/src/flow-edges.ts', ['flow-edges.spec.ts']],
@@ -249,8 +256,10 @@ export const E2E_MAP: ReadonlyArray<readonly [glob: string, specs: readonly stri
   // Questions and plans an agent puts to the user, from the board MCP to the inbox, the tile and the Plan tab.
   ['apps/desktop/src/renderer/src/plan/**', ['ask-plan.spec.ts']],
   ['apps/desktop/src/renderer/src/inbox/**', ['ask-plan.spec.ts']],
-  ['apps/desktop/src/main/{asks,plan-lockdown,web-lockdown,web-tabs}.ts', ['ask-plan.spec.ts']],
+  ['apps/desktop/src/main/{asks,offline,plan-lockdown,web-lockdown,web-tabs}.ts', ['ask-plan.spec.ts']],
   ['packages/daemon/src/{asks,board-mcp,board-mcp-http,board-ops,hook-ingress}.ts', ['ask-plan.spec.ts']],
+  // The page Mermaid source is drawn in.
+  ['apps/desktop/src/main/{mermaid-page,offline}.ts', ['mermaid.spec.ts']],
 ];
 
 /** The parts of the release config that name files: its rewrite rules, replaced and backported files, and section cuts. */

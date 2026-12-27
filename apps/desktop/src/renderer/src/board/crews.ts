@@ -2,7 +2,7 @@
 // Pure, so the layout is unit-tested.
 import type { NodeChange } from '@xyflow/react';
 import type { TileMove } from '@agent-board/daemon/protocol';
-import type { Rect } from '../geometry';
+import { boundsOf, grown, overlaps, union, type Rect } from '../geometry';
 import { AGENT_TILE_SIZE, clearOf, CREW_GAP, CREW_PER_ROW, CREW_ROWS, crewSpot, footprint, GRID_COLUMN, PERCH_ROOM, ROW_STEP, sizedFootprint, TILE_GAP } from '@agent-board/daemon/board-layout';
 import type { TileNodeType } from './tile';
 import { compactSizeOf, isSessionTile, isZone, type BoardNode } from './tiles';
@@ -59,17 +59,6 @@ function crewBeside(nodes: readonly BoardNode[], orchestrator: TileNodeType): Ti
 /** Where a tile is saved, at its compact size: what decides who sits among whom, an expanded tile changing none of it. */
 const savedRect = (node: TileNodeType): Rect => ({ ...node.position, ...compactSizeOf(node) });
 
-/** The rect round `rects`, `pad` out on every side. */
-function bounds(rects: readonly Rect[], pad: number): Rect {
-  const left = Math.min(...rects.map((rect) => rect.x));
-  const top = Math.min(...rects.map((rect) => rect.y));
-  const right = Math.max(...rects.map((rect) => rect.x + rect.width));
-  const bottom = Math.max(...rects.map((rect) => rect.y + rect.height));
-  return { x: left - pad, y: top - pad, width: right - left + 2 * pad, height: bottom - top + 2 * pad };
-}
-
-const overlap = (a: Rect, b: Rect) => a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-
 /** How far apart two rects are, across and down: none when they touch or overlap. */
 const gapBetween = (a: Rect, b: Rect) =>
   Math.max(0, b.x - (a.x + a.width), a.x - (b.x + b.width)) + Math.max(0, b.y - (a.y + a.height), a.y - (b.y + b.height));
@@ -88,8 +77,8 @@ function crewParts(crew: readonly TileNodeType[], strangers: readonly Rect[]): T
   for (const { i, j } of pairs.toSorted((a, b) => a.gap - b.gap)) {
     const [a, b] = [find(i), find(j)];
     if (a === b || gapBetween(parts[a]!.rect, parts[b]!.rect) > MAX_JOIN_GAP) continue;
-    const joined = bounds([parts[a]!.rect, parts[b]!.rect], 0);
-    if (strangers.some((stranger) => overlap(bounds([joined], CREW_PADDING), stranger))) continue;
+    const joined = union(parts[a]!.rect, parts[b]!.rect);
+    if (strangers.some((stranger) => overlaps(grown(joined, CREW_PADDING), stranger))) continue;
     owner[b] = a;
     parts[a] = { nodes: [...parts[a]!.nodes, ...parts[b]!.nodes], rect: joined };
   }
@@ -116,7 +105,7 @@ export function crewFrames(tiles: readonly TileNodeType[]): CrewFrame[] {
     const parts = crewParts(crew, strangers)
       // Each part's members in board order, the parts in reading order.
       .map((part) => tiles.filter((node) => part.includes(node)))
-      .map((part) => ({ part, at: bounds(part.map(savedRect), 0) }))
+      .map((part) => ({ part, at: boundsOf(part.map(savedRect))! }))
       .toSorted((a, b) => a.at.y - b.at.y || a.at.x - b.at.x);
     for (const { part } of parts) {
       frames.push({ orchestratorId: orchestrator.data.agent!.sessionId, zoneId: orchestrator.parentId!, members: part.map((node) => node.data.agent!.sessionId) });

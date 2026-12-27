@@ -3,13 +3,13 @@ import type { DaemonClient } from '@agent-board/daemon/client';
 import { EXPANDED_VIEW_KEY, tileSizeKey } from '@agent-board/daemon/board-layout';
 import type { Agent, Zone } from '@agent-board/daemon/protocol';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { countRenders, installRecorders, phase, processMetrics, processUsage, tracer, zoomTo, type Phase } from './bench-helpers.ts';
 import { withDaemon } from './board-helpers.ts';
+import { makeRepo } from './demo-board.ts';
 import { test, connectedDaemonPid, launchApp, removeDataDir, tempDataDir } from './launch.ts';
 
 /**
@@ -45,18 +45,6 @@ const ZONE_SHARES = [16, 13, 7, 2, 1, 1];
 /** Far enough apart that a zone the board flies to fills the view without its neighbours'. */
 const ZONE_PITCH = 9000;
 const EXPANDED = { width: 720, height: 460 };
-
-/** A git repo with one commit, for a zone to bind to. */
-function repo(dir: string, name: string): string {
-  const path = join(dir, name);
-  mkdirSync(path, { recursive: true });
-  writeFileSync(join(path, 'README.md'), `# ${name}\n`);
-  const git = (...args: string[]) => execFileSync('git', ['-C', path, ...args]);
-  git('init', '--quiet');
-  git('add', '.');
-  git('-c', 'user.name=Bench', '-c', 'user.email=bench@example.com', 'commit', '--quiet', '-m', 'initial');
-  return path;
-}
 
 /**
  * How many of `total` agents each zone gets, by `ZONE_SHARES`, the biggest zone first: a share rounded down, the rest
@@ -107,7 +95,7 @@ async function seed(client: DaemonClient, dir: string): Promise<{ zones: Zone[];
   const counts = zoneCounts(SIZE.agents);
   const zones: Zone[] = [];
   for (const [index] of counts.entries()) {
-    zones.push(await client.call('zone.add', { path: repo(dir, `project-${index + 1}`), x: (index % 3) * ZONE_PITCH, y: Math.floor(index / 3) * ZONE_PITCH, trustsFolder: true }));
+    zones.push(await client.call('zone.add', { path: makeRepo(dir, `project-${index + 1}`), x: (index % 3) * ZONE_PITCH, y: Math.floor(index / 3) * ZONE_PITCH, trustsFolder: true }));
   }
   const kinds = mixedKinds(SIZE.agents);
   const homes = counts.flatMap((count, index) => Array.from({ length: count }, () => zones[index]!));

@@ -2,10 +2,8 @@ import { useCallback, useContext, useRef, type RefCallback } from 'react';
 import { Check, RotateCcw, Trash2, X } from 'lucide-react';
 import type { Agent, Harness, StartStep } from '@agent-board/daemon/protocol';
 import { HARNESSES } from '../harness';
-import { useSimplified } from '../design';
 import { Button, EditableName, IconButton, RenameButton, Spinner, StatusPill, Tag } from '../ui';
 import { HarnessMark } from './HarnessMark';
-import { StatusMark } from './StatusMark';
 import { modelLabel } from './AgentSetup';
 import { TileActionsContext } from './tile';
 import { TileHead } from './tile-parts';
@@ -83,7 +81,7 @@ function useSpareSteps(key: string): RefCallback<HTMLElement> {
       // Not drawn (its page hidden): every size reads 0, so keep the last fit; showing it again resizes it, and it fits then.
       if (tile.getClientRects().length === 0) return;
       for (const row of spare) row.style.display = '';
-      const foot = tile.querySelector(':scope > :is(.hybrid-tile-footer, .calm-tile-foot)');
+      const foot = tile.querySelector(':scope > .hybrid-tile-footer');
       const footer = foot?.getBoundingClientRect();
       const inside = tile.getBoundingClientRect().bottom - parseFloat(getComputedStyle(tile).paddingBottom);
       const rows = [...(element.parentElement?.children ?? [element])].filter((row) => row !== foot);
@@ -202,12 +200,11 @@ export function StartFailedActions({ onRetry, onDelete }: { onRetry?(): void; on
  */
 export function StartTile({ id, start }: { id: string; start: ShownStart }) {
   const { retryStart, dismissStart, renameStart } = useContext(TileActionsContext);
-  const simplified = useSimplified();
   const failed = start.error !== null;
   const { renaming } = useTileRename(id, start.name, (name) => renameStart(start.sessionId, name), false);
   return (
     <div
-      className={simplified ? 'hybrid-tile hybrid-tile-agent calm-tile' : 'hybrid-tile hybrid-tile-agent'}
+      className="hybrid-tile hybrid-tile-agent"
       data-testid="start-tile"
       data-representation="hybrid"
       data-harness={start.harness}
@@ -218,10 +215,10 @@ export function StartTile({ id, start }: { id: string; start: ShownStart }) {
       data-zone={start.zoneId ?? ''}
     >
       <TileHead
-        look={simplified ? 'calm' : 'classic'}
-        mark={!failed ? <Spinner /> : simplified ? null : <HarnessMark className="hybrid-tile-icon" harness={start.harness} />}
+        look="classic"
+        mark={!failed ? <Spinner /> : <HarnessMark className="hybrid-tile-icon" harness={start.harness} />}
         name={<EditableName className="hybrid-tile-name" value={start.name} title={start.name} renaming={renaming} label="Agent name" />}
-        // Stopping a start: a plain 24 px button in the calm tile's controls, or Classic's softer one in its corner.
+        // Stopping a start.
         controls={
           failed ? undefined : (
             <IconButton size="xs" className="nodrag" icon={<X />} aria-label="Stop starting it" onClick={() => dismissStart(start.sessionId)} onDoubleClick={(event) => event.stopPropagation()} />
@@ -235,11 +232,10 @@ export function StartTile({ id, start }: { id: string; start: ShownStart }) {
       {failed ? (
         <StartFailedActions onRetry={start.lost ? undefined : () => retryStart(start)} onDelete={() => dismissStart(start.sessionId)} />
       ) : (
-        <span className={simplified ? 'calm-tile-foot' : 'hybrid-tile-footer'}>
-          {/* A starting agent's calm tile says Working, so the start's tile hands over to it without changing its status. */}
-          {simplified ? <StatusMark status="working" character={{ harness: start.harness, pose: 'starting' }} /> : <StatusPill state="starting" />}
+        <span className="hybrid-tile-footer">
+          <StatusPill state="starting" />
           {start.model !== null && (
-            <Tag className="hybrid-tile-setup" data-testid="tile-model" data-technical-detail="">
+            <Tag className="hybrid-tile-setup" data-testid="tile-model">
               <span className="hybrid-tile-badge-text">{modelLabel(start.model)}</span>
             </Tag>
           )}

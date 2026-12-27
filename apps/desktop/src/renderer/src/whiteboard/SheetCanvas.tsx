@@ -8,7 +8,7 @@ import { CompactBarContext } from '../board/items/ItemStyleBar';
 import { BarsInView } from './bars-in-view';
 import { markFit } from './kept-mark';
 import { SHEET_EDGE_TYPES, SHEET_NODE_TYPES, SheetAgentsContext, SheetInksContext } from './SheetNodes';
-import type { Inks } from './sections';
+import { authorName, type Inks } from './sections';
 import { SheetSelection } from './SheetSelection';
 import { hasDrawing, type SheetNode } from './sheet-nodes';
 import { fitOptions, isNarrow, ZOOM, type SheetFit } from './sheet-view';
@@ -37,7 +37,7 @@ interface SheetCanvasProps {
   /** Things on it are picked, with a box round several. */
   tools?: boolean;
   /** How something gets onto it, said while it is blank; without it, nothing is. */
-  blank?: ReactNode;
+  blank?: string | null;
   /** A card says who drew it, and what was kept after it was deleted says so. */
   marks?: boolean;
   /** What is over the paper, such as the tool being drawn with. */
@@ -94,7 +94,7 @@ export function SheetCanvas({ title, items, nodes, edges, actions, lines, agents
             </CompactBarContext>
           </ConnectorActionsContext>
         </ItemActionsContext>
-        {!drawn && blank !== undefined && (
+        {!drawn && blank != null && (
           <div className="whiteboard-says" data-testid="whiteboard-empty">
             <b>Nothing on this whiteboard yet</b>
             <p>{blank}</p>
@@ -106,7 +106,7 @@ export function SheetCanvas({ title, items, nodes, edges, actions, lines, agents
 }
 
 const markSays = ({ what, by }: WhiteboardMark): string => {
-  const who = by.kind === 'user' ? 'You' : by.name;
+  const who = authorName(by);
   return what === 'removed' ? `${who} deleted this; a later change put it back` : `${who} tried to delete this, but it had changed`;
 };
 

@@ -18,9 +18,9 @@ import {
   type UsageReading,
   type UsageUpdatedEvent,
 } from '../src/protocol.ts';
-import { createUsageHost } from '../src/usage.ts';
+import { createUsageHost, type UsageHost } from '../src/usage.ts';
 import { countedWeek } from '../src/usage-pacing.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, insertFakeSession, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const T0 = Date.parse('2026-10-28T10:00:00Z');
 /** Epoch seconds `hours` after T0. */
@@ -49,7 +49,7 @@ describe('the usage reading', () => {
   it("keeps a status line's rate limits as the newest reading, fresh, with what is left and when each window resets", () => {
     const { usage, events } = setup();
 
-    usage.record(statusLine(72, 41));
+    usage.record('a', statusLine(72, 41));
 
     const fiveHour = { usedPercent: 72, remainingPercent: 28, resetsAt: new Date(at(2) * 1000).toISOString() };
     const sevenDay = { usedPercent: 41, remainingPercent: 59, resetsAt: new Date(at(72) * 1000).toISOString() };
@@ -66,22 +66,22 @@ describe('the usage reading', () => {
 
   it('ignores a status line without rate limits, or with nonsense in them', () => {
     const { usage, events } = setup();
-    usage.record({ model: { display_name: 'Opus' } });
-    usage.record({ rate_limits: { five_hour: { used_percentage: 'lots' } } });
-    usage.record('not json');
+    usage.record('a', { model: { display_name: 'Opus' } });
+    usage.record('a', { rate_limits: { five_hour: { used_percentage: 'lots' } } });
+    usage.record('a', 'not json');
     expect(usage.reading().readAt).toBeNull();
     expect(events).toEqual([]);
   });
 
   it('goes stale once it is older than the stale limit, or a window it read has reset', () => {
     const { usage, tick } = setup();
-    usage.record(statusLine(72, 41));
+    usage.record('a', statusLine(72, 41));
     tick(USAGE_STALE_MS - 1000);
     expect(usage.reading().stale).toBe(false);
     tick(2000);
     expect(usage.reading().stale).toBe(true);
 
-    usage.record({ rate_limits: { five_hour: { used_percentage: 10, resets_at: Math.round((T0 + USAGE_STALE_MS + 1000 + 60_000) / 1000) } } });
+    usage.record('a', { rate_limits: { five_hour: { used_percentage: 10, resets_at: Math.round((T0 + USAGE_STALE_MS + 1000 + 60_000) / 1000) } } });
     expect(usage.reading()).toMatchObject({ stale: false, fiveHour: { usedPercent: 10 } });
     tick(120_000);
     expect(usage.reading().stale).toBe(true);
@@ -90,19 +90,19 @@ describe('the usage reading', () => {
   it('keeps the last figure of a window a newer reading leaves out, until that window resets', () => {
     const { usage, tick } = setup();
     const fiveHour = (used: number, resets: number) => ({ rate_limits: { five_hour: { used_percentage: used, resets_at: resets } } });
-    usage.record(statusLine(72, 92));
+    usage.record('a', statusLine(72, 92));
     tick(3 * 3_600_000);
-    usage.record(fiveHour(5, at(8)));
+    usage.record('a', fiveHour(5, at(8)));
     expect(usage.reading()).toMatchObject({ stale: false, fiveHour: { usedPercent: 5 }, sevenDay: { usedPercent: 92, resetsAt: new Date(at(72) * 1000).toISOString() } });
     tick(70 * 3_600_000);
-    usage.record(fiveHour(6, at(78)));
+    usage.record('a', fiveHour(6, at(78)));
     expect(usage.reading()).toMatchObject({ stale: false, sevenDay: null });
   });
 
   it('takes a reset up to an hour further ahead than its window is long', () => {
     const { usage } = setup();
     const post = (five: number, seven: number) =>
-      usage.record({ rate_limits: { five_hour: { used_percentage: 100, resets_at: five }, seven_day: { used_percentage: 100, resets_at: seven } } });
+      usage.record('a', { rate_limits: { five_hour: { used_percentage: 100, resets_at: five }, seven_day: { used_percentage: 100, resets_at: seven } } });
     // Up to an hour past its length is let through: this clock may run behind.
     post(at(6), at(7 * 24 + 1));
     expect(usage.reading()).toMatchObject({ fiveHour: { resetsAt: expect.any(String) }, sevenDay: { resetsAt: expect.any(String) } });
@@ -111,7 +111,7 @@ describe('the usage reading', () => {
   it('goes by age for a window whose reset is too far ahead to be true, with none kept', () => {
     const { usage, tick } = setup();
     const far = Date.parse('3000-01-01T00:00:00Z') / 1000;
-    usage.record({ rate_limits: { five_hour: { used_percentage: 100, resets_at: at(6) + 1 }, seven_day: { used_percentage: 100, resets_at: far } } });
+    usage.record('a', { rate_limits: { five_hour: { used_percentage: 100, resets_at: at(6) + 1 }, seven_day: { used_percentage: 100, resets_at: far } } });
     expect(usage.reading()).toMatchObject({ fiveHour: { usedPercent: 100, resetsAt: null }, sevenDay: { usedPercent: 100, resetsAt: null } });
     expect(countedWeek(usage.reading(), T0)).toBe(100);
     tick(USAGE_STALE_MS + 1000);
@@ -125,24 +125,24 @@ describe('the usage reading', () => {
 
     it('keeps the reset it knew when a newer reading of the week gives none, and takes its figure', () => {
       const { usage, tick } = setup();
-      usage.record({ rate_limits: week(92, at(72)) });
+      usage.record('a', { rate_limits: week(92, at(72)) });
       tick(60_000);
-      usage.record({ rate_limits: week(93) });
+      usage.record('a', { rate_limits: week(93) });
       tick(DAY);
       expect(countedWeek(usage.reading(), T0 + 60_000 + DAY)).toBe(93);
-      usage.record({ rate_limits: week(40) });
+      usage.record('a', { rate_limits: week(40) });
       expect(countedWeek(usage.reading(), T0 + 60_000 + DAY)).toBe(40);
       expect(countedWeek(usage.reading(), at(72) * 1000)).toBeNull();
     });
 
     it('passes over a newer reading of a week that was over before this one', () => {
       const { usage, events, tick } = setup();
-      usage.record({ rate_limits: week(92, at(72)) });
+      usage.record('a', { rate_limits: week(92, at(72)) });
       tick(60_000);
-      usage.record({ rate_limits: week(50, at(-1)) });
+      usage.record('a', { rate_limits: week(50, at(-1)) });
       expect(usage.reading()).toMatchObject({ readAt: new Date(T0).toISOString(), sevenDay: { usedPercent: 92 } });
       expect(events).toHaveLength(1);
-      usage.record({ rate_limits: { ...FIVE, ...week(50, at(-1)) } });
+      usage.record('a', { rate_limits: { ...FIVE, ...week(50, at(-1)) } });
       expect(usage.reading()).toMatchObject({ fiveHour: { usedPercent: 5 }, sevenDay: { usedPercent: 92 } });
     });
 
@@ -153,9 +153,9 @@ describe('the usage reading', () => {
         migrate(db);
         const told: (number | null)[] = [];
         const usage = createUsageHost({ db, broadcast: (event) => told.push(countedWeek((event as UsageUpdatedEvent).usage, Date.now())) });
-        usage.record({ rate_limits: week(92) });
+        usage.record('a', { rate_limits: week(92) });
         await vi.advanceTimersByTimeAsync(10 * 60_000);
-        usage.record({ rate_limits: FIVE });
+        usage.record('a', { rate_limits: FIVE });
         expect(told).toEqual([92, 92]);
         await vi.advanceTimersByTimeAsync(USAGE_STALE_MS - 10 * 60_000 + 1);
         expect(told).toEqual([92, 92, null]);
@@ -167,19 +167,20 @@ describe('the usage reading', () => {
 
     it('goes by the newest time it was read, though the same figure came seconds after a reading that left it out', () => {
       const { usage, tick } = setup();
-      usage.record({ rate_limits: week(92) });
+      usage.record('a', { rate_limits: week(92) });
       tick(USAGE_STALE_MS - 12_000);
-      usage.record({ rate_limits: FIVE });
+      usage.record('a', { rate_limits: FIVE });
       tick(6000);
-      usage.record({ rate_limits: week(92) });
+      usage.heard('a', 'Stop');
+      usage.record('a', { rate_limits: week(92) });
       expect(countedWeek(usage.reading(), T0 + USAGE_STALE_MS + 1000)).toBe(92);
     });
 
     it('says when it was itself read, once a newer reading leaves it out', () => {
       const { usage, tick } = setup();
-      usage.record({ rate_limits: week(92, at(72)) });
+      usage.record('a', { rate_limits: week(92, at(72)) });
       tick(3_600_000);
-      usage.record({ rate_limits: FIVE });
+      usage.record('a', { rate_limits: FIVE });
       const [claude] = usage.reading().harnesses;
       expect(claude).toMatchObject({ readAt: new Date(T0 + 3_600_000).toISOString(), stale: false });
       expect(claude!.windows.map(({ readAt }) => readAt)).toEqual([undefined, new Date(T0).toISOString()]);
@@ -201,7 +202,7 @@ describe('the usage reading', () => {
       migrate(db);
       const told: number[] = [];
       const usage = createUsageHost({ db, broadcast: () => told.push(Date.now()) });
-      usage.record(statusLine(72, 92));
+      usage.record('a', statusLine(72, 92));
       told.length = 0;
       await vi.advanceTimersByTimeAsync(73 * 3_600_000);
       expect(told).toEqual([T0 + USAGE_STALE_MS + 1, at(2) * 1000, at(72) * 1000]);
@@ -213,20 +214,21 @@ describe('the usage reading', () => {
 
   it('tells clients of the same reading again at most once a minute, and of a changed one at once', () => {
     const { usage, events, tick } = setup();
-    usage.record(statusLine(72, 41));
+    usage.record('a', statusLine(72, 41));
     tick(5000);
-    usage.record(statusLine(72, 41));
+    usage.record('a', statusLine(72, 41));
     expect(events).toHaveLength(1);
-    usage.record(statusLine(73, 41));
+    usage.record('a', statusLine(73, 41));
     expect(events).toHaveLength(2);
     tick(61_000);
-    usage.record(statusLine(73, 41));
+    usage.heard('a', 'Stop');
+    usage.record('a', statusLine(73, 41));
     expect(events).toHaveLength(3);
   });
 
   it('tells clients when a reading kept across a restart goes stale, with no newer one', async () => {
     const { usage, db } = setup();
-    usage.record(statusLine(72, 41));
+    usage.record('a', statusLine(72, 41));
     usage.close();
     const events: DaemonEvent[] = [];
     vi.useFakeTimers({ now: T0 + 60_000 });
@@ -244,16 +246,6 @@ describe('the usage reading', () => {
     }
   });
 
-  it('survives a restart of the daemon, as the reading it last had', () => {
-    const { usage, db } = setup();
-    usage.record(statusLine(72, 41));
-    const again = createUsageHost({
-      db,
-      broadcast: () => {},
-      now: () => T0 + 1000,
-    });
-    expect(again.reading()).toMatchObject({ fiveHour: { usedPercent: 72 }, stale: false });
-  });
 });
 
 describe("a Claude agent's status line", () => {
@@ -318,6 +310,186 @@ describe("a Claude agent's status line", () => {
   });
 });
 
+describe("an idle Claude session's status line, run again with the figures of its last answer", () => {
+  /** A turn of a session's: its prompt, its answer's figures, and its end. */
+  const turn = (usage: UsageHost, sessionId: string, five: number, seven: number) => {
+    usage.heard(sessionId, 'UserPromptSubmit');
+    usage.record(sessionId, statusLine(five, seven));
+    usage.heard(sessionId, 'Stop');
+  };
+
+  it.each([
+    ['higher, after a reset by hand', 97, 2],
+    ['lower', 10, 50],
+  ])('leaves a newer reading alone when its own is %s', (_which, old, newer) => {
+    const { usage, events, tick } = setup();
+    turn(usage, 'idle', old, old);
+    tick(3_600_000);
+    turn(usage, 'busy', newer, newer);
+    const kept = usage.reading();
+    const told = events.length;
+    tick(60_000);
+
+    // The first run after its turn ended, then more of them.
+    usage.record('idle', statusLine(old, old));
+    usage.record('idle', statusLine(old, old));
+
+    expect(usage.reading()).toEqual(kept);
+    expect(events).toHaveLength(told);
+  });
+
+  it('leaves the week alone as its 5 hours reset, when Claude Code runs it again with only the week', () => {
+    const { usage, tick } = setup();
+    turn(usage, 'idle', 60, 97);
+    tick(3_600_000);
+    turn(usage, 'busy', 1, 2);
+    tick(3_600_000);
+    usage.record('idle', { rate_limits: { seven_day: statusLine(60, 97).rate_limits.seven_day } });
+    expect(usage.reading()).toMatchObject({ readAt: new Date(T0 + 3_600_000).toISOString(), sevenDay: { usedPercent: 2 } });
+  });
+
+  it("doesn't make its own reading any newer", () => {
+    const { usage, tick } = setup();
+    turn(usage, 'idle', 72, 41);
+    tick(USAGE_STALE_MS + 1000);
+    usage.record('idle', statusLine(72, 41));
+    expect(usage.reading()).toMatchObject({ readAt: new Date(T0).toISOString(), stale: true });
+  });
+
+  it('still has its old figures as it is prompted again, until Claude answers', () => {
+    const { usage, tick } = setup();
+    turn(usage, 'idle', 97, 97);
+    tick(3_600_000);
+    turn(usage, 'busy', 2, 2);
+    tick(60_000);
+    usage.heard('idle', 'UserPromptSubmit');
+    usage.record('idle', statusLine(97, 97));
+    expect(usage.reading()).toMatchObject({ sevenDay: { usedPercent: 2 } });
+    usage.record('idle', statusLine(3, 3));
+    expect(usage.reading()).toMatchObject({ readAt: new Date(T0 + 3_660_000).toISOString(), sevenDay: { usedPercent: 3 } });
+  });
+
+  it.each(['Stop', 'SubagentStop', 'PreToolUse'])('counts at once after an answer (%s), though the figures are the same', (event) => {
+    const { usage, tick } = setup();
+    turn(usage, 'a', 50, 50);
+    tick(3_600_000);
+    usage.heard('a', event);
+    usage.record('a', statusLine(50, 50));
+    expect(usage.reading()).toMatchObject({ readAt: new Date(T0 + 3_600_000).toISOString(), stale: false });
+  });
+
+  it('brings no old figures back after the daemon restarts, and counts again from its next turn', () => {
+    const { db, usage, tick } = setup();
+    turn(usage, 'idle', 97, 97);
+    tick(3_600_000);
+    turn(usage, 'busy', 2, 2);
+    const kept = usage.reading();
+    usage.close();
+
+    let now = T0 + 3_660_000;
+    const again = createUsageHost({ db, broadcast: () => {}, now: () => now });
+    again.record('idle', statusLine(97, 97));
+    again.record('idle', statusLine(97, 97));
+    expect(again.reading()).toEqual(kept);
+
+    now += 60_000;
+    turn(again, 'idle', 3, 3);
+    expect(again.reading()).toMatchObject({ readAt: new Date(now).toISOString(), sevenDay: { usedPercent: 3 } });
+    // One first heard of in a turn counts from its first figures: they come with Claude's first answer.
+    now += 60_000;
+    again.heard('new', 'UserPromptSubmit');
+    again.record('new', statusLine(4, 4));
+    expect(again.reading()).toMatchObject({ sevenDay: { usedPercent: 4 } });
+    again.close();
+  });
+
+  it('counts new figures after the clock is set back, and still none of its old ones', () => {
+    const { usage, tick } = setup();
+    turn(usage, 'idle', 97, 97);
+    turn(usage, 'busy', 10, 10);
+    tick(-24 * 3_600_000);
+    usage.record('idle', statusLine(97, 97));
+    expect(usage.reading()).toMatchObject({ sevenDay: { usedPercent: 10 } });
+    // The same figures again, then others: each is read now, by the clock as it is.
+    usage.heard('busy', 'Stop');
+    usage.record('busy', statusLine(10, 10));
+    expect(usage.reading()).toMatchObject({ readAt: new Date(T0 - 24 * 3_600_000).toISOString(), sevenDay: { usedPercent: 10 } });
+    tick(60_000);
+    turn(usage, 'busy', 20, 20);
+    expect(usage.reading()).toMatchObject({ readAt: new Date(T0 - 24 * 3_600_000 + 60_000).toISOString(), sevenDay: { usedPercent: 20 } });
+  });
+
+  it("gives a window left out no time ahead of the clock, once that is set back", () => {
+    const { usage, tick } = setup();
+    turn(usage, 'a', 10, 10);
+    tick(-3_600_000);
+    usage.record('a', { rate_limits: { five_hour: { used_percentage: 20, resets_at: at(2) } } });
+    expect(usage.reading()).toMatchObject({ readAt: new Date(T0 - 3_600_000).toISOString(), fiveHour: { usedPercent: 20 }, sevenDay: { usedPercent: 10 } });
+  });
+
+  it('counts at once when its status line comes moments before the hook of its answer', () => {
+    const { usage, tick } = setup();
+    turn(usage, 'a', 50, 50);
+    tick(3_600_000);
+    usage.heard('a', 'UserPromptSubmit');
+    usage.record('a', statusLine(50, 50));
+    tick(300);
+    usage.heard('a', 'Stop');
+    expect(usage.reading()).toMatchObject({ readAt: new Date(T0 + 3_600_300).toISOString(), stale: false });
+  });
+
+  it('counts figures of no known age once an answer comes moments after them, and not one long after', () => {
+    const { db, usage } = setup();
+    turn(usage, 'busy', 97, 97);
+    usage.close();
+    let now = T0 + 60_000;
+    const again = createUsageHost({ db, broadcast: () => {}, now: () => now });
+    again.record('idle', statusLine(50, 50));
+    now += 60_000;
+    again.heard('idle', 'PreToolUse');
+    expect(again.reading()).toMatchObject({ sevenDay: { usedPercent: 97 } });
+    again.record('working', statusLine(3, 3));
+    now += 300;
+    again.heard('working', 'Stop');
+    expect(again.reading()).toMatchObject({ sevenDay: { usedPercent: 3 } });
+    again.close();
+  });
+
+  it('has figures of no known age again once its session has ended and is resumed', () => {
+    const { usage, tick } = setup();
+    turn(usage, 'idle', 97, 97);
+    tick(60_000);
+    turn(usage, 'busy', 2, 2);
+    usage.forget('idle');
+    tick(60_000);
+    usage.record('idle', statusLine(97, 97));
+    expect(usage.reading()).toMatchObject({ sevenDay: { usedPercent: 2 } });
+  });
+
+  it("is told from a new answer by the session's own hooks", async () => {
+    const dataDir = tempDataDir();
+    const daemon = await startTestDaemon({ dataDir });
+    const client = await connectTestClient(daemon);
+    for (const id of ['idle', 'busy']) insertFakeSession(dataDir, { id, hookToken: `${id}-token` });
+    const post = async (id: string, path: string, body: object) => {
+      const response = await fetch(`http://127.0.0.1:${daemon.hookPort}${path}`, { method: 'POST', headers: { authorization: `Bearer ${id}-token` }, body: JSON.stringify(body) });
+      expect(response.status).toBe(200);
+    };
+    const week = (used: number) => ({ rate_limits: { seven_day: { used_percentage: used, resets_at: Math.round(Date.now() / 1000 / 3600) * 3600 + 86_400 } } });
+    const used = async () => (await client.call('usage.get', undefined)).sevenDay?.usedPercent;
+    const [old, newer] = [week(97), week(2)];
+
+    await post('idle', '/usage', old);
+    await post('busy', '/hooks', { hook_event_name: 'UserPromptSubmit' });
+    await post('busy', '/usage', newer);
+    await post('idle', '/usage', old);
+    expect(await used()).toBe(2);
+    await post('idle', '/hooks', { hook_event_name: 'Stop' });
+    await post('idle', '/usage', old);
+    expect(await used()).toBe(97);
+  });
+});
+
 describe("Codex's usage reading", () => {
   const codex = (used: number, readAt = T0) => ({ windows: [{ minutes: 43200, used, resetsAt: at(400) }], readAt });
 
@@ -327,7 +499,7 @@ describe("Codex's usage reading", () => {
     expect(usage.reading()).toMatchObject({ harnesses: [{ harness: 'codex', windows: [{ minutes: 43200, usedPercent: 8, remainingPercent: 92 }], stale: false }], fiveHour: null, readAt: null, stale: true });
 
     tick(USAGE_STALE_MS + 1000);
-    usage.record(statusLine(72, 41));
+    usage.record('a', statusLine(72, 41));
 
     expect(usage.reading()).toMatchObject({
       harnesses: [
@@ -358,7 +530,7 @@ describe("Codex's usage reading", () => {
       };
       usage.recordCodex(codex(8));
       await pass(60_000);
-      usage.record(statusLine(72, 41));
+      usage.record('a', statusLine(72, 41));
       events.length = 0;
       const stale = () => events.map((event) => (event as UsageUpdatedEvent).usage.harnesses.map((each) => each.stale));
       await pass(USAGE_STALE_MS - 59_000);

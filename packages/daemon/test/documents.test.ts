@@ -204,6 +204,15 @@ describe('documents an agent shows the user', () => {
     expect(() => host.keepFilesIn('s1', dirname(path), true)).toThrow(/could not keep the file of document .*not a plain file/);
   });
 
+  it('keeps no copy of a file grown too big to show, and says so', () => {
+    const { host, file } = documents();
+    const path = file('plan.md', 'one\n');
+    host.show('s1', { path });
+    writeFileSync(path, 'x'.repeat(MAX_PLAN_LENGTH * 4 + 1));
+    expect(() => host.keepFilesIn('s1', dirname(path), true)).toThrow(/could not keep the file of document .*it is too big to show/);
+    expect(host.list('s1')[0]!.path).toBe(path);
+  });
+
   it('tells the agent the user may edit a Markdown file only when they may', async () => {
     const { host, worktree, file } = documents();
     const outside = tempDataDir();
@@ -404,6 +413,6 @@ describe('documents an agent shows the user', () => {
     const { mode } = statSync(path);
     host.save(id, 'two\n', 1);
     expect(statSync(path).mode).toBe(mode);
-    expect(() => host.save(id, 'three\n', 1)).toThrow(/it was saved as v2 since you began editing v1/);
+    expect(() => host.save(id, 'three\n', 1)).toThrow(/you saved v2 since you began editing v1: keep this edit, or take v2/);
   });
 });

@@ -1,5 +1,4 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { useSimplified } from '../design';
 
 /** One of a zone tab's chips that can fold into its ⋯ menu, and its width on the tab. */
 export interface FoldingChip {
@@ -63,6 +62,18 @@ export function watchTab(strip: Element, tab: Element, onChange: () => void): ()
   };
 }
 
+/** How much wider the tab is with its tools showing: each tool at its own of `widths`, and the `gap` before it. None take none. */
+export function toolsRoom(widths: readonly number[], gap: number): number {
+  return widths.reduce((sum, width) => sum + width + gap, 0);
+}
+
+/**
+ * The width of the tab without its folding chips: `tab` less those `shown` on it, plus what of its text is `cut`. At rest
+ * its tools take no room on it, so ⋯, the one of them that never folds, is counted in by its own width (`unseen`).
+ */
+export const restOfTab = ({ tab, shown, cut, unseen, gap }: { tab: number; shown: number; cut: number; unseen: readonly number[]; gap: number }): number =>
+  tab - shown + cut + toolsRoom(unseen, gap);
+
 /** What on a zone's tab gives way, cut short, once its chips have all folded: its name, and a clone's progress. */
 const SHRINKS = '.zone-tab-name, .zone-clone-text';
 
@@ -70,7 +81,8 @@ const SHRINKS = '.zone-tab-name, .zone-clone-text';
  * Folds the chips of a zone's tab into its ⋯ menu as the zone gets too narrow for them, and back as it widens.
  * `order` names the chips on the tab now, the least needed first; each is drawn in an element with `data-fold` set to
  * its key while it isn't folded. The strip is the room the tab may take, less the least the chip beside it needs, with
- * `beside` whether there is one.
+ * `beside` whether there is one. With one, the tab carries what its tools add to its width, `--zone-tab-tools-room`, so
+ * that opening them on hover can cover that chip instead of pushing it along (app.css).
  */
 export function useZoneTabFold<Key extends string>(
   order: readonly Key[],
@@ -95,14 +107,12 @@ export function useZoneTabFold<Key extends string>(
   }, []);
 
   const orderKey = order.join(' ');
-  // The Simplified design sets the chips in another font, so their widths change with it.
-  const simplified = useSimplified();
-  // Measured only when the zone's width, the chips, what is on the tab or the design change: never as the zone is merely dragged.
+  // Measured only when the zone's width, the chips, or what is on the tab change: never as the zone is merely dragged.
   useLayoutEffect(() => {
     const [strip, tab] = [stripRef.current, tabRef.current];
     if (strip === null || tab === null) return;
     const gap = parseFloat(getComputedStyle(tab).columnGap) || 0;
-    // At rest the tools take no room on the tab, so their chips aren't in its width. They are counted as if shown either way,
+    // At rest the tools, ⋯ among them, take no room on the tab, so they aren't in its width. They are counted as if shown either way,
     // so none folds or unfolds on hover.
     const tools = tab.querySelector<HTMLElement>('.zone-tab-tools');
     const atRest = tools !== null && tools.offsetWidth === 0;
@@ -113,7 +123,8 @@ export function useZoneTabFold<Key extends string>(
     }
     let cut = 0;
     for (const text of tab.querySelectorAll<HTMLElement>(SHRINKS)) cut += text.scrollWidth - text.clientWidth;
-    const rest = tab.offsetWidth - shown + cut;
+    const unseen = atRest ? [...tools.children].filter((tool): tool is HTMLElement => tool instanceof HTMLElement && tool.dataset.fold === undefined).map((tool) => tool.offsetWidth) : [];
+    const rest = restOfTab({ tab: tab.offsetWidth, shown, cut, unseen, gap });
     const chips = order.map((key) => ({ key, width: widths.current.get(key) ?? 0 }));
     const chipBeside = strip.querySelector('.zone-flow-chip');
     const kept = chipBeside === null ? 0 : (parseFloat(getComputedStyle(chipBeside).minWidth) || 0) + (parseFloat(getComputedStyle(strip).columnGap) || 0);
@@ -121,7 +132,26 @@ export function useZoneTabFold<Key extends string>(
     const next = foldedNext(folded, strip.clientWidth - kept, rest, chips, gap) as ReadonlySet<Key>;
     if (!sameKeys(next, folded)) setFolded(next);
     // `order` is read through `orderKey`, so a new array with the same chips measures nothing.
-  }, [orderKey, folded, changed, simplified, beside]);
+  }, [orderKey, folded, changed, beside]);
+
+  // From the tools themselves, not the tab, so it is the same whether they show or not, and kept as their font or words change.
+  useLayoutEffect(() => {
+    const tab = tabRef.current;
+    const tools = tab?.querySelector('.zone-tab-tools');
+    if (!beside || tab === null || !tools) return;
+    const measure = () => {
+      const widths = [...tools.children].map((tool) => parseFloat(getComputedStyle(tool).width) || 0);
+      tab.style.setProperty('--zone-tab-tools-room', `${toolsRoom(widths, parseFloat(getComputedStyle(tools).columnGap) || 0)}px`);
+    };
+    measure();
+    const resized = new ResizeObserver(measure);
+    for (const tool of tools.children) resized.observe(tool);
+    return () => {
+      resized.disconnect();
+      tab.style.removeProperty('--zone-tab-tools-room');
+    };
+    // The tools on the tab are those of `order` that aren't folded.
+  }, [orderKey, folded, beside]);
 
   return { stripRef, tabRef, folded };
 }

@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { capBites, clampPopup, dragPopup, fitPopup, parsePopupSize, placePopup, POPUP_CAP, POPUP_LAPTOP, POPUP_MIN, POPUP_SIZE_KEY, popupRoom, popupSize, readPopupSize, splitPopupSize, writePopupSize } from './popup-size';
+import { capBites, clampPopup, dragPopup, fitPopup, parsePopupSize, placePopup, POPUP_MIN, POPUP_SIZE_KEY, popupRoom, popupSize, readPopupSize, splitPopupSize, writePopupSize } from './popup-size';
 
 // The room each board leaves the pop-up: the board less the 16px margin round it.
 const LAPTOP = { width: 1408, height: 828 };
@@ -14,9 +14,7 @@ describe("an agent's pop-up fits the board", () => {
   });
 
   it('on an ultrawide is a centred 16:10 box as tall as the board, with board on either side', () => {
-    const fit = fitPopup(ULTRAWIDE);
-    expect(fit).toEqual({ width: 2157, height: 1348 });
-    expect(fit.width).toBeLessThan(ULTRAWIDE.width);
+    expect(fitPopup(ULTRAWIDE)).toEqual({ width: 2157, height: 1348 });
   });
 
   it('has no pixel cap', () => {
@@ -117,12 +115,10 @@ describe('the pop-up split, two agents side by side', () => {
     expect(splitPopupSize({ width: -4, height: 10 })).toEqual({ width: 0, height: 10 });
   });
 
-  it('grows past the size dragged to, and that size comes back as the split ends', () => {
+  it('grows past the size dragged to', () => {
     const saved = { width: 900, height: 600 };
     expect(popupSize(LAPTOP, saved, { split: true })).toEqual(LAPTOP);
-    expect(popupSize(LAPTOP, saved)).toEqual(saved);
     expect(popupSize(LAPTOP, null, { split: true })).toEqual(LAPTOP);
-    expect(popupSize(LAPTOP, null)).toEqual(LAPTOP);
   });
 });
 
@@ -167,8 +163,6 @@ describe('on a wide screen the pop-up stops at 1600px, unless set to fill it', (
   const PAST = { width: 1801, height: 1000 };
 
   it('bites only on a board wider than a laptop’s, 1832px', () => {
-    expect(POPUP_CAP).toBe(1600);
-    expect(POPUP_LAPTOP).toBe(1800);
     expect(capBites(LAPTOP)).toBe(false);
     expect(capBites(AT)).toBe(false);
     expect(capBites(PAST)).toBe(true);

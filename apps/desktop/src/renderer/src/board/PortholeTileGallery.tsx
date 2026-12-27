@@ -1,3 +1,4 @@
+import type { ReactNode } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { AGENT_TILE_SIZE } from '@agent-board/daemon/board-layout';
 import { GLANCE_STATES, type GlanceState } from './glance-tile';
@@ -60,13 +61,20 @@ export const PAIR_CELL = { gridColumn: 'span 2', display: 'flex', gap: 'var(--sp
 export const CAPTAIN: Agent = { ...galleryAgent('running'), sessionId: 'porthole-captain', name: 'Captain', master: true, muted: true, pullRequests: [], status: line('Reading the board for the first digest') };
 
 // Each shot takes in the subagents perched on the tile's top edge.
-const PERCH_ROOM = { paddingTop: 'var(--space-4-5)' };
+export const PERCH_ROOM = { paddingTop: 'var(--space-4-5)' };
+
+/** A tile's cell in the gallery, at the size a tile has on the board. */
+export const GlanceCell = ({ testId, children }: { testId: string; children: ReactNode }) => (
+  <div style={PERCH_ROOM} data-testid={testId}>
+    <div style={AGENT_TILE_SIZE}>{children}</div>
+  </div>
+);
 
 /** A line as long as an agent can set, every character of which its tile shows. */
 export const AT_THE_CAP = 'Running checks: two of three suites passed, and the third waits on the macOS runner to come back before the merge lands.';
 
 /** A tile with the most to fit: a name cut short, a line at the cap with its progress after it, a long ticket and pull request, and a repo outside its zones. */
-const LONG: Agent = {
+export const LONG: Agent = {
   ...PORTHOLE_TILES.working.agent,
   sessionId: 'porthole-long',
   name: 'Restart the dev server under launchd once its config moves',
@@ -74,7 +82,7 @@ const LONG: Agent = {
   pullRequests: [{ number: 12_345, title: 'Restart the dev server under launchd', url: '', state: 'open', checks: 'pending' }],
   status: line(AT_THE_CAP, 40),
 };
-const LONG_REPO = 'desktop-companion-workbench';
+export const LONG_REPO = 'desktop-companion-workbench';
 
 /** An agent's tile in the Porthole design in each glance state, then two reviewers at work (one with a long name), a builder beside its reviewer, the Captain, and one with the most to fit: the gallery shows them, at rest and on hover. */
 export function PortholeTileGallery() {
@@ -83,23 +91,17 @@ export function PortholeTileGallery() {
       {GLANCE_STATES.map((state) => {
         const { agent, implementer } = PORTHOLE_TILES[state];
         return (
-          <div key={state} style={PERCH_ROOM} data-testid={`porthole-tile-${state}`}>
-            <div style={AGENT_TILE_SIZE}>
-              <PortholeTile id={`porthole-${state}`} selected={false} agent={{ ...agent, sessionId: `porthole-${state}` }} implementer={implementer} />
-            </div>
-          </div>
+          <GlanceCell key={state} testId={`porthole-tile-${state}`}>
+            <PortholeTile id={`porthole-${state}`} selected={false} agent={{ ...agent, sessionId: `porthole-${state}` }} implementer={implementer} />
+          </GlanceCell>
         );
       })}
-      <div style={PERCH_ROOM} data-testid="porthole-tile-reviewer-working">
-        <div style={AGENT_TILE_SIZE}>
-          <PortholeTile id="porthole-reviewer-working" selected={false} agent={WORKING_REVIEWER.agent} implementer={WORKING_REVIEWER.implementer} />
-        </div>
-      </div>
-      <div style={PERCH_ROOM} data-testid="porthole-tile-reviewer-long">
-        <div style={AGENT_TILE_SIZE}>
-          <PortholeTile id="porthole-reviewer-long" selected={false} agent={REVIEWER_LONG} implementer={WORKING_REVIEWER.implementer} />
-        </div>
-      </div>
+      <GlanceCell testId="porthole-tile-reviewer-working">
+        <PortholeTile id="porthole-reviewer-working" selected={false} agent={WORKING_REVIEWER.agent} implementer={WORKING_REVIEWER.implementer} />
+      </GlanceCell>
+      <GlanceCell testId="porthole-tile-reviewer-long">
+        <PortholeTile id="porthole-reviewer-long" selected={false} agent={REVIEWER_LONG} implementer={WORKING_REVIEWER.implementer} />
+      </GlanceCell>
       <div style={{ ...PERCH_ROOM, ...PAIR_CELL }} data-testid="porthole-tile-reviewer-pair">
         {[REVIEWER_PAIR.builder, REVIEWER_PAIR.reviewer].map((agent) => (
           <div key={agent.sessionId} style={AGENT_TILE_SIZE}>
@@ -107,16 +109,12 @@ export function PortholeTileGallery() {
           </div>
         ))}
       </div>
-      <div style={PERCH_ROOM} data-testid="porthole-tile-captain">
-        <div style={AGENT_TILE_SIZE}>
-          <PortholeTile id="porthole-captain" selected={false} agent={CAPTAIN} />
-        </div>
-      </div>
-      <div style={PERCH_ROOM} data-testid="porthole-tile-long">
-        <div style={AGENT_TILE_SIZE}>
-          <PortholeTile id="porthole-long" selected={false} agent={LONG} repo={LONG_REPO} />
-        </div>
-      </div>
+      <GlanceCell testId="porthole-tile-captain">
+        <PortholeTile id="porthole-captain" selected={false} agent={CAPTAIN} />
+      </GlanceCell>
+      <GlanceCell testId="porthole-tile-long">
+        <PortholeTile id="porthole-long" selected={false} agent={LONG} repo={LONG_REPO} />
+      </GlanceCell>
     </div>
   );
 }

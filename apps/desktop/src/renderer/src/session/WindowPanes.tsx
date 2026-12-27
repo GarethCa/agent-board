@@ -1,7 +1,10 @@
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react';
-import type { Placement, WindowPane } from '@agent-board/daemon/window-layout';
+import { surfaceKey, type Placement, type Surface, type WindowPane } from '@agent-board/daemon/window-layout';
+import { keyText } from '../keys/registry';
+import type { NewTabChoice } from './new-tab-menu';
 import { splitSurfaces, sideOf } from './open-beside';
-import { dropZoneAt, type Divider, type DropZone, type Rect } from './pane-geometry';
+import { ReopenContext } from './reopen-entry';
+import { boxStyle, dropZoneAt, percent, type Divider, type DropZone, type Rect } from './pane-geometry';
 import { dividerStops, nextStop, snapRatio, type SplitSides } from './split-room';
 import { chosenFontSize, DEFAULT_FONT_SIZE } from './terminal-size';
 import { dropTaken, tabDrag, useTabDrag } from './shell-moves';
@@ -10,12 +13,7 @@ import type { WindowSurface } from './tabs';
 import { Dividers, useDividerDrag } from './use-divider-drag';
 import type { PaneView, WindowPanesControl } from './use-window-panes';
 
-const percent = (fraction: number) => `${fraction * 100}%`;
-
 const paneId = (pane: WindowPane) => pane.id;
-
-/** A pane's box, as fractions of the window. */
-const boxStyle = ({ x, y, width, height }: Rect): CSSProperties => ({ left: percent(x), top: percent(y), width: percent(width), height: percent(height) });
 
 /** A surface's box: its pane's, under the pane's strip (which CSS sizes). */
 const surfaceStyle = ({ x, y, width, height }: Rect) => ({ left: percent(x), width: percent(width), '--pane-top': percent(y), '--pane-height': percent(height) }) as CSSProperties;
@@ -26,7 +24,7 @@ interface WindowPanesProps {
   stripTab(surface: WindowSurface): StripTab;
   /** What a surface shows; `visible` while its pane shows it. */
   renderSurface(surface: WindowSurface, visible: boolean): ReactNode;
-  /** Where a new shell starts, as the + menu says: "in this worktree", "in this folder". */
+  /** Where a new shell starts, as the + menu says: "this worktree", "this folder". */
   here: string;
   /** The id of the panel that shows a surface, for its tab's `aria-controls`. */
   panelId(key: string): string;
@@ -81,6 +79,7 @@ export function WindowPanes({ panes, stripTab, renderSurface, here, panelId, inl
             className="window-pane"
             data-testid="window-pane"
             data-pane={pane.id}
+            data-top={pane.rect.y === 0 || undefined}
             data-focused={(several && pane.id === panes.focusedPane.id) || undefined}
             style={boxStyle(pane.rect)}
             onMouseDownCapture={() => panes.focusPane(pane.id)}
@@ -97,11 +96,14 @@ export function WindowPanes({ panes, stripTab, renderSurface, here, panelId, inl
             key={surface.key}
             id={panelId(surface.key)}
             role="tabpanel"
+            // Takes the keyboard as a view over it goes, where it has no terminal (`useCoverFocus`).
+            tabIndex={-1}
             aria-label={surface.label}
             className="window-surface session-tab-view"
             data-testid="session-tab-view"
             data-tab={surface.kind === 'tab' ? surface.tab.id : surface.key}
             data-pane={pane.id}
+            data-lower={pane.rect.y !== 0 || undefined}
             data-focused={(visible && pane.id === panes.focusedPane.id) || undefined}
             hidden={!visible}
             style={surfaceStyle(pane.rect)}
@@ -117,20 +119,22 @@ export function WindowPanes({ panes, stripTab, renderSurface, here, panelId, inl
   );
 }
 
-/** What a pane's + offers, acting on that pane: `here` says where a new shell starts. */
+/** What a pane's + offers, acting on that pane: `here` says where a new shell starts ("this worktree"). */
 export function paneAdds(panes: WindowPanesControl, pane: PaneView, here: string): TabAdds {
+  const { surface: shown } = pane.active;
+  const choice = (surface: Surface, label: string, show: () => void): NewTabChoice => ({ key: surfaceKey(surface), label, besides: true, open: (beside) => (beside ? panes.openBeside(surface, shown) : show()) });
+  const { todoChoice: todo } = panes;
   return {
-    here,
-    onNewShell: () => panes.newTab(pane.id),
-    onNewShellAt: () => panes.newTabAt(pane.id),
-    onRunScript: (script) => panes.newTab(pane.id, { script }),
-    scripts: panes.scripts,
-    sessions: panes.sessionChoices.map((choice) => ({ label: choice.label, onSelect: () => panes.showSession(pane.id, choice.surface) })),
-    pullRequests: panes.pullRequestChoices.map((choice) => ({ label: choice.label, onSelect: () => panes.open(choice.surface, pane.id) })),
-    onOpenTodo: panes.todoChoice && (() => panes.todoChoice && panes.open(panes.todoChoice, pane.id)),
-    onOpenWeb: (options) => panes.openBlankWeb(pane.id, options),
+    shell: panes.holdsShells
+      ? { here, shortcut: keyText('window.newTab'), open: (options, beside) => panes.newTab(pane.id, options, beside), browse: (beside) => panes.newTabAt(pane.id, beside) }
+      : undefined,
+    scripts: panes.holdsShells ? { folder: panes.scriptsFolder, look: panes.scripts } : undefined,
+    page: (options, beside) => panes.openWebTab(pane.id, options, beside),
+    sessions: panes.sessionChoices.map(({ surface, label }) => choice(surface, label, () => panes.showSession(pane.id, surface))),
+    pullRequests: panes.pullRequestChoices.map(({ surface, label }) => choice(surface, label, () => panes.open(surface, pane.id))),
+    servers: panes.localServers.map(({ port, url, shell }) => ({ key: url, label: `localhost:${port}`, detail: shell, besides: true, open: (beside) => panes.openWebTab(pane.id, { url }, beside) })),
+    todo: todo && { ...choice(todo, 'To-do list', () => panes.open(todo, pane.id)), key: 'todo' },
     named: panes.surfaces.length === 1,
-    shells: panes.holdsShells,
     onSplit: () => panes.split('horizontal', pane.id),
   };
 }
@@ -154,21 +158,24 @@ export function PaneStrip({
   trailing?: ReactNode;
 }) {
   return (
-    <TabStrip
-      tabs={pane.surfaces.map(stripTab)}
-      active={pane.active.key}
-      focused={focused}
-      panelId={panelId}
-      onSelect={panes.select}
-      onClose={panes.close}
-      adds={paneAdds(panes, pane, here)}
-      dragOf={(key) => {
-        const surface = pane.surfaces.find((each) => each.key === key);
-        return surface === undefined ? undefined : panes.dragOf(surface);
-      }}
-      drop={{ accepts: panes.accepts, onDrop: (drag, index) => panes.drop(drag, { pane: pane.id, index }) }}
-      trailing={trailing}
-    />
+    <ReopenContext.Provider value={panes.reopen}>
+      <TabStrip
+        tabs={pane.surfaces.map(stripTab)}
+        active={pane.active.key}
+        focused={focused}
+        panelId={panelId}
+        onSelect={panes.select}
+        onClose={panes.close}
+        nameWeb={panes.nameWeb}
+        adds={paneAdds(panes, pane, here)}
+        dragOf={(key) => {
+          const surface = pane.surfaces.find((each) => each.key === key);
+          return surface === undefined ? undefined : panes.dragOf(surface);
+        }}
+        drop={{ accepts: panes.accepts, onDrop: (drag, index) => panes.drop(drag, { pane: pane.id, index }) }}
+        trailing={trailing}
+      />
+    </ReopenContext.Provider>
   );
 }
 

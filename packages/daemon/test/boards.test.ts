@@ -34,6 +34,8 @@ function setUp(effects: Partial<BoardEffects> = {}) {
       db.prepare("DELETE FROM shells WHERE (owner_kind = 'shell' AND owner_id = ?1) OR id = ?1").run(id);
     },
     whiteboardsSettled: () => {},
+    held: () => ({ agents: 0, shells: 0 }),
+    removeHeld: async () => {},
     removeFlowEdge: (id) => db.prepare('DELETE FROM flow_edges WHERE id = ?').run(id),
     removeFlows: (boardId) => {
       for (const { id } of db.prepare('SELECT id FROM intake_flows WHERE board_id = ?').all(boardId) as { id: string }[]) {
@@ -418,7 +420,7 @@ describe('boards.delete', () => {
   });
 
   it('shows the board everything moved to when the board shown is deleted, not the one used last', async () => {
-    const { call, db, myBoard } = setUp();
+    const { call, db } = setUp();
     const side = call('boards.create', { name: 'Side' });
     const payments = call('boards.create', { name: 'Payments' });
     addAgent(db, 'busy', side.id);
@@ -426,7 +428,6 @@ describe('boards.delete', () => {
     expect(await call('boards.delete', { id: side.id, move: payments.id })).toEqual({ undo: null, opened: payments.id });
     expect(boardOf(db, 'agents', 'session_id', 'busy').board).toBe(payments.id);
     expect(call('boards.summary', undefined).filter((board) => board.open).map((board) => board.id)).toEqual([payments.id]);
-    expect(myBoard).not.toBe(payments.id);
   });
 
   it('closes its agents and shells as the user closes them, each once, then deletes it', async () => {
@@ -548,33 +549,19 @@ describe('an undoable delete', () => {
     expect(await codeOf(() => call('boards.undoDelete', { undo: result.undo! }))).toBe(RPC_ERROR.invalidParams);
   });
 
-  it('keeps the board whole, and shows it again, when an agent landed on it meanwhile', async () => {
+  it.each<[string, (db: DatabaseSync, boardId: string) => void]>([
+    ['an agent landed on it', (db, boardId) => addAgent(db, 'late', boardId)],
+    ['an agent landed in one of its zones', (db, boardId) => addAgent(db, 'late', boardId, 'work')],
+    ['a note landed on it', (db, boardId) => addItem(db, 'late note', boardId, 'work')],
+  ])('keeps the board whole, and shows it again, when %s meanwhile', async (_what, land) => {
     const { call, db, myBoard, side, removed } = await deleted();
-    addAgent(db, 'late', side.id);
+    land(db, side.id);
     await vi.advanceTimersByTimeAsync(BOARD_DELETE_UNDO_MS);
     expect(call('boards.list', undefined).map((board) => board.id)).toContain(side.id);
     expect(removed).toEqual([]);
     expect(boardOf(db, 'zones', 'id', 'work').board).toBe(side.id);
     expect(boardOf(db, 'board_items', 'id', 'note').board).toBe(side.id);
     expect(shown(db)).toBe(myBoard);
-  });
-
-  it('keeps the board whole when an agent landed in one of its zones meanwhile', async () => {
-    const { call, db, side, removed } = await deleted();
-    addAgent(db, 'late', side.id, 'work');
-    await vi.advanceTimersByTimeAsync(BOARD_DELETE_UNDO_MS);
-    expect(call('boards.list', undefined).map((board) => board.id)).toContain(side.id);
-    expect(removed).toEqual([]);
-    expect(boardOf(db, 'zones', 'id', 'work').board).toBe(side.id);
-  });
-
-  it('keeps the board whole when a note landed on it meanwhile', async () => {
-    const { call, db, side, removed } = await deleted();
-    addItem(db, 'late note', side.id, 'work');
-    await vi.advanceTimersByTimeAsync(BOARD_DELETE_UNDO_MS);
-    expect(call('boards.list', undefined).map((board) => board.id)).toContain(side.id);
-    expect(removed).toEqual([]);
-    expect(boardOf(db, 'board_items', 'id', 'note').board).toBe(side.id);
   });
 
   it('removes the board at once as the boards close', async () => {
@@ -723,9 +710,7 @@ describe('boards.moveItems', () => {
     const side = call('boards.create', { name: 'Side' });
     addItem(db, 'a', myBoard);
     addItem(db, 'b', myBoard);
-    db.exec(
-      "INSERT INTO connectors (id, from_type, from_id, from_side, to_type, to_id, to_side, style, start_end, end_end) VALUES ('line', 'item', 'a', 'right', 'item', 'b', 'left', 'straight', 'none', 'arrow')",
-    );
+    connect(db, 'line', ['item', 'a'], ['item', 'b']);
     expect(await codeOf(() => call('boards.moveItems', { to: side.id, items: ['a'] }))).toBe(BOARDS_ERROR.crossesBoards);
     expect(boardOf(db, 'board_items', 'id', 'a').board).toBe(myBoard);
     // Both ends together is fine.

@@ -1,9 +1,8 @@
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { agents, launch, screen, sessionWindow, setClickOpens, SHELL_ENV, spawnAgent, tile, TURN_MS, windowKey } from './agent-helpers.ts';
+import { agents, clickPopOut, expandedTile, launch, screen, sessionWindow, setClickOpens, SHELL_ENV, spawnAgent, tile, TURN_MS, windowKey } from './agent-helpers.ts';
 import { test, browseForZone, newShell, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
-import { clickPopOut } from './agent-helpers';
 
 /** What the user said to the board's one agent, in order, from its transcript. */
 async function userMessages(page: Page): Promise<string[]> {
@@ -12,7 +11,6 @@ async function userMessages(page: Page): Promise<string[]> {
   return chunk.entries.flatMap((entry) => (entry.kind === 'user' ? [entry.text] : []));
 }
 
-const expandedTile = (page: Page) => page.getByTestId('expanded-tile');
 
 /** Types two lines with Shift+Enter between them, then Enter, into the focused terminal. */
 async function typeTwoLines(window: Page): Promise<void> {

@@ -1,4 +1,4 @@
-import { useRef, useState, type ElementType, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type ElementType, type KeyboardEvent } from 'react';
 import { Pencil } from 'lucide-react';
 import { MAX_NAME_LENGTH } from '@agent-board/daemon/protocol';
 import { IconButton } from './Button';
@@ -24,6 +24,15 @@ export interface Renaming {
 export const MENU_FOCUS_RETURN_MS = 80;
 
 /**
+ * What a name field saves as it closes with `typed` in it: nothing when that is what it opened with (`opened`), even if
+ * the name has changed since, as a web page's does when it moves on; nor for a blank name, unless `allowBlank`.
+ */
+export function nameToSave(typed: string, opened: string, allowBlank: boolean): string | undefined {
+  const trimmed = typed.trim();
+  return trimmed === opened.trim() || (trimmed === '' && !allowBlank) ? undefined : trimmed;
+}
+
+/**
  * The state of a name that can be renamed in place. `save` takes the new, trimmed name; if it rejects, the
  * name stays as it was and the name shows `problem` (a window with no board to report to has nowhere else to say it). With `allowBlank`, a blank name is saved as `''`, to
  * clear an optional label; otherwise it reverts.
@@ -33,6 +42,12 @@ export function useRenaming(current: string, save: (name: string) => unknown, al
   // Enter and then the blur it causes must save once.
   const done = useRef(false);
   const [problem, setProblem] = useState<string>();
+  // The name as the field opened, which it keeps showing until it is typed over.
+  const opened = useRef(current);
+  useEffect(() => {
+    if (editing) opened.current = current;
+    // Only the field opening matters, not the name changing under it.
+  }, [editing]);
   const start = () => {
     done.current = false;
     setProblem(undefined);
@@ -47,9 +62,9 @@ export function useRenaming(current: string, save: (name: string) => unknown, al
       if (done.current) return;
       done.current = true;
       setEditing(false);
-      const trimmed = name.trim();
-      if (trimmed === current.trim() || (trimmed === '' && !allowBlank)) return;
-      void Promise.resolve(save(trimmed)).catch((error: unknown) => setProblem(`Could not rename: ${errorMessage(error)}`));
+      const next = nameToSave(name, opened.current, allowBlank);
+      if (next === undefined) return;
+      void Promise.resolve(save(next)).catch((error: unknown) => setProblem(`Could not rename: ${errorMessage(error)}`));
     },
     cancel() {
       done.current = true;

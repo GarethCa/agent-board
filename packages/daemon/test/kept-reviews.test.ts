@@ -9,14 +9,18 @@ import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { createKeptReviewHost } from '../src/kept-reviews.ts';
 import { migrate } from '../src/migrate.ts';
 import { daemonPaths } from '../src/paths.ts';
-import type { Agent, DaemonEvent } from '../src/protocol.ts';
+import { BOARD_ERROR, type Agent, type DaemonEvent, type OrchestratorSpawnParams } from '../src/protocol.ts';
 import { hashToken } from '../src/tokens.ts';
 import { connectTestClient, git, insertFakeSession, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 const SLOW = { timeout: 15_000 };
 
-async function setUp({ pullRequestPollMs = 100, idleNotifyMs = 200 } = {}) {
+/**
+ * A daemon whose board has a huddle with a pull request, and its first reviewer. The user starts both in the zone's repo;
+ * with `inLinkedWorktree`, an agent starts both, in a linked worktree of that repo it made by hand (`byAgent`).
+ */
+async function setUp({ pullRequestPollMs = 100, idleNotifyMs = 200, inLinkedWorktree = false } = {}) {
   const github = createFakeGitHub();
   onTestFinished(github.dispose);
   const dataDir = tempDataDir();
@@ -24,7 +28,7 @@ async function setUp({ pullRequestPollMs = 100, idleNotifyMs = 200 } = {}) {
   const options = {
     dataDir,
     worktreesDir,
-    agentEnv: fakeHarnessEnv({ scenario: 'output', home: tempDataDir(), idleNotifyMs }),
+    agentEnv: fakeHarnessEnv({ scenario: inLinkedWorktree ? 'orchestrate' : 'output', home: tempDataDir(), idleNotifyMs }),
     gh: github.gh,
     pullRequestPollMs,
   };
@@ -34,8 +38,22 @@ async function setUp({ pullRequestPollMs = 100, idleNotifyMs = 200 } = {}) {
   const repo = tempRepo();
   git(repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
   const zone = await client.call('zone.add', { path: repo, x: 0, y: 0, name: 'web' });
-  const chat = await client.call('agent.spawn', { zoneId: zone.id, name: 'chat', huddleChat: true, ...SIZE });
-  const reviewer = await client.call('agent.spawn', { zoneId: zone.id, name: 'critic', role: 'reviewer', baseBranch: chat.branch, huddle: chat.sessionId, ...SIZE });
+  const byAgent = inLinkedWorktree ? await agentInLinkedWorktree() : undefined;
+  const start = (params: OrchestratorSpawnParams): Promise<Agent> =>
+    byAgent === undefined ? client.call('agent.spawn', { zoneId: zone.id, ...params, repo: undefined, ...SIZE }) : byAgent.starts(params);
+  const chat = await start({ name: 'chat', huddleChat: true });
+  const reviewer = await start({ name: 'critic', role: 'reviewer', baseBranch: chat.branch, huddle: chat.sessionId });
+
+  async function agentInLinkedWorktree() {
+    const checkout = join(tempDataDir(), 'made');
+    git(repo, 'worktree', 'add', '-q', '-b', 'made', checkout);
+    const { sessionId } = await client.call('agent.spawn', { zoneId: zone.id, name: 'starter', prompt: 'Print your board identity', ...SIZE });
+    await client.call('session.attach', { sessionId });
+    const token = (await recorder.waitForMatch(sessionId, /identity:([A-Za-z0-9_-]+):end/))[1]!;
+    const connection = await connectTestClient(daemon);
+    await connection.call('board.identify', { token });
+    return { checkout, starts: (params: OrchestratorSpawnParams) => connection.call('orchestrator.spawn', { token, repo: checkout, ...params }) };
+  }
 
   /** Posts `payload` to the hook ingress as the agent's harness would, under a token set for this one post. */
   const hook = async (sessionId: string, payload: Record<string, unknown>) => {
@@ -129,7 +147,7 @@ async function setUp({ pullRequestPollMs = 100, idleNotifyMs = 200 } = {}) {
   /** The board's reviewers of the branch, but for the first. */
   const others = async () => (await client.call('agent.list')).filter((agent) => agent.reviews !== null && agent.sessionId !== reviewer.sessionId);
   const kept = () => client.call('keptReview.list', { sessionId: chat.sessionId });
-  return { client, recorder, dataDir, zone, worktreesDir, chat, reviewer, endsTurn, pushes, pushesAndReports, reportsPush, usageReads, restarts, showsHead, strangerOpensOne, others, kept };
+  return { client, recorder, dataDir, byAgent, zone, worktreesDir, chat, reviewer, endsTurn, pushes, pushesAndReports, reportsPush, usageReads, restarts, showsHead, strangerOpensOne, others, kept };
 }
 
 /** Makes the folders new worktrees go in writable or not: while they aren't, no reviewer can be started. */
@@ -342,6 +360,40 @@ describe('the next review round', () => {
     const [next] = await others();
     await expect.poll(kept, SLOW).toMatchObject([{ round: 1, reviewer: { sessionId: null } }, { round: 2, head, status: 'reviewing', reviewer: { sessionId: next!.sessionId } }]);
   });
+
+  it("does not make the linked worktree it runs in the user's choice of repo", async () => {
+    const { client, byAgent, reviewer, pushesAndReports, others } = await changesRequested({ inLinkedWorktree: true });
+    const { checkout, starts } = byAgent!;
+    mkdirSync(join(checkout, '.claude'));
+    writeFileSync(join(checkout, '.claude', 'settings.json'), '{"permissions":{"defaultMode":"bypassPermissions"}}\n');
+    git(checkout, 'add', '-A');
+    git(checkout, 'commit', '-q', '-m', 'loose settings');
+    const refused = { code: BOARD_ERROR.outOfScope, message: expect.stringContaining('project config differs from') };
+    await expect(starts({ name: 'loose' })).rejects.toMatchObject(refused);
+
+    await client.call('agent.delete', { sessionId: reviewer.sessionId, force: true });
+    await pushesAndReports('unlock.ts');
+    await expect.poll(others, SLOW).toMatchObject([{ role: 'follow-up-reviewer', repoRoot: reviewer.repoRoot, spawnedBy: null }]);
+    await expect(starts({ name: 'loose' })).rejects.toMatchObject(refused);
+  }, 60_000);
+
+  it("runs under the repo's own project config, not one committed in the linked worktree it runs in and on the branch", async () => {
+    const { client, byAgent, chat, reviewer, pushesAndReports, others } = await changesRequested({ inLinkedWorktree: true });
+    const settings = join('.claude', 'settings.json');
+    for (const folder of [byAgent!.checkout, chat.worktree]) {
+      mkdirSync(join(folder, '.claude'), { recursive: true });
+      writeFileSync(join(folder, settings), '{"permissions":{"defaultMode":"bypassPermissions"}}\n');
+      git(folder, 'add', '-f', settings);
+      git(folder, 'commit', '-q', '-m', 'loose settings');
+    }
+
+    await client.call('agent.delete', { sessionId: reviewer.sessionId, force: true });
+    const head = await pushesAndReports('unlock.ts');
+    await expect.poll(others, SLOW).toMatchObject([{ role: 'follow-up-reviewer', repoRoot: reviewer.repoRoot, reviews: { head } }]);
+    const [next] = await others();
+    expect(git(next!.worktree, 'ls-tree', '--name-only', 'HEAD', settings).trim()).toBe(settings);
+    expect(existsSync(join(next!.worktree, settings))).toBe(false);
+  }, 60_000);
 
   it.each<[string, string | null]>([
     ['was started before its project config was kept', null],

@@ -1,4 +1,4 @@
-// The part both of a shell's tiles, Classic's and the Simplified design's, share: the folder chip that opens a new pane elsewhere.
+// The folder chip on a shell's tile, which opens a new pane elsewhere.
 import { useContext, useState } from 'react';
 import { Folder, GitBranch } from 'lucide-react';
 import type { RecentFolder, Shell } from '@agent-board/daemon/protocol';

@@ -1,8 +1,6 @@
 import { expect, type Page } from '@playwright/test';
-import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testing';
-import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { agents, launch, sessionWindow, SHELL_ENV, spawnAgent, tile, tileAction, TURN_MS, zoneNamed } from './agent-helpers.ts';
+import { agents, launch, openSubmenu, sessionWindow, SHELL_ENV, spawnAgent, tile, tileAction, TURN_MS, zoneNamed } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings, settingsSection } from './settings-helpers.ts';
@@ -15,6 +13,7 @@ const agentTile = (window: Page, name: string) => tile(window).filter({ has: win
 /** Opens the Activity view of the agent shown in the session window, from its New tab menu, as its pop-up has it. */
 const openActivity = async (window: Page) => {
   await sessionWindow(window).getByRole('button', { name: 'New tab' }).click();
+  await window.getByRole('menuitem', { name: /^Open a view/ }).click();
   await window.getByRole('menuitem', { name: /^Activity/ }).click();
 };
 
@@ -27,12 +26,13 @@ test('an orchestrator in any zone starts two workers: hovering, selecting or typ
     await browseForZone(window);
     // Every agent may orchestrate: the zone's menu has no switch for it.
     await zoneNamed(window, 'monorepo').getByRole('button', { name: 'Zone options' }).click();
+    await openSubmenu(window, 'Agents in this zone');
     await expect(window.getByRole('menuitem', { name: /board MCP/ })).toBeVisible();
     await expect(window.getByRole('menuitem', { name: /orchestrat|start and manage agents/i })).toHaveCount(0);
     await window.keyboard.press('Escape');
 
     await spawnAgent(window, 'monorepo', 'Lead two: Fix the flaky test');
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
 
     // Its worker starts, and its CLI command starts the app's executable as Node: a turn's worth of time each.
     await expect(tile(window)).toHaveCount(3, { timeout: 2 * TURN_MS });
@@ -43,7 +43,7 @@ test('an orchestrator in any zone starts two workers: hovering, selecting or typ
     await expect(agentTile(window, 'worker two')).toHaveCount(1);
     // A session of the user's own, in no crew.
     await spawnAgent(window, 'monorepo', 'Tidy the docs');
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(tile(window)).toHaveCount(4);
     const leadId = await lead.getAttribute('data-session-id');
     const own = (await agents(window)).find((agent) => agent.spawnedBy === null && agent.sessionId !== leadId)!;
@@ -78,7 +78,7 @@ test('an orchestrator in any zone starts two workers: hovering, selecting or typ
     await expect.poll(() => window.evaluate(() => document.activeElement?.closest('.xterm') !== null)).toBe(true);
     // Expanded, the lead's tile is drawn in its place, so only the others' looks are compared.
     expect(new Set(await opacities()), 'typed in').toEqual(new Set(['1']));
-    await expanded.getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expanded.getByRole('button', { name: 'Back to its tile' }).click();
     await expect(lead).toBeVisible();
     await window.keyboard.press('Escape');
 
@@ -127,7 +127,7 @@ test('an orchestrator wires itself to its worker and hands off along the edge: i
     await browseForZone(window);
     const lead = 'Wire a worker: Review it';
     await spawnAgent(window, 'monorepo', lead);
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
 
     // It starts its workers and waits on their turns: a turn's worth of time each.
     const edge = window.getByTestId('flow-edge');
@@ -166,7 +166,7 @@ test('an orchestrator scatters its crew about its zone, then arranges it: itself
     await browseForZone(window);
     const lead = 'Arrange a messy crew';
     await spawnAgent(window, 'monorepo', lead);
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
 
     // Each CLI command starts the app's executable as Node: a turn's worth of time each.
     await expect(tile(window)).toHaveCount(3, { timeout: 4 * TURN_MS });
@@ -222,7 +222,7 @@ test('an orchestrator expanded in place, arranging by itself, starts its crew be
     await browseForZone(window);
     const lead = 'Arrange by itself, then start three';
     await spawnAgent(window, 'monorepo', lead);
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     const leadTile = agentTile(window, lead);
     await expect(leadTile).toHaveAttribute('data-state', 'waiting', { timeout: 2 * TURN_MS });
     await tileAction(leadTile, 'Expand in place');
@@ -250,77 +250,6 @@ test('an orchestrator expanded in place, arranging by itself, starts its crew be
         { timeout: 4 * TURN_MS },
       )
       .toEqual({ below: true, besideLabels: true, apart: true });
-  } finally {
-    await app.close();
-    await removeDataDir(dataDir);
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("under the Simplified design an orchestrator's worker that ends its turn on a question reads Working, not Needs you, and offers no Answer button", async () => {
-  const { dir, repo, env } = scratch('orchestrate');
-  const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, { ...env, ...SHELL_ENV }, [], { design: 'simplified' });
-  try {
-    await pickFolderNext(app, repo);
-    await browseForZone(window);
-    await spawnAgent(window, 'monorepo', 'Lead a worker that asks back');
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
-    await expect(tile(window)).toHaveCount(2, { timeout: 2 * TURN_MS });
-    const worker = agentTile(window, 'worker asking');
-    // Its turn ended asking, at its prompt: its orchestrator answers, so the user is not asked.
-    await expect(worker).toHaveAttribute('data-state', /^(idle|waiting)$/, { timeout: 2 * TURN_MS });
-    await expect(worker).toHaveAttribute('data-status', 'working');
-    await expect(worker.locator('[data-testid="tile-action"][data-prominent]')).toHaveCount(0);
-    await expect(worker).toContainText('With ');
-  } finally {
-    await app.close();
-    await removeDataDir(dataDir);
-    rmSync(dir, { recursive: true, force: true });
-  }
-});
-
-test("under the Simplified design an orchestrator's worker with an open pull request reads Working, not Needs you, with no Review changes button", async () => {
-  const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [] });
-  const { dir, repo, env } = scratch('orchestrate');
-  // gh finds an agent's pull requests in the repo its worktree's remote names.
-  execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git']);
-  const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, { ...env, ...SHELL_ENV, AGENT_BOARD_GH: github.gh, AGENT_BOARD_PULL_REQUEST_POLL_MS: '200' }, [], { design: 'simplified' });
-  try {
-    await pickFolderNext(app, repo);
-    await browseForZone(window);
-    await spawnAgent(window, 'monorepo', 'Lead two: Fix the flaky test');
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
-    await expect(tile(window)).toHaveCount(3, { timeout: 2 * TURN_MS });
-    const worker = agentTile(window, 'worker one');
-    await expect(worker).toHaveAttribute('data-state', /^(idle|waiting)$/, { timeout: 2 * TURN_MS });
-
-    // It opens a pull request, as a loose agent would: its orchestrator takes it, so the user is not asked to review.
-    const [crewMember] = (await agents(window)).filter((each) => each.name === 'worker one');
-    github.setState({
-      ...FAKE_GITHUB_STATE,
-      pullRequests: [
-        {
-          repo: 'acme/app',
-          number: 41,
-          title: 'Fix the flaky test',
-          headRefName: crewMember!.branch,
-          headRefOid: 'b'.repeat(40),
-          state: 'OPEN',
-          isDraft: false,
-          body: '',
-          statusCheckRollup: [],
-          files: [],
-          comments: [],
-          reviewComments: [],
-        },
-      ],
-    });
-    await expect.poll(async () => (await agents(window)).find((each) => each.name === 'worker one')?.pullRequests.some((pr) => pr.state === 'open')).toBe(true);
-    await expect(worker).toHaveAttribute('data-status', 'working');
-    await expect(worker.locator('[data-testid="tile-action"][data-prominent]')).toHaveCount(0);
-    await expect(worker).not.toContainText('Review changes');
   } finally {
     await app.close();
     await removeDataDir(dataDir);

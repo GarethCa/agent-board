@@ -31,10 +31,20 @@ interface GateOptions {
   failing?: string;
   /** Leaves a flaky e2e report in the log dir, as an earlier run would, and has this run's e2e write none. */
   staleReport?: boolean;
+  /** Has the e2e run finish two of its four tests, one of them failing, and then hang. */
+  stuck?: boolean;
+  /** Leaves a cut-off e2e run's progress and a failed visual run's report in the log dir, and has this run's e2e hang before it lists a test and its visual fail with no report. */
+  staleCut?: boolean;
 }
 
-/** Runs the gate with every step passing but `failing`. */
-async function runGate(args: string[], { dirty = false, failing, staleReport = false }: GateOptions = {}): Promise<{ code: number | null; output: string; sha: string; stamps: string; tree: string }> {
+const PROGRESS = ['{"tests":[["a","x.spec.ts:1"],["b","x.spec.ts:9"],["c","y.spec.ts:3"],["d","board-perf.spec.ts:4"]]}', '{"id":"a","outcome":"passed"}', '{"id":"b","outcome":"failed"}'];
+
+const FAILED_REPORT = {
+  suites: [{ title: 'visual/chat.spec.ts', specs: [{ title: 'a chat', file: 'visual/chat.spec.ts', line: 3, tests: [{ projectName: 'visual', status: 'unexpected', results: [{ status: 'failed' }] }] }] }],
+};
+
+/** Runs the gate with every step passing but `failing`, or the e2e when `stuck`. */
+async function runGate(args: string[], { dirty = false, failing, staleReport = false, stuck = false, staleCut = false }: GateOptions = {}): Promise<{ code: number | null; output: string; sha: string; stamps: string; tree: string }> {
   dir = mkdtempSync(join(tmpdir(), 'ab-gate-'));
   const bin = join(dir, 'bin');
   const repo = join(dir, 'repo');
@@ -48,15 +58,23 @@ async function runGate(args: string[], { dirty = false, failing, staleReport = f
   git('-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--quiet', '-m', 'x');
   if (dirty) writeFileSync(join(repo, 'new.txt'), 'x\n');
   writeFileSync(join(dir, 'e2e.json'), JSON.stringify(FLAKY_REPORT));
+  writeFileSync(join(dir, 'progress'), PROGRESS.join('\n'));
   const logs = join(dir, 'logs');
   mkdirSync(logs);
   if (staleReport) writeFileSync(join(logs, 'e2e.json'), JSON.stringify(FLAKY_REPORT));
+  if (staleCut) {
+    writeFileSync(join(logs, 'e2e.progress'), PROGRESS.join('\n'));
+    writeFileSync(join(logs, 'visual.json'), JSON.stringify(FAILED_REPORT));
+  }
   writeFileSync(
     join(bin, 'pnpm'),
     [
       '#!/bin/sh',
       `echo "$*" >> ${calls}`,
+      '[ "$1" = preflight ] && echo "preflight: WARN: git is Intel-only" >&2',
       // The e2e run (`pnpm test:e2e …`) reports a flaky test; the visual run (`pnpm --filter …`) none.
+      stuck ? `[ "$1" = test:e2e ] && { cp ${join(dir, 'progress')} "$CHECK_PROGRESS_FILE"; exec sleep 60; }` : '',
+      staleCut ? 'case "$1" in test:e2e) exec sleep 60 ;; --filter) exit 1 ;; esac' : '',
       staleReport ? '' : `case "$1" in test:e2e) cp ${join(dir, 'e2e.json')} "$PLAYWRIGHT_JSON_OUTPUT_FILE" ;; --filter) echo '{"suites":[]}' > "$PLAYWRIGHT_JSON_OUTPUT_FILE" ;; esac`,
       failing === undefined ? '' : `[ "$1" = ${failing} ] && exit 1`,
       'exit 0',
@@ -76,6 +94,7 @@ async function runGate(args: string[], { dirty = false, failing, staleReport = f
       CHECK_LOG_DIR: logs,
       CHECK_STAMP_DIR: stamps,
       AGENT_BOARD_E2E_LOCK: join(dir, 'e2e.lock'),
+      ...(stuck || staleCut ? { CHECK_STALL_MIN: '0.05' } : {}),
     },
   });
   group = child.pid;
@@ -93,15 +112,38 @@ it('passes a run whose e2e test passed only on a retry, names the test as flaky,
   expect(output).toMatch(/\| `e2e` \| pass, 1 flaky \| \d+s \|/);
   expect(output).toMatch(/\| `visual` \| pass \| \d+s \|/);
   expect(output).toContain('- [app] board.spec.ts:12 › drags a tile');
+  // The pre-flight's warning is said in the gate's own output, not only in its log.
+  expect(output).toMatch(/^preflight: WARN: git is Intel-only$/m);
   // The Electron runs get their retries and a JSON report.
-  expect(output).toContain('test:e2e --retries 2 --reporter list,json --update-snapshots none');
-  expect(output).toMatch(/--filter @agent-board\/desktop test:visual .*--retries 2 --reporter list,json --update-snapshots none/);
+  expect(output).toContain('test:e2e --retries 2 --reporter list,json,../../scripts/e2e-progress/reporter.ts --update-snapshots none');
+  expect(output).toMatch(/--filter @agent-board\/desktop test:visual .*--retries 2 --reporter list,json,..\/..\/scripts\/e2e-progress\/reporter.ts --update-snapshots none/);
   expect(readStamp(stamps, sha)).toBeInstanceOf(Date);
   // The pass is recorded against the tree too, with the commit that ran it, so a squash merge of the same code counts.
   expect(readTreeStamp(stamps, tree)).toMatchObject({ commit: sha, at: readStamp(stamps, sha) });
   // The unit run writes a JSON report for the result record, which says every step passed.
   expect(output).toContain('test --reporter=default --reporter=json --outputFile.json=');
   expect(readRecord(join(stamps, 'results'), tree)?.steps).toEqual(Object.fromEntries(['preflight', 'lint', 'typecheck', 'test', 'build', 'e2e', 'visual', 'markdownlint', 'knip'].map((step) => [step, { outcome: 'pass' }])));
+});
+
+it('stops an e2e run in which no test finishes any more, says how far it got, and records the tests it still owes', async () => {
+  const { code, output, stamps, tree } = await runGate([], { stuck: true });
+
+  expect(code).toBe(1);
+  expect(output).toMatch(/\| `e2e` \| FAIL: no test finished for 0\.05 min \(1 passed, 1 failed, 2 never ran\) \| \d+s \|/);
+  // The visual run wrote no progress file and ended within the stall limit.
+  expect(output).toMatch(/\| `visual` \| pass \|/);
+  expect(readRecord(join(stamps, 'results'), tree)?.steps.e2e).toEqual({ outcome: 'TIMEOUT', unfinished: ['board-perf.spec.ts:4', 'x.spec.ts:9', 'y.spec.ts:3'] });
+  // A record, and no green stamp.
+  expect(readdirSync(stamps)).toEqual(['results']);
+});
+
+it("takes nothing from an earlier run's progress and reports in a reused log dir", async () => {
+  const { output, stamps, tree } = await runGate([], { staleCut: true });
+
+  expect(output).toMatch(/\| `e2e` \| FAIL: no test finished for 0\.05 min \| \d+s \|/);
+  const steps = readRecord(join(stamps, 'results'), tree)?.steps;
+  expect(steps?.e2e).toEqual({ outcome: 'TIMEOUT' });
+  expect(steps?.visual).toEqual({ outcome: 'FAIL' });
 });
 
 it('writes no stamp or result record from a tree with uncommitted changes', async () => {

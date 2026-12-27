@@ -1,15 +1,15 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { agents, launch, listFinishedTurns, sessionWindow, setClickOpens, SHELL_ENV, spawnAgent, tile, TURN_MS, windowKey, zones } from './agent-helpers.ts';
-import { runDesign, test, addEmptyZone, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
+import { agents, launch, listFinishedTurns, sessionWindow, setClickOpens, SHELL_ENV, spawnAgent, tile, TURN_MS, windowKey, zones, clickPopOut } from './agent-helpers.ts';
+import { test, addEmptyZone, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
+import { isSettingsWindow } from './settings-helpers.ts';
 import { serveWebPages } from './web-server.ts';
-import { clickPopOut } from './agent-helpers';
 
 const spotlight = (page: Page) => page.getByRole('dialog', { name: 'Jump to a session, zone or setting' });
 const field = (page: Page) => spotlight(page).getByRole('combobox', { name: 'Jump to a session, zone or setting' });
-/** The button that closes a session window: Classic's Close, the Simplified header's Done. */
-const closeWindow = (page: Page) => page.getByRole('button', { name: 'Close session window' });
+/** The button that closes a session window. */
+const closeWindow = (page: Page) => page.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' });
 const agentTile = (page: Page, name: string) => tile(page).filter({ hasText: name });
 const shellTile = (page: Page, name: string) => page.getByTestId('shell-tile').filter({ hasText: name });
 
@@ -69,12 +69,12 @@ async function twoAgents(app: ElectronApplication, window: Page, repo: string): 
   await expect(tile(window)).toHaveCount(2);
 }
 
-// What ↵ does here. On the board, ⇧↵ on a session row opens its view, and the pill says so; in a window, a session
+// What ↵ does here. On the board, ⇧↵ on a session row shows its tile, and the pill says so; in a window, a session
 // row can open beside the one shown, and the pill says so short.
-const SHOWS = '↵ show · ⇧↵ open';
+const OPENS = '↵ open · ⇧↵ show';
 const SWITCHES = '↵ switch · ⇧↵ beside';
 
-test('⌘K flies to a tile clear of the Captain’s pane where it covers the board, not under it', async () => {
+test('⌘K, ⇧↵, flies to a tile clear of the Captain’s pane where it covers the board, not under it', async () => {
   const { repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -95,7 +95,7 @@ test('⌘K flies to a tile clear of the Captain’s pane where it covers the boa
     await window.keyboard.press(windowKey('k'));
     await window.keyboard.type('databa');
     await expect(spotlight(window).getByTestId('spotlight-row')).toHaveCount(1);
-    await window.keyboard.press('Enter');
+    await window.keyboard.press('Shift+Enter');
     await expect(window.locator('.react-flow__node.selected').getByTestId('agent-tile')).toContainText('Pick a database');
 
     // It lands wholly on the board, left of the pane.
@@ -112,7 +112,7 @@ test('⌘K flies to a tile clear of the Captain’s pane where it covers the boa
   }
 });
 
-test('⌘K on the board finds an agent by part of its name and flies to its tile, leaving it selected; Esc puts the focus back', async () => {
+test('⌘K on the board finds an agent by part of its name: ⇧↵ flies to its tile, leaving it selected, and ↵ opens it; Esc puts the focus back', async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -123,12 +123,12 @@ test('⌘K on the board finds an agent by part of its name and flies to its tile
     await window.getByRole('button', { name: 'Zoom Out' }).click();
     await window.mouse.wheel(0, 600);
 
-    // Before anything is typed it lists the sessions and the zone, and says ↵ shows the tile here and ⇧↵ opens it.
+    // Before anything is typed it lists the sessions and the zone, and says ↵ opens the session here and ⇧↵ shows its tile.
     const fit = window.getByRole('button', { name: 'Fit View' });
     await fit.focus();
     await window.keyboard.press(windowKey('k'));
     await expect(field(window)).toBeFocused();
-    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText(SHOWS);
+    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText(OPENS);
     await expect(spotlight(window).getByTestId('spotlight-row')).toHaveCount(3);
     await window.keyboard.press('Escape');
     await expect(spotlight(window)).toHaveCount(0);
@@ -140,7 +140,7 @@ test('⌘K on the board finds an agent by part of its name and flies to its tile
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText('Pick a database');
     await watch(window);
-    await window.keyboard.press('Enter');
+    await window.keyboard.press('Shift+Enter');
     await expect(spotlight(window)).toHaveCount(0);
     await expect(window.locator('.react-flow__node.selected').getByTestId('agent-tile')).toContainText('Pick a database');
     await expect.poll(async () => (await watched(window)).pulsed.join()).toContain('Pick a database');
@@ -162,7 +162,7 @@ test('⌘K on the board finds an agent by part of its name and flies to its tile
     await window.keyboard.press(windowKey('k'));
     await window.keyboard.type('tidy');
     await watch(window);
-    await window.keyboard.press('Enter');
+    await window.keyboard.press('Shift+Enter');
     await expect.poll(() => offCentre(window, 'Tidy the docs')).toBeLessThan(4);
     await expect.poll(async () => (await watched(window)).pulsed.join()).toContain('Tidy the docs');
     expect(new Set((await watched(window)).views).size).toBe(1);
@@ -179,7 +179,7 @@ test('⌘K on the board finds an agent by part of its name and flies to its tile
   }
 });
 
-test('⌘K finds agents by what was said in their chats: ⇥ steps through an agent’s messages, and ⌘↵ opens its chat at the one shown', async () => {
+test('⌘K finds agents by what was said in their chats: ⇥ steps through an agent’s messages, and ↵ opens its chat at the one shown', async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -217,9 +217,9 @@ test('⌘K finds agents by what was said in their chats: ⇥ steps through an ag
     // The older of the two: what it said before it ran the tests, not the call that ran them.
     await expect(said).toContainText('test suite first');
 
-    // ⌘↵ opens that agent's window on its chat, at the message shown, flashed.
+    // ↵ opens that agent's window on its chat, at the message shown, flashed.
     const name = (await first.locator('.spotlight-name').textContent())!;
-    await window.keyboard.press(windowKey('Enter'));
+    await window.keyboard.press('Enter');
     await expect(spotlight(window)).toHaveCount(0);
     await expect(sessionWindow(window).getByRole('heading')).toHaveText(name);
     const chat = sessionWindow(window).getByTestId('chat-view');
@@ -243,8 +243,6 @@ test('⌘K from a session window’s terminal switches the window to the agent p
     await twoAgents(app, window, repo);
     await agentTile(window, 'Tidy the docs').dblclick();
     await expect(sessionWindow(window).getByRole('heading')).toHaveText('Tidy the docs');
-    // The Simplified window opens on its chat: its View switch goes to the terminal.
-    if (runDesign() === 'simplified') await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Terminal' }).click();
     await sessionWindow(window).getByTestId('session-terminal').click();
     await expect.poll(() => terminalFocusedIn(window, '[data-testid="session-window"]')).toBe(true);
 
@@ -262,8 +260,8 @@ test('⌘K from a session window’s terminal switches the window to the agent p
     await window.keyboard.press('Enter');
     await expect(sessionWindow(window).getByRole('heading')).toHaveText('Pick a database');
     await expect(sessionWindow(window)).toHaveCount(1);
-    // Under Classic the window keeps its terminal; the Simplified one opens each session on its own view, the chat.
-    if (runDesign() !== 'simplified') await expect.poll(() => terminalFocusedIn(window, '[data-testid="session-window"]')).toBe(true);
+    // The window keeps its terminal.
+    await expect.poll(() => terminalFocusedIn(window, '[data-testid="session-window"]')).toBe(true);
 
     // A zone picked leaves the window for the board, the zone in view.
     await window.keyboard.press(windowKey('k'));
@@ -278,7 +276,7 @@ test('⌘K from a session window’s terminal switches the window to the agent p
   }
 });
 
-test('⌘K from an expanded tile’s terminal flies to the agent picked and selects it, as on the board; the tile stays expanded through Esc and a zone, and maximised, ↵ switches the window', async () => {
+test('⌘K from an expanded tile’s terminal flies to the agent picked and selects it; the tile stays expanded through Esc and a zone, and maximised, ↵ switches the window', async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -483,7 +481,7 @@ test('⌘K pressed in a web tab’s page opens the switcher, which takes the key
     await addEmptyZone(window, 'Frontend');
     await window.getByTestId('zone').getByRole('button', { name: 'New shell in zone' }).click();
     await sessionWindow(window).getByRole('button', { name: 'New tab' }).click();
-    await window.getByRole('menuitem', { name: /^Web…/ }).click();
+    await window.getByRole('menuitem', { name: /^Web page…/ }).click();
     // A new tab has no page and its address bar is focused: the URL typed there loads.
     const address = window.getByTestId('web-address');
     await expect(address).toBeFocused();
@@ -597,6 +595,27 @@ test('a popped-out window has the switcher too: ↵ shows the session picked in 
     await expect(charlieWindow.getByRole('heading')).toHaveText('alpha');
     await expect(expanded).toHaveCount(1);
     await expect(expanded).toHaveAttribute('data-shell-id', charlie);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test('⌘K opens a setting at its section', async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, SHELL_ENV);
+  try {
+    await addEmptyZone(window, 'Docs');
+    // A setting found opens the Settings window at its section.
+    await window.keyboard.press(windowKey('k'));
+    await field(window).fill('appearance');
+    const setting = spotlight(window).locator('[data-testid="spotlight-row"][data-kind="setting"]').first();
+    await expect(setting).toBeVisible();
+    const opened = window.context().waitForEvent('page');
+    await setting.click();
+    const settings = await opened;
+    expect(isSettingsWindow(settings)).toBe(true);
+    await expect(settings.getByRole('main', { name: 'General' })).toBeVisible();
   } finally {
     await app.close();
     await removeDataDir(dataDir);

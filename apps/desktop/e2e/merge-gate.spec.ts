@@ -4,7 +4,7 @@ import { execFileSync } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { agents, launch, sessionWindow, spawnAgent, tile, tileAction, TURN_MS, zoneNamed } from './agent-helpers.ts';
+import { agents, launch, openSubmenu, sessionWindow, spawnAgent, tabNamed, tile, tileAction, TURN_MS, zoneNamed } from './agent-helpers.ts';
 import { browseForZone, OWN_TAB, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { showTileParts } from './settings-helpers.ts';
@@ -13,13 +13,13 @@ import { showTileParts } from './settings-helpers.ts';
 const FAKE_GATE = fileURLToPath(new URL('../../../fixtures/gate/fake-gate.sh', import.meta.url));
 const gateCommand = (mode: string) => `sh '${FAKE_GATE}' ${mode}`;
 
-const tabNamed = (page: Page, name: string | RegExp) => sessionWindow(page).getByTestId('session-tab').filter({ has: page.getByRole('tab', { name, exact: true }) });
 const gateView = (page: Page) => sessionWindow(page).getByTestId('gate-view');
 const header = (page: Page) => sessionWindow(page).getByRole('group', { name: 'Merge gate' });
 
 /** Sets the zone's gate command from its tab's More menu. */
 async function setGateCommand(page: Page, command: string): Promise<void> {
   await zoneNamed(page, 'monorepo').getByRole('button', { name: 'Zone options' }).click();
+  await openSubmenu(page, 'Linked to');
   await page.getByRole('menuitem', { name: /gate command/ }).click();
   const dialog = page.getByRole('dialog', { name: 'Gate command' });
   await dialog.getByRole('textbox').fill(command);
@@ -47,6 +47,7 @@ test("an agent's merge gate: run in its worktree into a Gate tab, its failure se
 
     // It runs through sh -c, so a chained command may be saved.
     await zoneNamed(window, 'monorepo').getByRole('button', { name: 'Zone options' }).click();
+    await openSubmenu(window, 'Linked to');
     await window.getByRole('menuitem', { name: 'Set a gate command…' }).click();
     const dialog = window.getByRole('dialog', { name: 'Gate command' });
     await dialog.getByRole('textbox').fill('pnpm lint && pnpm test');
@@ -88,8 +89,8 @@ test("an agent's merge gate: run in its worktree into a Gate tab, its failure se
 
     // Passing now (the zone's command changed behind the window), run from the tile's More menu.
     await configureGate(window, agent!.zoneId!, gateCommand('pass'));
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
-    await tileAction(tile(window), 'Run gate', 'Review & gate');
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
+    await tileAction(tile(window), 'Run gate', 'Run');
     await expect(gateView(window).getByTestId('gate-headline')).toContainText('Passed: 3 of 3');
     await expect(tile(window).getByTestId('tile-gate')).toHaveText('✓ gate 3/3');
     await expect(header(window).getByTestId('header-open-pr')).toHaveCount(0);
@@ -225,7 +226,7 @@ test("a zone with no gate: Merge in the window's and the expanded tile's header,
       pullRequests: [{ repo: 'acme/app', number: 35, title: 'Tidy the docs', headRefName: agent!.branch, headRefOid: head, state: 'OPEN', isDraft: false, statusCheckRollup: [], author: 'octocat' }],
     });
     await expect(expanded.getByTestId('header-merge')).toBeVisible({ timeout: TURN_MS });
-    await window.getByTestId('expanded-tile').getByRole('button', { name: 'Collapse', exact: true }).click();
+    await window.getByTestId('expanded-tile').getByRole('button', { name: 'Back to its tile' }).click();
     await tile(window).dblclick();
     await expect(header(window).getByTestId('header-merge')).toBeVisible({ timeout: TURN_MS });
     await expect(header(window).getByTestId('header-open-pr')).toHaveCount(0);

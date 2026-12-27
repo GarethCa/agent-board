@@ -5,10 +5,11 @@ import type { Agent, ReviewRound, ReviewUpdatedEvent } from '@agent-board/daemon
 import { parseReviewDoc } from '@agent-board/daemon/review-doc';
 import type { PullRequestSurface } from '@agent-board/daemon/window-layout';
 import { pullRequestSurfaceOf } from '../session/tabs';
+import { upsertBy } from '../upsert';
 
 /** The rounds after a change the daemon announced. */
 export function withReviewChange(rounds: readonly ReviewRound[], { round }: ReviewUpdatedEvent): ReviewRound[] {
-  return rounds.some((known) => known.id === round.id) ? rounds.map((known) => (known.id === round.id ? round : known)) : [...rounds, round];
+  return upsertBy(rounds, round, (known) => known.id);
 }
 
 /** The implementer's rounds, first to last. */

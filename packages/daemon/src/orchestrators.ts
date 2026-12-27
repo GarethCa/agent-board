@@ -4,7 +4,9 @@
 import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { agentNamed } from './agent-records.ts';
 import type { AgentHost } from './agents.ts';
+import { transaction } from './db-transaction.ts';
 import { deliverSend } from './deliver-send.ts';
 import { MESSAGE_RULES, planMessage, sendTargetOf, type MessagePlan } from './message-plan.ts';
 import { agentTarget, boardCaller, sessionCaller, type ActivityLogger, type BoardCallerSources, type BoardConnection } from './board.ts';
@@ -20,7 +22,20 @@ import { DELIVERY_KEY, newDeliveryKey } from './outbox.ts';
 import { sendTrail } from './send-log.ts';
 import { createReplyPaths } from './reply-paths.ts';
 import { REF_KINDS } from './board-ops.ts';
-import { invalidParams, oneOf, optionalBooleanParam, optionalCharacterParam, optionalWorkCategoryParam, optionalCountParam, nameParam, optionalStringParam, startNameParam, paramsObject, stringParam } from './params.ts';
+import {
+  invalidParams,
+  oneOf,
+  optionalBooleanParam,
+  optionalCharacterParam,
+  optionalWorkCategoryParam,
+  optionalCountParam,
+  nameParam,
+  optionalStringParam,
+  startNameParam,
+  paramsObject,
+  stringParam,
+  outOfScope,
+} from './params.ts';
 import {
   BOARD_ERROR,
   CREW_EVENT_KINDS,
@@ -315,6 +330,13 @@ interface ActivityRow {
   reason: string | null;
 }
 
+/** The key a send or wake is given, if any, which a retry of it gives again. */
+function keyParam(params: Record<string, unknown>): string | undefined {
+  const key = optionalStringParam(params, 'key');
+  if (key !== undefined && !DELIVERY_KEY.test(key)) throw invalidParams('key must be 1 to 64 letters, digits, - or _');
+  return key;
+}
+
 const toActivity = (row: ActivityRow): OrchestratorActivity => ({
   id: row.id,
   at: row.at,
@@ -327,8 +349,6 @@ const toActivity = (row: ActivityRow): OrchestratorActivity => ({
   outcome: row.outcome,
   reason: row.reason,
 });
-
-const outOfScope = (message: string) => new RpcMethodError(BOARD_ERROR.outOfScope, message);
 
 export function createOrchestratorHost(options: OrchestratorHostOptions): OrchestratorHost {
   const { db, agents } = options;
@@ -343,19 +363,13 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
    * Hands `from`'s crew and what it made to `to`, in one transaction: the agents moved, how many things on the board
    * changed hands, and the ids of the edges among them (the app shows who made an edge).
    */
-  const handOverRows = (from: string, to: string): { crew: string[]; made: number; edges: string[] } => {
-    db.exec('BEGIN');
-    try {
+  const handOverRows = (from: string, to: string): { crew: string[]; made: number; edges: string[] } =>
+    transaction(db, () => {
       const edges = (edgesMadeBy.all(from) as { id: string }[]).map((row) => row.id);
       const crew = agents.handCrew(from, to);
       const made = handMade.reduce((count, update) => count + Number(update.run(to, from).changes), 0);
-      db.exec('COMMIT');
       return { crew, made, edges };
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
-  };
+    });
   const selectActivity = db.prepare('SELECT * FROM orchestrator_activity WHERE id < ? ORDER BY id DESC LIMIT ?');
   const selectActivityOf = db.prepare('SELECT * FROM orchestrator_activity WHERE orchestrator_id = ? AND id < ? ORDER BY id DESC LIMIT ?');
 
@@ -483,7 +497,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
 
   /** An end of an edge `me` makes: itself, or an agent it may look at (`from`) or steer (`to`, which its edge sends to). */
   const edgeEnd = (me: Orchestrator, sessionId: string, end: 'from' | 'to'): Agent => {
-    const agent = agentNamed(sessionId);
+    const agent = agentNamed(agents, sessionId);
     if (agent.sessionId === me.agent?.sessionId) return agent;
     if (end === 'from') checkTarget(me, agent);
     else checkSteerable(me, agent);
@@ -588,11 +602,6 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
   const crewOf = (me: Orchestrator): Agent[] =>
     agents.list().filter((agent) => agent.sessionId !== me.agent?.sessionId && (me.agent === null || inCrewOf(me.agent, agent.spawnedBy)));
 
-  const agentNamed = (sessionId: string): Agent => {
-    const agent = agents.get(sessionId);
-    if (agent === undefined) throw invalidParams(`no agent ${sessionId}`);
-    return agent;
-  };
 
   /**
    * Throws unless `me` may act on `agent`: any agent on the board, the user's own too, but itself. No agent outranks
@@ -639,7 +648,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
 
   /** The agent `sessionId` names, which `me` may look at. */
   const target = (me: Orchestrator, sessionId: string): Agent => {
-    const agent = agentNamed(sessionId);
+    const agent = agentNamed(agents, sessionId);
     checkTarget(me, agent);
     return agent;
   };
@@ -885,7 +894,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
     // message is from, as it can answer any of them.
     const sender = me.agent;
     const opens = sender !== null && !inCrewOf(sender, to.spawnedBy);
-    const hint = sender !== null && opens && to.master ? sendTrailer(sender.name, refOf(sender), false) : '';
+    const hint = sender !== null && opens && to.master ? sendTrailer(sender.name, refOf(sender)) : '';
     // Who sent it heads it (ADR-0023), as the receiver's transcript holds it as the user's: a reply when it answers
     // a message from the receiver, or its crew member's flag or question.
     const answers =
@@ -1007,7 +1016,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
     actsForUser,
 
     checkHandoffTarget(from, to) {
-      checkSteerable(asOrchestrator(agentNamed(from)), agentNamed(to));
+      checkSteerable(asOrchestrator(agentNamed(agents, from)), agentNamed(agents, to));
     },
     notOrchestrating,
 
@@ -1076,8 +1085,12 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             const edgesParam = p.edges === undefined ? undefined : oneOf(p, 'edges', ['auto', 'manual'] as const);
             if (edgesParam !== undefined && askedBase === undefined) throw invalidParams('--edges joins a reviewer to the agent whose branch it reviews: give --base');
             if (askedBase !== undefined && (repo ?? zone.repoRoot ?? zone.defaultRepo) === null) throw invalidParams(`${zone.name} has no repo to cut a branch from`);
-            // A base named here is checked whoever names it: the user's own command, and the daemon's next review round.
-            const used: SpawnUsed = { template: null, sessionId: startsAs(p), ...(askedBase === undefined ? {} : { repoConfig: true }) };
+            // A base named here is checked whoever names it, the user's own command too. So is a repo the daemon names in a
+            // start of its own (a flow's, a review round's): it is the one an agent works in.
+            // With a base agent, `new` may have filled in the repo that agent works in: not one the user named.
+            const byUser = me.agent === null && connection.daemonItself !== true && p.baseAgent === undefined;
+            const agentsRepo = connection.daemonItself === true && repo !== undefined;
+            const used: SpawnUsed = { template: null, sessionId: startsAs(p), byUser, agentsRepo, ...(askedBase === undefined && !agentsRepo ? {} : { repoConfig: true }) };
             const asked: SpawnAgentParams = {
               zoneId,
               harness: harness as Harness,
@@ -1123,15 +1136,14 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           return logged(me, 'send', entry, async (): Promise<OrchestratorSent> => {
             if ((submit && clear) || ((submit || clear) && p.text !== undefined)) throw invalidParams('give one of text, submit and clear');
             const text = submit || clear ? '' : stringParam(p, 'text');
-            const to = agentNamed(stringParam(p, 'sessionId'));
+            const to = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(to);
             checkSteerable(me, to);
             if (clear) return { ...agents.clearUnsent(to.sessionId, false), delivery: 'cleared' };
             if (submit) return submitUnsent(me, to);
             // Its sender's own key, for a retry through a dropped connection, or one of its own: carried in the mark, so
             // the next daemon reads whether a message typed as the last stopped was taken up before it types it again.
-            const askedKey = optionalStringParam(p, 'key');
-            if (askedKey !== undefined && !DELIVERY_KEY.test(askedKey)) throw invalidParams('key must be 1 to 64 letters, digits, - or _');
+            const askedKey = keyParam(p);
             const key = askedKey ?? newDeliveryKey();
             // Sent again under the same key while the first is under way, or soon after: answered with how it went, its
             // refusal too, once it has gone, so a first left unsent, refused or dropped is never told "queued". One that
@@ -1264,7 +1276,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           const me = orchestrator('orchestrator.setStatus', p, connection);
           const entry: Entry = { detail: askedText(p) };
           return logged(me, 'set-status', entry, () => {
-            const agent = agentNamed(stringParam(p, 'sessionId'));
+            const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             checkSteerable(me, agent);
             const description = optionalStringParam(p, 'description');
@@ -1298,7 +1310,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           const me = orchestrator('orchestrator.rename', p, connection);
           const entry: Entry = { detail: '' };
           return logged(me, 'rename', entry, () => {
-            const agent = agentNamed(stringParam(p, 'sessionId'));
+            const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             const given = p.name === undefined ? undefined : nameParam(p, 'name');
             const description = optionalStringParam(p, 'description');
@@ -1325,7 +1337,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           const me = orchestrator('orchestrator.interrupt', p, connection);
           const entry: Entry = { detail: '' };
           return logged(me, 'interrupt', entry, () => {
-            const agent = agentNamed(stringParam(p, 'sessionId'));
+            const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             checkSteerable(me, agent);
             return agents.interrupt(agent.sessionId, actedBy(me, 'interrupt'));
@@ -1337,7 +1349,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           const me = orchestrator('orchestrator.setEffort', p, connection);
           const entry: Entry = { detail: '' };
           return logged(me, 'effort', entry, async () => {
-            const agent = agentNamed(stringParam(p, 'sessionId'));
+            const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             checkSteerable(me, agent);
             const effort = oneOf(p, 'effort', EFFORTS);
@@ -1354,7 +1366,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           const pinned = p.pinned;
           const entry: Entry = { detail: '' };
           return logged(me, pinned ? 'pin-expanded' : 'unpin-expanded', entry, async () => {
-            const agent = agentNamed(stringParam(p, 'sessionId'));
+            const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             return agents.setPinnedExpanded(agent.sessionId, pinned);
           });
@@ -1365,12 +1377,12 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           const me = orchestrator('orchestrator.setWatches', p, connection);
           const entry: Entry = { detail: '' };
           return logged(me, 'watches', entry, async () => {
-            const agent = agentNamed(stringParam(p, 'sessionId'));
+            const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             if (options.huddleWatches === undefined) throw invalidParams('this board has no huddle watches');
             // A huddle's chat sets its own huddle's watches too, as the user would on its tile.
             const chatId = options.huddleWatches.set(agent.sessionId, { watches: p.watches as HuddleWatchChange['watches'], everyMinutes: p.everyMinutes as HuddleWatchChange['everyMinutes'], nextRound: p.nextRound as boolean | undefined });
-            const chat = agentNamed(chatId);
+            const chat = agentNamed(agents, chatId);
             entry.detail = chat.watch === undefined ? '' : watchesSummary(chat.watch.settings);
             return { agent: chat };
           });
@@ -1381,7 +1393,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           const me = orchestrator('orchestrator.setNewAgentsOn', p, connection);
           const entry: Entry = { detail: '' };
           return logged(me, 'new-agents-on', entry, async () => {
-            const agent = agentNamed(stringParam(p, 'sessionId'));
+            const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             if (options.huddleChats === undefined) throw invalidParams('this board has no huddles');
             const on = oneOf(p, 'on', NEW_AGENTS_ON);
@@ -1397,7 +1409,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           const sendTemplate = optionalBooleanParam(p, 'sendTemplate') === true;
           const entry: Entry = { detail: '' };
           return logged(me, 'role', entry, async (): Promise<GivenRole> => {
-            const agent = agentNamed(stringParam(p, 'sessionId'));
+            const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             const role = p.role === null ? null : stringParam(p, 'role');
             entry.detail = `${role ?? 'no role'}${sendTemplate ? ', with its template' : ''}`;
@@ -1432,7 +1444,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           const me = orchestrator('orchestrator.continueOnCredits', p, connection);
           const entry: Entry = { detail: '' };
           return logged(me, 'continue', entry, () => {
-            const agent = agentNamed(stringParam(p, 'sessionId'));
+            const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             checkSteerable(me, agent);
             return agents.continueOnCredits(agent.sessionId, actedBy(me, 'continue'));
@@ -1446,7 +1458,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           // A plain restart of a paused agent wakes it: logged as what it did.
           const paused = typeof p.sessionId === 'string' && agents.get(p.sessionId)?.state === 'hibernated' && p.fresh !== true;
           return logged(me, paused ? 'wake' : 'restart', entry, () => {
-            const agent = agentNamed(stringParam(p, 'sessionId'));
+            const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             checkSteerable(me, agent);
             const fresh = optionalBooleanParam(p, 'fresh') === true;
@@ -1471,7 +1483,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           const me = orchestrator('orchestrator.pause', p, connection);
           const entry: Entry = { detail: '' };
           return logged(me, 'pause', entry, () => {
-            const agent = agentNamed(stringParam(p, 'sessionId'));
+            const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             checkSteerable(me, agent);
             return agents.pause(agent.sessionId, me.agent === null ? null : me.sessionId, actedBy(me, 'pause'));
@@ -1483,11 +1495,10 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           const me = orchestrator('orchestrator.wake', p, connection);
           const entry: Entry = { detail: '' };
           return logged(me, 'wake', entry, () => {
-            const agent = agentNamed(stringParam(p, 'sessionId'));
+            const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             checkSteerable(me, agent);
-            const key = optionalStringParam(p, 'key');
-            if (key !== undefined && !DELIVERY_KEY.test(key)) throw invalidParams('key must be 1 to 64 letters, digits, - or _');
+            const key = keyParam(p);
             // Tried again under its key, its connection dropped: answered with how the first went, never woken twice.
             return byKey(
               'wake',
@@ -1516,7 +1527,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             const removed = live === undefined ? agents.removedOrchestrator(fromId) : undefined;
             const from = live ?? removed;
             if (from === undefined) throw invalidParams(`no agent ${fromId}, and no removed orchestrator whose crew is still on the board`);
-            const to = agentNamed(stringParam(p, 'to'));
+            const to = agentNamed(agents, stringParam(p, 'to'));
             entry.on = agentTarget(from);
             entry.detail = `to ${to.name} (agent:${to.sessionId})`;
             if (from.sessionId === to.sessionId) throw invalidParams('give two different orchestrators');
@@ -1557,7 +1568,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           const remove = p.remove === true;
           return logged(me, remove ? 'remove' : 'close', entry, async () => {
             optionalBooleanParam(p, 'remove');
-            const agent = agentNamed(stringParam(p, 'sessionId'));
+            const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             checkSteerable(me, agent);
             if (!remove) {
@@ -1640,7 +1651,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             if (ids.length > MAX_REMOVE_ASK_TILES) throw invalidParams(`ask to remove at most ${MAX_REMOVE_ASK_TILES} tiles at once; this names ${ids.length}`);
             if (new Set(ids).size !== ids.length) throw invalidParams('name each agent once');
             // Any tile but its own, the user's too: the user decides, so no agent removes one of theirs by itself.
-            asked = (ids as string[]).map(agentNamed);
+            asked = (ids as string[]).map((id) => agentNamed(agents, id));
             for (const agent of asked) checkAskable(me, agent);
             if (asked.length === 1) entry.on = agentTarget(asked[0]!);
             entry.detail = `${asked.map((agent) => agent.name).join(', ')}`;
@@ -1661,7 +1672,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
           const entry: Entry = { detail: '' };
           return logged(me, 'add-edge', entry, () => {
             const from = edgeEnd(me, stringParam(p, 'from'), 'from');
-            const to = agentNamed(stringParam(p, 'to'));
+            const to = agentNamed(agents, stringParam(p, 'to'));
             entry.on = agentTarget(to);
             entry.detail = `from ${from.name}, carrying ${typeof p.payload === 'string' ? p.payload : 'final-message'}`;
             edgeEnd(me, to.sessionId, 'to');

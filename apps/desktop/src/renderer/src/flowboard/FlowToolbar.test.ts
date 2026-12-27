@@ -1,9 +1,6 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
-
-const design = vi.hoisted(() => ({ simplified: false }));
-vi.mock('../design', () => ({ useSimplified: () => design.simplified }));
+import { describe, expect, it, vi } from 'vitest';
 
 import type { MenuAction } from '../ui';
 import { ADD_NAMES } from './flow-board-edit';
@@ -15,8 +12,6 @@ const toolbar = (props: Partial<Parameters<typeof FlowToolbar>[0]> = {}): string
 /** The names of the buttons drawn, in order. */
 const buttons = (html: string) => [...html.matchAll(/<button[^>]*aria-label="([^"]*)"/g)].map(([, label]) => label);
 
-beforeEach(() => void (design.simplified = false));
-
 describe('a flow board’s toolbar', () => {
   it('is the main board’s centre island, with the flow tools in place of New agent and Shell', () => {
     const html = toolbar();
@@ -25,11 +20,6 @@ describe('a flow board’s toolbar', () => {
     expect(buttons(shown)).toEqual(['Select', 'Hand', 'Source', 'Rule', 'Quick agent', 'Router', 'Limit', 'More to add']);
     const folded = /<span class="create-toolbar-drawing-folded">(.*)/.exec(html)![1]!;
     expect(buttons(folded)).toEqual(['Add', 'New flow']);
-  });
-
-  it('holds one Add menu under the Simplified design', () => {
-    design.simplified = true;
-    expect(buttons(toolbar())).toEqual(['Select', 'Hand', 'Add', 'New flow']);
   });
 
   it('shows only how a drag acts where the flows can’t be edited', () => {

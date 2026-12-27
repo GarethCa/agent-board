@@ -4,22 +4,16 @@
 // rest of the way, and kept in as they are dragged, by `fitInWindow` (use-fit-in-window.ts). Pure but for
 // `windowRoom` and `trafficLights`, which read the window.
 
-/** A box in the window's CSS pixels, from its top-left. */
-export interface Box {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+import { overlaps, type Rect } from '../geometry';
 
-/** The window as a box must fit in it: its size, the gap kept from each edge, and a corner kept clear, if any. */
+/** The window, in CSS pixels, as a box must fit in it: its size, the gap kept from each edge, and a corner kept clear, if any. */
 export interface Room {
   width: number;
   height: number;
   /** The gap kept between the box and each edge of the window, px. */
   edge: number;
   /** A box nothing may cover, such as the traffic lights in the top-left, with the room kept round it included. */
-  keepOut?: Box;
+  keepOut?: Rect;
 }
 
 /** The gap a placed box keeps from each edge of the window, px: the same as the menus have always had. */
@@ -30,7 +24,7 @@ const WINDOW_EDGE = 8;
  * then out from under `keepOut` the shorter way, right or down, as long as that still fits. A box bigger than the room
  * keeps its top-left in it, so its head can always be reached.
  */
-export function fitInWindow(box: Box, room: Room): { x: number; y: number } {
+export function fitInWindow(box: Rect, room: Room): { x: number; y: number } {
   const { edge, keepOut } = room;
   const within = (at: number, size: number, span: number) => Math.max(edge, Math.min(at, span - edge - size));
   const x = within(box.x, box.width, room.width);
@@ -44,15 +38,11 @@ export function fitInWindow(box: Box, room: Room): { x: number; y: number } {
   return { x, y: below };
 }
 
-function overlaps(a: Box, b: Box): boolean {
-  return a.x < b.x + b.width && b.x < a.x + a.width && a.y < b.y + b.height && b.y < a.y + a.height;
-}
-
 /**
  * The padding Radix keeps a menu or popover inside the window by: `edge` round it, and along the top the strip the
  * traffic lights stand in, as Radix can keep only a whole side clear, not a corner.
  */
-export function collisionPaddingFor(edge: number, keepOut: Box | undefined): { top: number; right: number; bottom: number; left: number } {
+export function collisionPaddingFor(edge: number, keepOut: Rect | undefined): { top: number; right: number; bottom: number; left: number } {
   const top = keepOut === undefined ? edge : Math.max(edge, keepOut.y + keepOut.height);
   return { top, right: edge, bottom: edge, left: edge };
 }
@@ -62,14 +52,14 @@ export function collisionPaddingFor(edge: number, keepOut: Box | undefined): { t
  * zone the page sets round them on the root, `--traffic-lights-right` and `--traffic-lights-bottom` (0 where a window
  * has none, as off macOS or in full screen).
  */
-export function lightsFrom(zone: { right: string; bottom: string }): Box | undefined {
+export function lightsFrom(zone: { right: string; bottom: string }): Rect | undefined {
   const right = Number.parseFloat(zone.right);
   const bottom = Number.parseFloat(zone.bottom);
   return right > 0 && bottom > 0 ? { x: 0, y: 0, width: right, height: bottom } : undefined;
 }
 
 /** The traffic lights' box in this window, read off its root. */
-function trafficLights(root: HTMLElement = document.documentElement): Box | undefined {
+function trafficLights(root: HTMLElement = document.documentElement): Rect | undefined {
   const style = getComputedStyle(root);
   return lightsFrom({ right: style.getPropertyValue('--traffic-lights-right'), bottom: style.getPropertyValue('--traffic-lights-bottom') });
 }

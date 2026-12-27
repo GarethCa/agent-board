@@ -2,11 +2,10 @@ import { memo, useContext, useRef } from 'react';
 import { NodeToolbar, Position, type NodeProps } from '@xyflow/react';
 import type { LinkData } from '@agent-board/daemon/protocol';
 import { imageUrl } from '../../../../shared/image-url';
-import { ItemResizer } from './ItemHandles';
+import { DeleteButton } from './DeleteButton';
+import { StickyResizer } from './ItemHandles';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
-import { Trash2 } from 'lucide-react';
-import { IconButton, Kbd, Tag } from '../../ui';
-import { keyText } from '../../keys/registry';
+import { Tag } from '../../ui';
 
 export const LINK_CARD_SIZE = { width: 280, height: 96 };
 const MIN_LINK_SIZE = { width: 160, height: 64 };
@@ -50,26 +49,14 @@ export const LinkNode = memo(function LinkNode({ data, selected: picked, draggin
         if (event.key === 'Enter') open();
       }}
     >
-      <ItemResizer
+      <StickyResizer
         isVisible={selected}
-        color="var(--sticky-resizer)"
         minWidth={MIN_LINK_SIZE.width}
         minHeight={MIN_LINK_SIZE.height}
         onResizeEnd={(_event, { x, y, width, height }) => update({ id: item.id, x, y, width, height })}
       />
       <NodeToolbar isVisible={selected && !dragging} position={Position.Top} className="sticky-toolbar">
-        <IconButton
-          icon={<Trash2 />}
-          size="sm"
-          aria-label="Delete link card"
-          tooltip={
-            <>
-              Delete link card
-              <Kbd>{keyText('edit.delete')}</Kbd>
-            </>
-          }
-          onClick={() => remove(item.id)}
-        />
+        <DeleteButton label="Delete link card" onClick={() => remove(item.id)} />
       </NodeToolbar>
       <div className="link-card-site">
         {favicon ? (

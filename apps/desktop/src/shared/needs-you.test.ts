@@ -1,92 +1,10 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import type { Agent, AgentAsk, AgentFlag, AgentState, PermissionPrompt, PlanSummary } from '@agent-board/daemon/protocol';
-import { dismissal, heldPrompts, isProblem, needsYouEffort, type NeedsYouRowKind, rowTicks, stepsLeftWords, stepsWaitKey, stepsWaitLine, needsYou, needsYouEntries, needsYouEffortSections, needsYouSections, permissionWaitLine, problemKey, readyToAccept, stillReadyToAccept, secondsLeft, sinceText, sinceTextChangesIn, startSinceClock, toolSummary, unseenCount, waitLeft } from './needs-you';
+import { agentFixture } from '../../../../packages/daemon/test/agent-fixture';
+import { dismissal, heldPrompts, isProblem, needsYouEffort, type NeedsYouRowKind, rowTicks, stepsLeftWords, stepsWaitKey, stepsWaitLine, needsYou, needsYouEntries, needsYouEffortSections, problemKey, readyToAccept, stillReadyToAccept, secondsLeft, sinceText, sinceTextChangesIn, startSinceClock, toolSummary, unseenCount, waitLeft } from './needs-you';
 
-const agent = (sessionId: string, state: AgentState, fields: Partial<Agent> = {}): Agent => ({
-  sessionId,
-  boardId: 'brd_test',
-  zoneId: 'z1',
-  repoRoot: '/code/app',
-  position: null,
-  harness: 'claude',
-  model: null,
-  effort: null,
-  effortPending: null,
-  launchSettings: null,
-  account: 'claude',
-  role: null,
-  roleName: null,
-  reviews: null,
-  name: sessionId,
-  description: '',
-  branch: sessionId,
-  ownedBranch: sessionId,
-  detached: false,
-  worktree: `/tmp/${sessionId}`,
-  cwd: `/tmp/${sessionId}`,
-  state,
-  createdAt: '2026-10-09T10:00:00.000Z',
-  endedAt: null,
-  exitCode: null,
-  shellSessionId: null,
-  shellHarness: null,
-  clickableLinks: null,
-  issue: null,
-  notice: null,
-  earlierConversations: [],
-  hibernated: null,
-  muted: false,
-  pinnedExpanded: false,
-  seen: false,
-  subagents: [],
-  commands: [],
-  shells: [],
-  pullRequests: [],
-  pushedPullRequests: [],
-  records: [],
-  recordedPullRequests: [],
-  guessedDoc: null,
-  page: null,
-  lastMessage: null,
-  compactingSince: null,
-  stateSince: '2026-10-09T10:00:00.000Z',
-  finishedAt: null,
-  permissions: [],
-  ask: null,
-  stepsWait: null,
-  removeAsk: null,
-  plan: null,
-  docs: [],
-  schedule: null,
-  reviewOf: null,
-  reviewCap: 3,
-  ownsWorktree: true,
-  master: false,
-  plainFolder: false,
-  spawnedBy: null,
-  orphanedFrom: null,
-  huddle: null,
-  huddleChat: false,
-  ledBy: null,
-  startup: null,
-  hooksSilent: false,
-  unsent: null,
-  untypedPrompt: null,
-  trustFolder: null,
-  trustedByZone: false,
-  queuedUntilUp: 0,
-  messagesWaiting: 0,
-  undelivered: [],
-  status: null,
-  character: null,
-  workCategory: null,
-  purpose: null,
-  renamed: null,
-  described: null,
-  workFinishedAt: null,
-  flag: null,
-  ...fields,
-});
+const agent = (sessionId: string, state: AgentState, fields: Partial<Agent> = {}) =>
+  agentFixture({ sessionId, state, createdAt: '2026-10-09T10:00:00.000Z', stateSince: '2026-10-09T10:00:00.000Z', ...fields });
 
 const prompt: PermissionPrompt = {
   id: 'p1',
@@ -236,58 +154,15 @@ describe('the needs-you inbox', () => {
   });
 });
 
-describe('the needs-you list in its sections', () => {
-  const at = (minute: number) => `2026-10-09T10:${String(minute).padStart(2, '0')}:00.000Z`;
-  const pr = { number: 35, title: 'Tidy the docs', url: 'https://github.com/acme/app/pull/35', state: 'open', checks: 'passing' } as const;
-  const asking = (sessionId: string, minute: number) => agent(sessionId, 'waiting', { ask: { ...ask, id: sessionId, askedAt: at(minute) } });
-  const permitting = (sessionId: string, minute: number) =>
-    agent(sessionId, 'needs-permission', { permissions: [{ ...prompt, id: sessionId, requestedAt: at(minute) }] });
-  const flagging = (sessionId: string, minute: number): Agent => agent(sessionId, 'running', { flag: flag('user', at(minute)) });
-  const plan: PlanSummary = { id: 'p', version: 1, title: 'Split the cart', format: 'markdown', presentedAt: at(0), expiresAt: null, left: true, decision: null, author: 'agent', path: null };
+/** A time that many minutes into the day these lists are read. */
+const at = (minute: number) => `2026-10-09T10:${String(minute).padStart(2, '0')}:00.000Z`;
+const pr = { number: 35, title: 'Tidy the docs', url: 'https://github.com/acme/app/pull/35', state: 'open', checks: 'passing' } as const;
+
+describe('changes to accept and problems in the needs-you list', () => {
   const changes = (sessionId: string, minute: number, fields: Partial<Agent> = {}) =>
     agent(sessionId, 'idle', { pullRequests: [{ ...pr }], finishedAt: at(minute), workFinishedAt: at(minute), ...fields });
-  const ids = (agents: Agent[], shows: 'explicit' | 'turns' = 'explicit') =>
-    needsYouSections(agents, shows).map((section) => [section.title, section.rows.map((row) => `${row.agent.sessionId}:${row.kind}`)]);
-
-  it('lists a steps card an agent waits on: its set to answer with the questions, a to-do of yours with the work', () => {
-    const wait = (kind: 'steps' | 'todo', minute: number) => ({ kind, itemId: `card-${kind}`, title: 'Release 1.4', stepId: 's1', text: 'Which database?', open: kind === 'steps' ? 2 : 0, since: at(minute) });
-    expect(
-      ids([
-        agent('setting', 'waiting', { stepsWait: wait('steps', 6) }),
-        agent('keys', 'idle', { stepsWait: wait('todo', 1) }),
-        asking('db', 9),
-        // What it asks or plans comes before a card it waits on.
-        agent('planner', 'waiting', { plan: { ...plan, presentedAt: at(2) }, stepsWait: wait('steps', 0) }),
-      ]),
-    ).toEqual([
-      ['Continues the work', ['keys:todo', 'planner:plan']],
-      ['Reaching out to you', ['setting:steps', 'db:asks']],
-    ]);
-  });
-
-  it('puts what unblocks an agent first, then what reaches out, what is ready to accept and the problems, each oldest first', () => {
-    expect(
-      ids([
-        asking('db', 9),
-        changes('docs', 2),
-        agent('crashed', 'failed', { endedAt: at(4), exitCode: 1 }),
-        permitting('tests', 7),
-        flagging('stuck', 3),
-        agent('plan', 'waiting', { plan: { ...plan, presentedAt: at(5) } }),
-      ]),
-    ).toEqual([
-      ['Continues the work', ['plan:plan', 'tests:permission']],
-      ['Reaching out to you', ['stuck:flagged', 'db:asks']],
-      ['Ready for you to accept', ['docs:accept']],
-      ['Problems', ['crashed:problem']],
-    ]);
-  });
-
-  it("puts a finished turn, listed only when the setting says so, with what reaches out, and leaves out an empty section", () => {
-    const turn = agent('done-turn', 'waiting', { finishedAt: at(1) });
-    expect(ids([turn], 'turns')).toEqual([['Reaching out to you', ['done-turn:turn']]]);
-    expect(ids([turn])).toEqual([]);
-  });
+  const ids = (agents: Agent[], dismissed?: ReadonlySet<string>) =>
+    needsYouEffortSections(agents, 'explicit', dismissed).map((section) => [section.id, section.rows.map((row) => `${row.agent.sessionId}:${row.kind}`)]);
 
   it('counts as a problem an agent that failed, one a restart stopped and one at its usage limit, and nothing else', () => {
     expect(isProblem(agent('a', 'failed', { endedAt: at(1) }))).toBe(true);
@@ -299,23 +174,11 @@ describe('the needs-you list in its sections', () => {
   it("leaves out a failure the user dismissed, but lists the same agent's next one, and never a stopped or stuck one's", () => {
     const failed = agent('a', 'failed', { endedAt: at(1) });
     const dismissed = new Set([problemKey(failed)!]);
-    expect(ids([failed])).toEqual([['Problems', ['a:problem']]]);
-    expect(needsYouSections([failed], 'explicit', dismissed)).toEqual([]);
-    expect(ids([{ ...failed, endedAt: at(9) }])).toEqual([['Problems', ['a:problem']]]);
-    expect(needsYouSections([{ ...failed, endedAt: at(9) }], 'explicit', dismissed)).toHaveLength(1);
+    expect(ids([failed])).toEqual([['one', ['a:problem']]]);
+    expect(ids([failed], dismissed)).toEqual([]);
+    expect(ids([{ ...failed, endedAt: at(9) }], dismissed)).toEqual([['one', ['a:problem']]]);
     expect(problemKey(agent('b', 'stopped-by-restart', { endedAt: at(1) }))).toBeUndefined();
     expect(problemKey(agent('c', 'rate-limited'))).toBeUndefined();
-  });
-
-  it("lists an agent's alert that something is done last, under Done, beside anything it asks, counting toward no badge", () => {
-    const alert = (minute: number) => ({ id: minute, line: 'PR #12 is merged.', link: null, at: at(minute), banner: true, folded: 0 });
-    const done = [agent('shipped', 'idle', { alert: alert(1) }), asking('db', 3), { ...asking('both', 2), alert: alert(4) }];
-    expect(ids(done)).toEqual([
-      ['Reaching out to you', ['both:asks', 'db:asks']],
-      ['Done', ['shipped:done', 'both:done']],
-    ]);
-    expect(unseenCount(done, 'explicit')).toBe(2);
-    expect(needsYouEntries(done, 'explicit').map((entry) => entry.agent.sessionId)).toEqual(['both', 'db']);
   });
 
   it('is ready to accept with an open pull request of its own branch, at its prompt or ended, asking nothing', () => {
@@ -345,38 +208,16 @@ describe('the needs-you list in its sections', () => {
   it('lists changes to accept and a stopped agent to wake, which count toward no badge', () => {
     const listed = [changes('docs', 2), agent('stopped', 'stopped-by-restart', { endedAt: at(4) }), changes('asks', 3, { lastMessage: 'Merge it?' })];
     expect(ids(listed)).toEqual([
-      ['Ready for you to accept', ['docs:accept', 'asks:accept']],
-      ['Problems', ['stopped:problem']],
+      ['one', ['stopped:problem']],
+      ['read', ['docs:accept', 'asks:accept']],
     ]);
     expect(unseenCount(listed, 'explicit')).toBe(0);
     expect(needsYou(listed, 'explicit')).toEqual([]);
   });
 
   it('lists an agent once, under what it asks for before its changes or its problem', () => {
-    expect(ids([changes('a', 1, { ask: { ...ask, askedAt: at(3) } })])).toEqual([['Reaching out to you', ['a:asks']]]);
-    expect(ids([agent('b', 'rate-limited', { pullRequests: [{ ...pr }] })])).toEqual([['Problems', ['b:problem']]]);
-  });
-});
-
-describe("a permission prompt's one timer line", () => {
-  const now = Date.parse('2026-10-09T10:00:00.000Z');
-  const heldFor = (ms: number): PermissionPrompt => ({ ...prompt, heldUntil: new Date(now + ms).toISOString() });
-
-  it('says how long the inbox has before the agent waits in its own window, in seconds, then in minutes', () => {
-    expect(permissionWaitLine(heldFor(14_200), 'Write docs', now)).toBe("If you don't answer within 15 seconds, it waits for you in Write docs.");
-    expect(permissionWaitLine(heldFor(1_000), 'Write docs', now)).toBe("If you don't answer within 1 second, it waits for you in Write docs.");
-    expect(permissionWaitLine(heldFor(90_000), 'Write docs', now)).toBe("If you don't answer within 2 minutes, it waits for you in Write docs.");
-  });
-
-  it('says it waits there once the hold is over, and that its terminal asks too where the harness asks at once', () => {
-    expect(permissionWaitLine(heldFor(-1), 'Write docs', now)).toBe('It waits for you in Write docs.');
-    expect(permissionWaitLine({ ...heldFor(14_000), asksInTerminal: true }, 'Write docs', now)).toBe('Its terminal asks too.');
-  });
-
-  it('says it waits here, with no time on it, where it is held until it is answered', () => {
-    expect(permissionWaitLine({ ...heldFor(86_400_000), untilAnswered: true }, 'Write docs', now)).toBe('It waits here for your answer. Its terminal shows no prompt.');
-    // Let go, it asks in the terminal like any other.
-    expect(permissionWaitLine({ ...prompt, heldUntil: null, untilAnswered: true }, 'Write docs', now)).toBe('It waits for you in Write docs.');
+    expect(ids([changes('a', 1, { ask: { ...ask, askedAt: at(3) } })])).toEqual([['one', ['a:asks']]]);
+    expect(ids([agent('b', 'rate-limited', { pullRequests: [{ ...pr }] })])).toEqual([['one', ['b:problem']]]);
   });
 });
 
@@ -518,7 +359,6 @@ describe('what a request takes', () => {
     ['turn', 'one'],
     ['todo', 'one'],
     ['problem', 'one'],
-    ['done', 'one'],
     ['plan', 'read'],
     ['steps', 'read'],
     ['accept', 'read'],
@@ -538,8 +378,6 @@ describe('what a request takes', () => {
 });
 
 describe('the needs-you list by what each request takes', () => {
-  const at = (minute: number) => `2026-10-09T10:${String(minute).padStart(2, '0')}:00.000Z`;
-  const pr = { number: 35, title: 'Tidy the docs', url: 'https://github.com/acme/app/pull/35', state: 'open', checks: 'passing' } as const;
   const asking = (sessionId: string, minute: number) => agent(sessionId, 'waiting', { ask: { ...ask, id: sessionId, askedAt: at(minute) } });
   const plan: PlanSummary = { id: 'p', version: 1, title: 'Split the cart', format: 'markdown', presentedAt: at(0), expiresAt: null, left: true, decision: null, author: 'agent', path: null };
   const ids = (agents: Agent[], shows: 'explicit' | 'turns' = 'explicit', dismissed?: ReadonlySet<string>) =>
@@ -562,6 +400,30 @@ describe('the needs-you list by what each request takes', () => {
       ['out', 'Outside the app', ['gh:flagged']],
     ]);
     expect(ids([asking('db', 1)])).toEqual([['one', 'One click', ['db:asks']]]);
+  });
+
+  it('lists a steps card an agent waits on: its set to answer to read, a to-do of yours as one click', () => {
+    const wait = (kind: 'steps' | 'todo', minute: number) => ({ kind, itemId: `card-${kind}`, title: 'Release 1.4', stepId: 's1', text: 'Which database?', open: kind === 'steps' ? 2 : 0, since: at(minute) });
+    expect(
+      ids([
+        agent('setting', 'waiting', { stepsWait: wait('steps', 6) }),
+        agent('keys', 'idle', { stepsWait: wait('todo', 1) }),
+        asking('db', 9),
+        // What it asks or plans comes before a card it waits on.
+        agent('planner', 'waiting', { plan: { ...plan, presentedAt: at(2) }, stepsWait: wait('steps', 0) }),
+      ]),
+    ).toEqual([
+      ['one', 'One click', ['keys:todo', 'db:asks']],
+      ['read', 'Read, then decide', ['planner:plan', 'setting:steps']],
+    ]);
+  });
+
+  it("leaves an agent's alert that something is done out of what it asks, counting toward no badge", () => {
+    const alert = { id: 1, line: 'PR #12 is merged.', link: null, at: at(4), banner: true, folded: 0 };
+    const listed = [agent('shipped', 'idle', { alert }), asking('db', 3), { ...asking('both', 2), alert }];
+    expect(ids(listed)).toEqual([['one', 'One click', ['both:asks', 'db:asks']]]);
+    expect(unseenCount(listed, 'explicit')).toBe(2);
+    expect(needsYouEntries(listed, 'explicit').map((entry) => entry.agent.sessionId)).toEqual(['both', 'db']);
   });
 
   it('leaves out a dismissed failure and the done list, which is shown apart', () => {

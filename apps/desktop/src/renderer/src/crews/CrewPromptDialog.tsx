@@ -1,4 +1,4 @@
-import { PencilLine, SquareDashed, Ticket, Users } from 'lucide-react';
+import { PencilLine, SquareDashedMousePointer, Ticket, Users } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { isOrchestratorRole, MAX_REVIEW_CAP, type BoardItem, type LibraryPrefab, type RecentFolder, type Zone } from '@agent-board/daemon/protocol';
 import { Button, Dialog, Field, Hint, Input, Kbd, Select, Tag, Textarea, Truncate } from '../ui';
@@ -14,7 +14,6 @@ import { crewNamePlaceholder } from '../board/new-agent-text';
 import { PickerChip } from '../board/PickerChip';
 import { RepoChip } from '../board/RepoField';
 import { StartError } from '../board/StartError';
-import { useTechnicalDetails } from '../technical';
 import { RoleIcon } from './icons';
 import { memberLabel, memberRun, promptMember } from './prefab-flow';
 import { crewPlace, crewQueues, crewStartBlock, runsAgain, takesQueue, takesTicket, ticketLookupHint, type StartBox } from './start-checks';
@@ -43,7 +42,6 @@ interface CrewPromptDialogProps {
  * only that first member starts then.
  */
 export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, queues = [], onAddZone, onStarted, onCancel, inline = false }: CrewPromptDialogProps) {
-  const technical = useTechnicalDetails();
   const [prompt, setPrompt] = useState('');
   const [issue, setIssue] = useState('');
   const [zoneId, setZoneId] = useState(asked?.id ?? suggested?.id ?? zones[0]?.id);
@@ -253,7 +251,7 @@ export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, queues
           <ChipRow>
             {asked === undefined && zones.length > 0 && (
               <ChipMenu entries={zones.map((each) => ({ ...choice(each.name, each.id === zoneId, () => pickZone(each.id)), id: each.id }))}>
-                <PickerChip gives icon={<SquareDashed />} text={zone?.name ?? 'Pick a zone'} aria-label={`Zone: ${zone?.name ?? 'none'}`} />
+                <PickerChip gives icon={<SquareDashedMousePointer />} text={zone?.name ?? 'Pick a zone'} aria-label={`Zone: ${zone?.name ?? 'none'}`} />
               </ChipMenu>
             )}
             {queueWanted && queueChoices.length > 0 && (
@@ -292,7 +290,7 @@ export function CrewPromptDialog({ prefab, zones, zone: asked, suggested, queues
       )}
       <ul className="crew-prompt-members" aria-label="Who is in the crew">
         {prefab.members.map((member) => {
-          const { does, detail, when } = memberRun(member, prefab, technical);
+          const { does, detail, when } = memberRun(member, prefab);
           return (
             <li key={member.id} className="crew-prompt-member">
               <span className="prefab-node-bubble small" aria-hidden>

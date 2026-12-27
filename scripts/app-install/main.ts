@@ -1,13 +1,12 @@
 // The last step of `pnpm package`: installs the app it just built, as ~/Applications/agent-board.app on macOS, or on
 // Debian and Ubuntu from its .deb, in /opt/agent-board. `pnpm package --no-install` builds only.
-import { execFileSync } from 'node:child_process';
 import { homedir } from 'node:os';
 import { join, resolve } from 'node:path';
 import { createInterface } from 'node:readline/promises';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { parseArgs } from 'node:util';
 import { packagedApp } from '../../apps/desktop/e2e/packaged-app.ts';
-import { appRunning, BUNDLE_ID, installBuilt, quitInstalledApp, shouldInstall } from './app-install.ts';
+import { appRunning, BUNDLE_ID, installBuilt, openApp, quitInstalledApp, shouldInstall } from './app-install.ts';
 import { installDeb, linuxMachine, linuxPackages } from './linux-install.ts';
 
 const USAGE = `usage: pnpm package [--no-install] [--install-dir <dir>] [--open | --no-open]
@@ -78,7 +77,7 @@ async function install(): Promise<void> {
     {
       running: () => appRunning(BUNDLE_ID),
       quit: () => quitInstalledApp(BUNDLE_ID),
-      open: (path) => void execFileSync('open', [path]),
+      open: openApp,
       sleep: (ms) => sleep(ms),
     },
   );

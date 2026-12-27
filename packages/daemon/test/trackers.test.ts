@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it, onTestFinished } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { createGitHubTracker } from '@agent-board/tracker';
 import {
@@ -339,24 +339,17 @@ describe('agents and issues', () => {
     );
   });
 
-  it('names an agent from its issue through the name cleaner: control characters and sender-mark brackets dropped', async () => {
-    const issues = FAKE_ISSUES.map((issue) => (issue.id === 'ACME-12' ? { ...issue, title: 'Spawn\u0007 ⟨agents⟩\nin a\u009b PTY' } : issue));
+  it.each([
+    ['names an agent from its issue through the name cleaner: control characters and sender-mark brackets dropped', 'Spawn\u0007 ⟨agents⟩\nin a\u009b PTY', 'ACME-12: Spawn agents in a PTY'],
+    ['names an agent by its issue id alone when the title cleans to nothing', '⟨⟩\u0007', 'ACME-12'],
+  ])('%s', async (_case, title, name) => {
+    const issues = FAKE_ISSUES.map((issue) => (issue.id === 'ACME-12' ? { ...issue, title } : issue));
     const { client } = await trackerDaemon({ trackers: { linear: () => createFakeTracker({ issues }) } });
     const zone = await linearZone(client);
 
     const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: '', issueId: 'ACME-12', ...SIZE });
 
-    expect(agent.name).toBe('ACME-12: Spawn agents in a PTY');
-  });
-
-  it('names an agent by its issue id alone when the title cleans to nothing', async () => {
-    const issues = FAKE_ISSUES.map((issue) => (issue.id === 'ACME-12' ? { ...issue, title: '⟨⟩\u0007' } : issue));
-    const { client } = await trackerDaemon({ trackers: { linear: () => createFakeTracker({ issues }) } });
-    const zone = await linearZone(client);
-
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: '', issueId: 'ACME-12', ...SIZE });
-
-    expect(agent.name).toBe('ACME-12');
+    expect(agent.name).toBe(name);
   });
 
   it('adds the typed task after the issue, and gives a second agent on the same issue a branch of its own', async () => {
@@ -569,18 +562,16 @@ describe('GitHub Issues', () => {
 /** The first prompt the fake claude was started with, from its transcript. */
 async function firstPrompt(home: string, cwd: string, sessionId: string): Promise<string> {
   const path = join(home, '.claude', 'projects', cwd.replace(/[^a-zA-Z0-9]/g, '-'), `${sessionId}.jsonl`);
-  for (let waited = 0; ; waited += 50) {
-    try {
+  return vi.waitFor(
+    () => {
       const lines = readFileSync(path, 'utf8')
         .trim()
         .split('\n')
         .map((line) => JSON.parse(line) as Record<string, unknown>);
       const prompt = lines.find((line) => line.type === 'user') as { message: { content: string } } | undefined;
-      if (prompt !== undefined) return prompt.message.content;
-    } catch {
-      // Not written yet.
-    }
-    if (waited > 10_000) throw new Error(`no prompt in ${path}`);
-    await new Promise((resolve) => setTimeout(resolve, 50));
-  }
+      if (prompt === undefined) throw new Error(`no prompt in ${path}`);
+      return prompt.message.content;
+    },
+    { timeout: 10_000 },
+  );
 }

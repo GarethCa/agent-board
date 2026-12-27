@@ -39,10 +39,10 @@ export function withTileSize(sizes: TileSizes, id: string, size: TileSize | unde
   return known?.width === clamped.width && known.height === clamped.height ? sizes : { ...sizes, [id]: clamped };
 }
 
-/** Only the sizes of tiles still on the board, by node id. */
-export function keepTileSizes(sizes: TileSizes, present: ReadonlySet<string>): TileSizes {
-  const ids = Object.keys(sizes);
-  return ids.every((id) => present.has(id)) ? sizes : Object.fromEntries(ids.filter((id) => present.has(id)).map((id) => [id, sizes[id]!]));
+/** Only the entries of tiles still on the board, by node id; the same object when that is all of them. */
+export function keepPresent<T>(record: Readonly<Record<string, T>>, present: ReadonlySet<string>): Readonly<Record<string, T>> {
+  const ids = Object.keys(record);
+  return ids.every((id) => present.has(id)) ? record : Object.fromEntries(ids.filter((id) => present.has(id)).map((id) => [id, record[id]!]));
 }
 
 /** The sizes saved from the last run (view state), taking only well-formed ones, clamped; the default is no entry. */

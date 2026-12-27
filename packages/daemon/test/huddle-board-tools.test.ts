@@ -2,11 +2,10 @@
 // tools that place things put them there, a helper's by default, through the CLI and the MCP tools alike.
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { runBoardCommand } from '../src/board-cli.ts';
 import { boardMcpHandlers } from '../src/board-mcp.ts';
 import { openBoardSession } from '../src/board-ops.ts';
 import type { BoardItem } from '../src/protocol.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, cliAs } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 const NOTE = { kind: 'sticky' as const, width: 200, height: 160, data: { text: 'Ask about the API', color: '#ffd966' } };
@@ -31,15 +30,6 @@ async function setUp() {
 
 type Setup = Awaited<ReturnType<typeof setUp>>;
 
-/** Runs `agent-board <args>` as the agent whose board token is `token`: what it printed and its exit code. */
-async function cli(setup: Setup, token: string, ...args: string[]) {
-  let out = '';
-  let err = '';
-  const env = { AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token };
-  const code = await runBoardCommand(args[0]!, args.slice(1), { out: (text) => (out += text), err: (text) => (err += text), env });
-  return { code, out, err };
-}
-
 /** Calls the MCP tool `name` as the agent whose board token is `token`: its text, and whether it was refused. */
 async function tool(setup: Setup, token: string, name: string, args: Record<string, unknown>) {
   const handlers = boardMcpHandlers({
@@ -60,14 +50,14 @@ describe("move, onto a huddle's board and back off", () => {
     const setup = await setUp();
     const note = await setup.client.call('item.create', { ...NOTE, zoneId: setup.zone.id, x: 40, y: 900 });
 
-    const on = await cli(setup, setup.chat.token, 'move', note.id, '--to', `agent:${setup.chat.agent.sessionId}`, '--at', '30,20');
+    const on = await cliAs(setup.daemon, setup.chat.token, 'move', note.id, '--to', `agent:${setup.chat.agent.sessionId}`, '--at', '30,20');
     expect(on.err).toBe('');
     expect(on.out).toMatch(/on agent:\w+ chat's huddle board/);
     expect(ids(await onHuddle(setup))).toEqual([note.id]);
     expect(ids(await onMain(setup))).not.toContain(note.id);
     expect((await onHuddle(setup))[0]).toMatchObject({ zoneId: null, huddle: setup.chat.agent.sessionId });
 
-    const off = await cli(setup, setup.chat.token, 'move', note.id, '--to', setup.zone.id, '--at', '0,700');
+    const off = await cliAs(setup.daemon, setup.chat.token, 'move', note.id, '--to', setup.zone.id, '--at', '0,700');
     expect(off.err).toBe('');
     expect(off.out).toMatch(/in zone:\w+ /);
     expect(await onHuddle(setup)).toEqual([]);
@@ -77,12 +67,12 @@ describe("move, onto a huddle's board and back off", () => {
   it('moves a note about on the huddle’s board, and `--to huddle` is the caller’s own', async () => {
     const setup = await setUp();
     const note = await setup.client.call('item.create', { ...NOTE, zoneId: null, huddle: setup.chat.agent.sessionId, x: 0, y: 0 });
-    const moved = await cli(setup, setup.helper.token, 'move', note.id, '--at', '500,300');
+    const moved = await cliAs(setup.daemon, setup.helper.token, 'move', note.id, '--at', '500,300');
     expect(moved.err).toBe('');
     expect((await onHuddle(setup))[0]).toMatchObject({ huddle: setup.chat.agent.sessionId, zoneId: null });
 
     const out = await setup.client.call('item.create', { ...NOTE, zoneId: setup.zone.id, x: 40, y: 900 });
-    const back = await cli(setup, setup.helper.token, 'move', out.id, '--to', 'huddle', '--near', ref(note.id));
+    const back = await cliAs(setup.daemon, setup.helper.token, 'move', out.id, '--to', 'huddle', '--near', ref(note.id));
     expect(back.err).toBe('');
     expect(ids(await onHuddle(setup)).sort()).toEqual([note.id, out.id].sort());
   });
@@ -92,19 +82,19 @@ describe("move, onto a huddle's board and back off", () => {
     const note = await setup.client.call('item.create', { ...NOTE, zoneId: setup.zone.id, x: 40, y: 900 });
     const chatRef = `agent:${setup.chat.agent.sessionId}`;
 
-    const bare = await cli(setup, setup.chat.token, 'move', note.id, '--to', chatRef);
+    const bare = await cliAs(setup.daemon, setup.chat.token, 'move', note.id, '--to', chatRef);
     expect(bare.code).not.toBe(0);
     expect(bare.err).toMatch(/moving to another board takes a place on it/);
     const backBare = await setup.client.call('item.create', { ...NOTE, zoneId: null, huddle: setup.chat.agent.sessionId, x: 0, y: 0 });
-    expect((await cli(setup, setup.chat.token, 'move', backBare.id, '--to', 'board')).err).toMatch(/moving to another board takes a place on it/);
+    expect((await cliAs(setup.daemon, setup.chat.token, 'move', backBare.id, '--to', 'board')).err).toMatch(/moving to another board takes a place on it/);
 
-    const tile = await cli(setup, setup.chat.token, 'move', `agent:${setup.helper.agent.sessionId}`, '--to', chatRef, '--at', '0,0');
+    const tile = await cliAs(setup.daemon, setup.chat.token, 'move', `agent:${setup.helper.agent.sessionId}`, '--to', chatRef, '--at', '0,0');
     expect(tile.err).toMatch(/a tile stays on the main board/);
 
-    const plain = await cli(setup, setup.chat.token, 'move', note.id, '--to', `agent:${setup.helper.agent.sessionId}`, '--at', '0,0');
+    const plain = await cliAs(setup.daemon, setup.chat.token, 'move', note.id, '--to', `agent:${setup.helper.agent.sessionId}`, '--at', '0,0');
     expect(plain.err).toMatch(/is no huddle's chat/);
 
-    const elsewhere = await cli(setup, setup.chat.token, 'move', note.id, '--to', setup.zone.id, '--near', ref(backBare.id));
+    const elsewhere = await cliAs(setup.daemon, setup.chat.token, 'move', note.id, '--to', setup.zone.id, '--near', ref(backBare.id));
     expect(elsewhere.err).toMatch(/on another board than the one named/);
 
     // Nothing moved.
@@ -132,7 +122,7 @@ describe("move, onto a huddle's board and back off", () => {
     expect(ids(await onHuddle(setup))).toEqual([queue!.id]);
     expect((await tool(setup, other.token, 'queue_read', {})).text).not.toContain('Secret builder jobs');
     // The huddle's own agents still move it.
-    expect((await cli(setup, setup.chat.token, 'move', ref(queue!.id), '--at', '300,0')).err).toBe('');
+    expect((await cliAs(setup.daemon, setup.chat.token, 'move', ref(queue!.id), '--at', '300,0')).err).toBe('');
   });
 
   it('works the same through the MCP move tool, refused without a place', async () => {
@@ -157,13 +147,13 @@ describe("move, onto a huddle's board and back off", () => {
 describe("the tools that place things, on a huddle's board", () => {
   it('put a helper’s note and shape on its huddle’s board by default, and a chat’s in its zone', async () => {
     const setup = await setUp();
-    expect((await cli(setup, setup.helper.token, 'note', 'add', 'Found the bug')).err).toBe('');
+    expect((await cliAs(setup.daemon, setup.helper.token, 'note', 'add', 'Found the bug')).err).toBe('');
     const shape = await tool(setup, setup.helper.token, 'add_shape', { shape: 'rectangle', text: 'Login' });
     expect(shape.isError).toBe(false);
     expect(shape.text).toMatch(/huddle board/);
     expect((await onHuddle(setup)).map((item) => item.kind).sort()).toEqual(['agent-note', 'shape']);
 
-    expect((await cli(setup, setup.chat.token, 'note', 'add', 'Plan')).err).toBe('');
+    expect((await cliAs(setup.daemon, setup.chat.token, 'note', 'add', 'Plan')).err).toBe('');
     const chatNote = (await onMain(setup)).find((item) => item.kind === 'agent-note');
     expect(chatNote).toMatchObject({ zoneId: setup.zone.id, huddle: null });
     expect(await onHuddle(setup)).toHaveLength(2);
@@ -174,7 +164,7 @@ describe("the tools that place things, on a huddle's board", () => {
     const named = await tool(setup, setup.chat.token, 'add_note', { text: 'Done so far', to: 'huddle' });
     expect(named.isError).toBe(false);
     expect(await onHuddle(setup)).toHaveLength(1);
-    expect((await cli(setup, setup.helper.token, 'note', 'add', '--to', setup.zone.id, 'For everyone')).err).toBe('');
+    expect((await cliAs(setup.daemon, setup.helper.token, 'note', 'add', '--to', setup.zone.id, 'For everyone')).err).toBe('');
     expect((await onMain(setup)).filter((item) => item.kind === 'agent-note')).toHaveLength(1);
     expect(await onHuddle(setup)).toHaveLength(1);
   });
@@ -183,16 +173,16 @@ describe("the tools that place things, on a huddle's board", () => {
     const setup = await setUp();
     const other = await setup.client.call('zone.add', { path: tempRepo(), x: 3000, y: 50, name: 'api' });
     await setup.client.call('agent.move', { sessionId: setup.helper.agent.sessionId, zoneId: other.id, x: 3100, y: 200 });
-    expect((await cli(setup, setup.helper.token, 'note', 'add', 'Over here')).err).toBe('');
+    expect((await cliAs(setup.daemon, setup.helper.token, 'note', 'add', 'Over here')).err).toBe('');
     expect(await onHuddle(setup)).toEqual([]);
     expect((await onMain(setup)).find((item) => item.kind === 'agent-note')).toMatchObject({ zoneId: other.id });
   });
 
   it('edit and remove a note on the huddle’s board by its ref', async () => {
     const setup = await setUp();
-    await cli(setup, setup.helper.token, 'note', 'add', 'First go');
+    await cliAs(setup.daemon, setup.helper.token, 'note', 'add', 'First go');
     const [note] = await onHuddle(setup);
-    expect((await cli(setup, setup.helper.token, 'note', 'edit', ref(note!.id), '--text', 'Second go')).err).toBe('');
+    expect((await cliAs(setup.daemon, setup.helper.token, 'note', 'edit', ref(note!.id), '--text', 'Second go')).err).toBe('');
     expect(JSON.stringify((await onHuddle(setup))[0]!.data)).toContain('Second go');
     expect((await tool(setup, setup.helper.token, 'remove_note', { note: ref(note!.id) })).isError).toBe(false);
     expect(await onHuddle(setup)).toEqual([]);
@@ -208,26 +198,26 @@ describe("the tools that place things, on a huddle's board", () => {
     const connectors = await setup.client.call('connector.list');
     expect(connectors).toHaveLength(1);
 
-    const exported = await cli(setup, setup.helper.token, 'diagram', 'export');
+    const exported = await cliAs(setup.daemon, setup.helper.token, 'diagram', 'export');
     expect(exported.err).toBe('');
     expect(exported.out).toContain('["Login"]');
     expect(exported.out).toContain('["Home"]');
     expect(exported.out).toContain('n1 --> n2');
 
     // The tree and the map list the connector on the huddle's board, not loose on the main board.
-    const tree = (await cli(setup, setup.helper.token, 'tree')).out;
+    const tree = (await cliAs(setup.daemon, setup.helper.token, 'tree')).out;
     expect(tree.slice(tree.indexOf("chat's huddle board"))).toContain(`connector:${connectors[0]!.id.slice(0, 4)}`);
     expect(tree).not.toContain('loose on the board');
-    expect((await cli(setup, setup.helper.token, 'zone', 'map')).out).toContain(`connector:${connectors[0]!.id.slice(0, 4)}`);
+    expect((await cliAs(setup.daemon, setup.helper.token, 'zone', 'map')).out).toContain(`connector:${connectors[0]!.id.slice(0, 4)}`);
   });
 
   it('edit, connect and remove a helper’s shapes on its huddle’s board, and refuse a connector across boards', async () => {
     const setup = await setUp();
-    expect((await cli(setup, setup.helper.token, 'shape', 'add', 'rectangle', '--text', 'A')).err).toBe('');
+    expect((await cliAs(setup.daemon, setup.helper.token, 'shape', 'add', 'rectangle', '--text', 'A')).err).toBe('');
     expect((await tool(setup, setup.helper.token, 'add_shape', { shape: 'rectangle', text: 'B' })).isError).toBe(false);
     const [a, b] = await onHuddle(setup);
 
-    const connected = await cli(setup, setup.helper.token, 'connect', ref(a!.id), ref(b!.id));
+    const connected = await cliAs(setup.daemon, setup.helper.token, 'connect', ref(a!.id), ref(b!.id));
     expect(connected.err).toBe('');
     expect(await setup.client.call('connector.list')).toHaveLength(1);
     const [connector] = await setup.client.call('connector.list');
@@ -235,13 +225,13 @@ describe("the tools that place things, on a huddle's board", () => {
     expect((await tool(setup, setup.helper.token, 'remove_connector', { connector: `connector:${connector!.id.slice(0, 4)}` })).isError).toBe(false);
     expect((await tool(setup, setup.helper.token, 'connect', { from: ref(a!.id), to: ref(b!.id) })).isError).toBe(false);
 
-    expect((await cli(setup, setup.chat.token, 'shape', 'add', 'rectangle', '--text', 'C')).err).toBe('');
+    expect((await cliAs(setup.daemon, setup.chat.token, 'shape', 'add', 'rectangle', '--text', 'C')).err).toBe('');
     const main = (await onMain(setup)).find((item) => item.kind === 'shape')!;
-    const across = await cli(setup, setup.helper.token, 'connect', ref(a!.id), ref(main.id));
+    const across = await cliAs(setup.daemon, setup.helper.token, 'connect', ref(a!.id), ref(main.id));
     expect(across.err).toMatch(/same board/);
     expect(await setup.client.call('connector.list')).toHaveLength(1);
 
-    expect((await cli(setup, setup.helper.token, 'shape', 'edit', ref(a!.id), '--text', 'A2')).err).toBe('');
+    expect((await cliAs(setup.daemon, setup.helper.token, 'shape', 'edit', ref(a!.id), '--text', 'A2')).err).toBe('');
     expect((await onHuddle(setup)).find((item) => item.id === a!.id)!.data).toMatchObject({ text: 'A2' });
     expect((await tool(setup, setup.helper.token, 'remove_shape', { item: ref(b!.id) })).isError).toBe(false);
     expect(ids(await onHuddle(setup))).toEqual([a!.id]);
@@ -274,7 +264,7 @@ describe("map and board, on a huddle's board", () => {
     const a = await setup.client.call('item.create', { ...NOTE, zoneId: null, huddle: setup.chat.agent.sessionId, x: 0, y: 0 });
     const b = await setup.client.call('item.create', { ...NOTE, zoneId: null, huddle: setup.chat.agent.sessionId, x: 100, y: 50 });
 
-    const mine = await cli(setup, setup.helper.token, 'zone', 'map');
+    const mine = await cliAs(setup.daemon, setup.helper.token, 'zone', 'map');
     expect(mine.err).toBe('');
     expect(mine.out).toMatch(/chat's huddle board {2}2 items/);
     expect(mine.out).toContain(`${ref(a.id)}`);
@@ -286,8 +276,8 @@ describe("map and board, on a huddle's board", () => {
     const zone = await tool(setup, setup.helper.token, 'map', { zone: setup.zone.id });
     expect(zone.text).not.toMatch(/huddle board/);
     expect((await tool(setup, setup.chat.token, 'map', { zone: `agent:${setup.helper.agent.sessionId}` })).text).toMatch(/is no huddle's chat/);
-    expect((await cli(setup, setup.chat.token, 'arrange', 'huddle')).out).toMatch(/^Arranged agent:\w+ chat's huddle board:/);
-    expect((await cli(setup, setup.chat.token, 'arrange', `agent:${setup.helper.agent.sessionId}`)).err).toMatch(/is no huddle's chat/);
+    expect((await cliAs(setup.daemon, setup.chat.token, 'arrange', 'huddle')).out).toMatch(/^Arranged agent:\w+ chat's huddle board:/);
+    expect((await cliAs(setup.daemon, setup.chat.token, 'arrange', `agent:${setup.helper.agent.sessionId}`)).err).toMatch(/is no huddle's chat/);
   });
 
   it('board and tree list the caller’s huddle board, and no other agent’s', async () => {
@@ -300,13 +290,13 @@ describe("map and board, on a huddle's board", () => {
     expect(section).toContain(ref(note.id));
     expect(board.text.slice(board.text.indexOf('loose on the board'), board.text.indexOf("chat's huddle board"))).not.toContain(ref(note.id));
     expect(board.text).toContain(ref(loose.id));
-    expect((await cli(setup, setup.chat.token, 'tree')).out).toContain(ref(note.id));
+    expect((await cliAs(setup.daemon, setup.chat.token, 'tree')).out).toContain(ref(note.id));
     // By default each face shows the caller's own zone only, and the whole board with `all`.
     expect((await tool(setup, setup.helper.token, 'board', {})).text).not.toContain(ref(loose.id));
-    expect((await cli(setup, setup.chat.token, 'tree')).out).not.toContain(ref(loose.id));
-    expect((await cli(setup, setup.chat.token, 'tree', '--zone', 'all')).out).toContain(ref(loose.id));
+    expect((await cliAs(setup.daemon, setup.chat.token, 'tree')).out).not.toContain(ref(loose.id));
+    expect((await cliAs(setup.daemon, setup.chat.token, 'tree', '--zone', 'all')).out).toContain(ref(loose.id));
 
     const other = await setup.spawn({ name: 'other' });
-    expect((await cli(setup, other.token, 'tree')).out).not.toContain("huddle board");
+    expect((await cliAs(setup.daemon, other.token, 'tree')).out).not.toContain("huddle board");
   });
 });

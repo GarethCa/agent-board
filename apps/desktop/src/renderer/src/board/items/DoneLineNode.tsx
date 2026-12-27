@@ -73,7 +73,7 @@ function DoneParts({ ticket }: { ticket: DoneTicket }) {
 }
 
 /**
- * A zone's Done line: what Clean up folded away, one chip per finished ticket in a single row. The oldest fold into a
+ * A zone's Done line: what a tidy folded away, one chip per finished ticket in a single row. The oldest fold into a
  * "+N" chip; it, or the row's label, opens the whole list, where each ticket can be put back on the board.
  */
 export const DoneLineNode = memo(function DoneLineNode({ data, width }: NodeProps<ItemNodeType>) {

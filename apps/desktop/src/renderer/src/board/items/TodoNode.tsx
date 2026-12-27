@@ -6,7 +6,7 @@ import { todoSurfaceOf } from '../../session/tabs';
 import { useBoardCommands } from '../commands';
 import { CardResizer, FoldedPicture } from './CardSizing';
 import { foldTo } from './card-size';
-import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
+import { ItemActionsContext, nodeElement, useOnlySelected, type ItemNodeType } from './items';
 import { ListCardPeekPopover, ListCardToolbar, useFullKey, useZone } from './ListCardNodeParts';
 import { useNow } from '../../inbox/use-now';
 import { TodoFull } from './TodoFull';
@@ -49,7 +49,7 @@ export const TodoNode = memo(function TodoNode({ id: nodeId, data, selected: pic
 
   const leave = useCallback(() => {
     updateNodeData(nodeId, { editing: false });
-    (document.querySelector(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`) as HTMLElement | null)?.focus();
+    nodeElement(nodeId)?.focus();
   }, [nodeId, updateNodeData]);
 
   const changes = useTodoChanges(item.id, list.lines);
@@ -138,7 +138,7 @@ export const TodoNode = memo(function TodoNode({ id: nodeId, data, selected: pic
           now={now}
           actions={actions}
           onClose={() => setFull(false)}
-          object={() => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`)}
+          object={() => nodeElement(nodeId)}
         />
       )}
     </div>

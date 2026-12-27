@@ -26,7 +26,7 @@ describe("the look of a row's tabs in an open agent's view", () => {
 });
 
 describe("the words of an open agent's header", () => {
-  it('never shrinks its state, its count or its zone, so each is whole or folded away', () => {
-    expect(rule('.agent-popup-head :is(.session-window-head-status > .ui-pill, .session-nav-count, .session-window-zone, .session-window-zone-name)')).toContain('flex: none');
+  it('never shrinks its state or its count, so each is whole or folded away', () => {
+    expect(rule('.agent-popup-head :is(.session-window-head-status > .ui-pill, .session-nav-count)')).toContain('flex: none');
   });
 });

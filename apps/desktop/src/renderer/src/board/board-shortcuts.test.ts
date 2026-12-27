@@ -65,11 +65,6 @@ describe("the board's single-key shortcuts", () => {
     expect(boardShortcut(press('E', { shiftKey: true, metaKey: true }))).toBeUndefined();
   });
 
-  it('leave ⇧C and a bare C alone: a crew has no look to cycle', () => {
-    expect(boardShortcut(press('C', { shiftKey: true }))).toBeUndefined();
-    expect(boardShortcut(press('c'))).toBeUndefined();
-  });
-
   it('open the shape palette with /, typed shifted or not, but not with a modifier or as it repeats', () => {
     expect(boardShortcut(press('/'))).toEqual({ kind: 'insert' });
     // On a keyboard where / is ⇧7.
@@ -78,30 +73,33 @@ describe("the board's single-key shortcuts", () => {
     expect(boardShortcut(press('/', { repeat: true }))).toBeUndefined();
   });
 
-  it('open the cheat sheet with ?, only while the extended keys are on', () => {
+  /** Runs a test that turns the extended keys off, which saves the setting, and turns them back on. */
+  const withWindow = (run: () => void) => {
     vi.stubGlobal('window', { agentBoard: { view: { set: async () => {} } } });
     try {
+      run();
+    } finally {
+      setExtendedShortcuts(true);
+      vi.unstubAllGlobals();
+    }
+  };
+
+  it('open the cheat sheet with ?, only while the extended keys are on', () => {
+    withWindow(() => {
       expect(boardShortcut(press('?', { shiftKey: true }))).toEqual({ kind: 'cheatSheet' });
       setExtendedShortcuts(false);
       expect(boardShortcut(press('?', { shiftKey: true }))).toBeUndefined();
       expect(boardShortcut(press('n'))).toEqual({ kind: 'note' });
-    } finally {
-      setExtendedShortcuts(true);
-      vi.unstubAllGlobals();
-    }
+    });
   });
 
   it('arrange the board with ⇧L, not L alone, only while the extended keys are on', () => {
-    vi.stubGlobal('window', { agentBoard: { view: { set: async () => {} } } });
-    try {
+    withWindow(() => {
       expect(boardShortcut(press('L', { shiftKey: true }))).toEqual({ kind: 'arrangeBoard' });
       expect(boardShortcut(press('l'))).toBeUndefined();
       setExtendedShortcuts(false);
       expect(boardShortcut(press('L', { shiftKey: true }))).toBeUndefined();
-    } finally {
-      setExtendedShortcuts(true);
-      vi.unstubAllGlobals();
-    }
+    });
   });
 
   it('pick select with V, box select with B and the hand with H', () => {
@@ -122,7 +120,8 @@ describe("the board's single-key shortcuts", () => {
   });
 
   it('are none for any other key', () => {
-    for (const key of ['r', 'Enter', 'F2', ']', 'Backspace', 'toString', 'constructor']) expect(boardShortcut(press(key))).toBeUndefined();
+    for (const key of ['r', 'Enter', 'F2', ']', 'Backspace', 'toString', 'constructor', 'c']) expect(boardShortcut(press(key))).toBeUndefined();
+    expect(boardShortcut(press('C', { shiftKey: true }))).toBeUndefined();
   });
 });
 

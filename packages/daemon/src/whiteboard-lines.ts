@@ -14,7 +14,7 @@ const LINE_BREAK = /\r\n|[\n\r\v\f\u0085\u2028\u2029]/;
 const INDENT = '    | ';
 
 /** `text` on one line. */
-export const oneLine = (text: string) => text.split(LINE_BREAK).join(' ');
+export const unbroken = (text: string) => text.split(LINE_BREAK).join(' ');
 
 /** How an answer names a writer. */
 export type WhoText = (who: WhiteboardWho) => string;
@@ -81,14 +81,14 @@ function kindText({ kind, data }: WhiteboardItem, ref: RefText, agentRef: RefTex
     case 'pen':
       return `pen stroke of ${plural((data.points as unknown[]).length, 'point')}`;
     case 'agent':
-      return `agent  ${agentRef(data.sessionId as string)} ${oneLine(data.name as string)}`;
+      return `agent  ${agentRef(data.sessionId as string)} ${unbroken(data.name as string)}`;
     case 'code': {
-      const from = data.path === undefined || data.path === '' ? '' : `  ${oneLine(data.path as string)}${data.startLine === undefined ? '' : `:${String(data.startLine)}`}`;
-      return `code${data.language === '' ? '' : ` ${oneLine(data.language as string)}`}${from}`;
+      const from = data.path === undefined || data.path === '' ? '' : `  ${unbroken(data.path as string)}${data.startLine === undefined ? '' : `:${String(data.startLine)}`}`;
+      return `code${data.language === '' ? '' : ` ${unbroken(data.language as string)}`}${from}`;
     }
     case 'connector': {
       const line = data as unknown as WhiteboardConnectorData;
-      const labels = [line.startLabel, line.label, line.endLabel].filter((label) => label !== '').map((label) => `  ${JSON.stringify(oneLine(label))}`);
+      const labels = [line.startLabel, line.label, line.endLabel].filter((label) => label !== '').map((label) => `  ${JSON.stringify(unbroken(label))}`);
       return `connector  ${ref(line.from.id)} → ${ref(line.to.id)}  ${relationOf(line) ?? `${line.startEnd}–${line.endEnd}${line.dashed ? ', dashed' : ''}`}${labels.join('')}`;
     }
     default:

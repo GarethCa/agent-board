@@ -50,6 +50,7 @@ describe('the Overview window', () => {
         return window as never;
       },
       board: () => board as never,
+      scale: { zoom: () => 1, openingSize: (size) => size },
       view: {
         get: async (key) => kept.get(key),
         set: async (key, value) => void kept.set(key, value),
@@ -100,6 +101,7 @@ describe('the Overview window', () => {
     registerOverviewWindow({
       open: () => fakeWindow() as never,
       board: () => board as never,
+      scale: { zoom: () => 1, openingSize: (size) => size },
       view: { get: async (key) => (fail ? Promise.reject(new Error('daemon gone')) : kept.get(key)), set: async () => {} },
       now: () => clock,
     });
@@ -115,6 +117,7 @@ describe('the Overview window', () => {
     registerOverviewWindow({
       open: () => fakeWindow() as never,
       board: () => board as never,
+      scale: { zoom: () => 1, openingSize: (size) => size },
       view: { get: async () => '2026-11-11T18:40:00.000Z', set: () => Promise.reject(new Error('disk full')) },
       now: () => clock,
     });

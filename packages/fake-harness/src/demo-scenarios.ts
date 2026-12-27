@@ -14,6 +14,13 @@ type DemoScript = (session: FakeSession, prompt: string) => Promise<void>;
 
 const OK = (stdout: string) => ({ stdout, stderr: '', interrupted: false });
 
+/** A to-do list with its first `done` items ticked and the next under way. */
+const progress = (items: string[], done: number) =>
+  items.map((content, at) => ({
+    content,
+    status: at < done ? ('completed' as const) : at === done ? ('in_progress' as const) : ('pending' as const),
+  }));
+
 const PLAN = `# ACME-12: Apply discount codes at checkout
 
 ## Steps
@@ -143,16 +150,12 @@ export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' 
       await session.say("I'll read the code this touches first, then change it and run the tests.");
       await session.runTool('Read', { file_path: 'src/cart/total.ts' }, CART_TOTAL);
       await session.runTool('Grep', { pattern: 'cartTotal' }, 'src/checkout/summary.ts:14\nsrc/api/cart.ts:31');
-      const steps = (done: number) =>
-        ['Find every caller', 'Make the change', 'Run the tests'].map((content, at) => ({
-          content,
-          status: at < done ? ('completed' as const) : at === done ? ('in_progress' as const) : ('pending' as const),
-        }));
-      await session.updateTodos(steps(1));
+      const steps = ['Find every caller', 'Make the change', 'Run the tests'];
+      await session.updateTodos(progress(steps, 1));
       await session.say('Two callers, both reading the total after tax. One change covers them.');
       await session.edit('src/cart/total.ts', TOTAL_HUNK);
       await session.runTool(session.shellTool, { command: 'npm test', description: 'Run the tests' }, OK('12 passed'));
-      await session.updateTodos(steps(3));
+      await session.updateTodos(progress(steps, 3));
       await session.say(`Done: ${text.replace(/\.$/, '')}. All 12 tests pass.`);
       await session.stop();
     });
@@ -196,24 +199,20 @@ export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' 
         await session.say('Fixed both: an expired code no longer applies, and it has a test. Pushed to #12.');
         return session.stop();
       }
-      const todos = (done: number) =>
-        ['Add applyDiscount()', 'Discount before tax in cartTotal()', 'Run the tests', 'Open the pull request'].map((content, at) => ({
-          content,
-          status: at < done ? ('completed' as const) : at === done ? ('in_progress' as const) : ('pending' as const),
-        }));
-      await session.updateTodos(todos(0));
+      const todos = ['Add applyDiscount()', 'Discount before tax in cartTotal()', 'Run the tests', 'Open the pull request'];
+      await session.updateTodos(progress(todos, 0));
       await session.spawnSubagent('Explore', 'Find every caller of cartTotal', async () => {
         await new Promise((resolve) => setTimeout(resolve, workMs));
         return 'cartTotal is called from src/checkout/summary.ts and src/api/cart.ts.';
       });
       await session.runTool('Read', { file_path: 'src/cart/total.ts' }, CART_TOTAL);
       await session.edit('src/cart/total.ts', TOTAL_HUNK);
-      await session.updateTodos(todos(2));
+      await session.updateTodos(progress(todos, 2));
       await session.runTool(session.shellTool, { command: 'npm test', description: 'Run the tests' }, OK('12 passed'));
       await session.say("All 12 pass. The build folder's out of date, so I'll clear it first.");
       const cleared = await session.runTool(session.shellTool, { command: 'rm -rf dist', description: 'Clear out the old build' }, OK(''), true);
       if (cleared) await session.runTool(session.shellTool, { command: 'npm run build', description: 'Build' }, OK('built in 1.4s'));
-      await session.updateTodos(todos(3));
+      await session.updateTodos(progress(todos, 3));
       await session.runTool(session.shellTool, { command: 'git push -u origin acme-12-discount-codes', description: 'Push the branch' }, OK("branch 'acme-12-discount-codes' set up to track 'origin/acme-12-discount-codes'."));
       await session.runTool(
         session.shellTool,
@@ -221,7 +220,7 @@ export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' 
         OK('https://github.com/acme/storefront/pull/12'),
       );
       await session.writeFile('.agent-board/handover.md', HANDOVER);
-      await session.updateTodos(todos(4));
+      await session.updateTodos(progress(todos, 4));
       await session.say('Opened #12: discount codes come off the total before tax, and all 12 tests pass.');
       await session.stop();
     });
@@ -258,11 +257,8 @@ export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' 
   async 'demo-codex'(session, prompt) {
     await session.submit(prompt);
     await session.think();
-    await session.updateTodos([
-      { content: 'Find where refunds are created', status: 'in_progress' },
-      { content: 'Store an idempotency key per refund', status: 'pending' },
-      { content: 'Run the tests', status: 'pending' },
-    ]);
+    const steps = ['Find where refunds are created', 'Store an idempotency key per refund', 'Run the tests'];
+    await session.updateTodos(progress(steps, 0));
     await session.runTool(session.shellTool, { command: 'rg -n "createRefund" src', description: 'Find refunds' }, OK('src/refunds/create.ts:12:export async function createRefund(req: RefundRequest) {\nsrc/api/refunds.ts:20:  const refund = await createRefund(body);'));
     await session.edit('src/refunds/create.ts', {
       oldStart: 12,
@@ -276,11 +272,7 @@ export const demoScripts: Record<'demo-plan' | 'demo-implement' | 'demo-review' 
     });
     await session.runTool(session.shellTool, { command: 'npm run migrate', description: 'Add the idempotency_key column' }, OK('migrated 0007_refund_idempotency_key'), true);
     await session.runTool(session.shellTool, { command: 'npm test', description: 'Run the tests' }, OK('8 passed'));
-    await session.updateTodos([
-      { content: 'Find where refunds are created', status: 'completed' },
-      { content: 'Store an idempotency key per refund', status: 'completed' },
-      { content: 'Run the tests', status: 'completed' },
-    ]);
+    await session.updateTodos(progress(steps, 3));
     await session.say('Refunds now take an Idempotency-Key, so a retry gets the first refund back. All 8 tests pass.');
     await session.stop();
   },

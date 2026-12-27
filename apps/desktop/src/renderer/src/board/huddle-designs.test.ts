@@ -1,9 +1,8 @@
-// A huddle in Simplified, Porthole and Shelf, drawn from the gallery's data: the huddle's own ask in Classic's
+// A huddle in Porthole and Shelf, drawn from the gallery's data: the huddle's own ask in Classic's
 // word and button, in its own colour.
 import { createElement, type FunctionComponent } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
-import { CalmTile } from './CalmTile';
 import { PortholeTile } from './PortholeTile';
 import { ShelfTile } from './ShelfTile';
 import { CREW_STATES, HUDDLES, WATCHED } from './HuddleGallery';
@@ -11,7 +10,6 @@ import type { Agent } from '@agent-board/daemon/protocol';
 
 type TileProps = { id: string; agent: Agent; helpers: Agent[] };
 const DESIGNS: [string, FunctionComponent<TileProps>, string][] = [
-  ['Simplified', CalmTile as FunctionComponent<TileProps>, 'status-mark'],
   ['Porthole', PortholeTile as FunctionComponent<TileProps>, 'porthole-word'],
   ['Shelf', ShelfTile as FunctionComponent<TileProps>, 'shelf-tile-word'],
 ];
@@ -48,7 +46,7 @@ describe.each(DESIGNS)('a huddle’s tile in %s', (_, Tile, wordClass) => {
   });
 });
 
-describe.each(DESIGNS.slice(1))('a huddle’s band in %s', (_, Tile) => {
+describe.each(DESIGNS)('a huddle’s band in %s', (_, Tile) => {
   it('folds its pull request last, into a "+1" that lists and opens it, drawn for the fold to measure', () => {
     const html = draw(Tile, HUDDLES['ready-to-merge']!);
     expect(html).toMatch(/data-testid="tile-pr"[^>]*data-fold-rank="2"/);

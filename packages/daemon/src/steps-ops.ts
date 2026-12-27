@@ -2,7 +2,7 @@
 // and refs turned into the daemon's steps methods, and the cards they answer with as text and JSON (ADR-0010's one API,
 // two faces).
 import { agentToken, BoardError, BoardRefs, itemPlace, readCards, resolveAgent, type BoardSession, type BoardView } from './board-ops.ts';
-import type { BoardItem, Step, StepAnswer, StepDraft, StepsChange, StepsData, StepsWho } from './protocol.ts';
+import type { BoardItem, Step, StepAnswer, StepDraft, StepsChange, StepsData, Who } from './protocol.ts';
 import { answerWords, parseSteps, stepLine, StepsFormatError } from './steps-format.ts';
 
 const stepsOf = (item: BoardItem) => item.data as unknown as StepsData;
@@ -37,11 +37,11 @@ function cardLine(refs: BoardRefs, item: BoardItem): string {
 }
 
 /** Who as the format writes it: `user`, or an agent's ref (its id's start once it is gone from the board). */
-function whoRef(refs: BoardRefs, who: StepsWho): string {
+function whoRef(refs: BoardRefs, who: Who): string {
   if (who.kind === 'user') return 'user';
   return refs.board.agents.some((agent) => agent.sessionId === who.sessionId) ? refs.of('agent', who.sessionId) : `agent:${who.sessionId.slice(0, 8)}`;
 }
-const whoText = (refs: BoardRefs, who: StepsWho) => (who.kind === 'user' ? 'the user' : `${whoRef(refs, who)} ${who.name}`);
+const whoText = (refs: BoardRefs, who: Who) => (who.kind === 'user' ? 'the user' : `${whoRef(refs, who)} ${who.name}`);
 
 /** The whole card: its line, then each step numbered in the line format, under its section, with its answer. */
 function cardText(refs: BoardRefs, item: BoardItem): string {

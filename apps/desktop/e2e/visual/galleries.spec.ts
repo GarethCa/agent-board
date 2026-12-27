@@ -35,7 +35,7 @@ for (const { theme, scheme } of [
   test(`a paused tile, frosted with a snowflake by its name, over a theme pack, ${theme}`, async () => {
     needsBaselines(`tile-paused-${theme}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, scheme, {}, gallerySection('tile-gallery'));
+    const { app, window } = await launchGallery(dataDir, theme, scheme, gallerySection('tile-gallery'));
     try {
       const paused = window.getByTestId('tile-gallery').locator('.tile-frosted[data-state="hibernated"]').first();
       await expect(paused).toBeVisible();
@@ -50,27 +50,25 @@ for (const { theme, scheme } of [
   });
 }
 
-// Every look of a steps card, in both designs: at rest, selected, its questions, a long list, empty, half size and far out.
+// Every look of a steps card: at rest, selected, its questions, a long list, empty, half size and far out.
 for (const { theme, suffix } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    const shot = `steps-gallery${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-    test(`every look of a steps card: the steps gallery, ${design}, ${theme}`, async () => {
-      needsBaselines(shot);
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('steps-gallery'));
-      try {
-        const gallery = window.getByTestId('steps-gallery');
-        await expect(gallery).toBeVisible();
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+  const shot = `steps-gallery${suffix}`;
+  test(`every look of a steps card: the steps gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('steps-gallery'));
+    try {
+      const gallery = window.getByTestId('steps-gallery');
+      await expect(gallery).toBeVisible();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
 // Every look of a to-do list: lines left, a line under the pointer, stepped in, editing, adding, all done, empty, the clipboard look, and folded; then its peek, its full screen, and its full screen's board.
@@ -80,7 +78,7 @@ for (const { theme, suffix } of THEMES) {
   test(`every look of a to-do list: the to-do gallery, ${theme}`, async () => {
     needsBaselines(shot, ...more.map((each) => each.shot));
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, '#gallery-todo');
+    const { app, window } = await launchGallery(dataDir, theme, undefined, '#gallery-todo');
     try {
       const gallery = window.getByTestId('todo-gallery');
       await expect(gallery).toBeVisible();
@@ -103,7 +101,7 @@ for (const { theme, suffix } of THEMES) {
   test(`every state of a simulator tile: the simulator gallery, ${theme}`, async () => {
     needsBaselines(shot);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, '#gallery-simulator');
+    const { app, window } = await launchGallery(dataDir, theme, undefined, '#gallery-simulator');
     try {
       const gallery = window.getByTestId('simulator-gallery');
       await expect(gallery).toBeVisible();
@@ -126,7 +124,7 @@ for (const { theme, suffix } of THEMES) {
   test(`a long document read with its contents rail, decision card and folded findings: the reading gallery, ${theme}`, async () => {
     needsBaselines(...shots.map(({ shot }) => shot));
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, '#gallery-reading');
+    const { app, window } = await launchGallery(dataDir, theme, undefined, '#gallery-reading');
     try {
       await expect(window.getByTestId('reading-gallery')).toBeVisible();
       await expect(window.getByTestId('reading-narrow').getByTestId('reading-rail')).toHaveCount(0);
@@ -150,75 +148,69 @@ for (const { theme, suffix } of THEMES) {
   });
 }
 
-// The quick ask on an agent's tile: its chip on asking tiles, and the ask open at each place, in both designs.
+// The quick ask on an agent's tile: its chip on asking tiles, and the ask open at each place.
 for (const { theme, suffix } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    const shot = `quick-ask-gallery${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-    test(`the chip on an asking tile and the ask it opens: the quick ask gallery, ${design}, ${theme}`, async () => {
-      needsBaselines(shot);
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('quick-ask-gallery'));
-      try {
-        const gallery = window.getByTestId('quick-ask-gallery');
-        await expect(gallery).toBeVisible();
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+  const shot = `quick-ask-gallery${suffix}`;
+  test(`the chip on an asking tile and the ask it opens: the quick ask gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('quick-ask-gallery'));
+    try {
+      const gallery = window.getByTestId('quick-ask-gallery');
+      await expect(gallery).toBeVisible();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
-// Claude's own question dialog on the quick ask: open at a question, sent, kept open, and its plan approval, in both designs.
+// Claude's own question dialog on the quick ask: open at a question, sent, kept open, and its plan approval.
 for (const { theme, suffix } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    const shot = `quick-ask-dialog-gallery${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-    test(`Claude's question dialog and plan approval on the quick ask: the quick ask dialog gallery, ${design}, ${theme}`, async () => {
-      needsBaselines(shot);
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('quick-ask-dialog-gallery'));
-      try {
-        const gallery = window.getByTestId('quick-ask-dialog-gallery');
-        await expect(gallery).toBeVisible();
-        // The plan's choices ignore clicks for a moment as they show, drawn dimmed: shot once they take them.
-        for (const choice of await gallery.getByRole('button', { name: 'Yes, manually approve edits' }).all()) await expect(choice).toBeEnabled();
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+  const shot = `quick-ask-dialog-gallery${suffix}`;
+  test(`Claude's question dialog and plan approval on the quick ask: the quick ask dialog gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('quick-ask-dialog-gallery'));
+    try {
+      const gallery = window.getByTestId('quick-ask-dialog-gallery');
+      await expect(gallery).toBeVisible();
+      // The plan's choices ignore clicks for a moment as they show, drawn dimmed: shot once they take them.
+      for (const choice of await gallery.getByRole('button', { name: 'Yes, manually approve edits' }).all()) await expect(choice).toBeEnabled();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
 // A steps card an agent waits on, in Needs you (the inbox's rows, the stepper open) and above its composer.
 for (const { theme, suffix } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    const shot = `needs-you-steps-gallery${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-    test(`a set to answer and a to-do in Needs you and above the composer: the Needs-you steps gallery, ${design}, ${theme}`, async () => {
-      needsBaselines(shot);
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, '#gallery-needs-you-steps');
-      try {
-        const gallery = window.getByTestId('needs-you-steps-gallery');
-        await expect(gallery).toBeVisible();
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+  const shot = `needs-you-steps-gallery${suffix}`;
+  test(`a set to answer and a to-do in Needs you and above the composer: the Needs-you steps gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, '#gallery-needs-you-steps');
+    try {
+      const gallery = window.getByTestId('needs-you-steps-gallery');
+      await expect(gallery).toBeVisible();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
 // The Needs-you list in its three sections (one click, read then decide, outside the app), a row in focus with its
@@ -228,7 +220,7 @@ for (const { theme, suffix } of THEMES) {
   test(`Needs you in its three sections, with the dismiss toast: the Needs-you sections gallery, ${theme}`, async () => {
     needsBaselines(shot);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, '#gallery-needs-you-sections');
+    const { app, window } = await launchGallery(dataDir, theme, undefined, '#gallery-needs-you-sections');
     try {
       const gallery = window.getByTestId('needs-you-sections-gallery');
       await expect(gallery).toBeVisible();
@@ -248,7 +240,7 @@ for (const { theme, suffix } of THEMES) {
 // Open stays where it is when a row's Dismiss shows, and a wide row's Dismiss keeps its word: only a narrow one folds.
 test('A Needs-you row keeps Open in place on focus, and a wide row shows Dismiss with its label', async () => {
   const dataDir = tempDataDir();
-  const { app, window } = await launchGallery(dataDir, 'dark', undefined, {}, '#gallery-needs-you-sections');
+  const { app, window } = await launchGallery(dataDir, 'dark', undefined, '#gallery-needs-you-sections');
   try {
     const list = window.getByTestId('needs-you-sections-focused');
     await expect(list).toBeVisible();
@@ -294,7 +286,7 @@ for (const { theme, suffix } of THEMES) {
   test(`A triage run, card by card, to All clear: the triage gallery, ${theme}`, async () => {
     needsBaselines(shot);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, '#gallery-triage');
+    const { app, window } = await launchGallery(dataDir, theme, undefined, '#gallery-triage');
     try {
       const gallery = window.getByTestId('triage-gallery');
       await expect(gallery).toBeVisible();
@@ -309,109 +301,115 @@ for (const { theme, suffix } of THEMES) {
   });
 }
 
-// A crew prefab's flow editor, in both designs: a builder and two reviewers with the loop back, and a lead's crew.
+// A crew prefab's flow editor: a builder and two reviewers with the loop back, and a lead's crew.
 for (const { theme, suffix } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    const shot = `prefab-editor${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-    test(`a crew prefab's flow editor: the prefab gallery, ${design}, ${theme}`, async () => {
-      needsBaselines(shot);
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('prefab-gallery'));
-      try {
-        const gallery = window.getByTestId('prefab-gallery');
-        await gallery.scrollIntoViewIfNeeded();
-        await expect(gallery).toBeVisible();
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+  const shot = `prefab-editor${suffix}`;
+  test(`a crew prefab's flow editor: the prefab gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('prefab-gallery'));
+    try {
+      const gallery = window.getByTestId('prefab-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      await expect(gallery).toBeVisible();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
-// A prefab's own board drawn as a graph, in both designs: Design, build, review, as it opens and with a loop gate
+// A prefab's own board drawn as a graph: Design, build, review, as it opens and with a loop gate
 // picked, and the built-ins that loop or lead.
 for (const { theme, suffix } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    const shot = `prefab-board${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-    test(`a prefab's own board as a graph: the prefab board gallery, ${design}, ${theme}`, async () => {
-      needsBaselines(shot);
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('prefab-board-gallery'));
-      try {
-        const gallery = window.getByTestId('prefab-board-gallery');
-        await gallery.scrollIntoViewIfNeeded();
-        await expect(gallery).toBeVisible();
-        await expect(gallery.getByTestId('prefab-gate').first()).toBeVisible();
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+  const shot = `prefab-board${suffix}`;
+  test(`a prefab's own board as a graph: the prefab board gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('prefab-board-gallery'));
+    try {
+      const gallery = window.getByTestId('prefab-board-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      await expect(gallery).toBeVisible();
+      await expect(gallery.getByTestId('prefab-gate').first()).toBeVisible();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
-// What says a flow made it, in both designs: the chip on a zone flows land in (one, several, none, a long name, too
+// What says a flow made it, the chip on a zone flows land in (one, several, none, a long name, too
 // narrow for its words), a queue's jobs added by a flow (its card, folded and full screen), and the tile of an agent a flow
-// started, in the design's own look and both glance ones.
+// started, in the Classic look and both glance ones. Also a zone's tab opened by the pointer, over its chip.
 const FLOW_LINK_SHOTS = ['zones', 'queue', 'queue-full', 'tiles'] as const;
 for (const { theme, suffix } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    const named = (shot: string) => `flow-links-${shot}${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-    test(`the links to a flow board on zones, a queue and tiles: the flow links gallery, ${design}, ${theme}`, async () => {
-      needsBaselines(...FLOW_LINK_SHOTS.map(named));
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, { design }, gallerySection('flow-links-gallery'));
-      try {
-        const gallery = window.getByTestId('flow-links-gallery');
-        await expect(gallery).toBeVisible();
-        await expect(gallery.getByTestId('zone-flow-chip')).toHaveCount(4);
-        await expect(gallery.getByTestId('tile-flow')).toHaveCount(6);
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        for (const shot of FLOW_LINK_SHOTS) await expect.soft(window.getByTestId(`flow-links-${shot}`)).toHaveScreenshot(`${named(shot)}.png`, SHOT);
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+  const named = (shot: string) => `flow-links-${shot}${suffix}`;
+  test(`the links to a flow board on zones, a queue and tiles: the flow links gallery, ${theme}`, async () => {
+    needsBaselines(...FLOW_LINK_SHOTS.map(named), named('zone-hover'));
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('flow-links-gallery'));
+    try {
+      const gallery = window.getByTestId('flow-links-gallery');
+      await expect(gallery).toBeVisible();
+      await expect(gallery.getByTestId('zone-flow-chip')).toHaveCount(4);
+      await expect(gallery.getByTestId('tile-flow')).toHaveCount(6);
+      await pinFonts(window);
+      await settle(window);
+      // A chip folded to its icon is as wide as a chip is high (--size-chip), whatever the tile's own chips keep to.
+      const icons = await gallery.locator('[data-testid="tile-flow"][data-icon-only]').evaluateAll((chips) => chips.map((chip) => (chip as HTMLElement).offsetWidth));
+      expect([...new Set(icons)], 'widths of the chips folded to their icon').toEqual([18]);
+      const zone = gallery.locator('.flow-links-gallery-zone').first();
+      const [tab, chip] = [zone.getByTestId('zone-tab'), zone.getByTestId('zone-flow-chip')];
+      const [tabAtRest, chipAtRest] = [await tab.boundingBox(), await chip.boundingBox()];
+      await tab.hover({ position: { x: 12, y: 12 } });
+      await settle(window);
+      expect((await tab.boundingBox())!.width, 'the tab opened').toBeGreaterThan(tabAtRest!.width);
+      const opened = await chip.boundingBox();
+      expect(Math.abs(opened!.x - chipAtRest!.x), 'the chip in its place').toBeLessThan(1);
+      expect(Math.abs(opened!.width - chipAtRest!.width), 'the chip with its words').toBeLessThan(1);
+      await expect.soft(window.getByTestId('flow-links-zones')).toHaveScreenshot(`${named('zone-hover')}.png`, SHOT);
+      await ignorePointer(window);
+      await settle(window);
+      for (const shot of FLOW_LINK_SHOTS) await expect.soft(window.getByTestId(`flow-links-${shot}`)).toHaveScreenshot(`${named(shot)}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
-// A flow board's flows as lanes, in both designs: a source, a rule, a router, a function, a limit and an agent's assessment, ends
+// A flow board's flows as lanes: a source, a rule, a router, a function, a limit and an agent's assessment, ends
 // that are found live (a queue's depth, a zone's agents, an agent, a deleted zone, a gone agent), a paused lane, and a
 // flow board with no flows yet.
 for (const { theme, suffix } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    const shot = `flow-board${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-    test(`a flow board's flows as lanes: the flow board gallery, ${design}, ${theme}`, async () => {
-      needsBaselines(shot);
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('flow-board-gallery'));
-      try {
-        const gallery = window.getByTestId('flow-board-gallery');
-        await gallery.scrollIntoViewIfNeeded();
-        await expect(gallery).toBeVisible();
-        await expect(gallery.getByTestId('flow-board-lane')).toHaveCount(4);
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+  const shot = `flow-board${suffix}`;
+  test(`a flow board's flows as lanes: the flow board gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('flow-board-gallery'));
+    try {
+      const gallery = window.getByTestId('flow-board-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      await expect(gallery).toBeVisible();
+      await expect(gallery.getByTestId('flow-board-lane')).toHaveCount(4);
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
 // A flow board at work: an item partway along a line and one resting where it is worked on, each line's count, the items
@@ -425,7 +423,7 @@ for (const { theme, suffix } of THEMES) {
   test(`a flow board at work, with items moving, held and stuck: the live flow board gallery, ${theme}`, async () => {
     needsBaselines(...LIVE_SHOTS.map(({ kind }) => `flow-board-live-${kind}${suffix}`));
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('flow-board-live-gallery'));
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('flow-board-live-gallery'));
     try {
       const states = window.getByTestId('flow-board-live-gallery').getByTestId('flow-board-live-state');
       await expect(states).toHaveCount(LIVE_SHOTS.length);
@@ -446,31 +444,29 @@ for (const { theme, suffix } of THEMES) {
   });
 }
 
-// A flow board being edited, in both designs: its toolbar, a change that wasn't saved shown on the step it is about, and a
+// A flow board being edited: its toolbar, a change that wasn't saved shown on the step it is about, and a
 // draft an agent made, with what it assumed and Keep and Discard.
 for (const { theme, suffix } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    const shot = `flow-board-edit${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-    test(`a flow board being edited, with a draft to keep: the flow board edit gallery, ${design}, ${theme}`, async () => {
-      needsBaselines(shot);
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('flow-board-edit-gallery'));
-      try {
-        const gallery = window.getByTestId('flow-board-edit-gallery');
-        await gallery.scrollIntoViewIfNeeded();
-        await expect(gallery.getByTestId('flow-board-lane')).toHaveCount(2);
-        await expect(gallery.getByTestId('flow-board-draft')).toBeVisible();
-        await expect(gallery.getByRole('alert')).toHaveCount(1);
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+  const shot = `flow-board-edit${suffix}`;
+  test(`a flow board being edited, with a draft to keep: the flow board edit gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('flow-board-edit-gallery'));
+    try {
+      const gallery = window.getByTestId('flow-board-edit-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      await expect(gallery.getByTestId('flow-board-lane')).toHaveCount(2);
+      await expect(gallery.getByTestId('flow-board-draft')).toBeVisible();
+      await expect(gallery.getByRole('alert')).toHaveCount(1);
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
 // A flow step opened in place, one shot for each kind: a limit with who runs and who waits, a router's rows, a rule's
@@ -487,7 +483,7 @@ for (const { theme, suffix } of THEMES) {
   test(`a flow step opened in place, for each kind of step: the flow board sheets gallery, ${theme}`, async () => {
     needsBaselines(...SHEET_SHOTS.map(({ kind }) => `flow-board-open-${kind}${suffix}`));
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('flow-board-sheets-gallery'));
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('flow-board-sheets-gallery'));
     try {
       const states = window.getByTestId('flow-board-sheets-gallery').getByTestId('flow-board-sheet-state');
       await expect(states).toHaveCount(SHEET_SHOTS.length);
@@ -512,7 +508,7 @@ for (const { theme, suffix } of THEMES) {
   test(`a flow board with nothing on it, and the guide on a flow just made: the blank flow board gallery, ${theme}`, async () => {
     needsBaselines(shot);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('flow-board-blank-gallery'));
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('flow-board-blank-gallery'));
     try {
       const gallery = window.getByTestId('flow-board-blank-gallery');
       await gallery.scrollIntoViewIfNeeded();
@@ -528,115 +524,106 @@ for (const { theme, suffix } of THEMES) {
   });
 }
 
-// The crew library and a crew's prompt box, in both designs.
+// The crew library and a crew's prompt box.
 for (const { theme, suffix } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    const shot = `crew-library${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-    test(`the crew library's cards and a crew's prompt box: the crew gallery, ${design}, ${theme}`, async () => {
-      needsBaselines(shot);
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('crew-gallery'));
-      try {
-        const gallery = window.getByTestId('crew-gallery');
-        await gallery.scrollIntoViewIfNeeded();
-        await expect(gallery).toBeVisible();
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+  const shot = `crew-library${suffix}`;
+  test(`the crew library's cards and a crew's prompt box: the crew gallery, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('crew-gallery'));
+    try {
+      const gallery = window.getByTestId('crew-gallery');
+      await gallery.scrollIntoViewIfNeeded();
+      await expect(gallery).toBeVisible();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
-// A crew card in each of its looks, on its own page, in both designs.
+// A crew card in each of its looks, on its own page.
 for (const { theme, suffix } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    const shot = `crew-card${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-    test(`a crew card at work, needing you and at each of its stops: its gallery page, ${design}, ${theme}`, async () => {
-      needsBaselines(shot);
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, '#gallery-crew-card');
-      try {
-        const gallery = window.getByTestId('crew-card-gallery');
-        await expect(gallery).toBeVisible();
-        await expect(gallery.getByTestId('crew-card')).toHaveCount(13);
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+  const shot = `crew-card${suffix}`;
+  test(`a crew card at work, needing you and at each of its stops: its gallery page, ${theme}`, async () => {
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, '#gallery-crew-card');
+    try {
+      const gallery = window.getByTestId('crew-card-gallery');
+      await expect(gallery).toBeVisible();
+      await expect(gallery.getByTestId('crew-card')).toHaveCount(13);
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
-// A crowded orchestrator's chips stay inside its tile, at the board's size and at its narrowest, in both designs: what doesn't
-// fit folds into "+N" in Classic, and gives way in Simplified's foot.
+// A crowded orchestrator's chips stay inside its tile, at the board's size and at its narrowest: what doesn't
+// fit folds into "+N".
 for (const { theme, suffix } of THEMES) {
-  for (const design of ['classic', 'simplified'] as const) {
-    test(`an orchestrator with a plan, docs, messages, flags and pull requests keeps every chip inside its tile, ${design}, ${theme}`, async () => {
-      const shot = `${design === 'simplified' ? 'simplified-' : ''}orchestrator-tile-crowded${suffix}`;
-      needsBaselines(...(design === 'classic' ? [shot, `${shot}-list`] : [shot]));
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, design === 'simplified' ? { design } : {}, gallerySection('crowded-orchestrator-gallery'));
-      try {
-        const gallery = window.getByTestId('crowded-orchestrator-gallery');
-        await expect(gallery).toBeVisible();
-        // Last on a long page: scrolled to and painted before the shot, so its time goes on the shot, not the scroll.
-        await gallery.scrollIntoViewIfNeeded();
-        await settledBox(gallery);
-        await pinFonts(window);
-        const restorePointer = await ignorePointer(window);
-        await settle(window);
-        await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
-        await restorePointer();
-        const tiles = await gallery.getByTestId('agent-tile').all();
-        expect(tiles).toHaveLength(2);
-        for (const tile of tiles) {
-          const box = (await tile.boundingBox())!;
-          const foot = design === 'simplified' ? '.calm-tile-foot' : '.hybrid-tile-footer';
-          const children = await tile.locator(`${foot} > :not([data-folded])`).all();
-          expect(children.length).toBeGreaterThan(0);
-          for (const child of children) {
-            const at = (await child.boundingBox())!;
-            expect(at.x + at.width, 'a footer child ends inside the tile').toBeLessThanOrEqual(box.x + box.width + 1);
-            expect(at.y + at.height, 'a footer child sits inside the tile').toBeLessThanOrEqual(box.y + box.height + 1);
-          }
-          await expect(tile.getByTestId('crew-flags'), 'its crew flags never fold').toBeVisible();
-          if (design === 'classic') {
-            // The "+N" counts what folded: the chips and badges hidden, and the pull requests past the second.
-            const overflowPullRequests = 1; // The fixture's third pull request, past the two a tile shows.
-            const hidden = await tile.locator(`${foot} > [data-folded]:not([data-folded-chip])`).count();
-            const plus = tile.getByTestId('tile-folded');
-            await expect(plus).toHaveText(`+${hidden + overflowPullRequests}`);
-            // Clicking it lists them, a row each, the overflowed pull request's among them.
-            await plus.click();
-            const popover = window.locator('.tile-folded-popover');
-            const rows = popover.getByTestId('tile-folded-row');
-            await expect(rows).toHaveCount(hidden + overflowPullRequests);
-            await expect(rows.filter({ hasText: '#216' })).toBeVisible();
-            if (tile === tiles[0]) {
-              await popover.scrollIntoViewIfNeeded();
-              await settledBox(popover);
-              await settle(window);
-              await expect.soft(popover).toHaveScreenshot(`${shot}-list.png`, SHOT);
-            }
-            await window.keyboard.press('Escape');
-            await expect(popover).toBeHidden();
-          }
+  test(`an orchestrator with a plan, docs, messages, flags and pull requests keeps every chip inside its tile, ${theme}`, async () => {
+    const shot = `orchestrator-tile-crowded${suffix}`;
+    needsBaselines(shot, `${shot}-list`);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('crowded-orchestrator-gallery'));
+    try {
+      const gallery = window.getByTestId('crowded-orchestrator-gallery');
+      await expect(gallery).toBeVisible();
+      // Last on a long page: scrolled to and painted before the shot, so its time goes on the shot, not the scroll.
+      await gallery.scrollIntoViewIfNeeded();
+      await settledBox(gallery);
+      await pinFonts(window);
+      const restorePointer = await ignorePointer(window);
+      await settle(window);
+      await expect.soft(gallery).toHaveScreenshot(`${shot}.png`, SHOT);
+      await restorePointer();
+      const tiles = await gallery.getByTestId('agent-tile').all();
+      expect(tiles).toHaveLength(2);
+      for (const tile of tiles) {
+        const box = (await tile.boundingBox())!;
+        const children = await tile.locator('.hybrid-tile-footer > :not([data-folded])').all();
+        expect(children.length).toBeGreaterThan(0);
+        for (const child of children) {
+          const at = (await child.boundingBox())!;
+          expect(at.x + at.width, 'a footer child ends inside the tile').toBeLessThanOrEqual(box.x + box.width + 1);
+          expect(at.y + at.height, 'a footer child sits inside the tile').toBeLessThanOrEqual(box.y + box.height + 1);
         }
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
+        await expect(tile.getByTestId('crew-flags'), 'its crew flags never fold').toBeVisible();
+        // The "+N" counts what folded: the chips and badges hidden, and the pull requests past the second.
+        const overflowPullRequests = 1; // The fixture's third pull request, past the two a tile shows.
+        const hidden = await tile.locator('.hybrid-tile-footer > [data-folded]:not([data-folded-chip])').count();
+        const plus = tile.getByTestId('tile-folded');
+        await expect(plus).toHaveText(`+${hidden + overflowPullRequests}`);
+        // Clicking it lists them, a row each, the overflowed pull request's among them.
+        await plus.click();
+        const popover = window.locator('.tile-folded-popover');
+        const rows = popover.getByTestId('tile-folded-row');
+        await expect(rows).toHaveCount(hidden + overflowPullRequests);
+        await expect(rows.filter({ hasText: '#216' })).toBeVisible();
+        if (tile === tiles[0]) {
+          await popover.scrollIntoViewIfNeeded();
+          await settledBox(popover);
+          await settle(window);
+          await expect.soft(popover).toHaveScreenshot(`${shot}-list.png`, SHOT);
+        }
+        await window.keyboard.press('Escape');
+        await expect(popover).toBeHidden();
       }
-    });
-  }
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
 // A shape's colours are the theme's: each slot's fill and outline, and a fixed colour, in a dark pack and another.
@@ -644,7 +631,7 @@ for (const theme of ['catppuccin-mocha', 'gruvbox-dark']) {
   test(`shapes in every theme colour and a fixed one: the shape colours gallery, ${theme}`, async () => {
     needsBaselines(`gallery-shape-colours-${theme}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, 'dark', {}, gallerySection('gallery-shape-colours'));
+    const { app, window } = await launchGallery(dataDir, theme, 'dark', gallerySection('gallery-shape-colours'));
     try {
       const gallery = window.getByTestId('gallery-shape-colours');
       await expect(gallery).toBeVisible();
@@ -660,7 +647,7 @@ for (const theme of ['catppuccin-mocha', 'gruvbox-dark']) {
 }
 
 /** The component gallery's sections (ui/ComponentGallery.tsx), each shot on its own so a change names its primitive. */
-const GALLERY_SECTIONS = ['buttons', 'fields', 'overlays', 'labels', 'dialog', 'empty', 'window', 'chrome', 'shapes', 'readouts'];
+const GALLERY_SECTIONS = ['buttons', 'fields', 'overlays', 'labels', 'dialog', 'empty', 'window', 'attachments', 'chrome', 'shapes', 'readouts'];
 
 for (const { theme, suffix } of THEMES) {
   test(`every primitive in every state: the component gallery, ${theme}`, async () => {
@@ -747,74 +734,6 @@ test('the gallery shows every section with none picked, and one alone with one p
   }
 });
 
-// The Simplified design's first baselines, `simplified-` before each name: the same primitives restyled by its tokens.
-// Its type is the system's (SF Pro and SF Mono on macOS), so these shots are as machine-bound as the system's fonts.
-for (const { theme, suffix } of THEMES) {
-  test(`every primitive in every state in the Simplified design: the component gallery, ${theme}`, async () => {
-    needsBaselines(...GALLERY_SECTIONS.map((section) => `simplified-gallery-${section}${suffix}`));
-    const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' });
-    try {
-      await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
-      await expect(window.getByTestId('component-gallery')).toBeVisible();
-      // Its tokens took: the system's type, not the bundled Manrope. A machine without SF Pro still mismatches the shots.
-      expect(await window.evaluate(() => getComputedStyle(document.body).fontFamily)).toContain('-apple-system');
-      await window.evaluate(() => document.fonts.ready);
-      await ignorePointer(window);
-      await settle(window);
-      for (const section of GALLERY_SECTIONS) {
-        await showSection(window, `gallery-${section}`);
-        await expect.soft(window.getByTestId(`gallery-${section}`)).toHaveScreenshot(`simplified-gallery-${section}${suffix}.png`, SHOT);
-      }
-    } finally {
-      await app.close();
-      await removeDataDir(dataDir);
-    }
-  });
-}
-
-// The characters in the Simplified design, with the Captain at each of the sizes it is drawn at.
-for (const { theme, suffix } of THEMES) {
-  test(`every character pose and the Captain in the Simplified design: the character gallery, ${theme}`, async () => {
-    needsBaselines(`simplified-character-gallery${suffix}`);
-    const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' }, gallerySection('character-gallery'));
-    try {
-      await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
-      const gallery = window.getByTestId('character-gallery');
-      await expect(gallery.getByTestId('captain')).toHaveCount(4);
-      await window.evaluate(() => document.fonts.ready);
-      await ignorePointer(window);
-      await settle(window);
-      await expect.soft(gallery).toHaveScreenshot(`simplified-character-gallery${suffix}.png`, SHOT);
-    } finally {
-      await app.close();
-      await removeDataDir(dataDir);
-    }
-  });
-}
-
-// The six statuses in the Simplified design, each as icons and words and as characters.
-for (const { theme, suffix } of THEMES) {
-  test(`every status, as icons and words and as characters, in the Simplified design: the status marks, ${theme}`, async () => {
-    needsBaselines(`simplified-status-marks${suffix}`);
-    const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' }, gallerySection('status-marks'));
-    try {
-      await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
-      const marks = window.getByTestId('status-marks');
-      await expect(marks.getByTestId('status-mark')).toHaveCount(12);
-      await window.evaluate(() => document.fonts.ready);
-      await ignorePointer(window);
-      await settle(window);
-      await expect.soft(marks).toHaveScreenshot(`simplified-status-marks${suffix}.png`, SHOT);
-    } finally {
-      await app.close();
-      await removeDataDir(dataDir);
-    }
-  });
-}
-
 /** A queue's looks (board/items/QueueGallery.tsx): open for agents, for the user and empty, folded to its icon, and its peek. */
 const QUEUE_SHOTS = ['card', 'inbox', 'empty', 'icons', 'peek', 'full-agents', 'full-taken', 'full-user'];
 /**
@@ -823,55 +742,51 @@ const QUEUE_SHOTS = ['card', 'inbox', 'empty', 'icons', 'peek', 'full-agents', '
  */
 const HAND_ON_SHOTS = ['look', 'idle', 'ticket', 'going', 'going-needs', 'going-narrow', 'hand', 'drain'];
 
-for (const design of ['classic', 'simplified'] as const) {
-  for (const { theme, suffix } of THEMES) {
-    const named = (shot: string) => `queue-${shot}${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-    test(`a queue open as a card for agents, for you and empty, folded to its ticket icon, and its peek: the queue gallery, ${design}, ${theme}`, async () => {
-      needsBaselines(...QUEUE_SHOTS.map(named));
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, { design }, gallerySection('queue-gallery'));
-      try {
-        const gallery = window.getByTestId('queue-gallery');
-        await expect(gallery).toBeVisible();
-        await expect(gallery.getByTestId('queue-icon')).toHaveCount(4);
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        for (const shot of QUEUE_SHOTS) await expect.soft(window.getByTestId(`queue-gallery-${shot}`)).toHaveScreenshot(`${named(shot)}.png`, SHOT);
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+for (const { theme, suffix } of THEMES) {
+  const named = (shot: string) => `queue-${shot}${suffix}`;
+  test(`a queue open as a card for agents, for you and empty, folded to its ticket icon, and its peek: the queue gallery, ${theme}`, async () => {
+    needsBaselines(...QUEUE_SHOTS.map(named));
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('queue-gallery'));
+    try {
+      const gallery = window.getByTestId('queue-gallery');
+      await expect(gallery).toBeVisible();
+      await expect(gallery.getByTestId('queue-icon')).toHaveCount(4);
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      for (const shot of QUEUE_SHOTS) await expect.soft(window.getByTestId(`queue-gallery-${shot}`)).toHaveScreenshot(`${named(shot)}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
-for (const design of ['classic', 'simplified'] as const) {
-  for (const { theme, suffix } of THEMES) {
-    const named = (shot: string) => `queue-${shot}${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-    test(`a queue handed on: Needs-you rows, no one taking, a ticket, going through in the tile, Hand on and the drain sheet: its gallery page, ${design}, ${theme}`, async () => {
-      needsBaselines(...HAND_ON_SHOTS.map(named));
-      const dataDir = tempDataDir();
-      const { app, window } = await launchGallery(dataDir, theme, undefined, { design }, '#gallery-queue-hand-on');
-      try {
-        await expect(window.getByTestId('queue-hand-on-gallery')).toBeVisible();
-        await pinFonts(window);
-        await ignorePointer(window);
-        await settle(window);
-        for (const shot of HAND_ON_SHOTS) await expect.soft(window.getByTestId(`queue-gallery-${shot}`)).toHaveScreenshot(`${named(shot)}.png`, SHOT);
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+for (const { theme, suffix } of THEMES) {
+  const named = (shot: string) => `queue-${shot}${suffix}`;
+  test(`a queue handed on: Needs-you rows, no one taking, a ticket, going through in the tile, Hand on and the drain sheet: its gallery page, ${theme}`, async () => {
+    needsBaselines(...HAND_ON_SHOTS.map(named));
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, '#gallery-queue-hand-on');
+    try {
+      await expect(window.getByTestId('queue-hand-on-gallery')).toBeVisible();
+      await pinFonts(window);
+      await ignorePointer(window);
+      await settle(window);
+      for (const shot of HAND_ON_SHOTS) await expect.soft(window.getByTestId(`queue-gallery-${shot}`)).toHaveScreenshot(`${named(shot)}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
 for (const { theme, suffix } of THEMES) {
   test(`the Overview at eight in the morning: three projects and a loose agent, every work category among them: its gallery page, ${theme}`, async () => {
     needsBaselines(`overview${suffix}`);
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, '#gallery-overview');
+    const { app, window } = await launchGallery(dataDir, theme, undefined, '#gallery-overview');
     try {
       const gallery = window.getByTestId('overview-gallery');
       await expect(gallery.getByTestId('overview-column')).toHaveCount(4);
@@ -890,7 +805,7 @@ for (const { theme, suffix } of THEMES) {
 // full gallery's window still for seconds, long enough for a busy machine to find it blank.
 test('no closed step of a flow board asks to be measured again as the board is first drawn', async () => {
   const dataDir = tempDataDir();
-  const { app, window } = await launchGallery(dataDir, 'light', 'light', {}, gallerySection('flow-board-sheets-gallery'));
+  const { app, window } = await launchGallery(dataDir, 'light', 'light', gallerySection('flow-board-sheets-gallery'));
   try {
     await window.addInitScript(() => {
       const asked = { closed: [] as string[], opened: [] as string[] };

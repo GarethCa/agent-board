@@ -6,7 +6,7 @@ import { humanStatus } from '@agent-board/daemon/human-status';
 import { frozenKind, wakeAct } from './paused';
 import { whenLabel } from './schedule';
 import { needsYouEntries } from '../../../shared/needs-you';
-import { footerFoldKey, TILE_STATE_WORDS, tileAbout, tileButton, tileMark, tileMarkKey, tileNow, tileSince, tileState, tileTime, tileWord, type TileState } from './tile-headline';
+import { footerFoldKey, tileAbout, tileButton, tileMark, tileMarkKey, tileNow, tileSince, tileState, tileTime, tileWord, type TileState } from './tile-headline';
 import { clockTime } from './items/agent-note';
 
 const NOW = Date.parse('2026-11-13T09:00:00.000Z');
@@ -78,10 +78,6 @@ describe('its state on the tile', () => {
     expect(stateOf(base('stopped-by-restart'))).toBe('paused');
     expect(tileWord(base('stopped-by-restart'), 'paused')).toBe('Stopped');
     expect(tileWord(base('hibernated'), 'paused')).toBe('Paused');
-  });
-
-  it('has a word for each', () => {
-    expect(TILE_STATE_WORDS).toEqual({ thinking: 'Thinking', 'needs-you': 'Needs you', waiting: 'Waiting', idle: 'Idle', done: 'Done', paused: 'Paused', failed: 'Failed' });
   });
 });
 

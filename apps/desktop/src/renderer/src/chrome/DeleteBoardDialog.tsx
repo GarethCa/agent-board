@@ -1,10 +1,11 @@
 import { useEffect, useMemo, useState } from 'react';
 import { SquareArrowRight, Trash2 } from 'lucide-react';
-import { lastUsedBoard, type Agent, type Board, type BoardItem, type DeleteBoardParams, type Shell, type Zone } from '@agent-board/daemon/protocol';
+import { BOARD_DELETE_UNDO_MS, lastUsedBoard, type Agent, type Board, type BoardItem, type DeleteBoardParams, type Shell, type Zone } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
 import { Button, Dialog, ErrorText, Field, Select, useToast } from '../ui';
 import { BoardDot } from './BoardDot';
-import { asksMoveOrClose, boardContents, DELETE_UNDO_SHOWN_MS, deleteLiveSentence, deletePlainSentence, deleteToastId, type BoardContents } from './board-delete';
+import { asksMoveOrClose, boardContents, deleteLiveSentence, deletePlainSentence, deleteToastId, type BoardContents } from './board-delete';
+import { showDeleted } from './deleted-toast';
 
 export interface DeleteBoardDialogProps {
   board: Board;
@@ -58,24 +59,9 @@ export function DeleteBoardDialog({ board, boards, agents, shells, zones, onClos
     try {
       const { undo } = await window.agentBoard.boards.delete(params);
       onClose();
-      toasts.show({
-        id: deleteToastId(board.id),
-        tone: 'success',
-        message: how === 'move' ? `Moved everything to ${target!.name} and deleted ${board.name}` : `Deleted ${board.name}`,
-        ...(undo === null
-          ? {}
-          : {
-              lingerMs: DELETE_UNDO_SHOWN_MS,
-              action: {
-                label: 'Undo',
-                onClick: () =>
-                  void window.agentBoard.boards.undoDelete(undo).then(
-                    (back) => toasts.show({ id: deleteToastId(board.id), tone: 'success', message: `Put back ${back.name}` }),
-                    (error: unknown) => toasts.show({ id: deleteToastId(board.id), tone: 'error', message: `Could not put it back: ${errorMessage(error)}` }),
-                  ),
-              },
-            }),
-      });
+      const id = deleteToastId(board.id);
+      if (undo !== null) showDeleted(toasts, { id, name: board.name, heldMs: BOARD_DELETE_UNDO_MS, putBack: async () => (await window.agentBoard.boards.undoDelete(undo)).name });
+      else toasts.show({ id, tone: 'success', message: how === 'move' ? `Moved everything to ${target!.name} and deleted ${board.name}` : `Deleted ${board.name}` });
     } catch (error) {
       setProblem(`Could not delete the board: ${errorMessage(error)}`);
       setBusy(undefined);

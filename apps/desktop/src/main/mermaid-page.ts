@@ -5,6 +5,7 @@ import { net, session, WebContentsView, type Session } from 'electron';
 import { join } from 'node:path';
 import { pathToFileURL } from 'node:url';
 import type { MermaidPage } from './mermaid-drawer';
+import { keepContentsOffline, keepSessionOffline } from './offline';
 import { denyEverything, guardContents } from './web-lockdown';
 
 export const MERMAID_SCHEME = 'agent-board-mermaid';
@@ -43,14 +44,16 @@ function lockedSession(rendererFolder: string): Session {
 
 /** Opens the page, from the built renderer in `rendererFolder`. */
 export async function openMermaidPage(rendererFolder: string): Promise<MermaidPage> {
+  const offline = lockedSession(rendererFolder);
+  await keepSessionOffline(offline);
   // A view in no window: it is never shown, and never keeps the app open.
   const view = new WebContentsView({
-    webPreferences: { session: lockedSession(rendererFolder), sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, disableDialogs: true, backgroundThrottling: false },
+    webPreferences: { session: offline, sandbox: true, contextIsolation: true, nodeIntegration: false, webviewTag: false, disableDialogs: true, backgroundThrottling: false },
   });
   open.add(view);
   const contents = view.webContents;
   guardContents(contents, { mayGo: () => false, onBlocked: () => {}, onWindowOpen: () => {} });
-  contents.setWebRTCIPHandlingPolicy('disable_non_proxied_udp');
+  keepContentsOffline(contents);
   const gone = new Promise<never>((_resolve, reject) => {
     contents.once('render-process-gone', (_event, { reason }) => reject(new Error(`its process ended (${reason})`)));
     contents.once('destroyed', () => reject(new Error('it was closed')));

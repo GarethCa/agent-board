@@ -60,9 +60,11 @@ interface ConfigEntry {
  * Everything but folders in the project config of an agent working in `folder` of the worktree (`projectConfigPaths`),
  * as it is on disk: what git tracks, ignores or skips makes no difference to the harness that reads it. No link is
  * followed: a part of `folder` that isn't a folder is given itself. A name the disk takes for a part of `folder`, or for
- * one of `PROJECT_CONFIG_PATHS` there, counts too, however it is spelled. Throws when a folder can't be read.
+ * one of `PROJECT_CONFIG_PATHS` there, counts too, however it is spelled. So does everything but folders at each of
+ * `targets`, where links in that config lead, or what is on the way there instead of a folder. Throws when a folder can't
+ * be read.
  */
-function* configEntries(worktree: string, folder: string): Generator<ConfigEntry> {
+function* configEntries(worktree: string, folder: string, targets: string[]): Generator<ConfigEntry> {
   const names = new Set(PROJECT_CONFIG_PATHS);
   const listed = (at: string) =>
     readdirSync(join(worktree, at), { withFileTypes: true }).map((entry) => ({ path: at === '' ? entry.name : `${at}/${entry.name}`, entry }));
@@ -83,6 +85,23 @@ function* configEntries(worktree: string, folder: string): Generator<ConfigEntry
       part === undefined ? undefined : (here.find(({ entry }) => entry.name === part) ?? here.find(({ entry }) => diskFold(entry.name) === diskFold(part)));
     if (next !== undefined && !next.entry.isDirectory()) yield next;
     level = next?.entry.isDirectory() ? next.path : undefined;
+  }
+  for (const target of targets) {
+    let left = listed('');
+    const steps = target.split('/');
+    for (const [index, step] of steps.entries()) {
+      const next = left.find(({ entry }) => entry.name === step) ?? left.find(({ entry }) => diskFold(entry.name) === diskFold(step));
+      left = next === undefined ? [] : index < steps.length - 1 && next.entry.isDirectory() ? listed(next.path) : [next];
+      if (next?.entry.isDirectory() !== true) break;
+    }
+    // Every folder is listed again, met or not: the config's own walk leaves the harness's worktrees out.
+    for (let each = left.pop(); each !== undefined; each = left.pop()) {
+      if (each.entry.isDirectory()) left.push(...listed(each.path));
+      else if (!met.has(each.path)) {
+        met.add(each.path);
+        yield each;
+      }
+    }
   }
 }
 
@@ -110,11 +129,13 @@ function contentOf(worktree: string, { path, entry }: ConfigEntry, was?: string)
 /**
  * The project config of an agent working in `folder` of the worktree (`''`, its root), as it is on disk, for
  * `projectConfigRefusal` to compare with later: each path and what it holds, as JSON, with the folder when there is one.
- * Kept in the daemon's own database, never in the worktree, where its agent could change it. Throws
- * when any of it can't be read.
+ * With `targets`, the files and folders the links in it lead to (`configLinkTargets`), what is there is kept too, and the
+ * targets themselves: they are never worked out again from the checkout. Kept in the daemon's own database, never in the
+ * worktree, where its agent could change it. Throws when any of it can't be read.
  */
-export function projectConfigRecord(worktree: string, folder = ''): string {
-  const entries = [...configEntries(worktree, folder)].map((each) => [each.path, contentOf(worktree, each)]);
+export function projectConfigRecord(worktree: string, folder = '', targets: string[] = []): string {
+  const entries = [...configEntries(worktree, folder, targets)].map((each) => [each.path, contentOf(worktree, each)]);
+  if (targets.length > 0) return JSON.stringify({ folder, targets, entries });
   return JSON.stringify(folder === '' ? entries : { folder, entries });
 }
 
@@ -130,12 +151,15 @@ export function projectConfigRecord(worktree: string, folder = ''): string {
 export function projectConfigRefusal(worktree: string, record: string): string | undefined {
   const refused = (what: string) =>
     `the project config in its checkout has changed since it started (${what}): start a new reviewer instead`;
-  const named = (path: string) => JSON.stringify(path.length > MAX_PATH_SHOWN ? `${path.slice(0, MAX_PATH_SHOWN)}…` : path);
-  const kept = JSON.parse(record) as [string, string][] | { folder: string; entries: [string, string][] };
-  const { folder, entries } = Array.isArray(kept) ? { folder: '', entries: kept } : kept;
+  const kept = JSON.parse(record) as [string, string][] | { folder: string; targets?: string[]; entries: [string, string][] };
+  const { folder, targets = [], entries } = Array.isArray(kept) ? { folder: '', entries: kept } : kept;
+  const named = (path: string) => {
+    const shown = JSON.stringify(path.length > MAX_PATH_SHOWN ? `${path.slice(0, MAX_PATH_SHOWN)}…` : path);
+    return targets.some((target) => path === target || path.startsWith(`${target}/`)) ? `${shown}, which a link in it leads to,` : shown;
+  };
   const missing = new Map(entries);
   try {
-    for (const each of configEntries(worktree, folder)) {
+    for (const each of configEntries(worktree, folder, targets)) {
       const was = missing.get(each.path);
       if (was === undefined) return refused(`${named(each.path)} is new`);
       if (contentOf(worktree, each, was) !== was) return refused(`${named(each.path)} has changed`);

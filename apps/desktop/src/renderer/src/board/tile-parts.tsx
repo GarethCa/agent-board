@@ -1,4 +1,4 @@
-// The parts an agent's tile is made of under either design: its head's buttons, its name's class, the rows that wait on
+// The parts an agent's tile is made of: its head's buttons, its name's class, the rows that wait on
 // the user's click (unsent, undelivered, trust, untyped), and its last message for the hover card.
 import { useEffect, useState, type MouseEvent, type ReactNode } from 'react';
 import { BellOff, FolderCheck, Power, SendHorizontal, SquareTerminal } from 'lucide-react';
@@ -70,6 +70,26 @@ export function askOf(agent: Agent): { where?: string; tool?: string; text: stri
   return undefined;
 }
 
+/** A row in an agent's body for what waits on the user before the agent can go on: a line, then its buttons. */
+function WaitRow({ fitted, testId, title, text, children }: { fitted: (element: HTMLElement | null) => void; testId: string; title: string; text: ReactNode; children: ReactNode }) {
+  return (
+    <span ref={fitted} className="hybrid-tile-body hybrid-tile-unsent" role="note" data-testid={testId} title={title} onDoubleClick={stopPropagation}>
+      <span className="hybrid-tile-text">{text}</span>
+      {children}
+    </span>
+  );
+}
+
+/** `usePendingAction` for a row of two buttons: which of them is pending, as both are disabled meanwhile. */
+function usePendingKey<Key extends string>() {
+  const [pending, setPending] = useState<Key>();
+  const run = (key: Key, action: () => Promise<void>) => {
+    setPending(key);
+    void action().finally(() => setPending(undefined));
+  };
+  return { pending, run };
+}
+
 /**
  * What was typed at the agent's prompt and never sent, its Enter lost however often pressed: Send presses it again,
  * and Clear clears its prompt. Nothing more is typed at the agent until one of them is done. The question the agent
@@ -88,29 +108,17 @@ export function UnsentRow({
   onSend(): Promise<void>;
   onClear(): Promise<void>;
 }) {
-  const [pending, setPending] = useState<'send' | 'clear'>();
-  const run = (action: 'send' | 'clear', act: () => Promise<void>) => {
-    setPending(action);
-    void act().finally(() => setPending(undefined));
-  };
+  const { pending, run } = usePendingKey<'send' | 'clear'>();
   const text = pending === 'send' ? `Sending ${what.charAt(0).toLowerCase()}${what.slice(1)}…` : `${what} not sent: it is typed at its prompt`;
   return (
-    <span
-      ref={fitted}
-      className="hybrid-tile-body hybrid-tile-unsent"
-      role="note"
-      data-testid="tile-unsent"
-      title={asked === undefined ? text : `${text}\n\nIt asked: ${asked}`}
-      onDoubleClick={stopPropagation}
-    >
-      <span className="hybrid-tile-text">{text}</span>
+    <WaitRow fitted={fitted} testId="tile-unsent" title={asked === undefined ? text : `${text}\n\nIt asked: ${asked}`} text={text}>
       <Button size="xs" variant="primary" icon={<SendHorizontal />} className="nodrag" data-testid="send-unsent" disabled={pending !== undefined} onClick={() => run('send', onSend)}>
         Send
       </Button>
       <Button size="xs" className="nodrag" data-testid="clear-unsent" disabled={pending !== undefined} onClick={() => run('clear', onClear)}>
         Clear
       </Button>
-    </span>
+    </WaitRow>
   );
 }
 
@@ -129,37 +137,30 @@ export function UndeliveredRow({
   onResend(): Promise<void>;
   onClear(): Promise<void>;
 }) {
-  const [pending, setPending] = useState<'resend' | 'clear'>();
-  const run = (which: 'resend' | 'clear', action: () => Promise<void>) => {
-    setPending(which);
-    void action().finally(() => setPending(undefined));
-  };
+  const { pending, run } = usePendingKey<'resend' | 'clear'>();
   const what = items.length === 1 ? `${items[0]!.what} not delivered:` : `${items.length} messages not delivered:`;
   return (
-    <span
-      ref={fitted}
-      className="hybrid-tile-body hybrid-tile-unsent"
-      role="note"
-      data-testid="tile-undelivered"
+    <WaitRow
+      fitted={fitted}
+      testId="tile-undelivered"
       title={items.map((item) => `${item.what} (${item.reason}):\n${item.text}`).join('\n\n')}
-      onDoubleClick={stopPropagation}
-    >
-      <span className="hybrid-tile-text">
-        {pending === 'resend' ? (
+      text={
+        pending === 'resend' ? (
           'Resending…'
         ) : (
           <>
             <strong>{what}</strong> {items.map((item) => item.text).join(' · ')}
           </>
-        )}
-      </span>
+        )
+      }
+    >
       <Button size="xs" variant="primary" icon={<SendHorizontal />} className="nodrag" data-testid="resend-undelivered" disabled={pending !== undefined} onClick={() => run('resend', onResend)}>
         Resend
       </Button>
       <Button size="xs" className="nodrag" data-testid="clear-undelivered" disabled={pending !== undefined} onClick={() => run('clear', onClear)}>
         Clear
       </Button>
-    </span>
+    </WaitRow>
   );
 }
 
@@ -170,23 +171,20 @@ export function UndeliveredRow({
 export function TrustRow({ fitted, folder, onTrust }: { fitted: (element: HTMLElement | null) => void; folder: string; onTrust(): Promise<void> }) {
   const { pending, run } = usePendingAction();
   return (
-    <span
-      ref={fitted}
-      className="hybrid-tile-body hybrid-tile-unsent"
-      role="note"
-      data-testid="tile-trust"
+    <WaitRow
+      fitted={fitted}
+      testId="tile-trust"
       title={`Claude is asking whether to trust this folder before it starts:\n${folder}\n\nTrust folder answers "Yes, I trust this folder"; its first prompt is typed once it is up.`}
-      onDoubleClick={stopPropagation}
-    >
-      <span className="hybrid-tile-text">
-        {pending ? (
+      text={
+        pending ? (
           'Trusting its folder…'
         ) : (
           <>
             <strong>Claude asks to trust this folder:</strong> {folder}
           </>
-        )}
-      </span>
+        )
+      }
+    >
       <Button
         size="xs"
         variant="primary"
@@ -198,7 +196,7 @@ export function TrustRow({ fitted, folder, onTrust }: { fitted: (element: HTMLEl
       >
         Trust folder
       </Button>
-    </span>
+    </WaitRow>
   );
 }
 
@@ -208,27 +206,23 @@ export function TrustRow({ fitted, folder, onTrust }: { fitted: (element: HTMLEl
  */
 export function UntypedRow({ fitted, prompt, onSend }: { fitted: (element: HTMLElement | null) => void; prompt: string; onSend(): Promise<void> }) {
   const { pending, run } = usePendingAction();
-  // What to do before Send (beside it), short enough to fit the one line a crowded tile leaves the row: Send on a
-  // startup screen (trust this folder?) answers it.
-  const hint = 'Answer its terminal first:';
   return (
-    <span
-      ref={fitted}
-      className="hybrid-tile-body hybrid-tile-unsent"
-      role="note"
-      data-testid="tile-untyped"
+    <WaitRow
+      fitted={fitted}
+      testId="tile-untyped"
       title={`Its first prompt is not typed yet: its session never said it was up. Answer its terminal first, then Send.\n\n${prompt}`}
-      onDoubleClick={stopPropagation}
-    >
-      <span className="hybrid-tile-text">
-        {pending ? (
+      text={
+        pending ? (
           'Sending its first prompt…'
         ) : (
+          // What to do before Send (beside it), short enough to fit the one line a crowded tile leaves the row: Send on a
+          // startup screen (trust this folder?) answers it.
           <>
-            <strong>{hint}</strong> {prompt}
+            <strong>Answer its terminal first:</strong> {prompt}
           </>
-        )}
-      </span>
+        )
+      }
+    >
       <Button
         size="xs"
         variant="primary"
@@ -240,7 +234,7 @@ export function UntypedRow({ fitted, prompt, onSend }: { fitted: (element: HTMLE
       >
         Send
       </Button>
-    </span>
+    </WaitRow>
   );
 }
 
@@ -255,15 +249,21 @@ const HOOKS_SILENT_TITLE =
  */
 export function HooksSilentRow({ fitted, onOpen, onRestart }: { fitted: (element: HTMLElement | null) => void; onOpen(): void; onRestart?: () => void }) {
   return (
-    <span ref={fitted} className="hybrid-tile-body hybrid-tile-unsent" role="note" data-testid="tile-hooks-silent" title={HOOKS_SILENT_TITLE} onDoubleClick={stopPropagation}>
-      <span className="hybrid-tile-text">
-        <strong>No hooks from this session:</strong> the board can&apos;t follow its turns
-      </span>
+    <WaitRow
+      fitted={fitted}
+      testId="tile-hooks-silent"
+      title={HOOKS_SILENT_TITLE}
+      text={
+        <>
+          <strong>No hooks from this session:</strong> the board can&apos;t follow its turns
+        </>
+      }
+    >
       <Button size="xs" icon={<SquareTerminal />} className="nodrag" data-testid="hooks-silent-open" onClick={onOpen}>
         Open
       </Button>
       {onRestart !== undefined && <StopAndRestart onRestart={onRestart} />}
-    </span>
+    </WaitRow>
   );
 }
 
@@ -318,12 +318,11 @@ export function TileMenu({ entries, onOpen }: { entries: MenuEntry[]; onOpen?():
   );
 }
 
-/** Which design's head a tile draws: Classic's, the calm tile's, or a glance design's name row. */
-export type TileHeadLook = 'classic' | 'calm' | 'porthole' | 'shelf';
+/** Which design's head a tile draws: Classic's, or a glance design's name row. */
+export type TileHeadLook = 'classic' | 'porthole' | 'shelf';
 
 const HEAD_CLASS: Record<TileHeadLook, string> = {
   classic: 'hybrid-tile-head',
-  calm: 'hybrid-tile-head calm-tile-head',
   porthole: 'porthole-name',
   shelf: 'shelf-tile-head',
 };
@@ -337,8 +336,8 @@ type TileHeadProps = {
   children?: ReactNode;
   look?: TileHeadLook;
   /**
-   * Its buttons: Expand and ⋯, and the like. Classic lays them in the corner over the head's end; the calm tile in its
-   * controls; a glance design in a tray that takes its room in the row while it shows, so the name ends before it.
+   * Its buttons: Expand and ⋯, and the like. Classic lays them in the corner over the head's end; a glance
+   * design in a tray that takes its room in the row while it shows, so the name ends before it.
    */
   controls?: ReactNode;
 };
@@ -356,7 +355,7 @@ function HeadControls({ look, children }: { look: TileHeadLook; children: ReactN
     );
   }
   return (
-    <span className={look === 'calm' ? 'calm-tile-controls' : `glance-tools ${TRAY_CLASS[look]}`} data-testid="tile-controls">
+    <span className={`glance-tools ${TRAY_CLASS[look]}`} data-testid="tile-controls">
       {children}
     </span>
   );
@@ -364,7 +363,7 @@ function HeadControls({ look, children }: { look: TileHeadLook; children: ReactN
 
 /**
  * A tile's head row, the same on every tile design: its mark, its name, the marks after it, then its buttons. On a tile
- * whose corner shows on hover the buttons are hidden at rest; Classic and Simplified change only their opacity, so nothing
+ * whose corner shows on hover the buttons are hidden at rest; Classic changes only their opacity, so nothing
  * moves, and on a glance design the name shortens to give them its room.
  */
 export function TileHead({ look = 'classic', mark, name, children, controls }: TileHeadProps) {

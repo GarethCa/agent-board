@@ -1,14 +1,14 @@
 import { createContext, memo, useContext, useEffect, useState } from 'react';
 import { NodeToolbar, Position, useStore, type NodeProps } from '@xyflow/react';
-import { ChevronsDownUp, ChevronsUpDown, Trash2 } from 'lucide-react';
+import { ChevronsDownUp, ChevronsUpDown } from 'lucide-react';
 import { DOCUMENT_BAR_HEIGHT, DOCUMENT_CARD_SIZE, DOCUMENT_MIN_SIZE, type Agent, type DocumentCardData, type DocumentSummary } from '@agent-board/daemon/protocol';
 import { useBoardCommands } from '../commands';
 import { HarnessMark } from '../HarnessMark';
 import { tileNodeId } from '../tiles';
-import { IconButton, Kbd } from '../../ui';
-import { keyText } from '../../keys/registry';
+import { IconButton } from '../../ui';
 import { docTypeTag, htmlPreview, previewLines } from '../../doc/doc-view';
-import { ItemResizer } from './ItemHandles';
+import { DeleteButton } from './DeleteButton';
+import { StickyResizer } from './ItemHandles';
 import { renderMarkdown } from './StickyNode';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 
@@ -76,9 +76,8 @@ export const DocumentNode = memo(function DocumentNode({ data, selected: picked,
 
   return (
     <>
-      <ItemResizer
+      <StickyResizer
         isVisible={selected}
-        color="var(--sticky-resizer)"
         lineClassName={card.collapsed ? 'slim-bar-resize' : undefined}
         minWidth={DOCUMENT_MIN_SIZE.width}
         minHeight={card.collapsed ? DOCUMENT_BAR_HEIGHT : DOCUMENT_MIN_SIZE.height}
@@ -104,18 +103,7 @@ export const DocumentNode = memo(function DocumentNode({ data, selected: picked,
             tooltip={card.collapsed ? 'Show the page' : 'Collapse to a bar'}
             onClick={() => collapse(!card.collapsed)}
           />
-          <IconButton
-            icon={<Trash2 />}
-            size="sm"
-            aria-label="Take it off the board"
-            tooltip={
-              <>
-                Take it off the board; it stays a tab of its agent
-                <Kbd>{keyText('edit.delete')}</Kbd>
-              </>
-            }
-            onClick={() => remove(item.id)}
-          />
+          <DeleteButton label="Take it off the board" tip="Take it off the board; it stays a tab of its agent" onClick={() => remove(item.id)} />
         </NodeToolbar>
         <div className="doc-card-head">
           <span className="doc-card-type">{docTypeTag(document?.format ?? card.format)}</span>

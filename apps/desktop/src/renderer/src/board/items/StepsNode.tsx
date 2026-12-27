@@ -1,17 +1,18 @@
 import { createContext, memo, useCallback, useContext, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties } from 'react';
 import { NodeToolbar, Position, useReactFlow, useStore, type NodeProps } from '@xyflow/react';
-import { Expand, Maximize2, Minimize2, Trash2 } from 'lucide-react';
+import { Expand, Maximize2, Minimize2 } from 'lucide-react';
 import { STEPS_CARD_MIN_SIZE, STEPS_CARD_SIZE, STEPS_ICON_SIZE, type Step, type StepsData } from '@agent-board/daemon/protocol';
 import { parseSteps } from '@agent-board/daemon/steps-format';
 import { useAction } from '../../use-action';
 import { errorMessage } from '../../../../shared/errors';
 import { IconButton, Kbd } from '../../ui';
-import { keyText, pressed } from '../../keys/registry';
-import { isTyping } from '../../keys/typing';
-import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
+import { keyText } from '../../keys/registry';
+import { DeleteButton } from './DeleteButton';
+import { ItemActionsContext, nodeElement, useOnlySelected, type ItemNodeType } from './items';
 import { StepsCard, type StepsCardActions } from './StepsCard';
 import { StepsFull } from './StepsFull';
 import { CardResizer, FoldedPicture } from './CardSizing';
+import { useFullKey } from './ListCardNodeParts';
 import { foldTo, heightPulled, keptFrame } from './card-size';
 import { zoomLook, type StepsLookup } from './steps-view';
 
@@ -64,7 +65,7 @@ export const StepsNode = memo(function StepsNode({ id, data, selected: picked, d
   const leave = useCallback(() => {
     updateNodeData(id, { editing: false });
     // Back to the board, with the card still selected.
-    (document.querySelector(`.react-flow__node[data-id="${CSS.escape(id)}"]`) as HTMLElement | null)?.focus();
+    nodeElement(id)?.focus();
   }, [id, updateNodeData]);
 
   // Folded, its frame is its icon tile's, so it selects and moves by what is drawn; unfolded, it is the size it was.
@@ -91,8 +92,8 @@ export const StepsNode = memo(function StepsNode({ id, data, selected: picked, d
   savedHeight.current = item.height;
   useLayoutEffect(() => {
     if (!growing) return undefined;
-    const drawn = document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(id)}"] .steps-card`);
-    if (drawn === null) return undefined;
+    const drawn = nodeElement(id)?.querySelector<HTMLElement>('.steps-card');
+    if (!drawn) return undefined;
     const fit = () => updateNode(id, { height: Math.max(savedHeight.current, drawn.offsetHeight) });
     const observer = new ResizeObserver(fit);
     observer.observe(drawn);
@@ -108,16 +109,7 @@ export const StepsNode = memo(function StepsNode({ id, data, selected: picked, d
   const [full, setFull] = useState(false);
   const openFull = useCallback(() => setFull(true), []);
   // ⌘↵ on the selected card opens it in full, as on a queue.
-  useEffect(() => {
-    if (!selected || full || steppedIn || writing) return undefined;
-    const onKey = (event: KeyboardEvent) => {
-      if (!pressed('tile.full', event) || isTyping(event) || document.querySelector('[role="dialog"]') !== null) return;
-      event.preventDefault();
-      openFull();
-    };
-    window.addEventListener('keydown', onKey);
-    return () => window.removeEventListener('keydown', onKey);
-  }, [selected, full, steppedIn, writing, openFull]);
+  useFullKey(selected && !steppedIn && !writing, full, openFull);
 
   const asks = window.agentBoard.asks;
   const actions = useMemo<StepsCardActions>(
@@ -202,18 +194,7 @@ export const StepsNode = memo(function StepsNode({ id, data, selected: picked, d
             onClick={openFull}
           />
         )}
-        <IconButton
-          icon={<Trash2 />}
-          size="sm"
-          aria-label="Take it off the board"
-          tooltip={
-            <>
-              Take it off the board
-              <Kbd>{keyText('edit.delete')}</Kbd>
-            </>
-          }
-          onClick={() => remove(item.id)}
-        />
+        <DeleteButton label="Take it off the board" onClick={() => remove(item.id)} />
       </NodeToolbar>
       <FoldedPicture picture={collapsed ? STEPS_ICON_SIZE : undefined} width={width} height={height} item={item}>
         <StepsCard data={card} lookup={lookup} look={look} selected={selected} sized={sized} steppedIn={steppedIn} writing={writing} actions={actions} error={error} />

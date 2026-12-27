@@ -1,12 +1,8 @@
 import type { Agent, FindingSeverity, ReviewPage, ReviewPress, ReviewRound, ReviewVerdict } from '@agent-board/daemon/protocol';
 import { AGENT_TILE_SIZE } from '@agent-board/daemon/board-layout';
-import { useSimplified } from '../design';
 import { GivenReviewPages } from '../review/ReviewPagesProvider';
 import { GivenReviews } from '../review/ReviewsProvider';
-import { CalmTile } from './CalmTile';
 import { HybridTile } from './HybridTile';
-import { PortholeTile } from './PortholeTile';
-import { ShelfTile } from './ShelfTile';
 import { galleryAgent } from './TileGallery';
 import { TileShowsOverride } from './view-settings';
 
@@ -49,57 +45,28 @@ const REVIEWED = 'review-chip-changes';
 const REVIEWED_WIDTHS = [AGENT_TILE_SIZE.width * 2, AGENT_TILE_SIZE.width];
 const ROUND: ReviewRound = { id: 'review-chip-round', implementer: REVIEWED, round: 2, reviewer: null, head: null, status: 'ready', doc: 'Verdict: Approve', failedBecause: null, createdAt: AT, finishedAt: AT, sentAt: null, dismissedAt: null };
 
-/** An agent that wrote a review and waits on you, under a name of two lines: its state shows whole, whatever its verdict gives up. */
-const WAITS = 'review-chip-waits';
-const WAITING: Agent = {
-  ...agentOf('waits'),
-  ...galleryAgent('needs-permission'),
-  sessionId: WAITS,
-  name: 'Review the retry of a failed charge and its refund',
-  pullRequests: agentOf('waits').pullRequests,
-};
-
 /**
- * Each chip on an agent's tile, beside its pull request's, in every tile the window's design has. Simplified's each have a
- * wide one too, with room for all it says, and one that waits on you.
+ * Each chip on an agent's tile, beside its pull request's.
  */
 export function ReviewChipGallery() {
-  const simplified = useSimplified();
   const tiles = Object.keys(REVIEW_CHIPS).map((key) => ({ id: `review-chip-${key}`, agent: agentOf(key) }));
   return (
-    <GivenReviewPages pages={[...Object.entries(REVIEW_CHIPS).map(([key, each]) => ({ ...each, sessionId: `review-chip-${key}` })), { ...REVIEW_CHIPS.changes!, sessionId: WAITS }]}>
+    <GivenReviewPages pages={Object.entries(REVIEW_CHIPS).map(([key, each]) => ({ ...each, sessionId: `review-chip-${key}` }))}>
       <div className="tile-gallery" data-testid="review-chip-gallery">
-        {!simplified &&
-          tiles.map(({ id, agent }) => (
-            <div key={id} style={AGENT_TILE_SIZE}>
-              <HybridTile id={id} tile={{ label: agent.name, harness: agent.harness, agent }} />
-            </div>
-          ))}
-        {!simplified && (
-          <GivenReviews rounds={[ROUND]}>
-            <TileShowsOverride value={{ chips: true }}>
-              {REVIEWED_WIDTHS.map((width) => (
-                <div key={width} style={{ ...AGENT_TILE_SIZE, width }}>
-                  <HybridTile id={REVIEWED} tile={{ label: 'Review the retry', harness: 'claude', agent: agentOf('changes') }} />
-                </div>
-              ))}
-            </TileShowsOverride>
-          </GivenReviews>
-        )}
-        {simplified &&
-          [PortholeTile, ShelfTile, CalmTile].flatMap((Tile, at) => [
-            ...tiles.map(({ id, agent }) => (
-              <div key={`${at}-${id}`} style={AGENT_TILE_SIZE}>
-                <Tile id={id} selected={false} agent={agent} />
+        {tiles.map(({ id, agent }) => (
+          <div key={id} style={AGENT_TILE_SIZE}>
+            <HybridTile id={id} tile={{ label: agent.name, harness: agent.harness, agent }} />
+          </div>
+        ))}
+        <GivenReviews rounds={[ROUND]}>
+          <TileShowsOverride value={{ chips: true }}>
+            {REVIEWED_WIDTHS.map((width) => (
+              <div key={width} style={{ ...AGENT_TILE_SIZE, width }}>
+                <HybridTile id={REVIEWED} tile={{ label: 'Review the retry', harness: 'claude', agent: agentOf('changes') }} />
               </div>
-            )),
-            <div key={`${at}-wide`} style={{ ...AGENT_TILE_SIZE, width: AGENT_TILE_SIZE.width * 2 }}>
-              <Tile id={REVIEWED} selected={false} agent={agentOf('changes')} />
-            </div>,
-            <div key={`${at}-waits`} style={AGENT_TILE_SIZE}>
-              <Tile id={WAITS} selected={false} agent={WAITING} />
-            </div>,
-          ])}
+            ))}
+          </TileShowsOverride>
+        </GivenReviews>
       </div>
     </GivenReviewPages>
   );

@@ -4,10 +4,10 @@ import { useEffect, useState } from 'react';
 import { jobBrief } from '@agent-board/daemon/queue-lines';
 import { MAX_JOB_TEXT, isQueueWork, takesHandOn, type Agent, type BoardItem, type QueueJob } from '@agent-board/daemon/protocol';
 import { Button, Dialog } from '../../ui';
-import { STATE_LABELS } from '../../states';
+import { stateLabel } from '../../states';
 import { inHandScope, openHandOn, useHandOn, type QueueBoard } from './queue-board';
 import { jobLine, queueData } from './queue-card';
-import { why } from './ListCardNodeParts';
+import { errorMessage } from '../../../../shared/errors';
 
 interface HandOnViewProps {
   job: Pick<QueueJob, 'text'>;
@@ -58,7 +58,7 @@ export function HandOnView({ job, agents, chosen, text, onChoose, onText, onSend
                 <label className="hand-on-agent" data-busy={!free || undefined}>
                   <input type="radio" name="hand-on-agent" value={agent.sessionId} checked={chosen === agent.sessionId} disabled={!free} onChange={() => onChoose(agent.sessionId)} />
                   <b>{agent.name}</b>
-                  <small>{free ? 'idle' : STATE_LABELS[agent.state].toLowerCase()}</small>
+                  <small>{free ? 'idle' : stateLabel(agent).toLowerCase()}</small>
                 </label>
               </li>
             );
@@ -96,7 +96,7 @@ function HandOnFor({ queue, jobId, sessionId, board, onError }: { queue: BoardIt
         setJob(found);
         setText(jobBrief({ title: data.title, ref: `item:${queue.id}` }, found.id, found.text, found.link, 'handed to you'));
       },
-      (error: unknown) => current && (onError(`Could not read “${data.title}”: ${why(error)}`), close()),
+      (error: unknown) => current && (onError(`Could not read “${data.title}”: ${errorMessage(error)}`), close()),
     );
     return () => {
       current = false;
@@ -110,7 +110,7 @@ function HandOnFor({ queue, jobId, sessionId, board, onError }: { queue: BoardIt
     setSending(true);
     window.agentBoard.items.handJob(queue.id, job.id, picked!, text).then(close, (error: unknown) => {
       setSending(false);
-      onError(`Could not hand it on: ${why(error)}`);
+      onError(`Could not hand it on: ${errorMessage(error)}`);
     });
   };
   return <HandOnView job={job} agents={agents} chosen={picked} text={text} onChoose={setChosen} onText={setText} onSend={send} onCancel={close} sending={sending} />;

@@ -22,8 +22,8 @@ import { usePullRequest } from '../session/use-pull-request';
 import { runGateShortcut } from '../session/window-keys';
 import { Button, Checkbox, Chip, Popover, useToast } from '../ui';
 import { gateIcon } from './gate-icon';
-import { mergedText } from './gate-view';
 import { useGateRun } from './GatesProvider';
+import { mergeChanges } from './merge-changes';
 import { useGateStatus } from './use-gate-status';
 
 /** The clean-up a zone's merges last used, kept in this browser; every step until one is cleared. */
@@ -254,19 +254,8 @@ function MergePopover({
   const greenChecks = details.checks.filter((check) => check.state === 'passing').length;
   const merge = () => {
     setMerging(true);
-    window.agentBoard.gates
-      .merge(agent.sessionId, details.number, details.headCommit, { ...cleanup, comment: cleanup.comment && issue !== undefined })
-      .then(
-        (merged) => {
-          onDone();
-          toast.show({
-            tone: merged.failed.length === 0 ? 'success' : 'error',
-            message: mergedText(details.number, details.baseRefName, merged, { agent: agent.name, branch: agent.branch, issue }),
-          });
-        },
-        (failure: unknown) => toast.show({ tone: 'error', message: `Could not merge #${details.number}: ${errorMessage(failure)}` }),
-      )
-      .finally(() => setMerging(false));
+    const { number, baseRefName, headCommit: head } = details;
+    mergeChanges(agent, { number, baseRefName, head }, cleanup, toast, onDone).finally(() => setMerging(false));
   };
   return (
     <div className="gate-popover" data-testid="merge-popover">

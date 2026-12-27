@@ -7,27 +7,13 @@ import { boardEntries } from './board-entries';
 import { pauseAgentSentences, pauseClockSentence, pausedAgo, pausedBarText, pausedPill, restingOn } from './board-pause';
 import { PauseBoardDialog } from './PauseBoardDialog';
 import { PausedBar } from './PausedBar';
+import { boardFixture } from '../../../shared/board-fixture';
 
 // The dialog reads the focus as it opens, to give it back on closing; drawn here there is none.
 vi.stubGlobal('document', { activeElement: null });
 vi.stubGlobal('HTMLElement', class {});
 
-const board = (extra: Partial<Board> = {}): Board => ({
-  kind: 'board',
-  id: 'triage',
-  name: 'Linear triage',
-  icon: null,
-  color: '#4f7cff',
-  defaultRepo: null,
-  defaultFolder: null,
-  position: 0,
-  pausedAt: null,
-  createdAt: '2026-12-01T00:00:00.000Z',
-  lastOpenedAt: null,
-  owner: 'install-1',
-  muted: false,
-  ...extra,
-});
+const board = (fields: Partial<Board> = {}): Board => boardFixture('triage', 0, { name: 'Linear triage', ...fields });
 
 const ENDED = '2026-12-03T18:00:00.000Z';
 /** An agent as the daemon lists it: a paused one's session has ended, so `endedAt` is set; a live one's is null. */

@@ -9,7 +9,6 @@ import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { fileURLToPath } from 'node:url';
-import type { Design } from '../src/shared/design.ts';
 import type { DockMode } from '../src/shared/dock.ts';
 
 const appEntry = fileURLToPath(new URL('../out/main/index.js', import.meta.url));
@@ -131,45 +130,19 @@ export const test = base.extend<{ reap: void }>({
 
 /** How the app opens, beyond its environment. */
 export interface LaunchOptions {
-  /** The Simplified design setting to open in: written into the data dir first, as a pick in Settings keeps it. */
-  design?: Design;
-  /** The Show technical details switch to open with, written as the design is. */
-  technical?: boolean;
-  /** The Dock setting to open with, written as the design is. */
+  /** The Dock setting to open with: written into the data dir first, as a pick in Settings keeps it. */
   dock?: DockMode;
 }
 
-/**
- * The design a run opens every app in when a test doesn't pick one: `E2E_DESIGN=simplified` runs specs written for
- * Classic under the Simplified design, to check what they drive still works there.
- */
-export const runDesign = (): Design | undefined => (process.env.E2E_DESIGN === 'simplified' ? 'simplified' : undefined);
-
-/**
- * A tab's name as the strip shows it in this run: under the Simplified design the agent's own tab is worded (`claude` is
- * Chat) and a pull request's spelled out (`PR #41` is Pull request #41); every other name is the same in both.
- */
-export function tabText(name: string): string {
-  if (runDesign() !== 'simplified') return name;
-  return name === 'claude' ? 'Chat' : name.replace(/^PR #/, 'Pull request #');
-}
-
-/** One agent's own tab beside its shells or views, which its row names for the view it shows, in either design. */
+/** One agent's own tab beside its shells or views, which its row names for the view it shows. */
 export const OWN_TAB = /^(Terminal|Chat)$/;
-
-/** Skips a test about Classic's own look in a run under the Simplified design (`E2E_DESIGN`). */
-export function classicOnly(): void {
-  test.skip(runDesign() === 'simplified', "about Classic's own look");
-}
 
 /**
  * Launches the built app on `dataDir`, so it never touches the real app-data dir, a real daemon or the real Codex hook
  * shim, and never raises a real OS notification. `args` are extra Electron/Chromium switches, placed before the app.
  */
-export function launchApp(dataDir: string, env: Record<string, string> = {}, args: string[] = [], { design = runDesign(), technical, dock }: LaunchOptions = {}): Promise<ElectronApplication> {
+export function launchApp(dataDir: string, env: Record<string, string> = {}, args: string[] = [], { dock }: LaunchOptions = {}): Promise<ElectronApplication> {
   track(dataDir);
-  if (design !== undefined) writeFileSync(join(dataDir, 'design.json'), JSON.stringify({ design }));
-  if (technical !== undefined) writeFileSync(join(dataDir, 'technical.json'), JSON.stringify({ technical }));
   if (dock !== undefined) writeFileSync(join(dataDir, 'dock.json'), JSON.stringify({ dock }));
   // global-setup.ts scrubbed the run's env; this keeps a board's session variables out even if a spec set them.
   const base = scrubBoardSessionEnv({ ...process.env });
@@ -266,7 +239,7 @@ export async function browseForZone(page: Page): Promise<void> {
 }
 
 /** Opens Add zone from the board menu, on the tab named `tab`; resolves with the popover. */
-export async function openAddZone(page: Page, tab: 'Group' | 'GitHub' | 'Linear' | 'Recent' | 'File browser') {
+export async function openAddZone(page: Page, tab: 'Zone' | 'GitHub' | 'Linear' | 'Recent' | 'File browser') {
   await page.getByRole('button', { name: 'Board menu' }).click();
   await page.getByRole('button', { name: 'Add a zone' }).click();
   const popover = page.getByRole('dialog', { name: 'Add zone' });
@@ -274,9 +247,9 @@ export async function openAddZone(page: Page, tab: 'Group' | 'GitHub' | 'Linear'
   return popover;
 }
 
-/** Adds a group (an unbound zone) called `name` through Add zone's Group tab, in the colour named `color` if given. */
+/** Adds a zone with no repo called `name` through Add zone's Zone tab, in the colour named `color` if given. */
 export async function addEmptyZone(page: Page, name: string, color?: string): Promise<void> {
-  const popover = await openAddZone(page, 'Group');
+  const popover = await openAddZone(page, 'Zone');
   await popover.getByRole('textbox', { name: 'Zone name' }).fill(name);
   if (color !== undefined) await popover.getByRole('radio', { name: color }).check();
   await popover.getByRole('button', { name: /^Add zone/ }).click();
@@ -285,14 +258,10 @@ export async function addEmptyZone(page: Page, name: string, color?: string): Pr
 
 /**
  * Puts a new agent or shell on the board with the toolbar's tool: arms it, then clicks the board at
- * `at` (relative to the board), near its top left by default. Under the Simplified design the shell's tool is New
- * terminal, in the New agent button's More to start menu.
+ * `at` (relative to the board), near its top left by default.
  */
 export async function placeWithTool(page: Page, tool: 'New agent' | 'New shell', at?: { x: number; y: number }): Promise<void> {
-  if (tool === 'New shell' && (await page.locator('html').getAttribute('data-design')) === 'simplified') {
-    await page.getByRole('button', { name: 'More to start' }).click();
-    await page.getByRole('menuitem', { name: 'New terminal' }).click();
-  } else await page.getByRole('button', { name: tool, exact: true }).click();
+  await page.getByRole('toolbar', { name: 'Create' }).getByRole('button', { name: tool, exact: true }).click();
   // Clear of the islands at the board's corners, and of the empty board's welcome in its middle.
   await page.getByTestId('board-tool').click({ position: at ?? { x: 240, y: 240 } });
 }
@@ -302,20 +271,9 @@ export async function newShell(page: Page): Promise<void> {
   await placeWithTool(page, 'New shell');
 }
 
-/**
- * Makes a shell tile in the board's one zone, and opens its window: Classic's zone button, or under the Simplified design
- * the project's right-click menu, as a project has no button for it.
- */
+/** Makes a shell tile in the board's one zone with the zone's button, and opens its window. */
 export async function newShellInZone(page: Page): Promise<void> {
-  const zone = page.getByTestId('zone');
-  if (runDesign() !== 'simplified') {
-    await zone.getByRole('button', { name: 'New shell in zone' }).click();
-    return;
-  }
-  const box = (await zone.boundingBox())!;
-  await page.mouse.click(box.x + box.width / 2, box.y + box.height - 24, { button: 'right' });
-  await expect(page.getByRole('menu')).toBeVisible();
-  await page.getByRole('menu', { name: /project$/ }).getByRole('menuitem', { name: /^New terminal here/ }).click();
+  await page.getByTestId('zone').getByRole('button', { name: 'New shell in zone' }).click();
 }
 
 /** Makes the next folder picker in the app's main process return `path`, as if the user had picked it. */

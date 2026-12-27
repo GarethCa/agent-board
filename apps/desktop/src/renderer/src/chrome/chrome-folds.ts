@@ -3,7 +3,7 @@
 // Captain button's word, then the button, then the creation toolbar's words. Then, measured, while the toolbar can't sit
 // clear of the islands either side, moved off the board's middle towards the wider gap where that is enough: the board
 // menu's island first, the repo chip, Find's key hint, the app's mark, a long board name cut short, the name, then its
-// caret; then when a full window resets, in the Simplified usage figures; then Classic's drawing tools (into one Draw menu), Draw's word, the Find button, the New agent and Shell words,
+// caret; then the drawing tools (into one Draw menu), Draw's word, the Find button, the New agent and Shell words,
 // and the Needs-you pill's words. The row is measured as it is, so the mark and the hint stay wherever the toolbar can
 // still fit; where the same folds would fit with the right island at its widest (the `widest` fold) too, the toolbar
 // takes its place from that, so it stays put as something comes to need you. Where no fold leaves the toolbar room, as
@@ -14,29 +14,22 @@ import { useLayoutEffect, type RefObject } from 'react';
 /** The widths, in px, below which a fold applies; each one is a token of `data-folds` on the board. */
 const CHROME_FOLDS = [1240, 1100, 960] as const;
 
-/** The fold that puts Classic's drawing tools into one Draw menu (CreateToolbar.tsx). */
+/** The fold that puts the drawing tools into one Draw menu (CreateToolbar.tsx). */
 export const DRAW_FOLD = 'draw';
 
 /** The board menu island's own folds, in order: tokens of `data-folds` too. */
 const MENU_FOLDS = ['repo', 'hint', 'mark', 'name', 'title', 'caret'] as const;
 
-/** The fold that drops when a full window resets from the Simplified usage figures; their popover still says it. */
-const USAGE_FOLD = 'usage';
-
-/**
- * The folds the row takes, in order, while its toolbar doesn't fit between the islands. The board menu's go first; of
- * the rest, all are Classic's but for `usage`, `find` and `words`; under the other design they change nothing, so the next
- * fold follows at once.
- */
-const FIT_FOLDS = [...MENU_FOLDS, USAGE_FOLD, DRAW_FOLD, 'draw-word', 'find', 'words', 'needs-word'] as const;
+/** The folds the row takes, in order, while its toolbar doesn't fit between the islands. The board menu's go first. */
+const FIT_FOLDS = [...MENU_FOLDS, DRAW_FOLD, 'draw-word', 'find', 'words', 'needs-word'] as const;
 
 /** The fold that puts the toolbar on its own row under the islands, where no other fold lets it fit between them. */
 const ROW_FOLD = 'row';
 
-const ISLAND_FOLDS = [...MENU_FOLDS, USAGE_FOLD, 'find', 'needs-word'] as const;
+const ISLAND_FOLDS = [...MENU_FOLDS, 'find', 'needs-word'] as const;
 const TOOLBAR_FOLDS = [DRAW_FOLD, 'draw-word', 'words'] as const;
 
-/** The least gap, in px, between the toolbar and the island either side of it, under the Simplified design. */
+/** The least gap, in px, between the toolbar and the island either side of it, where the islands have no inset to keep. */
 const TOP_ROW_GAP = 8;
 
 /** The folds that apply with this much width: the tokens for `data-folds`, widest first. */
@@ -141,13 +134,11 @@ function islandsOf(board: HTMLElement): { left: HTMLElement; toolbar: HTMLElemen
 }
 
 /**
- * The least gap the design keeps either side of the toolbar: Classic's islands keep their inset from the window's edges
- * (`--island-inset`) from each other too, so they never look joined; the Simplified design's, 8 px.
+ * The least gap the design keeps either side of the toolbar: the islands keep their inset from the window's edges
+ * (`--island-inset`) from each other too, so they never look joined.
  */
 function rowGap(): number {
-  const root = document.documentElement;
-  if (root.dataset.design === 'simplified') return TOP_ROW_GAP;
-  return parseFloat(getComputedStyle(root).getPropertyValue('--island-inset')) || TOP_ROW_GAP;
+  return parseFloat(getComputedStyle(document.documentElement).getPropertyValue('--island-inset')) || TOP_ROW_GAP;
 }
 
 /** The fold the toolbar's place is measured in, never left set: the right island at its widest (chrome.css). */

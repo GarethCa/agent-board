@@ -4,7 +4,7 @@
 No. It starts your own `claude` and `codex` through your login shell, with their own logins, settings and models. It never sees an Anthropic or OpenAI key. Its test suite runs on fake CLIs and spends no tokens at all.
 
 **Does it read my terminal to know what an agent is doing?**
-No. Each session it starts reports its state through the CLIs' own hooks, to a daemon on your machine ([ADR-0004](adr/0004-agent-telemetry.md)). Nothing leaves your machine except what your CLIs and `gh` already send.
+No. Each session it starts reports its state through the CLIs' own hooks, to a daemon on your machine ([ADR-0004](adr/0004-agent-telemetry.md)). Nothing leaves your machine except what your CLIs and `gh` already send, and what goes to services you connect yourself, such as Linear or a notification channel.
 
 **What happens to my sessions when I close the app?**
 They keep running. A background process, `agent-board daemon`, owns them, and the app reconnects when it opens. After a reboot, their tiles keep their last output and offer **Resume**, which picks the conversation up where it stopped (an agent that never got one starts fresh).

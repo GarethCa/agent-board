@@ -5,6 +5,7 @@
 import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Clock } from './clock.ts';
+import { transaction } from './db-transaction.ts';
 import { stampScripts } from './intake-function.ts';
 import { heldWay, type IntakeHoldBack } from './intake-held.ts';
 import { DAY_MS, HOUR_MS, withHuddleLimits } from './intake-limits.ts';
@@ -31,7 +32,7 @@ import {
   type DaemonEvent,
   type DaemonMethods,
   type Harness,
-  type IntakeAssumption,
+  type Assumption,
   type IntakeCounts,
   type IntakeDeciderKind,
   type IntakeDeciderNode,
@@ -59,9 +60,11 @@ import {
   type IntakeSource,
   type IntakeStepAnswer,
   type IntakeTrailStep,
-  type IntakeWho,
+  type Who,
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
+import { USER } from './who.ts';
+import { isObject } from './json.ts';
 
 /** Where a huddle's new agent starts: its chat's name, zone (null for none), repo and harness. */
 export interface IntakeHuddlePlace {
@@ -111,10 +114,8 @@ const MAX_REASON = 300;
 const MAX_VERSIONS = 100;
 const LIST_LIMIT = 50;
 const MAX_LIST_LIMIT = 200;
-const USER: IntakeWho = { kind: 'user' };
 
 const iso = (ms: number) => new Date(ms).toISOString();
-const isObject = (value: unknown): value is Record<string, unknown> => value !== null && typeof value === 'object' && !Array.isArray(value);
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
 /** A name in a graph: one line, no control characters and none of the board's ⟨ ⟩ marks, 1 to 80 characters. */
@@ -307,7 +308,7 @@ function checkRouter(node: IntakeDeciderNode, byId: Map<string, IntakeNode>): vo
 }
 
 /** Untrusted text kept as data: one line for a title or sender (cut to fit), the body as it came minus control characters. */
-const oneLine = (value: string, max: number) => plainLine(value).slice(0, max);
+const cutLine = (value: string, max: number) => plainLine(value).slice(0, max);
 const bodyText = (value: string) => value.replace(/\r\n?/g, '\n').replace(/[^\P{C}\n\t]/gu, '');
 
 /** What a source made of something that came in, checked and cleaned for the store. */
@@ -318,8 +319,8 @@ export function intakeItemInput(raw: IntakeItemInput): IntakeItemInput {
   const fields = raw.fields ?? {};
   if (!isObject(fields)) throw new Error("an item's fields must be an object");
   if (bytes(fields) > MAX_ITEM_FIELDS_BYTES) throw new Error(`an item's fields are at most ${MAX_ITEM_FIELDS_BYTES / 1024} KB`);
-  const link = raw.link === null || raw.link === undefined ? null : oneLine(String(raw.link), MAX_ITEM_LINK) || null;
-  return { title: oneLine(raw.title, MAX_ITEM_TITLE) || '(no title)', body, from: oneLine(raw.from, MAX_ITEM_FROM), link, fields };
+  const link = raw.link === null || raw.link === undefined ? null : cutLine(String(raw.link), MAX_ITEM_LINK) || null;
+  return { title: cutLine(raw.title, MAX_ITEM_TITLE) || '(no title)', body, from: cutLine(raw.from, MAX_ITEM_FROM), link, fields };
 }
 
 /** A decider's reason as the trail keeps it: one line, at most 300 characters. */
@@ -417,7 +418,7 @@ const draftOf = (row: FlowRow): IntakeDraft | null =>
   row.draft_created_at === null
     ? null
     : {
-        assumptions: JSON.parse(row.draft_assumptions!) as IntakeAssumption[],
+        assumptions: JSON.parse(row.draft_assumptions!) as Assumption[],
         drafter: { tileId: row.drafter_tile!, name: row.drafter_name! },
         closesDrafter: row.closes_drafter === 1,
         createdAt: iso(row.draft_created_at),
@@ -425,7 +426,7 @@ const draftOf = (row: FlowRow): IntakeDraft | null =>
 
 /** What makes a new flow a draft: what its drafter assumed, who drafted it, and whether it closes as the draft is kept. */
 export interface IntakeDraftInput {
-  assumptions: IntakeAssumption[];
+  assumptions: Assumption[];
   drafter: { tileId: string; name: string };
   closesDrafter: boolean;
 }
@@ -441,7 +442,7 @@ const flowOf = (row: FlowRow): IntakeFlow => ({
   graph: JSON.parse(row.graph) as IntakeGraph,
   createdAt: iso(row.created_at),
   updatedAt: iso(row.updated_at),
-  savedBy: JSON.parse(row.saved_by) as IntakeWho,
+  savedBy: JSON.parse(row.saved_by) as Who,
   savedAt: iso(row.saved_at),
   draft: draftOf(row),
 });
@@ -702,19 +703,8 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
     if (row === undefined) throw invalidParams(`there is no intake flow ${id}: it was deleted`);
     return row;
   };
-  const log = (flowId: string, kind: IntakeLogKind, by: IntakeWho | null, detail: string) =>
+  const log = (flowId: string, kind: IntakeLogKind, by: Who | null, detail: string) =>
     insertLog.run(flowId, clock.now(), kind, by === null ? null : JSON.stringify(by), detail);
-  const transaction = <T>(run: () => T): T => {
-    db.exec('BEGIN');
-    try {
-      const result = run();
-      db.exec('COMMIT');
-      return result;
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
-  };
   const endItem = (id: string, status: IntakeEndStatus, outcome: IntakeOutcomeKind, reason: string, back: { at: string; by: readonly IntakeHoldBack[] } | null = null): IntakeItemSummary | undefined => {
     const row = endItemRow.get(status, outcome, reason, back?.at ?? null, back?.by.join(',') ?? null, clock.now(), id) as ItemRow | undefined;
     return row === undefined ? undefined : summaryOf(row);
@@ -733,7 +723,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
     if (board.kind !== 'flow') throw invalidParams(`${board.name} is a board of zones, which holds no flows: ${flowBoardsToName(flowBoards())}`);
     return { id: board.id, name: board.name };
   };
-  const whoName = (who: IntakeWho) => (who.kind === 'user' ? 'you' : who.name);
+  const whoName = (who: Who) => (who.kind === 'user' ? 'you' : who.name);
   /**
    * The queue `named` names in zone `zoneId`, by its id, its ref (`item:` and the id's start) or a title only one of
    * the zone's queues has; else how many have that title.
@@ -858,7 +848,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
     },
 
     /** Makes a flow on flow board `boardId`: live, or a draft that runs nothing until it is kept (`draft`). */
-    create(boardId: string, name: string, graph: IntakeGraph, by: IntakeWho, draft?: IntakeDraftInput): IntakeFlow {
+    create(boardId: string, name: string, graph: IntakeGraph, by: Who, draft?: IntakeDraftInput): IntakeFlow {
       mustFlowBoard(boardId);
       if (draft !== undefined && (boardDraftCount.get(boardId) as { n: number }).n >= MAX_INTAKE_DRAFTS_PER_BOARD) {
         throw invalidParams(`the flow board has ${MAX_INTAKE_DRAFTS_PER_BOARD} drafts waiting already: change one of them, or ask the user to keep or discard some`);
@@ -867,7 +857,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
       graph = checkDestinations(graph);
       const id = `intake:${randomUUID()}`;
       const now = clock.now();
-      transaction(() => {
+      transaction(db, () => {
         insertFlow.run(id, boardId, name, now, now);
         insertVersion.run(id, 1, JSON.stringify(graph), now, JSON.stringify(by));
         if (draft === undefined) {
@@ -881,11 +871,11 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
     },
 
     /** A draft goes live: it runs the items that come in from now on. */
-    keep(id: string, by: IntakeWho): IntakeFlow {
+    keep(id: string, by: Who): IntakeFlow {
       const current = mustFlow(id);
       if (current.draft_created_at === null) throw invalidParams(`intake flow ${id} is live already: it is no draft`);
       roomForOneMore(current.board_id);
-      transaction(() => {
+      transaction(db, () => {
         deleteDraft.run(id);
         log(id, 'kept', by, `${whoName(by)} kept the draft: it is live`);
       });
@@ -896,7 +886,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
      * Saves `graph` as the next version of flow `id`, if its latest is still `baseVersion`; with `assumptions`, a
      * draft's are replaced too.
      */
-    save(id: string, baseVersion: number, name: string, graph: IntakeGraph, by: IntakeWho, assumptions?: IntakeAssumption[]): IntakeFlow {
+    save(id: string, baseVersion: number, name: string, graph: IntakeGraph, by: Who, assumptions?: Assumption[]): IntakeFlow {
       return store.saveReleasing(id, baseVersion, name, graph, by, assumptions).flow;
     },
     /** Saves as `save` does, with the stuck items the save sent on, for the app to hear of. */
@@ -905,8 +895,8 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
       baseVersion: number,
       name: string,
       graph: IntakeGraph,
-      by: IntakeWho,
-      assumptions?: IntakeAssumption[],
+      by: Who,
+      assumptions?: Assumption[],
     ): { flow: IntakeFlow; released: IntakeItemSummary[] } {
       const current = mustFlow(id);
       if (current.version !== baseVersion) {
@@ -916,7 +906,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
       const version = baseVersion + 1;
       const now = clock.now();
       let released: ItemRow[] = [];
-      transaction(() => {
+      transaction(db, () => {
         insertVersion.run(id, version, JSON.stringify(graph), now, JSON.stringify(by));
         bumpFlow.run(name, version, now, id, baseVersion);
         // Its stuck items go on from where they wait, on this version: wake the flow to run them.
@@ -930,10 +920,10 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
       return { flow: flowOf(mustFlow(id)), released: released.map(summaryOf) };
     },
 
-    setPaused(id: string, paused: boolean, by: IntakeWho): IntakeFlow {
+    setPaused(id: string, paused: boolean, by: Who): IntakeFlow {
       const current = mustFlow(id);
       if ((current.paused === 1) === paused) return flowOf(current);
-      transaction(() => {
+      transaction(db, () => {
         setPaused.run(paused ? 1 : 0, clock.now(), id);
         log(id, paused ? 'paused' : 'resumed', by, `${whoName(by)} ${paused ? 'paused' : 'resumed'} the flow`);
       });
@@ -957,13 +947,13 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
         id: row.id,
         at: iso(row.at),
         kind: row.kind,
-        by: row.by === null ? null : (JSON.parse(row.by) as IntakeWho),
+        by: row.by === null ? null : (JSON.parse(row.by) as Who),
         detail: row.detail,
       })),
 
     /** Adds an item to wait its turn, with `firstStep` (its source's) in its trail: both or neither. */
     addItem(flowId: string, sourceId: string, input: IntakeItemInput, firstStep?: IntakeStepInput): IntakeItemSummary {
-      return transaction(() => {
+      return transaction(db, () => {
         const row = insertItem.get(`intake-item:${randomUUID()}`, flowId, sourceId, input.title, input.body, input.from, input.link, JSON.stringify(input.fields), clock.now()) as unknown as ItemRow;
         if (firstStep !== undefined) addStep(row.id, firstStep);
         return summaryOf(row);
@@ -999,7 +989,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
     addStep,
     /** Writes a step to the trail and moves the item on to `to` (null: it stays), both or neither. */
     recordStep(itemId: string, step: IntakeStepInput, to: string | null): void {
-      transaction(() => {
+      transaction(db, () => {
         addStep(itemId, step);
         if (to !== null) moveItem.run(to, itemId);
       });
@@ -1010,7 +1000,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
      * started has already sent the stuck on, so it goes on at once, from `from` on the newest version.
      */
     stickWithStep(itemId: string, step: IntakeStepInput, from: string, outcome: IntakeOutcomeKind, reason: string): IntakeItemSummary | undefined {
-      return transaction(() => {
+      return transaction(db, () => {
         addStep(itemId, step);
         // It routed nothing, so the slots it took on its way free at once, counting in no hour or day.
         freeItemSlots.run(clock.now(), 0, itemId);
@@ -1034,7 +1024,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
       const nameOf = (id: string) => [...flow.graph.sources, ...flow.graph.nodes].find((each) => each.id === id)?.name ?? id;
       const answer = way.does === 'on' ? way.answer : null;
       const reason = way.does === 'on' ? `you let it through, on to ${nameOf(way.to)}` : `you let it go on again from ${nameOf(way.from)}`;
-      return transaction(() => {
+      return transaction(db, () => {
         const row = releaseHeld.get(way.version, way.from, itemId) as ItemRow | undefined;
         if (row === undefined) return undefined;
         addStep(itemId, { nodeId: way.from, name: nameOf(way.from), kind: 'user', answer, reason, at: clock.now(), ms: 0, cost: null });
@@ -1078,7 +1068,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
       reason: string,
       through: { agent?: string | null; job?: string | null; counts?: boolean; heldBack?: IntakeHoldBack } = {},
     ): IntakeItemSummary | undefined {
-      return transaction(() => {
+      return transaction(db, () => {
         addStep(itemId, step);
         const agent = through.agent ?? null;
         const job = through.job ?? null;
@@ -1095,7 +1085,7 @@ export function createIntakeStore(db: DatabaseSync, clock: Clock, boardHidden: (
     },
     /** Lets an item through limit `node`: it takes a slot, the step goes in its trail, and it moves on, all or none. */
     passLimit(itemId: string, flowId: string, node: IntakeLimitNode, step: IntakeStepInput): void {
-      transaction(() => {
+      transaction(db, () => {
         takeSlot.run(itemId, flowId, node.id, node.config.freesWhen ?? 'finished', clock.now());
         addStep(itemId, step);
         passItem.run(node.next, itemId);
@@ -1424,8 +1414,7 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
     },
     'intake.trail': (params) => {
       const itemId = stringParam(paramsObject(params), 'itemId');
-      const item = store.item(itemId);
-      if (item === undefined) throw invalidParams(`there is no intake item ${itemId}: it was let go, or its flow deleted`);
+      const item = mustBeItem(itemId);
       return { item, steps: store.steps(itemId), made: store.made(itemId) };
     },
     'intake.origin': (params) => store.origin(stringParam(paramsObject(params), 'ref')),
@@ -1440,9 +1429,7 @@ export function intakeHandlers<Context>(options: IntakeHandlerOptions): RpcHandl
       return { answers: store.answers(store.mustFlow(stringParam(fields, 'flowId')).id, stringParam(fields, 'nodeId'), limitParam(fields)) };
     },
     'intake.sendNow': (params) => {
-      const itemId = stringParam(paramsObject(params), 'itemId');
-      const item = store.item(itemId);
-      if (item === undefined) throw invalidParams(`there is no intake item ${itemId}: it was let go, or its flow deleted`);
+      const item = mustBeItem(stringParam(paramsObject(params), 'itemId'));
       if (item.status !== 'running' || item.waitingAt === null) throw invalidParams(`${item.title} is not waiting at a limit: it has gone on already, or never reached one`);
       const flow = store.mustFlow(item.flowId);
       if (flow.paused) throw invalidParams(`${flow.name} is paused: resume it to send an item on`);

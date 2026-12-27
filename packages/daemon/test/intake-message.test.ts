@@ -6,11 +6,11 @@ import { intakeFlowLive } from '../src/intake-live.ts';
 import { createIntakeLimitEvents } from '../src/intake-limits.ts';
 import { createIntakeDeciders } from '../src/intake-nodes.ts';
 import { createIntakeOutcomes } from '../src/intake-outcomes.ts';
-import { migrate } from '../src/migrate.ts';
-import type { DaemonCall, DaemonEvent, IntakeFlow, IntakeGraph, IntakeItemInput, IntakeLimitConfig } from '../src/protocol.ts';
+import { BOARD_ERROR, type DaemonCall, type DaemonEvent, type IntakeFlow, type IntakeGraph, type IntakeItemInput, type IntakeLimitConfig } from '../src/protocol.ts';
+import { RpcMethodError } from '../src/rpc.ts';
 import { readSender } from '../src/sender-marker.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
-import { insertFlowBoard } from './helpers.ts';
+import { flowDb } from './helpers.ts';
 
 const HOLD = { id: 'hold', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} } as const;
 
@@ -44,6 +44,7 @@ describe('the message outcome', () => {
   let refuseSend: string | null;
   /** What a start waits for before its agent is there, when it is slow. */
   let slowStart: Promise<void> | null;
+  let refuseStart: Error | null;
 
   const agentRow = (sessionId: string, name: string, over: { huddle?: string; chat?: boolean; harness?: string; zone?: string | null } = {}) => {
     db.prepare('INSERT INTO sessions (id, harness, hook_token_sha256) VALUES (?, ?, ?)').run(sessionId, over.harness ?? 'claude', sessionId);
@@ -59,6 +60,7 @@ describe('the message outcome', () => {
     calls.push({ method, params });
     if (method === 'orchestrator.spawn') {
       if (slowStart !== null) await slowStart;
+      if (refuseStart !== null) throw refuseStart;
       const sessionId = `0000000${made('orchestrator.spawn').length}-new`;
       agentRow(sessionId, params.name as string, { huddle: params.huddle as string });
       return { sessionId, name: params.name };
@@ -105,17 +107,16 @@ describe('the message outcome', () => {
   const use = (graph: IntakeGraph) => (flow = store.create('fb', `Flow ${calls.length}`, parseIntakeGraph(graph), { kind: 'user' }));
 
   beforeEach(() => {
-    db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    migrate(db);
-    db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards LIMIT 1))");
-    insertFlowBoard(db);
+    db = flowDb((db) => {
+      db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards LIMIT 1))");
+    });
     clock = createFakeClock(new Date('2026-12-01T09:00:00Z'));
     store = createIntakeStore(db, clock);
     calls = [];
     usage = null;
     refuseSend = null;
     slowStart = null;
+    refuseStart = null;
     engine = createIntakeEngine({
       store,
       clock,
@@ -260,6 +261,32 @@ describe('the message outcome', () => {
     await settle();
     expect(store.item(second.id)).toMatchObject({ status: 'routed', reason: 'messaged Writer' });
     expect(made('orchestrator.spawn')).toHaveLength(1);
+  });
+
+  it('says what to do before why when no agent may start under the project config there, to an item that waited for the start too', async () => {
+    const files = ['.claude/settings.json', ...Array.from({ length: 20 }, (_, n) => `.claude/agents/helper-${n}.md`)].join(', ');
+    refuseStart = new RpcMethodError(BOARD_ERROR.outOfScope, `what is checked out in /${'long/'.repeat(60)} differs`, `not as at the HEAD of the repo's main checkout: ${files}`);
+    let answer = () => {};
+    slowStart = new Promise((resolve) => (answer = resolve));
+    const items = [use(graphWith()), use(graphWith())].map((each) => engine.put(each.id, 'cr', input()));
+    await vi.waitFor(() => expect(made('orchestrator.spawn')).toHaveLength(1));
+    await new Promise((resolve) => setTimeout(resolve, 0));
+    answer();
+    await settle();
+    expect(made('orchestrator.spawn')).toHaveLength(1);
+    for (const { id } of items) {
+      const { status, reason } = store.item(id)!;
+      expect(status).toBe('held');
+      expect(reason).toHaveLength(300);
+      expect(reason).toContain(
+        'Writer is gone, and no other may start: put the project config there right and OK this, or start one yourself with New agent and drop this ' +
+          "(not as at the HEAD of the repo's main checkout: .claude/settings.json, ",
+      );
+    }
+    expect(made('orchestrator.send')).toEqual([]);
+
+    refuseStart = null;
+    expect(await ok(items[1]!.id)).toMatchObject({ status: 'routed' });
   });
 
   it('starts a new agent in the huddle of one that was removed, its first prompt sent through the outbox', async () => {

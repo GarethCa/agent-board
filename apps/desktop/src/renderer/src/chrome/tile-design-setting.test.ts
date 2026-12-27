@@ -1,12 +1,9 @@
-import { describe, expect, it } from 'vitest';
-import { tileDesignLabels } from './TileDesignSetting';
+import { createElement } from 'react';
+import { renderToStaticMarkup } from 'react-dom/server';
+import { expect, it } from 'vitest';
+import { TileDesignSetting } from './TileDesignSetting';
 
-describe("the Tile design setting's choices", () => {
-  it('name Porthole as the default, and today\'s tile Classic under Classic', () => {
-    expect(tileDesignLabels(false)).toEqual({ porthole: 'Porthole (default)', current: 'Classic', shelf: 'Shelf' });
-  });
-
-  it("name today's tile Calm under the Simplified design, as that is the tile it draws there", () => {
-    expect(tileDesignLabels(true).current).toBe('Calm');
-  });
+it("names each of the Tile design setting's choices, Porthole as the default", () => {
+  const html = renderToStaticMarkup(createElement(TileDesignSetting));
+  for (const name of ['Porthole (default)', 'Classic', 'Shelf']) expect(html).toContain(`>${name}<`);
 });

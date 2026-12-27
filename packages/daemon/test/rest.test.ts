@@ -2,7 +2,7 @@ import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, type FakeScenario } from '@agent-board/fake-harness';
-import { RPC_ERROR, type Agent, type AgentUpdatedEvent, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
+import { RPC_ERROR, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
 import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
@@ -23,15 +23,6 @@ async function restDaemon(scenario: FakeScenario = 'orchestrate') {
 
 type Setup = Awaited<ReturnType<typeof restDaemon>>;
 
-/** Waits for an update to the agent, after the first `after` events, in which it matches `match`. */
-async function untilAgent(setup: Setup, sessionId: string, match: (agent: Agent) => boolean, after = 0): Promise<Agent> {
-  const event = await setup.recorder.waitFor(
-    (e: DaemonEvent): e is AgentUpdatedEvent =>
-      e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent) && setup.recorder.events.indexOf(e) >= after,
-  );
-  return event.agent;
-}
-
 /** Waits for the agent's `event` hook after the first `after` events. */
 const hookAfter = (setup: Setup, sessionId: string, event: string, after: number) =>
   setup.recorder.waitFor(
@@ -43,7 +34,7 @@ async function agentSideOf(setup: Setup, sessionId: string) {
   await setup.client.call('session.attach', { sessionId });
   await setup.recorder.waitForText(sessionId, ':end\r\n');
   const token = /identity:(.*):end\r\n/.exec(setup.recorder.screenText(sessionId))![1]!;
-  await untilAgent(setup, sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+  await setup.recorder.waitForAgent(sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
   const connection = await connectTestClient(setup.daemon);
   await connection.call('board.identify', { token });
   return { token, connection };
@@ -64,16 +55,16 @@ describe('an agent resting', () => {
     const conversation = (await hookAfter(setup, agent.sessionId, 'SessionStart', 0)).payload.session_id;
 
     await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Rest:   waiting for the review of PR #12' });
-    const paused = await untilAgent(setup, agent.sessionId, (seen) => seen.hibernated !== null);
+    const paused = await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.hibernated !== null);
     expect(paused).toMatchObject({ hibernated: { byId: agent.sessionId }, status: expect.objectContaining({ summary: 'Resting · waiting for the review of PR #12' }) });
-    await untilAgent(setup, agent.sessionId, (seen) => seen.state === 'hibernated');
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'hibernated');
 
     // Woken, it rests no more: its line drops "Resting", and its next turn ending leaves it running.
     const before = setup.recorder.events.length;
     await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Ask back: The review is in.' });
     expect((await hookAfter(setup, agent.sessionId, 'SessionStart', before)).payload).toMatchObject({ session_id: conversation });
     expect((await hookAfter(setup, agent.sessionId, 'UserPromptSubmit', before)).payload).toMatchObject({ prompt: 'Ask back: The review is in.' });
-    await untilAgent(setup, agent.sessionId, (seen) => seen.status?.summary === 'waiting for the review of PR #12', before);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.status?.summary === 'waiting for the review of PR #12', before);
     await hookAfter(setup, agent.sessionId, 'Stop', before);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(await listed(setup, agent.sessionId)).toMatchObject({ endedAt: null, hibernated: null });
@@ -83,7 +74,7 @@ describe('an agent resting', () => {
     const setup = await restDaemon();
     const { agent } = await restingAgent(setup);
     await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: "Rest by CLI: waiting for Sam's answer" });
-    expect(await untilAgent(setup, agent.sessionId, (seen) => seen.hibernated !== null)).toMatchObject({
+    expect(await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.hibernated !== null)).toMatchObject({
       hibernated: { byId: agent.sessionId },
       status: expect.objectContaining({ summary: "Resting · waiting for Sam's answer" }),
     });
@@ -94,7 +85,7 @@ describe('an agent resting', () => {
     const { agent, token, connection } = await restingAgent(setup);
     const rested = await connection.call('board.rest', { token, line: 'waiting for the review' });
     expect(rested).toMatchObject({ pauses: true, agent: { status: expect.objectContaining({ summary: 'Resting · waiting for the review' }) } });
-    expect(await untilAgent(setup, agent.sessionId, (seen) => seen.hibernated !== null)).toMatchObject({ hibernated: { byId: agent.sessionId } });
+    expect(await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.hibernated !== null)).toMatchObject({ hibernated: { byId: agent.sessionId } });
   }, 20_000);
 
   it('is left running, its line without "Resting", when it flags the user later in the turn it rested in', async () => {
@@ -103,7 +94,7 @@ describe('an agent resting', () => {
     const before = setup.recorder.events.length;
     await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Rest, then flag: waiting for the review' });
     await hookAfter(setup, agent.sessionId, 'Stop', before);
-    await untilAgent(setup, agent.sessionId, (seen) => seen.status?.summary === 'waiting for the review', before);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.status?.summary === 'waiting for the review', before);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(await listed(setup, agent.sessionId)).toMatchObject({ endedAt: null, hibernated: null, flag: expect.objectContaining({ reason: 'Decision needed on the cache' }) });
   }, 20_000);
@@ -111,7 +102,7 @@ describe('an agent resting', () => {
   it('rests on Codex too', async () => {
     const setup = await restDaemon();
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, harness: 'codex', prompt: 'Rest: waiting for the review', ...SIZE });
-    expect(await untilAgent(setup, agent.sessionId, (seen) => seen.hibernated !== null, 0)).toMatchObject({
+    expect(await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.hibernated !== null, 0)).toMatchObject({
       hibernated: { byId: agent.sessionId },
       status: expect.objectContaining({ summary: 'Resting · waiting for the review' }),
     });
@@ -128,7 +119,7 @@ describe('an agent resting', () => {
     const before = setup.recorder.events.length;
     await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Rest: waiting for the linter' });
     await hookAfter(setup, agent.sessionId, 'Stop', before);
-    await untilAgent(setup, agent.sessionId, (seen) => seen.status?.summary === 'waiting for the linter', before);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.status?.summary === 'waiting for the linter', before);
     await new Promise((resolve) => setTimeout(resolve, 300));
     expect(await listed(setup, agent.sessionId)).toMatchObject({ endedAt: null, hibernated: null });
   }, 20_000);
@@ -152,7 +143,7 @@ describe('an agent resting', () => {
     const setup = await restDaemon();
     const { agent, token, connection } = await restingAgent(setup);
     await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Ask permission' });
-    await untilAgent(setup, agent.sessionId, (seen) => seen.permissions.length > 0);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.permissions.length > 0);
 
     await expect(connection.call('board.rest', { token, line: 'waiting for the review' })).rejects.toMatchObject({
       message: expect.stringContaining("the user's answer to your permission prompt, question or plan is pending"),
@@ -165,7 +156,7 @@ describe('an agent resting', () => {
     const member = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'builder', prompt: 'Print your board identity' });
     const side = await agentSideOf(setup, member.sessionId);
     await lead.connection.call('orchestrator.send', { token: lead.token, sessionId: member.sessionId, text: 'Work slowly' });
-    await untilAgent(setup, member.sessionId, (seen) => seen.state === 'running');
+    await setup.recorder.waitForAgent(member.sessionId, (seen) => seen.state === 'running');
     expect(await lead.connection.call('orchestrator.send', { token: lead.token, sessionId: member.sessionId, text: 'Ask back: Now the linter.' })).toMatchObject({
       delivery: 'queued-after-turn',
     });
@@ -179,7 +170,7 @@ describe('an agent resting', () => {
     const setup = await restDaemon('background');
     const gate = 'echo "$AGENT_BOARD_IDENTITY" > .token; for i in $(seq 1 300); do [ -e done ] && exit 0; sleep 0.1; done';
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: gate, ...SIZE });
-    await untilAgent(setup, agent.sessionId, (seen) => seen.state === 'on-command');
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'on-command');
     const tokenFile = join(agent.worktree, '.token');
     await expect.poll(() => existsSync(tokenFile) && readFileSync(tokenFile, 'utf8').trim() !== '', { timeout: 10_000 }).toBe(true);
     const token = readFileSync(tokenFile, 'utf8').trim();
@@ -192,17 +183,29 @@ describe('an agent resting', () => {
     writeFileSync(join(agent.worktree, 'done'), '');
   }, 20_000);
 
+  it('refuses while a workflow it launched still runs', async () => {
+    const setup = await restDaemon();
+    const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Workflow', ...SIZE });
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'on-command' && seen.workflows.length === 1);
+    const before = setup.recorder.events.length;
+    await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Rest: waiting for the workflow' });
+    await hookAfter(setup, agent.sessionId, 'Stop', before);
+    const { entries } = await setup.client.call('agent.transcript', { sessionId: agent.sessionId });
+    expect(JSON.stringify(entries)).toContain('a workflow you launched still runs');
+    expect(await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'on-command', before)).toMatchObject({ workflows: [{ name: 'review-cart' }] });
+  });
+
   it('is left running, and so is its command, when it rests in a later turn while a command it started earlier still runs', async () => {
     const setup = await restDaemon();
     const gate = 'for i in $(seq 1 300); do [ -e done ] && exit 0; sleep 0.1; done; touch timed-out';
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: `Background: ${gate}`, ...SIZE });
-    await untilAgent(setup, agent.sessionId, (seen) => seen.state === 'on-command');
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'on-command');
 
     // Its next turn begins and ends before the process table is read again: the command is no longer one of this turn's.
     const before = setup.recorder.events.length;
     await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Rest: waiting for the gate' });
     await hookAfter(setup, agent.sessionId, 'Stop', before);
-    await untilAgent(setup, agent.sessionId, (seen) => seen.status?.summary === 'waiting for the gate', before);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.status?.summary === 'waiting for the gate', before);
     await new Promise((resolve) => setTimeout(resolve, 500));
     expect(await listed(setup, agent.sessionId)).toMatchObject({ endedAt: null, hibernated: null, state: 'on-command' });
     expect((await listed(setup, agent.sessionId)).commands).toEqual([expect.objectContaining({ command: gate })]);

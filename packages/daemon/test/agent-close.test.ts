@@ -24,10 +24,11 @@ const agent = (sessionId: string, fields: Partial<Agent> = {}): Agent =>
  */
 function board(
   agents: Agent[],
-  options: { reviewers?: Record<string, string[]>; running?: Record<string, string>; ended?: Record<string, string>; left?: Record<string, string>; onDelete?: (sessionId: string) => void } = {},
+  options: { reviewers?: Record<string, string[]>; running?: Record<string, string>; ended?: Record<string, string>; left?: Record<string, string>; inside?: string; look?: () => Promise<void>; waitMs?: number; onDelete?: (sessionId: string) => void } = {},
 ) {
   const live = new Map(agents.map((each) => [each.sessionId, each]));
   const calls: string[] = [];
+  const logged: string[] = [];
   const reviewers = options.reviewers ?? {};
   const closer = createAgentCloser({
     agents: {
@@ -61,10 +62,20 @@ function board(
         return remove();
       },
     },
-    unsaved: async (each) => (each.endedAt === null ? options.running?.[each.sessionId] : (options.ended?.[each.sessionId] ?? options.running?.[each.sessionId])),
-    log: () => {},
+    unsaved: async (each) => {
+      if (options.look !== undefined) {
+        calls.push(`look ${each.sessionId}`);
+        await options.look();
+      }
+      return each.endedAt === null ? options.running?.[each.sessionId] : (options.ended?.[each.sessionId] ?? options.running?.[each.sessionId]);
+    },
+    noneInside: async (_repoRoot, worktree) => {
+      if (worktree === `/worktrees/${options.inside}`) throw new Error('one is inside it');
+    },
+    ...(options.waitMs === undefined ? {} : { waitMs: options.waitMs }),
+    log: (line) => void logged.push(line),
   });
-  return { closer, calls, left: () => [...live.keys()] };
+  return { closer, calls, logged, left: () => [...live.keys()] };
 }
 
 const close: CloseHow = { why: 'a close', ends: true, unsaved: 'keep' };
@@ -100,6 +111,47 @@ describe('closing an agent', () => {
     const { closer, calls } = board([agent('impl')]);
     await expect(closer.closeAgent('impl', close)).resolves.toBeNull();
     expect(calls).toEqual(['stop impl', 'delete impl forced']);
+  });
+
+  it('closes an agent once when asked twice at the same time: the second waits, and finds it gone', async () => {
+    let looked = () => {};
+    let go = () => {};
+    const looking = new Promise<void>((resolve) => (looked = resolve));
+    const held = new Promise<void>((resolve) => (go = resolve));
+    const { closer, calls, left } = board([agent('impl')], {
+      look: () => {
+        looked();
+        return held;
+      },
+    });
+    const how: CloseHow = { why: 'its job is done', unsaved: 'refuse' };
+    const first = closer.closeAgent('impl', how);
+    await looking;
+    const second = closer.closeAgent('impl', how).catch((error: Error) => error.message);
+    go();
+    await expect(first).resolves.toBeNull();
+    await expect(second).resolves.toBe('no agent impl');
+    expect(calls).toEqual(['look impl', 'look impl', 'delete impl forced']);
+    expect(left()).toEqual([]);
+  });
+
+  it('deletes an agent, forced, though a close before it hangs as it looks for unsaved work', async () => {
+    const { closer, calls, logged, left } = board([agent('impl')], { look: () => new Promise(() => {}), waitMs: 20 });
+    void closer.closeAgent('impl', { why: 'its job is done', unsaved: 'refuse' });
+    await expect(closer.closeAgent('impl', { why: 'a delete', unsaved: 'lose' })).resolves.toBeNull();
+    expect(calls).toEqual(['look impl', 'delete impl forced']);
+    expect(logged).toEqual(['closing impl though its close before this one was not over after 0.02 s']);
+    expect(left()).toEqual([]);
+  });
+
+  it('closes an agent asked for again after a close that was refused', async () => {
+    const running: Record<string, string> = { impl: 'its worktree has uncommitted changes' };
+    const { closer, left } = board([agent('impl')], { running });
+    const refused = closer.closeAgent('impl', { why: 'its job is done', unsaved: 'refuse' }).catch((error: Error) => error.message);
+    const forced = closer.closeAgent('impl', { why: 'a delete', unsaved: 'lose' });
+    await expect(refused).resolves.toBe('impl: its worktree has uncommitted changes');
+    await expect(forced).resolves.toBeNull();
+    expect(left()).toEqual([]);
   });
 
   it("closes a huddle's helpers first, then its reviewers, then the chat", async () => {
@@ -156,6 +208,27 @@ describe('closing an agent', () => {
 
 describe('deleting an agent', () => {
   const remove: CloseHow = { why: 'a delete', unsaved: 'refuse' };
+
+  it('refuses, forced too, while another worktree is inside one that would go, and leaves every one running', async () => {
+    for (const inside of ['chat', 'builder', 'review', 'builder-review']) {
+      for (const how of [remove, { ...remove, unsaved: 'lose' }, { ...remove, ends: true }] as const) {
+        const { closer, calls } = board([agent('chat'), agent('builder', { huddle: 'chat' }), agent('review', { reviewOf: 'chat' }), agent('builder-review', { reviewOf: 'builder' })], {
+          reviewers: { chat: ['review'], builder: ['builder-review'] },
+          inside,
+        });
+        await expect(closer.closeAgent('chat', how)).rejects.toThrow(`${inside}: one is inside it`);
+        expect(calls).toEqual([]);
+      }
+    }
+  });
+
+  it('goes with another worktree inside its own when it keeps its own', async () => {
+    for (const how of [{ ...remove, keep: { worktree: true, branch: true } }, { ...remove, unsaved: 'keep' }] as const) {
+      const { closer, left } = board([agent('chat')], { inside: 'chat', running: { chat: 'one is inside it' } });
+      await closer.closeAgent('chat', how);
+      expect(left()).toEqual([]);
+    }
+  });
 
   it('refuses while it, a helper, or with checkReviewers a reviewer holds unsaved work, and leaves every one running', async () => {
     for (const [holder, how] of [

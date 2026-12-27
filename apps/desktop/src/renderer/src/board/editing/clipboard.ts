@@ -2,9 +2,9 @@
 
 import { BOARD_ITEM_KINDS, DEFAULT_CONNECTOR_LOOK, type BoardItem, type BoardItemKind, type Connector } from '@agent-board/daemon/protocol';
 import { layOutDiagram, parseMermaid, toMermaid } from '@agent-board/daemon/mermaid';
-import { boundsOf } from './snap';
 import { createParamsOf } from '../connectors/endpoints';
 import { shapeData } from '../items/text-style';
+import { boundsOf } from '../../geometry';
 
 /** The clipboard type board items are copied under, beside plain text for other apps. */
 export const BOARD_CLIPBOARD_TYPE = 'application/x-agent-board+json';

@@ -10,8 +10,9 @@ import { keyedQueue } from './keyed-queue.ts';
 import { clusterPlacesFrom, clusterPlacesParam } from './cluster-places.ts';
 import { freeTile, lanesInside } from './shelf-layout.ts';
 import { folderPath } from './repo-zone.ts';
-import { boardPlacer } from './boards.ts';
-import { finiteNumberParam, invalidParams, oneOf, optionalBooleanParam, optionalStringParam, paramsObject, placementsParam, stringParam } from './params.ts';
+import { notAFolder } from './folder-words.ts';
+import { boardPlacer, leastUsedColor } from './boards.ts';
+import { absolutePathParam, colorParam, finiteNumberParam, invalidParams, oneOf, optionalBooleanParam, optionalStringParam, paramsObject, placementsParam, stringParam } from './params.ts';
 import {
   ARRANGE_SPACINGS,
   placementsFrom,
@@ -23,7 +24,6 @@ import {
   DEFAULT_ZONE_SIZE,
   MIN_ZONE_SIZE,
   validZoneFillOpacity,
-  ZONE_COLORS,
   type ArrangeSpacing,
   type ZoneLayoutMode,
   type ZoneLayoutRule,
@@ -38,6 +38,7 @@ import {
 import type { RpcHandlers, RpcMethodError } from './rpc.ts';
 import { zoneHasShells } from './shells.ts';
 import { zoneTrackerParam, type TrackerHost } from './trackers.ts';
+import { isInside } from './user-files.ts';
 
 type ZoneMethods = Pick<
   DaemonMethods,
@@ -145,8 +146,7 @@ export function groupFolder(groupsDir: string, zoneId: string): string {
 
 /** Whether `path` is a group's own folder, or in one: a plain folder the app made, outside git. */
 export function inGroupFolder(groupsDir: string, path: string): boolean {
-  const inside = relative(groupsDir, path);
-  return inside !== '' && !inside.startsWith('..') && !isAbsolute(inside);
+  return isInside(groupsDir, path);
 }
 
 /** The `zones` table, shared by the `zone.*` handlers and the clones they start. */
@@ -208,37 +208,26 @@ export function createZoneTable(
   const selectAll = db.prepare('SELECT * FROM zones ORDER BY rowid');
   const selectOne = db.prepare('SELECT * FROM zones WHERE id = ?');
   const selectCloning = db.prepare('SELECT * FROM zones WHERE clone_repo IS NOT NULL ORDER BY rowid');
-  // A mark counts only while its tile is in the zone: one that moved away, or is gone, is not listed.
-  const selectHandPlaced = db.prepare(
-    `SELECT tile_key FROM zone_hand_placed h WHERE zone_id = ?1 AND (
-       (tile_key LIKE 'agent:%' AND EXISTS (SELECT 1 FROM agents WHERE session_id = substr(h.tile_key, 7) AND zone_id = ?1))
-       OR (tile_key LIKE 'shell:%' AND EXISTS (SELECT 1 FROM shells WHERE id = substr(h.tile_key, 7) AND zone_id = ?1)))
-     ORDER BY placed_at, tile_key`,
-  );
-  const selectMark = db.prepare('SELECT zone_id FROM zone_hand_placed WHERE tile_key = ?');
-  const upsertMark = db.prepare(
-    `INSERT INTO zone_hand_placed (tile_key, zone_id) VALUES (?, ?)
-     ON CONFLICT (tile_key) DO UPDATE SET zone_id = excluded.zone_id, placed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
-  );
-  const deleteMark = db.prepare('DELETE FROM zone_hand_placed WHERE tile_key = ?');
-  const deleteMarkIn = db.prepare('DELETE FROM zone_hand_placed WHERE tile_key = ? AND zone_id = ?');
-  const deleteMarkOutside = db.prepare('DELETE FROM zone_hand_placed WHERE tile_key = ? AND zone_id IS NOT ?');
-  const deleteMarksIn = db.prepare('DELETE FROM zone_hand_placed WHERE zone_id = ?');
-  // A free mark, as a hand mark: it counts only while its tile is in the zone.
-  const selectFree = db.prepare(
-    `SELECT tile_key FROM zone_free_tiles f WHERE zone_id = ?1 AND (
-       (tile_key LIKE 'agent:%' AND EXISTS (SELECT 1 FROM agents WHERE session_id = substr(f.tile_key, 7) AND zone_id = ?1))
-       OR (tile_key LIKE 'shell:%' AND EXISTS (SELECT 1 FROM shells WHERE id = substr(f.tile_key, 7) AND zone_id = ?1)))
-     ORDER BY placed_at, tile_key`,
-  );
-  const selectFreeMark = db.prepare('SELECT zone_id FROM zone_free_tiles WHERE tile_key = ?');
-  const upsertFree = db.prepare(
-    `INSERT INTO zone_free_tiles (tile_key, zone_id) VALUES (?, ?)
-     ON CONFLICT (tile_key) DO UPDATE SET zone_id = excluded.zone_id, placed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
-  );
-  const deleteFree = db.prepare('DELETE FROM zone_free_tiles WHERE tile_key = ?');
-  const deleteFreeOutside = db.prepare('DELETE FROM zone_free_tiles WHERE tile_key = ? AND zone_id IS NOT ?');
-  const deleteFreeIn = db.prepare('DELETE FROM zone_free_tiles WHERE zone_id = ?');
+  const marksIn = (table: 'zone_hand_placed' | 'zone_free_tiles') => ({
+    // A mark counts only while its tile is in the zone: one that moved away, or is gone, is not listed.
+    listed: db.prepare(
+      `SELECT tile_key FROM ${table} m WHERE zone_id = ?1 AND (
+         (tile_key LIKE 'agent:%' AND EXISTS (SELECT 1 FROM agents WHERE session_id = substr(m.tile_key, 7) AND zone_id = ?1))
+         OR (tile_key LIKE 'shell:%' AND EXISTS (SELECT 1 FROM shells WHERE id = substr(m.tile_key, 7) AND zone_id = ?1)))
+       ORDER BY placed_at, tile_key`,
+    ),
+    of: db.prepare(`SELECT zone_id FROM ${table} WHERE tile_key = ?`),
+    put: db.prepare(
+      `INSERT INTO ${table} (tile_key, zone_id) VALUES (?, ?)
+       ON CONFLICT (tile_key) DO UPDATE SET zone_id = excluded.zone_id, placed_at = strftime('%Y-%m-%dT%H:%M:%fZ', 'now')`,
+    ),
+    clear: db.prepare(`DELETE FROM ${table} WHERE tile_key = ?`),
+    clearOutside: db.prepare(`DELETE FROM ${table} WHERE tile_key = ? AND zone_id IS NOT ?`),
+    clearZone: db.prepare(`DELETE FROM ${table} WHERE zone_id = ?`),
+  });
+  const handPlaced = marksIn('zone_hand_placed');
+  const clearHandPlacedIn = db.prepare('DELETE FROM zone_hand_placed WHERE tile_key = ? AND zone_id = ?');
+  const freeTiles = marksIn('zone_free_tiles');
   const insert = db.prepare(
     `INSERT INTO zones (id, repo_root, folder, name, color, x, y, width, height, tracker_provider, tracker_scope,
        tracker_project, clone_repo, clone_path, clone_made_folder, clone_made_owner, spacing, group_folder, trusts_folder, board_id, claude_account, codex_account)
@@ -293,8 +282,8 @@ export function createZoneTable(
     layoutMode: row.layout_mode,
     layoutRule: row.layout_rule,
     lanes: rowLanes(row),
-    handPlaced: row.layout_rule === 'off' ? [] : (selectHandPlaced.all(row.id) as { tile_key: string }[]).map((mark) => mark.tile_key),
-    free: row.lanes_x === null ? [] : (selectFree.all(row.id) as { tile_key: string }[]).map((mark) => mark.tile_key),
+    handPlaced: row.layout_rule === 'off' ? [] : (handPlaced.listed.all(row.id) as { tile_key: string }[]).map((mark) => mark.tile_key),
+    free: row.lanes_x === null ? [] : (freeTiles.listed.all(row.id) as { tile_key: string }[]).map((mark) => mark.tile_key),
     clusterPlaces: clusterPlacesFrom(row.cluster_places),
     folded: row.folded === 1,
     sizedByHand: row.sized_by_hand === 1,
@@ -382,44 +371,41 @@ export function createZoneTable(
     },
     holdsSessions: (id) => (sessionsIn.get(id) as { n: number }).n > 0,
     announce,
-    leastUsedColor() {
-      const uses = new Map((colorUse.all() as { color: string; n: number }[]).map((row) => [row.color, row.n]));
-      return ZONE_COLORS.reduce((best, color) => ((uses.get(color) ?? 0) < (uses.get(best) ?? 0) ? color : best));
-    },
+    leastUsedColor: () => leastUsedColor(colorUse.all()),
     rememberFolder,
     tileMoved(key, zoneId, byHand, at, putBack) {
-      const was = (selectMark.get(key) as { zone_id: string } | undefined)?.zone_id;
+      const was = (handPlaced.of.get(key) as { zone_id: string } | undefined)?.zone_id;
       const row = zoneId === null ? undefined : (selectOne.get(zoneId) as ZoneRow | undefined);
       const ruled = row?.layout_rule;
       const marks = byHand && ruled !== undefined && ruled !== 'off';
       // A move that isn't the user's (pushed clear, undone, laid out) keeps the mark while the tile stays in its zone.
-      if (marks) upsertMark.run(key, zoneId);
-      else if (was !== undefined && was !== zoneId) deleteMark.run(key);
+      if (marks) handPlaced.put.run(key, zoneId);
+      else if (was !== undefined && was !== zoneId) handPlaced.clear.run(key);
       if (was !== undefined && was !== zoneId) announce(was);
       if (zoneId !== null && marks && was !== zoneId) announce(zoneId);
 
       // Its free mark: set or cleared by where the user put it down, or as an undo puts it back (`putBack`), kept through
       // any other move in its zone.
-      const freeWas = (selectFreeMark.get(key) as { zone_id: string } | undefined)?.zone_id;
+      const freeWas = (freeTiles.of.get(key) as { zone_id: string } | undefined)?.zone_id;
       const laned = row !== undefined && row.layout_mode !== 'free' && rowLanes(row) !== null;
       const free = laned && (putBack ?? (byHand && at !== null && freeTile(rowLanes(row), at)));
-      if (free) upsertFree.run(key, zoneId);
-      else if (byHand || putBack !== undefined || freeWas !== zoneId) deleteFree.run(key);
-      const freeNow = (selectFreeMark.get(key) as { zone_id: string } | undefined)?.zone_id;
+      if (free) freeTiles.put.run(key, zoneId);
+      else if (byHand || putBack !== undefined || freeWas !== zoneId) freeTiles.clear.run(key);
+      const freeNow = (freeTiles.of.get(key) as { zone_id: string } | undefined)?.zone_id;
       if (freeWas !== freeNow) {
         if (freeWas !== undefined) announce(freeWas);
         if (freeNow !== undefined) announce(freeNow);
       }
     },
     tileSeen(key, zoneId) {
-      deleteMarkOutside.run(key, zoneId ?? null);
-      deleteFreeOutside.run(key, zoneId ?? null);
+      handPlaced.clearOutside.run(key, zoneId ?? null);
+      freeTiles.clearOutside.run(key, zoneId ?? null);
     },
     dropFree(zoneId) {
-      deleteFreeIn.run(zoneId);
+      freeTiles.clearZone.run(zoneId);
     },
     dropHandPlaced(zoneId, keys) {
-      const changes = keys === undefined ? Number(deleteMarksIn.run(zoneId).changes) : keys.reduce((n, key) => n + Number(deleteMarkIn.run(key, zoneId).changes), 0);
+      const changes = keys === undefined ? Number(handPlaced.clearZone.run(zoneId).changes) : keys.reduce((n, key) => n + Number(clearHandPlacedIn.run(key, zoneId).changes), 0);
       if (changes > 0) announce(zoneId);
       return changes > 0;
     },
@@ -479,8 +465,7 @@ export function zoneHandlers<Context>(
     'zone.list': () => zones.list(),
     'zone.add': async (params) => {
       const fields = paramsObject(params);
-      const path = stringParam(fields, 'path');
-      if (!isAbsolute(path)) throw invalidParams(`path must be absolute, got ${path}`);
+      const path = absolutePathParam(fields, 'path');
       const look = newZoneParams(fields, zones);
       const found = await zoneFolder(path);
       const tracker = await checkedTracker(fields, trackers);
@@ -559,8 +544,7 @@ export function zoneHandlers<Context>(
     'zone.setDefaultRepo': async (params) => {
       const fields = paramsObject(params);
       const id = stringParam(fields, 'id');
-      const path = fields.path === null ? null : stringParam(fields, 'path');
-      if (path !== null && !isAbsolute(path)) throw invalidParams(`path must be absolute, got ${path}`);
+      const path = fields.path === null ? null : absolutePathParam(fields, 'path');
       return queue(`zone ${id}`, async () => {
         const zone = zones.get(id);
         if (zone.repoRoot !== null) throw invalidParams(`${zone.name} is bound to a repo already: its agents start there`);
@@ -649,8 +633,7 @@ export function zoneHandlers<Context>(
       const id = stringParam(fields, 'id');
       const name = optionalStringParam(fields, 'name')?.trim();
       if (name === '') throw invalidParams('name must not be blank');
-      const color = optionalStringParam(fields, 'color')?.toLowerCase();
-      if (color !== undefined && !/^#[0-9a-f]{6}$/.test(color)) throw invalidParams(`color must be #rrggbb, got ${color}`);
+      const color = fields.color === undefined ? undefined : colorParam(fields);
       const fillOpacity = fields.fillOpacity;
       if (fillOpacity !== undefined && fillOpacity !== null && !validZoneFillOpacity(fillOpacity)) {
         throw invalidParams(`fillOpacity must be a whole percent from 0 to 40 in steps of 2, or null, got ${String(fillOpacity)}`);
@@ -675,19 +658,15 @@ export function zoneHandlers<Context>(
       const id = stringParam(fields, 'id');
       const name = stringParam(fields, 'name').trim();
       if (name === '') throw invalidParams('name must not be blank');
-      const color = stringParam(fields, 'color').toLowerCase();
-      if (!/^#[0-9a-f]{6}$/.test(color)) throw invalidParams(`color must be #rrggbb, got ${color}`);
+      const color = colorParam(fields);
       const fillOpacity = fields.fillOpacity;
       if (fillOpacity !== null && !validZoneFillOpacity(fillOpacity)) throw invalidParams(`fillOpacity must be a valid percent or null, got ${String(fillOpacity)}`);
       const layout = layoutParams(fields);
-      const defaultRepo = fields.defaultRepo === null ? null : stringParam(fields, 'defaultRepo');
-      if (defaultRepo !== null && !isAbsolute(defaultRepo)) throw invalidParams(`defaultRepo must be absolute, got ${defaultRepo}`);
+      const defaultRepo = fields.defaultRepo === null ? null : absolutePathParam(fields, 'defaultRepo');
       const tracker = zoneTrackerParam(fields);
-      const repoRoot = fields.repoRoot === undefined || fields.repoRoot === null ? null : stringParam(fields, 'repoRoot');
-      if (repoRoot !== null && !isAbsolute(repoRoot)) throw invalidParams(`repoRoot must be absolute, got ${repoRoot}`);
+      const repoRoot = fields.repoRoot === undefined || fields.repoRoot === null ? null : absolutePathParam(fields, 'repoRoot');
       const boundFolder = optionalStringParam(fields, 'folder') ?? '';
-      const ownFolder = fields.groupFolder === undefined || fields.groupFolder === null ? null : stringParam(fields, 'groupFolder');
-      if (ownFolder !== null && !isAbsolute(ownFolder)) throw invalidParams(`groupFolder must be absolute, got ${ownFolder}`);
+      const ownFolder = fields.groupFolder === undefined || fields.groupFolder === null ? null : absolutePathParam(fields, 'groupFolder');
       // A snapshot from before zones had a spacing is of a zone laid out at normal's gaps, as the migration keeps those.
       const spacing = fields.spacing === undefined ? 'normal' : oneOf(fields, 'spacing', ARRANGE_SPACINGS);
       const layoutMode = fields.layoutMode === undefined ? 'free' : oneOf(fields, 'layoutMode', ZONE_LAYOUT_MODES);
@@ -757,8 +736,7 @@ export function newZoneParams(
   });
   const name = optionalStringParam(fields, 'name')?.trim();
   if (name === '') throw invalidParams('name must not be blank');
-  const color = fields.color === undefined ? zones.leastUsedColor() : stringParam(fields, 'color').toLowerCase();
-  if (!/^#[0-9a-f]{6}$/.test(color)) throw invalidParams(`color must be #rrggbb, got ${color}`);
+  const color = fields.color === undefined ? zones.leastUsedColor() : colorParam(fields);
   return { ...layout, name, color, trustsFolder: optionalBooleanParam(fields, 'trustsFolder') === true, boardId: optionalStringParam(fields, 'boardId') };
 }
 
@@ -781,12 +759,9 @@ function stillCloning(zone: Zone): RpcMethodError {
  * the real repo root, and the folder is its path inside that root ('' when the folder is the root).
  */
 export async function resolveZoneFolder(path: string): Promise<{ repoRoot: string; folder: string }> {
-  const real = await realpath(path).catch(() => undefined);
-  if (real === undefined || !(await stat(real)).isDirectory()) throw invalidParams(`${path} is not a folder`);
-  const toplevel = await gitToplevel(real);
-  if (toplevel === null) throw invalidParams(`${path} is not inside a git repository`);
-  const repoRoot = await realpath(toplevel);
-  return { repoRoot, folder: relative(repoRoot, real).split(sep).join('/') };
+  const found = await zoneFolder(path);
+  if (found.repoRoot === null) throw invalidParams(`${path} is not inside a git repository`);
+  return { repoRoot: found.repoRoot, folder: found.folder };
 }
 
 /**
@@ -795,9 +770,11 @@ export async function resolveZoneFolder(path: string): Promise<{ repoRoot: strin
  */
 export async function zoneFolder(path: string): Promise<{ path: string; repoRoot: string; folder: string } | { path: string; repoRoot: null }> {
   const real = await realpath(path).catch(() => undefined);
-  if (real === undefined || !(await stat(real)).isDirectory()) throw invalidParams(`${path} is not a folder`);
-  if ((await gitToplevel(real)) === null) return { path: real, repoRoot: null };
-  return { path: real, ...(await resolveZoneFolder(real)) };
+  if (real === undefined || !(await stat(real)).isDirectory()) throw invalidParams(notAFolder(path));
+  const toplevel = await gitToplevel(real);
+  if (toplevel === null) return { path: real, repoRoot: null };
+  const repoRoot = await realpath(toplevel);
+  return { path: real, repoRoot, folder: relative(repoRoot, real).split(sep).join('/') };
 }
 
 /**

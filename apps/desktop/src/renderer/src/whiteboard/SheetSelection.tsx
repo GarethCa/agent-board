@@ -1,8 +1,7 @@
 import { useStore, type ReactFlowState } from '@xyflow/react';
 import { kindOf, SelectionFrame, selectionLabel, type SelectedKind } from '../board/editing/SelectionOverlays';
-import { boundsOf } from '../board/editing/snap';
 import { boundsOnBoard } from '../board/items/items';
-import type { Rect } from '../geometry';
+import { boundsOf, type Rect } from '../geometry';
 
 const SHEET_KINDS: Readonly<Record<string, SelectedKind>> = { pen: 'pen', section: 'section', agent: 'chip', block: 'block' };
 

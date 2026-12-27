@@ -9,7 +9,7 @@ the default way a piece of work shows on the board, whether or not an issue is b
 that has no ticket is a poor name. The word also borrows from elsewhere in the tech industry, where a ticket means an
 issue in a tracker. So the object gets a name of its own: a **huddle**. The user chose it (2 December 2026).
 
-This supersedes the "ticket tile" wording of the decision in ADR 0011 (its "Ticket tiles" section, now "Huddles").
+This supersedes the "ticket tile" wording of the decision in ADR 0011 (its "Ticket tiles" section, now [Huddles](../reference/crews.md#huddles)).
 Nothing else in that decision changes: a huddle's chat, helpers, board and watches work as they did.
 
 ## Decision
@@ -48,6 +48,9 @@ Nothing else in that decision changes: a huddle's chat, helpers, board and watch
   its file's text, matching names as the library does (in any case, trimmed). A prefab the user saved as Plain agent
   would hide behind the built-in, so it takes the first free name of Plain agent (saved), Plain agent (saved 2) and on,
   and what named it follows. As above, the old name is not kept as an alias.
+- **The menus don't list the built-ins of one agent.** The ▾ beside a zone's + Agent opens on New agent, whose card
+  starts both already: Plain agent by its kind, and Just the chat as a Huddle in the implementer role. Both prefabs stay
+  in the Crew library, the CLI and the tools, and a prefab of one agent the user saved is still listed.
 
 ## Considered and rejected
 

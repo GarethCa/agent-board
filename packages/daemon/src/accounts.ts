@@ -4,6 +4,7 @@ import { randomUUID } from 'node:crypto';
 import { isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { BoardConnection } from './board.ts';
+import { transaction } from './db-transaction.ts';
 import { invalidParams } from './params.ts';
 import { HARNESS_LABELS, type Account, type DaemonEvent, type DaemonMethods, type Harness } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
@@ -88,14 +89,7 @@ export function createAccounts(db: DatabaseSync, broadcast: (event: DaemonEvent)
     mark.run(id);
   };
   const inTransaction = (change: () => void) => {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      change();
-      db.exec('COMMIT');
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
+    transaction(db, change);
     broadcast({ type: 'accounts.updated', accounts: list() });
   };
 

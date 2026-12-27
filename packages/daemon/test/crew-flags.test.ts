@@ -183,12 +183,17 @@ const FINISHED_AT = '2026-11-12T21:00:00.000Z';
 
 const settle = () => new Promise((resolve) => setImmediate(resolve));
 
+/** Lets the gather time pass, and what it sets off be typed. */
+const tellNow = async (b: ReturnType<typeof board>) => {
+  b.clock.advance(CREW_FLAG_GATHER_MS);
+  await settle();
+};
+
 describe('crew flags', () => {
   it.each<AgentState>(['running', 'thinking', 'needs-permission', 'handing-off', 'starting'])('leave a lead %s alone', async (state) => {
     const b = board(state);
     b.flag('crew-1', 'PR #12 is ready for review');
-    b.clock.advance(CREW_FLAG_GATHER_MS);
-    await settle();
+    await tellNow(b);
     expect(b.told).toEqual([]);
   });
 
@@ -196,8 +201,7 @@ describe('crew flags', () => {
     const b = board('idle');
     b.flag('crew-1', 'PR #12 is ready for review');
     b.close();
-    b.clock.advance(CREW_FLAG_GATHER_MS);
-    await settle();
+    await tellNow(b);
     expect(b.told).toEqual([]);
     expect(b.clock.pending()).toBe(0);
   });
@@ -205,8 +209,7 @@ describe('crew flags', () => {
   it.each<AgentState>(['idle', 'waiting', 'scheduled', 'on-command', 'failed'])('wake a lead %s at its prompt, without waiting for its next update', async (state) => {
     const b = board(state);
     b.flag('crew-1', 'PR #12 is ready for review');
-    b.clock.advance(CREW_FLAG_GATHER_MS);
-    await settle();
+    await tellNow(b);
     expect(b.told).toEqual([expect.stringMatching(/crew crew-1 \(agent:crew-1\) needs you: PR #12 is ready for review/)]);
   });
 
@@ -220,8 +223,7 @@ describe('crew flags', () => {
     await settle();
     expect(b.told).toEqual([]);
 
-    b.clock.advance(CREW_FLAG_GATHER_MS);
-    await settle();
+    await tellNow(b);
     expect(b.told).toHaveLength(1);
     expect(b.told[0]).toContain('needs you: PR #12 is ready for review');
     expect(b.told[0]).toContain('needs you: asks: Postgres or SQLite?');
@@ -232,8 +234,7 @@ describe('crew flags', () => {
     b.helperFlag('builder', 'PR #12 is ready for review', LEAD);
     b.helperFlag('deeper', 'asks: which colour?', 'builder');
     b.helperFlag('outside', 'Blocked on the fixture', null);
-    b.clock.advance(CREW_FLAG_GATHER_MS);
-    await settle();
+    await tellNow(b);
     expect(b.told).toHaveLength(1);
     for (const reason of ['PR #12 is ready for review', 'asks: which colour?', 'Blocked on the fixture']) expect(b.told[0]).toContain(`needs you: ${reason}`);
   });
@@ -243,8 +244,7 @@ describe('crew flags', () => {
     b.flag('crew-1', 'PR #12 is ready for review');
     b.clock.advance(CREW_FLAG_GATHER_MS);
     b.flag('crew-2', 'Blocked on the fixture');
-    b.clock.advance(CREW_FLAG_GATHER_MS);
-    await settle();
+    await tellNow(b);
     expect(b.told).toEqual([]);
 
     b.lead('idle');
@@ -258,8 +258,7 @@ describe('crew flags', () => {
     const b = board('idle');
     b.answerWith(() => Promise.resolve({ started: false, reason: 'you were typing in its terminal', busy: true }));
     b.flag('crew-1', 'Which fixture?');
-    b.clock.advance(CREW_FLAG_GATHER_MS);
-    await settle();
+    await tellNow(b);
     expect(b.told).toHaveLength(1);
 
     b.answerWith(() => Promise.resolve({ started: true }));
@@ -279,8 +278,7 @@ describe('crew flags', () => {
     b.flag('crew-1', 'First');
     b.clock.advance(CREW_FLAG_GATHER_MS);
     b.flag('crew-2', 'Second');
-    b.clock.advance(CREW_FLAG_GATHER_MS);
-    await settle();
+    await tellNow(b);
     expect(b.told).toHaveLength(1);
 
     b.answerWith(() => Promise.resolve({ started: true }));
@@ -299,26 +297,22 @@ describe('crew flags', () => {
     it('wakes a lead at its prompt with the line it finished on', async () => {
       const b = board('idle');
       b.finish('crew-1', 'PR #12 opened, ready for review');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toEqual([expect.stringMatching(/crew crew-1 \(agent:crew-1\) finished: PR #12 opened, ready for review/)]);
     });
 
     it('is told once, and again only after a new prompt and a new finish', async () => {
       const b = board('idle');
       b.finish('crew-1', 'Done');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       b.lead('idle');
       b.finish('crew-1', 'Done');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toHaveLength(1);
 
       b.prompt('crew-1');
       b.finish('crew-1', 'Done again', 'idle', '2026-11-12T22:00:00.000Z');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toHaveLength(2);
       expect(b.told[1]).toContain('finished: Done again');
     });
@@ -326,13 +320,11 @@ describe('crew flags', () => {
     it('waits for the crew member to come to rest at its prompt', async () => {
       const b = board('idle');
       b.finish('crew-1', 'Handed off', 'handing-off');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toEqual([]);
 
       b.finish('crew-1', 'Handed off', 'idle');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toHaveLength(1);
     });
 
@@ -340,8 +332,7 @@ describe('crew flags', () => {
       const b = board('idle');
       b.finish('crew-1', 'Merged');
       b.flag('crew-2', 'Blocked on the fixture');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toHaveLength(1);
       expect(b.told[0]).toContain('finished: Merged');
       expect(b.told[0]).toContain('needs you: Blocked on the fixture');
@@ -350,8 +341,7 @@ describe('crew flags', () => {
     it('waits for a lead mid-turn to end it', async () => {
       const b = board('running');
       b.finish('crew-1', 'Merged');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toEqual([]);
       b.lead('idle');
       await settle();
@@ -381,16 +371,14 @@ describe('crew flags', () => {
     it('is not told of a member a running crew drives', async () => {
       const b = board('idle', new Set(['crew-1']));
       b.finish('crew-1', 'Handed off');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toEqual([]);
     });
 
     it('is not told to a lead its flags never reach, as the Captain', async () => {
       const b = board('idle');
       b.finish('crew-1', 'Merged', 'idle', FINISHED_AT, null);
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toEqual([]);
     });
 
@@ -399,8 +387,7 @@ describe('crew flags', () => {
       const b = board('idle', new Set(), [before]);
       b.finish('crew-1', 'Merged');
       b.lead('idle');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toEqual([]);
     });
 
@@ -409,8 +396,7 @@ describe('crew flags', () => {
       b.prompt('crew-1');
       b.sent('crew-1', LEAD);
       b.finish('crew-1', 'Handed off to you');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toEqual([]);
     });
 
@@ -419,8 +405,7 @@ describe('crew flags', () => {
       b.prompt('crew-1');
       b.sent('crew-1', 'someone-else');
       b.finish('crew-1', 'First');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toHaveLength(1);
 
       b.prompt('crew-1');
@@ -429,8 +414,7 @@ describe('crew flags', () => {
       b.set(agentOf('crew-1', { spawnedBy: LEAD, name: 'crew crew-1' }));
       b.prompt('crew-1');
       b.finish('crew-1', 'Second', 'idle', '2026-11-12T22:00:00.000Z');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toHaveLength(2);
       expect(b.told[1]).toContain('finished: Second');
     });
@@ -442,8 +426,7 @@ describe('crew flags', () => {
       // A checked hand-off that settles while the member is still in that turn tells its finish.
       b.sent('crew-1', LEAD, handingOff);
       b.finish('crew-1', 'First');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toEqual([]);
 
       // One that settles only once the member is in a later turn tells nothing of that turn's finish.
@@ -452,8 +435,7 @@ describe('crew flags', () => {
       expect(later).not.toBe(handingOff);
       b.sent('crew-1', LEAD, handingOff);
       b.finish('crew-1', 'Second', 'idle', '2026-11-12T22:00:00.000Z');
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
+      await tellNow(b);
       expect(b.told).toHaveLength(1);
       expect(b.told[0]).toContain('finished: Second');
     });
@@ -470,11 +452,6 @@ describe('crew flags', () => {
 
   describe('caught news', () => {
     const later = '2026-11-12T22:00:00.000Z';
-    const tellNow = async (b: ReturnType<typeof board>) => {
-      b.clock.advance(CREW_FLAG_GATHER_MS);
-      await settle();
-    };
-
     it.each([
       ['done', 'finished: PR #12 is open'],
       ['needs-input', 'needs you: PR #12 is open'],
@@ -668,12 +645,6 @@ describe('crew flags', () => {
 });
 
 describe('an orchestrator subscribed to its crew', () => {
-  const settle = () => new Promise((resolve) => setImmediate(resolve));
-  const tellNow = async (b: ReturnType<typeof board>) => {
-    b.clock.advance(CREW_FLAG_GATHER_MS);
-    await settle();
-  };
-
   it('has a flag and a finish as events, at once and mid-turn, and never typed as well', async () => {
     const store = eventStore(['crew-stuck', 'crew-done']);
     const b = board('running', undefined, undefined, store);

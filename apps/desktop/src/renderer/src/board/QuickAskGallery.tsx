@@ -16,7 +16,8 @@ const QUESTIONS: AskQuestion[] = [
   { question: 'Anything else I should know?', options: [], freeText: true },
 ];
 
-const ask = (questions: AskQuestion[], answers: (AskAnswer | null)[], fields: Partial<AgentAsk> = {}): AgentAsk => ({
+/** An ask through the board, as the daemon keeps it. */
+export const ask = (questions: AskQuestion[], answers: (AskAnswer | null)[], fields: Partial<AgentAsk> = {}): AgentAsk => ({
   id: 'gallery-ask',
   question: questions[0]!.question,
   options: questions[0]!.options,
@@ -125,7 +126,7 @@ const claudePrompt = (fields: Partial<PermissionPrompt>): PermissionPrompt => ({
   plan: null,
   ...fields,
 });
-const dialogPrompt = (questions: PromptQuestion[], dialog: Partial<PromptDialog> = {}) =>
+export const dialogPrompt = (questions: PromptQuestion[], dialog: Partial<PromptDialog> = {}) =>
   claudePrompt({ questions, toolInput: { questions }, dialog: { answers: questions.map(() => null), sentAt: null, keptOpen: false, ...dialog } }) as DialogPrompt;
 const PLAN_PROMPT = claudePrompt({ id: 'gallery-plan', toolName: 'ExitPlanMode', toolInput: { plan: PLAN }, plan: PLAN, sessionGrant: 'auto mode' });
 const PLANNER: Agent = { ...galleryAgent('waiting'), sessionId: 'gallery-planner', name: 'Pick a cache', permissions: [PLAN_PROMPT], ask: null, muted: false };

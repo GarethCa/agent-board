@@ -5,7 +5,7 @@ import { expect } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, checkoutChip, launch, openSubmenu, pickCheckout, pickInChip, screen, spawnAgent, tile, tileGroup, TURN_MS, zoneNamed } from './agent-helpers.ts';
+import { agents, checkoutChip, launch, openSubmenu, pickCheckout, pickInChip, screen, spawnAgent, tile, TURN_MS, zoneNamed } from './agent-helpers.ts';
 import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { showTileParts } from './settings-helpers.ts';
@@ -20,8 +20,9 @@ test('a zone’s role template starts a reviewer on a detached checkout of the b
     await browseForZone(window);
     const zone = zoneNamed(window, 'monorepo');
 
-    // The zone's ⋯ › Role templates…: the app's own until edited, as this repo has no worker prompts.
+    // The zone's ⋯ › Agents in this zone › Role templates…: the app's own until edited, as this repo has no worker prompts.
     await zone.getByRole('button', { name: 'Zone options' }).click();
+    await openSubmenu(window, 'Agents in this zone');
     await window.getByRole('menuitem', { name: /Role templates…/ }).click();
     const templates = window.getByRole('dialog', { name: 'Role templates' });
     await expect(templates.getByRole('tab', { name: 'Implementer' })).toHaveAttribute('aria-selected', 'true');
@@ -72,10 +73,11 @@ test('a zone’s role template starts a reviewer on a detached checkout of the b
     // It began with the zone's template, filled in.
     await reviewerTile.dblclick();
     await expect(screen(window)).toContainText(`> Review ${implementer!.branch}`);
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
 
     // Reset to the repo's puts the Reviewer template back to its seed, here the app's own.
     await zone.getByRole('button', { name: 'Zone options' }).click();
+    await openSubmenu(window, 'Agents in this zone');
     await window.getByRole('menuitem', { name: /Role templates…/ }).click();
     await templates.getByRole('tab', { name: 'Reviewer', exact: true }).click();
     await expect(editor).toHaveValue('Review {{branch}}');
@@ -121,6 +123,7 @@ test('an agent started in a named role shows the name on its badge, and its zone
 
     // The zone's Role templates now list it, empty until saved.
     await zone.getByRole('button', { name: 'Zone options' }).click();
+    await openSubmenu(window, 'Agents in this zone');
     await window.getByRole('menuitem', { name: /Role templates…/ }).click();
     const templates = window.getByRole('dialog', { name: 'Role templates' });
     await templates.getByRole('tab', { name: 'designer' }).click();
@@ -150,7 +153,7 @@ test('a running agent takes a role from its tile menu at once, orchestrator amon
     // ⋯ › Settings › Role ▸ ticks its own (None), and a pick is the agent's role at once.
     const pick = async (role: string) => {
       await agentTile.getByRole('button', { name: 'More', exact: true }).click();
-      await openSubmenu(window, tileGroup('Settings'));
+      await openSubmenu(window, 'Agent');
       await openSubmenu(window, 'Role');
       await window.getByRole('menuitem', { name: role, exact: true }).click();
     };
@@ -187,7 +190,7 @@ test("Role ▸ With its template ▸ gives a running agent the role and sends it
     const agentTile = tile(window).filter({ hasText: 'Plan the release' });
 
     await agentTile.getByRole('button', { name: 'More', exact: true }).click();
-    await openSubmenu(window, tileGroup('Settings'));
+    await openSubmenu(window, 'Agent');
     await openSubmenu(window, 'Role');
     // The Role menu under it has an Implementer row of its own, which gives the role without the template. The row is
     // picked with Enter, not a click: the agent's turn changes its tile meanwhile, and the menus hung from it can move

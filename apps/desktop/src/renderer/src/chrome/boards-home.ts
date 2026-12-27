@@ -1,6 +1,7 @@
 import { AGENT_TILE_SIZE, isClosed } from '@agent-board/daemon/board-layout';
 import { needsYouNow, type Agent, type AgentState, type Board, type NeedsYouShows, type Shell, type Zone } from '@agent-board/daemon/protocol';
 import { drawnIn, heldInCard } from '../board/tiles';
+import { sameItems } from '../same-items';
 import { binding, isActive, pressed, type KeyPress, type PressOptions } from '../keys/registry';
 import { boardDigit } from './boards-menu';
 import { boardOf } from '../../../shared/session-board';
@@ -53,10 +54,9 @@ export function listsByBoard(boardIds: readonly string[], lists: BoardLists): Ma
  * board nothing changed on keeps its slice, and its card's map is not drawn again.
  */
 export function keepUnchanged(previous: ReadonlyMap<string, BoardLists>, next: Map<string, BoardLists>): Map<string, BoardLists> {
-  const same = (a: readonly unknown[], b: readonly unknown[]) => a.length === b.length && a.every((item, index) => item === b[index]);
   for (const [id, slice] of next) {
     const before = previous.get(id);
-    if (before !== undefined && same(before.agents, slice.agents) && same(before.shells, slice.shells) && same(before.zones, slice.zones)) next.set(id, before);
+    if (before !== undefined && sameItems(before.agents, slice.agents) && sameItems(before.shells, slice.shells) && sameItems(before.zones, slice.zones)) next.set(id, before);
   }
   return next;
 }
@@ -175,7 +175,7 @@ export function homeKey(press: KeyPress, focus: HomeFocus, boards: readonly Boar
   if (press.key === 'Escape') return focus.in === 'rename' ? { do: 'stay' } : focus.in === 'search' && focus.text !== '' ? { do: 'clear' } : { do: 'close' };
   if (focus.in === 'rename') return undefined;
   if (pressed('move.allBoards', press, options)) return { do: 'close' };
-  const picked = isActive(binding('move.board'), options.extended, options.simplified) ? boardDigit(boards, press, options.isMac) : undefined;
+  const picked = isActive(binding('move.board'), options.extended) ? boardDigit(boards, press, options.isMac) : undefined;
   if (picked !== undefined) return { do: 'show', board: picked };
   if (press.key === 'Enter' && focus.in === 'search' && shown[0] !== undefined) return { do: 'show', board: shown[0] };
   return undefined;

@@ -56,28 +56,56 @@ function dropped(nodes: readonly BoardNode[], id: string, spot: { x: number; y: 
   return shown(nodes.map((node) => (node.id === id ? { ...byHand(node), position: spot } : node)));
 }
 
+const randomTiles = (next: () => number, length: number) =>
+  Array.from({ length }, (_, index) => shell(`t${index}`, 'z', { x: Math.round(next() * 1200), y: Math.round(next() * 800), z: 0 }));
+
+/**
+ * On each of 300 seeded boards from `build`, puts its tile or item `id` down at a random spot where the room `footprint`
+ * gives it is clear of all else, and draws again with `drop`. Returns where it moved, or landed on something.
+ */
+function putDownAtRandom(
+  build: (next: () => number) => { nodes: BoardNode[]; id: string },
+  drop: (nodes: BoardNode[], id: string, spot: { x: number; y: number }) => BoardNode[],
+  footprint: (rect: Rect) => Rect = (rect) => rect,
+): string[] {
+  const failures: string[] = [];
+  for (let seed = 1; seed <= 300; seed++) {
+    const next = random(seed);
+    const { nodes, id } = build(next);
+    const drawn = shown(nodes);
+    const moving = drawn.find((node) => node.id === id)!;
+    const others = drawn.filter((node) => node.parentId === 'z' && node.id !== id).map(rectOf);
+    let spot: { x: number; y: number } | undefined;
+    for (let tries = 0; tries < 200 && spot === undefined; tries++) {
+      const at = { x: Math.round(next() * 1500), y: Math.round(next() * 1000) };
+      const room = footprint({ ...at, width: moving.width!, height: moving.height! });
+      if (!others.some((other) => crowded(room, other))) spot = at;
+    }
+    if (spot === undefined) continue;
+
+    const again = drop(nodes, id, spot);
+
+    const now = again.find((node) => node.id === id)!;
+    const under = again.filter((node) => node.parentId === 'z' && node.id !== id && overlapping(rectOf(now), rectOf(node)));
+    if (now.position.x !== spot.x || now.position.y !== spot.y) failures.push(`seed ${seed}: put at ${JSON.stringify(spot)}, drawn at ${JSON.stringify(now.position)}`);
+    if (under.length > 0) failures.push(`seed ${seed}: on top of ${under.map((node) => node.id).join(', ')}`);
+  }
+  return failures;
+}
+
 describe('an item put down clear of everything drawn, in a zone with an expanded tile', () => {
   for (const kind of KINDS) {
     for (const [fold, size] of [['folded', FOLDED], ['unfolded', OPEN]] as const) {
-      it(`a ${kind}, ${fold}, below the expanded tile stays where it was put`, () => {
+      it.each<{ side: string; other: { x: number; y: number }; spotBy: (tile: Rect) => { x: number; y: number } }>([
         // Another item under the expanded tile puts the rows below it in its way, so they are pushed down as a block.
-        const put = item('a', kind, 40, 200, size.width, size.height);
-        const nodes = board([put, item('b', 'note', ZONE_PADDING, ZONE_PADDING + 300, OPEN.width, OPEN.height)]);
-        const tile = rectOf(shown(nodes).find((node) => node.id === wide)!);
-        const spot = { x: tile.x, y: tile.y + tile.height + 2 * TILE_GAP };
-
-        const again = dropped(nodes, itemNode(put).id, spot);
-
-        expect(again.find((node) => node.id === itemNode(put).id)!.position).toEqual(spot);
-        expect(again.filter((node) => node.parentId === 'z' && node.id !== itemNode(put).id).some((node) => overlapping(rectOf(node), { ...spot, ...size }))).toBe(false);
-      });
-
-      it(`a ${kind}, ${fold}, right of the expanded tile stays where it was put`, () => {
+        { side: 'below', other: { x: ZONE_PADDING, y: ZONE_PADDING + 300 }, spotBy: (tile) => ({ x: tile.x, y: tile.y + tile.height + 2 * TILE_GAP }) },
         // Another item under the expanded tile, right of its compact spot, puts what is right of it in its way.
+        { side: 'right of', other: { x: ZONE_PADDING + 300, y: ZONE_PADDING + 40 }, spotBy: (tile) => ({ x: tile.x + tile.width + 2 * TILE_GAP, y: tile.y }) },
+      ])(`a ${kind}, ${fold}, $side the expanded tile stays where it was put`, ({ other, spotBy }) => {
         const put = item('a', kind, 40, 200, size.width, size.height);
-        const nodes = board([put, item('b', 'note', ZONE_PADDING + 300, ZONE_PADDING + 40, OPEN.width, OPEN.height)]);
+        const nodes = board([put, item('b', 'note', other.x, other.y, OPEN.width, OPEN.height)]);
         const tile = rectOf(shown(nodes).find((node) => node.id === wide)!);
-        const spot = { x: tile.x + tile.width + 2 * TILE_GAP, y: tile.y };
+        const spot = spotBy(tile);
 
         const again = dropped(nodes, itemNode(put).id, spot);
 
@@ -88,33 +116,13 @@ describe('an item put down clear of everything drawn, in a zone with an expanded
   }
 
   it('stays where it was put, and on top of nothing, wherever it is put among other items and tiles', () => {
-    const failures: string[] = [];
-    for (let seed = 1; seed <= 300; seed++) {
-      const next = random(seed);
+    const failures = putDownAtRandom((next) => {
       const items = Array.from({ length: 4 }, (_, index) => {
         const size = next() < 0.5 ? FOLDED : OPEN;
         return free(item(`i${index}`, KINDS[index % 3]!, Math.round(next() * 1200), Math.round(next() * 800), size.width, size.height));
       });
-      const tiles = Array.from({ length: 3 }, (_, index) => shell(`t${index}`, 'z', { x: Math.round(next() * 1200), y: Math.round(next() * 800), z: 0 }));
-      const nodes = board(items, tiles);
-      const id = itemNode(items[0]!).id;
-      const drawn = shown(nodes);
-      const moving = drawn.find((node) => node.id === id)!;
-      const others = drawn.filter((node) => node.parentId === 'z' && node.id !== id).map(rectOf);
-      let spot: { x: number; y: number } | undefined;
-      for (let tries = 0; tries < 200 && spot === undefined; tries++) {
-        const at = { x: Math.round(next() * 1500), y: Math.round(next() * 1000) };
-        if (!others.some((rect) => crowded({ ...at, width: moving.width!, height: moving.height! }, rect))) spot = at;
-      }
-      if (spot === undefined) continue;
-
-      const again = dropped(nodes, id, spot);
-
-      const now = again.find((node) => node.id === id)!;
-      const under = again.filter((node) => node.parentId === 'z' && node.id !== id && overlapping(rectOf(now), rectOf(node)));
-      if (now.position.x !== spot.x || now.position.y !== spot.y) failures.push(`seed ${seed}: put at ${JSON.stringify(spot)}, drawn at ${JSON.stringify(now.position)}`);
-      if (under.length > 0) failures.push(`seed ${seed}: on top of ${under.map((node) => node.id).join(', ')}`);
-    }
+      return { nodes: board(items, randomTiles(next, 3)), id: itemNode(items[0]!).id };
+    }, dropped);
     expect(failures).toEqual([]);
   });
 
@@ -143,7 +151,7 @@ describe('an item put down clear of everything drawn, in a zone with an expanded
   });
 
   it('a row of tiles, each with the note gathered below it, moves as one: no tile out of line, no note left behind', () => {
-    // As a Clean up leaves them: each tile's top under the expanded tile, its note below it.
+    // As a tidy leaves them: each tile's top under the expanded tile, its note below it.
     const row = [0, 1, 2, 3].map((index) => shell(`d${index}`, 'z', { x: ZONE_PADDING + index * 300, y: 520, z: 0 }));
     const notes = row.map((tile, index) => ({ ...item(`n${index}`, 'agent-note', tile.position!.x, 750, 200, 100), data: { gatheredTo: `agent:${tile.id}` } }));
     const nodes = board(notes, row);
@@ -192,32 +200,15 @@ describe('a tile put down clear of everything drawn, with an expanded tile open'
   });
 
   it('in a zone, wherever it is put among items and tiles, stays there on top of nothing', () => {
-    const failures: string[] = [];
-    for (let seed = 1; seed <= 300; seed++) {
-      const next = random(seed);
-      const items = Array.from({ length: 3 }, (_, index) => item(`i${index}`, KINDS[index % 3]!, Math.round(next() * 1200), Math.round(next() * 800), FOLDED.width, FOLDED.height));
-      const tiles = Array.from({ length: 4 }, (_, index) => shell(`t${index}`, 'z', { x: Math.round(next() * 1200), y: Math.round(next() * 800), z: 0 }));
-      const nodes = board(items, tiles);
-      const id = tileNodeId('shell', 't0');
-      const drawn = shown(nodes);
-      const moving = drawn.find((node) => node.id === id)!;
-      const others = drawn.filter((node) => node.parentId === 'z' && node.id !== id).map(rectOf);
-      let spot: { x: number; y: number } | undefined;
-      for (let tries = 0; tries < 200 && spot === undefined; tries++) {
-        const at = { x: Math.round(next() * 1500), y: Math.round(next() * 1000) };
-        // With the room above a tile for its subagents.
-        const rect = { ...rectOf({ ...moving, position: at }), y: at.y - PERCH_ROOM, height: moving.height! + PERCH_ROOM };
-        if (!others.some((other) => crowded(rect, other))) spot = at;
-      }
-      if (spot === undefined) continue;
-
-      const again = drawnAgain(putDown(nodes, id, spot), new Set([id]));
-
-      const now = again.find((node) => node.id === id)!;
-      const under = again.filter((node) => node.parentId === 'z' && node.id !== id && overlapping(rectOf(now), rectOf(node)));
-      if (now.position.x !== spot.x || now.position.y !== spot.y) failures.push(`seed ${seed}: put at ${JSON.stringify(spot)}, drawn at ${JSON.stringify(now.position)}`);
-      if (under.length > 0) failures.push(`seed ${seed}: on top of ${under.map((node) => node.id).join(', ')}`);
-    }
+    const failures = putDownAtRandom(
+      (next) => {
+        const items = Array.from({ length: 3 }, (_, index) => item(`i${index}`, KINDS[index % 3]!, Math.round(next() * 1200), Math.round(next() * 800), FOLDED.width, FOLDED.height));
+        return { nodes: board(items, randomTiles(next, 4)), id: tileNodeId('shell', 't0') };
+      },
+      (nodes, id, spot) => drawnAgain(putDown(nodes, id, spot), new Set([id])),
+      // With the room above a tile for its subagents.
+      (rect) => ({ ...rect, y: rect.y - PERCH_ROOM, height: rect.height + PERCH_ROOM }),
+    );
     expect(failures).toEqual([]);
   });
 

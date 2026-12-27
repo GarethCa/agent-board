@@ -24,7 +24,7 @@ export type BoardState =
   // Where a zone's arrange puts its items of `kind`.
   | { type: 'zonePlacement'; kind: ArrangeItemKind; placement: ArrangePlacement }
   | { type: 'zoneGroup'; group: DissolvedGroup }
-  // A zone's Clean up: before it, what puts the zone back as it was (`undo`); after it, the zone cleaned up (`null`).
+  // A Spine zone's tidy: before it, what puts the zone back as it was (`undo`); after it, the zone tidied (`null`).
   // `sessionId`: a Move to Done of that agent's ticket alone, done again as one.
   | { type: 'cleanUp'; undo: CleanUpUndo | null; sessionId?: string }
   // `handPlaced`: for the place a drag left, whether the tile was placed by hand there (undone, a tile that was not is
@@ -105,6 +105,14 @@ export function agentDeleteChanges(change: { type: string; undo?: { item: BoardI
   return deleteChanges(change.undo.item, change.undo.connectors);
 }
 
+/** The Undo of a delete the daemon holds for a while: not a step of the history, as the session is the daemon's to put back. */
+export interface HeldUndo {
+  id: string;
+  /** How long it is good for. */
+  heldMs: number;
+  press(): void;
+}
+
 export interface BoardHistory {
   /**
    * Records changes the user made. Everything recorded in one task (one drop, one delete of a selection) is one step;
@@ -112,13 +120,19 @@ export interface BoardHistory {
    * Changes made while undoing or redoing are not recorded.
    */
   record(changes: readonly Change[], coalesce?: string): void;
-  /** Takes back the last step, or does the last undone one again; false if there was none. */
+  /** Takes back the last step, or does the last undone one again; false if there was none. A held Undo comes first. */
   undo(): boolean;
   redo(): boolean;
-  /** The keys of the objects the step ⌘Z would undo now changed: none when there is nothing to undo. */
+  /** Takes back the last step past any held Undo, which stays ⌘Z's: what a step's own Undo presses. */
+  undoStep(): boolean;
+  /** The keys of the objects the last step changed, which `undoStep` would take back: none when there is none. */
   undoKeys(): ReadonlySet<string>;
   /** Forgets the last step if all it did was make `key`'s object, for one made and at once taken away; true if it did. */
   forgetCreation(key: string): boolean;
+  /** ⌘Z presses this delete's Undo, once, while it is good and nothing on the board has been edited since. */
+  holdUndo(held: HeldUndo): void;
+  /** The held Undo with this id is no longer ⌘Z's: it was pressed in its message, or its delete was refused. */
+  dropUndo(id: string): void;
 }
 
 /**
@@ -130,6 +144,8 @@ export function useHistory(apply: (states: States<BoardState>) => void): BoardHi
   /** What this task has recorded so far, recorded as one step once the task is over. */
   const pending = useRef<Step<BoardState>>(undefined);
   const replaying = useRef(false);
+  /** The deletes ⌘Z can put back, the last one last: emptied by any board edit since. */
+  const held = useRef<readonly (HeldUndo & { until: number })[]>([]);
   const applyRef = useRef(apply);
   applyRef.current = apply;
 
@@ -140,6 +156,11 @@ export function useHistory(apply: (states: States<BoardState>) => void): BoardHi
   }, []);
 
   return useMemo<BoardHistory>(() => {
+    const lastHeld = () => {
+      held.current = held.current.filter(({ until }) => until > performance.now());
+      return held.current.at(-1);
+    };
+    const dropUndo = (id: string) => void (held.current = held.current.filter((each) => each.id !== id));
     const replay = (result: ReturnType<typeof undo<BoardState>>) => {
       if (result === undefined) return false;
       history.current = result.history;
@@ -151,9 +172,14 @@ export function useHistory(apply: (states: States<BoardState>) => void): BoardHi
       }
       return true;
     };
+    const undoStep = () => {
+      flush();
+      return replay(undo(history.current));
+    };
     return {
       record(changes, coalesce) {
         if (replaying.current || changes.length === 0) return;
+        held.current = [];
         const step: Step<BoardState> = {
           before: new Map(changes.map(([key, before]) => [key, before])),
           after: new Map(changes.map(([key, , after]) => [key, after])),
@@ -164,12 +190,20 @@ export function useHistory(apply: (states: States<BoardState>) => void): BoardHi
         pending.current = pending.current === undefined ? step : merged(pending.current, step);
       },
       undo() {
-        flush();
-        return replay(undo(history.current));
+        const last = lastHeld();
+        if (last !== undefined) {
+          dropUndo(last.id);
+          last.press();
+          return true;
+        }
+        return undoStep();
       },
+      undoStep,
       redo() {
         flush();
-        return replay(redo(history.current));
+        const redone = replay(redo(history.current));
+        if (redone) held.current = [];
+        return redone;
       },
       undoKeys() {
         const last = pending.current ?? history.current.done.at(-1);
@@ -181,6 +215,8 @@ export function useHistory(apply: (states: States<BoardState>) => void): BoardHi
         history.current = withoutLastCreation(before, key);
         return history.current !== before;
       },
+      holdUndo: (undo) => void (held.current = [...held.current, { ...undo, until: performance.now() + undo.heldMs }]),
+      dropUndo,
     };
   }, [flush]);
 }

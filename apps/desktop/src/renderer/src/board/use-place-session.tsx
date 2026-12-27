@@ -29,7 +29,7 @@ export function usePlaceSession({ zones, zoneLayouts, onShell, onDialog, report 
     (at: { x: number; y: number }) => {
       const place = dropPlace(at, zoneLayouts());
       const zone = zones().find((each) => each.id === place.zoneId);
-      return { zone, position: { x: place.x, y: place.y } };
+      return { zoneId: place.zoneId, zone, position: { x: place.x, y: place.y } };
     },
     [zones, zoneLayouts],
   );
@@ -51,11 +51,10 @@ export function usePlaceSession({ zones, zoneLayouts, onShell, onDialog, report 
 
   const placeShell = useCallback(
     (at: { x: number; y: number }) => {
-      const { zoneId, x, y } = dropPlace(at, zoneLayouts());
-      const position = { x, y };
+      const { zoneId, zone, position } = placeAt(at);
       // A loose shell needs its place; one in a zone may have it too.
       const params: CreateShellTileParams = zoneId === null ? { zoneId: null, position } : { zoneId, position };
-      const free = inFreeDrop(zones().find((zone) => zone.id === zoneId), position);
+      const free = inFreeDrop(zone, position);
       window.agentBoard.shells
         .create(params)
         .then((shell) => {
@@ -63,7 +62,7 @@ export function usePlaceSession({ zones, zoneLayouts, onShell, onDialog, report 
           onShell(shell);
         }, report('start a shell'));
     },
-    [zones, zoneLayouts, onShell, report],
+    [placeAt, onShell, report],
   );
 
   return useMemo(() => ({ placeAgent, placeShell }), [placeAgent, placeShell]);

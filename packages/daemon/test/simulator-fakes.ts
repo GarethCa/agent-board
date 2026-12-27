@@ -129,6 +129,21 @@ export function createFakeServeSim(): FakeServeSim {
   };
 }
 
+export function isRunning(pid: number): boolean {
+  try {
+    process.kill(pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/** Waits up to 3 s for `pid` to exit, and says whether it did. */
+export async function gone(pid: number): Promise<boolean> {
+  for (let i = 0; i < 150 && isRunning(pid); i += 1) await new Promise((resolve) => setTimeout(resolve, 20));
+  return !isRunning(pid);
+}
+
 export function tempDir(prefix: string): string {
   const dir = realpathSync(mkdtempSync(join(tmpdir(), prefix)));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));

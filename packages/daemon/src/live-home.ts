@@ -5,7 +5,8 @@
  */
 import { realpathSync } from 'node:fs';
 import { tmpdir, userInfo } from 'node:os';
-import { isAbsolute, join, relative } from 'node:path';
+import { join, relative } from 'node:path';
+import { isInside } from './user-files.ts';
 
 /** The user's own home from the account database, whatever `$HOME` says: tests point `$HOME` at a temp folder, never this. */
 export function usersOwnHome(): string {
@@ -14,8 +15,7 @@ export function usersOwnHome(): string {
 
 /** Whether `path` is `dir` or lies inside it. */
 function isUnder(path: string, dir: string): boolean {
-  const rel = relative(dir, path);
-  return rel === '' || (!rel.startsWith('..') && !isAbsolute(rel));
+  return relative(dir, path) === '' || isInside(dir, path);
 }
 
 /** The temp folder, both as named and as resolved (macOS names `/var/folders/…`, which is `/private/var/folders/…`). */

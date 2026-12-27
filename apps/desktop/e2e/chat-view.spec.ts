@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { appendFileSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, ENVELOPE, launch, screen, sessionWindow, setClickOpens, spawnAgent, tile, transcriptIn, TURN_MS } from './agent-helpers.ts';
+import { agents, ENVELOPE, launch, openChat, screen, sessionWindow, setClickOpens, spawnAgent, tile, transcriptIn, TURN_MS } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings } from './settings-helpers.ts';
@@ -103,8 +103,7 @@ for (const harness of ['Claude', 'Codex'] as const) {
       await pickFolderNext(app, repo);
       await browseForZone(window);
       await spawnAgent(window, 'monorepo', 'Map the code', { harness });
-      await tile(window).dblclick();
-      await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+      await openChat(window);
       const chat = sessionWindow(window).getByTestId('chat-view');
       await expect(chat.getByTestId('chat-assistant').last()).toHaveText('The explorer found where sessions are created.', { timeout: TURN_TIMEOUT });
       await sessionWindow(window).getByRole('button', { name: 'Expand all' }).click();
@@ -140,8 +139,7 @@ test("the chat's message box sends a message of several lines, and the agent's M
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Find the TODOs');
-    await tile(window).dblclick();
-    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    await openChat(window);
     const chat = sessionWindow(window).getByTestId('chat-view');
     await expect(chat.getByTestId('chat-assistant').last()).toContainText('Found one TODO, in src/cli.ts.', { timeout: TURN_MS });
     // Its Markdown: bold and inline code, not asterisks and backticks.
@@ -209,8 +207,7 @@ test('a run of tool calls is one folded line that opens on a click; Expand all, 
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Find the TODOs');
-    await tile(window).dblclick();
-    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    await openChat(window);
     const chat = sessionWindow(window).getByTestId('chat-view');
     await expect(chat).toHaveAttribute('data-style', 'column');
     await expect(chat.getByTestId('chat-assistant').last()).toContainText('Found one TODO', { timeout: TURN_MS });
@@ -351,7 +348,7 @@ test("an expanded tile's chat renders the agent's Markdown and opens its links w
     // Back on the board it is a session window, which the board's window read fresh: Terminal, as picked outside.
     const windowView = sessionWindow(window).getByRole('group', { name: 'View' });
     await expect(windowView.getByRole('button', { name: 'Terminal' })).toHaveAttribute('aria-pressed', 'true');
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toBeHidden();
     // Closed, the window gives the tile back expanded, as it was before it opened: in Terminal too.
     await expect(expanded).toHaveCount(1);
@@ -385,8 +382,7 @@ test("a sent message shows in the chat at once, the transcript's writes render w
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Pick a database');
-    await tile(window).dblclick();
-    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    await openChat(window);
     const chat = sessionWindow(window).getByTestId('chat-view');
     await expect(chat.getByTestId('chat-assistant')).toHaveText(['Which database should I use, Postgres or SQLite?']);
 
@@ -458,8 +454,7 @@ test('a message sent while the agent is in a turn shows at once as queued, and a
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Get ready');
-    await tile(window).dblclick();
-    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    await openChat(window);
     const chat = sessionWindow(window).getByTestId('chat-view');
     await expect(chat.getByTestId('chat-assistant').last()).toContainText('STATUS: done', { timeout: TURN_MS });
 
@@ -499,8 +494,7 @@ test("a long message from the chat's message box folds, opens in full and reache
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Pick a database');
-    await tile(window).dblclick();
-    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    await openChat(window);
     const chat = sessionWindow(window).getByTestId('chat-view');
     await expect(chat.getByTestId('chat-assistant')).toHaveText(['Which database should I use, Postgres or SQLite?']);
 

@@ -1,6 +1,6 @@
 import { CARRYING_ON_STATES } from './human-status.ts';
 import { MAX_STATUS_LENGTH, isMidTurn, type Agent, type AgentStatus } from './protocol.ts';
-import { oneLine } from './terminal-input.ts';
+import { promptLine } from './terminal-input.ts';
 
 /**
  * Whether the live agent is part-way through a turn, a call that waits on the user (`ask`, `plan`) included, or at work
@@ -23,7 +23,7 @@ export function markerOfMessage(message: string | null | undefined): { state: Ma
   if (message === null || message === undefined) return null;
   const marker = message.split('\n').map((line) => line.trim()).findLast((line) => /^STATUS:/i.test(line))?.replace(/^STATUS:\s*/i, '');
   if (marker === undefined || !marker.includes('|')) return null;
-  const line = oneLine(marker.slice(marker.indexOf('|') + 1).trim());
+  const line = promptLine(marker.slice(marker.indexOf('|') + 1).trim());
   if (line === '') return null;
   const word = marker.slice(0, marker.indexOf('|')).trim().toLowerCase();
   const state = MARKER_STATES.find((each) => each === word) ?? null;

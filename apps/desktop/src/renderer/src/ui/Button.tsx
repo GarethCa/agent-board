@@ -129,19 +129,9 @@ export interface PopOutButtonProps extends Omit<ButtonHTMLAttributes<HTMLButtonE
   ref?: Ref<HTMLButtonElement>;
 }
 
-/**
- * The button that pops something out into an OS window of its own. With children it is a ghost Button showing them as
- * its label, as a session window's header, which folds the label away when narrow; else an icon button.
- */
-export function PopOutButton({ 'aria-label': label = 'Pop out', tooltip = 'Pop out to its own window', children, ...rest }: PopOutButtonProps) {
-  const icon = <SquareArrowOutUpRight />;
-  return children === undefined ? (
-    <IconButton icon={icon} size="sm" aria-label={label} tooltip={tooltip} {...rest} />
-  ) : (
-    <Button variant="ghost" size="sm" icon={icon} aria-label={label} tooltip={tooltip} {...rest}>
-      {children}
-    </Button>
-  );
+/** The button that pops something out into an OS window of its own. */
+export function PopOutButton({ 'aria-label': label = 'Pop out', tooltip = 'Pop out to its own window', ...rest }: PopOutButtonProps) {
+  return <IconButton icon={<SquareArrowOutUpRight />} size="sm" aria-label={label} tooltip={tooltip} {...rest} />;
 }
 
 /** A turning spinner, for a control that is working. */

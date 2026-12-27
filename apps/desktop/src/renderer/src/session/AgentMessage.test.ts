@@ -10,6 +10,8 @@ import { chatItems } from './chat';
 import { CHAT_STYLES } from './chat-style';
 
 const captain: MessageSender = { ref: 'agent:944e1234', name: 'Captain', kind: 'send' };
+const clock: MessageSender = { ref: 'item:c0ffee12', name: 'Master check-in', kind: 'clock' };
+const board: MessageSender = { ref: 'board', name: 'agent-board', kind: 'board' };
 const TRAILER = "\n\n[agent-board] From Captain (agent:944e1234), who you may answer with `agent-board send agent:944e1234 -- '…'`.";
 const LONG = 'Review is back on PR 381. Two things to fix before merge: the draft-clear path skips the unsent check, and the e2e waits on a fixed timeout. Everything else looks good. Please rebase on main first, then push and tell me when the gate is green. '.repeat(2).trim();
 
@@ -49,12 +51,10 @@ describe("an agent's message in the chat", () => {
     expect(render(createElement(AgentMessage, { text: LONG, from: captain }))).toContain('Show all');
   });
 
-  test("draws the Captain in its tricorn only where the chat dresses it, and a Codex agent as a block", () => {
+  test("draws the Captain as its harness's character, and a Codex agent as a block", () => {
     const look = (master: boolean, harness: 'claude' | 'codex') => () => ({ harness, master });
-    const hat = render(createElement(AgentMessage, { text: 'x', from: captain }), { senderLook: look(true, 'claude'), captainHat: true });
-    expect(hat).toContain('data-testid="captain"');
-    expect(hat).toContain('data-sender="captain"');
-    const plain = render(createElement(AgentMessage, { text: 'x', from: captain }), { senderLook: look(true, 'claude'), captainHat: false });
+    const plain = render(createElement(AgentMessage, { text: 'x', from: captain }), { senderLook: look(true, 'claude') });
+    expect(plain).toContain('data-sender="captain"');
     expect(plain).not.toContain('data-testid="captain"');
     expect(plain).toContain('data-testid="sender-figure"');
     expect(plain).toContain('data-body="bean"');
@@ -65,9 +65,6 @@ describe("an agent's message in the chat", () => {
 });
 
 describe('a message no agent sent, in the chat', () => {
-  const clock: MessageSender = { ref: 'item:c0ffee12', name: 'Master check-in', kind: 'clock' };
-  const board: MessageSender = { ref: 'board', name: 'agent-board', kind: 'board' };
-
   test("is a clock's run under its icon and name, in the board's grey, never the user's block", () => {
     const html = render(createElement(AgentMessage, { text: 'Check the crew', from: clock }), { senderLook: () => ({ harness: 'claude', master: true }) });
     expect(html).toContain('Clock · Master check-in');
@@ -84,31 +81,25 @@ describe('a message no agent sent, in the chat', () => {
     expect(html).toContain('Notice');
     expect(html).toContain('data-sender="board"');
   });
-
-  for (const style of CHAT_STYLES) {
-    test(`as ${style}: a clock's run and a notice are each a bubble apart from the user's`, () => {
-      const items = chatItems([
-        { kind: 'user', text: 'Mine' },
-        { kind: 'user', text: 'Check the crew', from: clock },
-        { kind: 'user', text: 'Step 2 is done', from: board },
-      ]);
-      const html = render(createElement(ChatStream, { items }), { style });
-      expect(html.match(/data-testid="chat-agent-message"/g)).toHaveLength(2);
-      expect(html.match(/data-testid="chat-user"/g)).toHaveLength(1);
-    });
-  }
 });
 
 describe('every look draws the same bubble', () => {
-  const items = chatItems([
+  const theirs = chatItems([
     { kind: 'user', text: 'Mine' },
     { kind: 'user', text: `Theirs${TRAILER}`, from: captain },
   ]);
+  const runAndNotice = chatItems([
+    { kind: 'user', text: 'Mine' },
+    { kind: 'user', text: 'Check the crew', from: clock },
+    { kind: 'user', text: 'Step 2 is done', from: board },
+  ]);
   for (const style of CHAT_STYLES) {
-    test(`as ${style}: one agent bubble beside the user's own block`, () => {
-      const html = render(createElement(ChatStream, { items }), { style });
-      expect(html.match(/data-testid="chat-agent-message"/g)).toHaveLength(1);
-      expect(html.match(/data-testid="chat-user"/g)).toHaveLength(1);
+    test(`as ${style}: each agent's message, clock's run and notice is a bubble apart from the user's own block`, () => {
+      for (const [items, bubbles] of [[theirs, 1], [runAndNotice, 2]] as const) {
+        const html = render(createElement(ChatStream, { items }), { style });
+        expect(html.match(/data-testid="chat-agent-message"/g)).toHaveLength(bubbles);
+        expect(html.match(/data-testid="chat-user"/g)).toHaveLength(1);
+      }
     });
   }
 

@@ -1,9 +1,10 @@
-// What an open menu's card does with a right-click, read from the props it hands Radix.
+// What an open menu's card does with a right-click, read from the props it hands Radix, and which of its rows scroll.
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 
-type CardProps = { onContextMenu?(event: { preventDefault(): void; stopPropagation(): void }): void };
+type CardProps = { children?: ReactNode; onContextMenu?(event: { preventDefault(): void; stopPropagation(): void }): void };
+const plain = vi.hoisted(() => ({ children }: { children?: ReactNode }) => children);
 const card = vi.hoisted(() => ({ props: undefined as CardProps | undefined }));
 
 // The server renderer has no portals: the anchor is left out, and the card is drawn in place.
@@ -14,8 +15,10 @@ vi.mock('@radix-ui/react-dropdown-menu', async (original) => ({
   Portal: ({ children }: { children: ReactNode }) => children,
   Content: (props: CardProps) => {
     card.props = props;
-    return null;
+    return props.children;
   },
+  Item: plain,
+  Separator: () => '|',
 }));
 
 const { ContextMenu, Menu } = await import('./Menu');
@@ -42,5 +45,27 @@ describe('a right-click inside an open menu', () => {
     const event = rightClick();
     expect(event.stopPropagation).toHaveBeenCalledOnce();
     expect(event.preventDefault).toHaveBeenCalledOnce();
+  });
+});
+
+describe("an open menu's rows", () => {
+  const row = (label: string) => ({ label, onSelect: () => {} });
+  /** What each part of the card holds: the parts in order, their rows' words run together. */
+  const parts = (menu: ReactNode) =>
+    renderToStaticMarkup(menu)
+      .split(/<div class="ui-menu-(?=head"|rows"|foot")/)
+      .slice(1)
+      .map((part) => [part.slice(0, 4), part.slice(part.indexOf('>') + 1).replace(/<[^>]*>/g, '')]);
+
+  it('scroll under its head, which stays, in a menu from a button and one from a right-click', () => {
+    const wanted = [['head', 'Zone'], ['rows', 'RenameTidy']];
+    const rows = [row('Rename'), row('Tidy')];
+    expect(parts(createElement(Menu, { entries: rows, head: 'Zone', open: true, children: createElement('span') }))).toEqual(wanted);
+    expect(parts(createElement(ContextMenu, { at: { x: 1, y: 2 }, label: 'Zone', head: 'Zone', entries: rows, onClose: () => {} }))).toEqual(wanted);
+  });
+
+  it('scroll over the foot, which stays, after them in the order the arrow keys go', () => {
+    const menu = createElement(Menu, { entries: [row('New agent'), row('Huddle')], foot: [row('Make a prefab…'), row('Crew library…')], open: true, children: createElement('span') });
+    expect(parts(menu)).toEqual([['rows', 'New agentHuddle'], ['foot', '|Make a prefab…Crew library…']]);
   });
 });

@@ -33,7 +33,6 @@ import {
   zoneGrid,
   SPACING_GAPS,
   withoutFreed,
-  ZONE_GAP,
   type ZoneTile,
   type Rect,
 } from '../src/board-layout.ts';
@@ -671,12 +670,5 @@ describe('withoutFreed', () => {
   it('is undefined when nothing changes, or nothing is saved', () => {
     expect(withoutFreed([['agent:y', 'agent:z']], freed, 'either')).toBeUndefined();
     expect(withoutFreed([], freed, 'either')).toBeUndefined();
-  });
-});
-
-describe('freeZoneSpot', () => {
-  it('steps a new zone past the one in its way, ZONE_GAP from it', () => {
-    const spot = freeZoneSpot({ x: 0, y: 0 }, { width: 400, height: 300 }, [{ x: 0, y: 0, width: 500, height: 500 }]);
-    expect(spot).toEqual({ x: 500 + ZONE_GAP, y: 0 });
   });
 });

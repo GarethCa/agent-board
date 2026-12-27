@@ -1,7 +1,9 @@
 // Tool calls in words: what one is doing while it runs, and a run of them as the one line the chat folds it to, with what was
 // done and how long it took.
 
+import { plural } from '@agent-board/daemon/text-words';
 import { msBetween, toolKind, toolLine, type SubagentMessage, type ToolCall, type ToolKind } from './chat';
+import { upperFirst } from '../upper-first';
 
 export interface RunSummary {
   /** In words: `Read 4 files, searched once, ran 1 command`. */
@@ -14,20 +16,19 @@ type Deed = 'read' | 'edit' | 'write' | 'shell' | 'search' | 'web' | 'subagent' 
 
 const DEED: Partial<Record<ToolKind, Deed>> = { mcp: 'tool', other: 'tool' };
 
-const some = (count: number, noun: string): string => `${count} ${noun}${count === 1 ? '' : 's'}`;
 const times = (count: number): string => (count === 1 ? 'once' : count === 2 ? 'twice' : `${count} times`);
 
 const WORDS: Record<Deed, (count: number) => string> = {
-  read: (count) => `read ${some(count, 'file')}`,
-  edit: (count) => `edited ${some(count, 'file')}`,
-  write: (count) => `wrote ${some(count, 'file')}`,
-  shell: (count) => `ran ${some(count, 'command')}`,
+  read: (count) => `read ${plural(count, 'file')}`,
+  edit: (count) => `edited ${plural(count, 'file')}`,
+  write: (count) => `wrote ${plural(count, 'file')}`,
+  shell: (count) => `ran ${plural(count, 'command')}`,
   search: (count) => `searched ${times(count)}`,
   web: (count) => `looked on the web ${times(count)}`,
-  subagent: (count) => `started ${some(count, 'agent')}`,
-  tool: (count) => `used ${some(count, 'tool')}`,
-  plan: (count) => `wrote ${some(count, 'plan')}`,
-  ask: (count) => `asked ${some(count, 'question')}`,
+  subagent: (count) => `started ${plural(count, 'agent')}`,
+  tool: (count) => `used ${plural(count, 'tool')}`,
+  plan: (count) => `wrote ${plural(count, 'plan')}`,
+  ask: (count) => `asked ${plural(count, 'question')}`,
 };
 
 export function runSummary(calls: readonly ToolCall[]): RunSummary {
@@ -39,7 +40,7 @@ export function runSummary(calls: readonly ToolCall[]): RunSummary {
   }
   const sentence = [...deeds].map(([deed, done]) => WORDS[deed](countOf(deed, done))).join(', ');
   return {
-    sentence: sentence.charAt(0).toUpperCase() + sentence.slice(1),
+    sentence: upperFirst(sentence),
     ms: msBetween(calls[0]?.at, lastResult(calls)),
   };
 }

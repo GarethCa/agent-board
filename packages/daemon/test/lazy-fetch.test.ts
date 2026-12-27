@@ -9,7 +9,7 @@ import { changedFiles, filesBetween, restoreWork } from '../src/crew-worktree.ts
 import { checkCheckoutConfig, checkRepoConfig, pushBranch, pushLfsObjects, runGit } from '../src/git.ts';
 import { hasRepoInside, unsavedReposInside } from '../src/repos-inside.ts';
 import { whyKeepFolder } from '../src/worktree-cleanup.ts';
-import { addWorktree, agentWorktreePath, configSpellingRefusal, localBaseBranch, unsavedWork } from '../src/worktrees.ts';
+import { addDetachedWorktree, addWorktree, agentWorktreePath, configSpellingRefusal, localBaseBranch, unsavedWork } from '../src/worktrees.ts';
 import { git, gitWritesBefore, repoInside, tempDataDir, tempRepo, userGitConfig } from './helpers.ts';
 
 const AS = ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', '-c', 'maintenance.auto=false'];
@@ -195,10 +195,11 @@ describe('a read that lacks an object says so, never that there is nothing to lo
 });
 
 describe('a clone the user made partial', () => {
-  /** A bare repo that serves partial clones, and a clone of it with `filter`, nothing checked out but `main`'s first commit. */
-  function partialClone(filter: string) {
+  /** A bare repo that serves partial clones, and a clone of it with `filter`, nothing checked out but `main`'s first commit, on top of what `before` commits. */
+  function partialClone(filter: string, before: (source: string) => void = () => undefined) {
     const source = tempRepo('source');
     git(source, 'branch', '-M', 'main');
+    before(source);
     git(source, 'checkout', '--quiet', '-b', 'api');
     commit(source, 'api', { 'api/index.ts': 'export const api = 1;\n', 'apps/web/index.ts': 'export const web = 2;\n', 'apps/.gitattributes': '*.md merge=union\n' });
     git(source, 'checkout', '--quiet', 'main');
@@ -240,6 +241,23 @@ describe('a clone the user made partial', () => {
     expect(git(bare, 'rev-parse', 'crew')).toBe(git(crew.worktree, 'rev-parse', 'HEAD'));
   });
 
+  it("puts a reviewer's config back as HEAD has git write it, from a branch whose git attributes it lacks", async () => {
+    const { clone, bare } = partialClone('blob:none', (source) => {
+      commit(source, 'config', { '.claude/settings.json': '{}\n' });
+      git(source, 'checkout', '--quiet', '-b', 'topic');
+      commit(source, 'attributes', { '.gitattributes': '*.json text eol=crlf\n' });
+      git(source, 'checkout', '--quiet', 'main');
+    });
+    git(clone, 'branch', '--no-track', 'topic', 'origin/topic');
+    expect(lacks(clone, 'topic')).toBeGreaterThan(0);
+    const worktree = join(tempDataDir(), 'worktree');
+
+    expect(await addDetachedWorktree(clone, worktree, 'topic', { from: git(clone, 'rev-parse', 'HEAD'), privateDir: tempDataDir() })).toMatchObject({ commit: git(bare, 'rev-parse', 'topic'), configPutBack: ['.claude/settings.json'] });
+
+    expect(readFileSync(join(worktree, '.claude', 'settings.json'), 'utf8')).toBe('{}\n');
+    expect(git(worktree, 'status', '--porcelain')).toBe('');
+  });
+
   it('still starts a worktree from a branch whose files it lacks', async () => {
     const { clone } = partialClone('blob:none');
     git(clone, 'branch', '--no-track', 'api', 'origin/api');
@@ -266,7 +284,7 @@ describe('a clone the user made partial', () => {
     git(clone, 'branch', '--no-track', 'api', 'origin/api');
     const branches = gitCrewBranches(tempDataDir());
     const crew = await branches.cut(clone, 'main');
-    gitWritesBefore('merge --no-ff', clone, 'remote.origin.uploadpack', marker().program);
+    gitWritesBefore('merge-tree --write-tree', clone, 'remote.origin.uploadpack', marker().program);
     expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringMatching(/came to set remote\.origin\.uploadpack/) });
     expect(existsSync(git(crew.worktree, 'rev-parse', '--path-format=absolute', '--git-path', 'MERGE_HEAD'))).toBe(false);
   });

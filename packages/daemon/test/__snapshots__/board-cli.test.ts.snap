@@ -42,7 +42,7 @@ exports[`agent-board --help > has help for arrange 1`] = `
 "usage: agent-board arrange [<zone ref>] [--by issue|role|state] [--layout rows|columns|cards|grid|wrap|masonry|treemap] [--auto on|off] [--place <kind>=<placement>,…] [--once] [--all] [--json] | arrange board [--json] | arrange huddle|<huddle chat ref> [--json]
 
 Lays out the tiles of your zone (or <zone ref>) that you may move, for an
-orchestrator: you first, then
+orchestrator. It puts you first, then
 
   --by issue   a lane per issue (the default), a row each, below you, the shells and your
                crew's clocks: its
@@ -107,8 +107,8 @@ top; stickies, shapes and text stay. An item the user dragged or turned stays wh
 is unless --all; one in the zone's free area (zone layout lanes), or on a stage board, always
 does. Sidebar and top lie in the area arrange lays out, never in the free area.
 --place notes=sidebar,clocks=stay sets kinds for the zone, kept for its next arrange, by
-anyone (the user picks them in the zone's menu, Arrange items); with --once, for this arrange
-only. The map says how many of each kind went where.
+anyone (the user picks them in the zone's menu, Tidy settings › Where each kind goes); with
+--once, for this arrange only. The map says how many of each kind went where.
 
 --by, --layout and --auto are kept as your settings: a bare arrange arranges as you last asked
 (by issue, in rows, until you ask otherwise). With --auto on, your zone is arranged by itself
@@ -611,22 +611,21 @@ exports[`agent-board --help > has help for mcp 1`] = `
 
 Serves the board as MCP tools on stdio, the same tools the app serves its Claude agents over HTTP.
 Every session gets these:
-  whoami, board, boards, usage, connections, handoff, ask, show_doc, set_status, rest, needs_you, alert,
-  subscribe, unsubscribe,
-  open_pr, record_pr, record_doc, pin, unpin, steps_new, steps_read, steps_update, queue_new,
-  queue_read, queue_update, whiteboard_new, whiteboard_read, whiteboard_update, remind,
-  remind_read, remind_update, set_page, set_review, review_reply, reviews_read, clock_add,
-  clock_set,
-  save_clock_template, list_clock_templates and remove_clock_template.
+  whoami, board, boards, usage, connections, handoff, ask, show_doc, set_status, rest,
+  needs_you, subscribe, unsubscribe, alert, open_pr, record_pr, record_doc, pin, unpin,
+  steps_new, steps_read, steps_update, queue_new, queue_read, queue_update, whiteboard_new,
+  whiteboard_read, whiteboard_update, remind, remind_read, remind_update, set_page, set_review,
+  review_reply, reviews_read, clock_add, clock_set, save_clock_template, list_clock_templates,
+  remove_clock_template
 An agent's own live session, and a shell on the board (acting for the user), get the ones that
 lead other agents and lay out the board too (\`agent-board help orchestrate\`):
   new_agent, send, wait, read, interrupt, set_effort, rename, pin_expanded, huddle_watches,
   new_agents_on, give_role, continue_on_credits, restart, pause, wake, add_edge, list_edges,
-  remove_edge, move, arrange, zone_layout, map, zone_screenshot, add_note, edit_note, remove_note,
-  delete_item, pass_note, add_shape, add_diagram, export_diagram, edit_shape, remove_shape,
-  connect, edit_connector, remove_connector, add_schedule, list_schedules, remove_schedule,
-  prefabs, prefab_draft, intake_read, intake_draft, intake_set, intake_test_fire, roles, set_role,
-  remove_role, close, ask_to_remove and handover.
+  remove_edge, move, arrange, zone_layout, map, zone_screenshot, add_note, edit_note,
+  remove_note, delete_item, pass_note, add_shape, add_diagram, export_diagram, edit_shape,
+  remove_shape, connect, edit_connector, remove_connector, add_schedule, list_schedules,
+  remove_schedule, prefabs, prefab_draft, intake_read, intake_draft, intake_set,
+  intake_test_fire, roles, set_role, remove_role, close, ask_to_remove, handover
 Most are a command too: \`agent-board help <tool>\` prints its help. The app adds the server to the
 agents it starts; add it to another Claude with:
 
@@ -1010,14 +1009,14 @@ exports[`agent-board --help > has help for prefab 1`] = `
 "usage: agent-board prefab [ls] [--json] | prefab show <name> [--json] | prefab export <name> [--out <path>] | prefab import <file> [--add [--replace]] | prefab remove <name> | prefab draft <file> [--assumed <line>]...
 
 The app's crew prefabs: saved crew shapes, each its members (a role, harness, model and
-reasoning each), when each starts, and a round limit. One library for every board: the
+reasoning each), when each starts, and a round limit. One Crew library for every board: the
 built-ins (Plain agent, Implementer + reviewer, Implementer + code + design reviewers, Spike +
 reviewer, Lead and crew), then those added. \`agent-board new --prefab <name> -- <prompt>\`
 starts a crew from one.
 
 \`prefab\` (or \`prefab ls\`) lists them, and \`prefab show\` prints one: its members in words, then
 its .crew.json file. \`prefab export\` writes that file, to share; \`prefab import\` reads one and shows it whole,
-and adds it to the library only with --add. A file holds no prompt, issue, repo, branch, key or
+and adds it to the Crew library only with --add. A file holds no prompt, issue, repo, branch, key or
 token, and a field it doesn't know is refused. Only a named role's member carries a template of
 its own, checked as a prompt is. \`prefab remove\` removes one that was added; a built-in stays.
 
@@ -1032,7 +1031,7 @@ saved, started or changed until then.
 
   --out <path>    Where \`export\` writes the file: <name>.crew.json in a fresh temp folder without, never
                   the folder you run it in. Never over a file.
-  --add           Add the imported prefab to the library.
+  --add           Add the imported prefab to the Crew library.
   --replace       With --add, replace a prefab added before under the same name.
   --assumed <line>  With \`draft\`, one thing you assumed, as a line; give it once for each.
   --json          Print it as JSON.
@@ -1181,8 +1180,8 @@ Your tile says "Resting" with your line, and as your turn ends the board pauses 
 message (\`agent-board send\`), a hand-off, your clock or the user's Wake wakes you.
 
 Refused, with nothing set, while the user's answer is pending (a permission prompt, a question,
-a plan or your needs-you flag), while a command you started in the background runs, or while a
-message waits at your prompt. With resting off in Settings, it only sets your tile line.
+a plan or your needs-you flag), while a command or a workflow you started in the background runs,
+or while a message waits at your prompt. With resting off in Settings, it only sets your tile line.
 
   --json           Print the agent as JSON.
 "
@@ -1582,9 +1581,8 @@ exports[`agent-board --help > has help for send 1`] = `
 "usage: agent-board send <ref> [--file <path>] [--] <message> | send <ref> --submit | --clear
 
 Sends the agent <message> (or the text of --file) as its next message, as the user typing it
-would. Only once its turn has ended: wait for it first, or interrupt it. To an agent still
-starting it is queued until its session is up, after its first prompt. To an orchestrator
-mid-turn it is queued until that turn ends, then sent as a turn of its own, after any sent
+would. To an agent still starting it is queued until its session is up, after its first prompt.
+To one mid-turn it is queued until that turn ends, then sent as a turn of its own, after any sent
 before it, or behind any still waiting (its tile counts them; a \`wait\` on it, if you may
 wait on it, waits for that turn). Never to an agent
 that needs the user's permission, and never a harness command (a message starting with ! or
@@ -1684,8 +1682,7 @@ started you hears it once: typed at its prompt once your turn is over, unless it
 ends while your background work runs is not finished. Your next prompt clears it.
 
 As an orchestrator, --agent <ref> sets the line of an agent in your crew (the agents you started,
-and theirs) instead of your own, and its tile says who set it. Keep your crew's lines current: what
-each is doing now, from what you see of it. The latest write wins, its own or yours. An agent
+and theirs) instead of your own, and its tile says who set it. The latest write wins, its own or yours. An agent
 outside your crew is refused, but for --description alone: any agent may set any agent's
 description, as \`rename\` does, and its tile's hover card says who set it.
 
@@ -2094,244 +2091,270 @@ exports[`agent-board --help > prints the commands topic page with help <topic> 1
 "agent-board: every command. \`agent-board <command> --help\` says more about one.
 
 COMMANDS
-  identify              Who and where you are: your tile, its zone, your state and status.
-  tree                  Your zone with its tiles and items (--zone all: your whole board).
-  zones                 Every zone on your board (--all: on every board).
-  agents (or ls)        Every agent on your board: state, status (or task) and zone.
-  shells                Every shell tile on your board.
-  edges                 Every edge on your board: its agents, what it carries, when, how it stands.
-  boards                Every board: its id, name, agents and how many need the user.
-  show <ref>            Everything about one zone, agent, shell, edge, item or connector.
-  usage                 The 5-hour and weekly plan usage. See \`usage --help\`.
-  models                The models each harness offers, with the reasoning levels each takes.
-  status set <summary> [--progress <0-100>] [--done] [--pose <pose>]
-                        Set your own tile's status (agents only): what you are doing now, up
-                        to 120 characters, all shown on your tile. --done says
-                        your work is finished; --pose your character's pose. See \`status --help\`.
-  needs-you [--] <reason> [--via <ref>] [--run <command>] | --clear
-                        Ask for a look: blocked, ready for review, or a decision needed. A
-                        turn ending tells no one. See \`needs-you --help\`.
-  alert [--] <line> [--link <url>]
-                        Tell the user something is done: a banner and their inbox's Done
-                        list, asking nothing. See \`alert --help\`.
-  subscribe [<kind>… | all]
-                        Be woken by a message when a board event of a kind fires: a pull request
-                        approved or green, a review finished, the test slot free, a crew member
-                        done or stuck. No kind lists them. See \`subscribe --help\`.
-  unsubscribe [<kind>… | all]
-                        Stop those events waking you; all of them without a kind.
-  rest [--] <line>      Say you are done for now, waiting on someone else with nothing to do:
-                        the board pauses you as your turn ends, and a message wakes you.
-                        See \`rest --help\`.
-  open-pr               Open a draft pull request of your branch (agents only).
+  identify [--json]
+        Who and where you are: your tile's ref and name, whether it is an agent or a shell tile,
+        the zone it is in now (or loose), the board it is on, and for an agent its state, status
+        and branch.
+  tree [--zone <ref>|all] [--all] [--json]
+        Your zone, with the tiles and items in it; its hibernated, finished and ended agents are
+        folded into one count line.
+  zones [--all] [--json]
+        Every zone on your board: its ref, name, what it is bound to and how many tiles it
+        holds.
+  agents [--all] [--json]   (or: ls)
+        Every agent on your board: its ref, name, [state], status (or task) and zone.
+  shells [--all] [--json]
+        Every shell tile on your board: its ref, name, the folder its first pane is in, and its
+        zone.
+  edges [--all] [--json]
+        Every edge on your board: the agent it flows from and the one it flows to (with their
+        states), what it carries (the first agent's final message, or a file from its worktree),
+        when (as that agent's turn ends, or when the user presses Send), the conditions that
+        must pass first, and how it stands (paused, holding a hand-off, last delivered or
+        skipped).
+  boards [--json]
+        Every board: its id, name, how many agents it has (or "flow board", for one that holds
+        intake flows and no agent) and how many of them ask the user for something (a question,
+        a permission, a flag; not a finished turn, whatever the inbox shows), and whether it is
+        muted or paused.
+  show <ref> [--json]
+        Everything about one zone, agent, shell, edge or item.
+  open-pr
+        Opens a pull request of your branch, always as a draft: it pushes the commit at your
+        worktree's head and fills the repo's pull request template from
+        .agent-board/handover.md, as the user's Open PR does.
   doc <path> [--title <text>] [--board] [--plan]
-                        Show the user a Markdown or HTML file of yours as a document: a Doc
-                        tab in your window (agents only). With --plan it is a plan for them
-                        to decide, and the command returns at once. See \`doc --help\`.
-  steps new [--title <text>] [--file <path>|-] [--] <line>...
-                        Put a steps card beside your tile (agents only): questions for the
-                        user to step through, answered together on Send and typed at your
-                        prompt, and to-dos ticked by whoever each names. \`steps ls|read|done|
-                        wait|add|answer|close\` work with cards. See \`steps --help\`.
-  remind "<text>"... | remind ls [--mine] | remind done|undo|rm <n>
-                        Add a to-do for the user to your to-do list, in your zone's top row
-                        (agents only): something only they can do. A tick tells you
-                        nothing; \`remind ls --mine\` shows which are done. See \`remind --help\`.
-  queue ls|read|add|take|drop|done|edit|rm|history|restore|new ...
-                        Jobs to take one at a time, and notes, for agents or for the user.
-                        A job you take goes back if your session ends. See \`queue --help\`.
-  whiteboard new|ls|read|change|undo|place|history ...
-                        A sheet to draw and write on with other agents and the user, in a tab of
-                        your huddle or on the board. See \`whiteboard --help\`.
-  record pr <url> | record doc <path> [--for orchestrator]
-                        Put a pull request you opened, or a hand-off doc you wrote, on your
-                        sidebar (agents only). See \`record --help\`.
-  pin <path|url> [--label <text>] | pin --note <text> --label <text>
-                        Pin a file, a link or a note you want the user to see on your
-                        sidebar (agents only); \`unpin\` takes it off. See \`pin --help\`.
+        Shows the user a longer Markdown (.md) or HTML (.html) file of yours as a document,
+        nicer to read than your terminal: a Document tab in your window, listed under Made on
+        your sidebar, and with --board a card beside your tile too if the user puts docs on the
+        board (off by default).
+  status set [<summary>] [--agent <ref>] [--progress <0-100>] [--done] [--pose <pose>
+      [--face <face>] [--prop <prop>]] [--category <category> [--label <text>] [--on "<who> ·
+      <ref>"]] [--description <text>] | status poses
+        Sets your own tile's status: one line, at most 120 characters, all shown on your tile,
+        saying what you are doing now, as the change you are making ("Moving session ids to the
+        daemon"), not the task you were given.
+  record pr <url> [--title <title>] | record doc <path> [--for orchestrator]
+        Puts an entry on your sidebar, the details beside your terminal in your session window,
+        as you make it: the board's own guesses (gh, hooks) only fill the gaps, and what you
+        record wins.
+  pin <path|url> [--label <text>] [--for orchestrator] | pin --note <text> --label <text>
+        Pins something you want the user to see on your sidebar, beside your terminal in your
+        session window, as a Pinned block of your page: the preview you started, a screenshot, a
+        log, a login to try.
+  unpin <path|url> [--for orchestrator] | unpin --label <text> [--for orchestrator]
+        Takes a pin off your sidebar: a file by its path (even once it is gone), a link by its
+        URL, or a note by its label.
   page --file <path|-> [--name <text>] [--icon <icon>] | page --clear
-                        Write your page, the shelf your sidebar opens on, from blocks:
-                        a heading, figures, a checklist, a callout, links, a note (agents
-                        only). See \`page --help\`.
-  reviews <ref|#pr|branch> [--round <n>]
-                        The reviews the board kept of a pull request, by round, and the last one whole.
-  review --file <path|-> [--pr <ref>] | review --clear [--pr <ref>]
-                        Write your review page of a pull request: a verdict, and tabs of
-                        findings, code, files, a draft and more, with buttons (agents
-                        only). Nothing is posted to GitHub. See \`review --help\`.
-  handoff [--to <ref>] [--message <text>] [--handover <path>] [--data <json>]
-                        Hand your finished work to the next agent over your own outgoing
-                        edges, once it is ready, and say it is finished. See \`handoff --help\`.
-  schedule add '<cron>' --self [--after hibernate|idle] [--conversation carry-on|fresh] [--] <prompt>
-                        Add a clock of your own in your zone's top row, for a long watch: it
-                        messages you at each fire time (agents only). \`schedule set|stop\`
-                        change what it does with you after each run, or turn it off, saying
-                        why. See \`schedule --help\`.
-  schedule template save <name> --from <clock> | schedule template list | schedule template remove <name>
-                        Save a clock to start new ones from: \`schedule add --template <name>\`.
-  mcp                   Serve these as MCP tools on stdio, for a harness. Two are MCP tools
-                        alone, as they wait on the user longer than a shell command runs:
-                        ask (a question in the user's Needs you inbox) and show_doc with plan
-                        (a plan for them to approve, send back with changes, or reject),
-                        which holds your turn for the decision.
-                        From a shell, \`doc --plan\` presents a plan and returns at once, the
-                        decision coming to your prompt later. An agent an orchestrator started
-                        puts both to that orchestrator instead.
-  rpc <method> [json]   Call a daemon method directly and print its JSON result. In an agent's
-                        session, only the reads above, your own status and records (and, for an
-                        orchestrator, the orchestrator commands).
-
-  Read commands take --json. \`agent-board <command> --help\` says more about one.
-
-ORCHESTRATING
-  Any agent can start, message, watch and close other agents, as a lead does with workers,
-  in any zone: every agent, the ones the user started by hand too. The agents you start are
-  linked to you on the board, and may start their own, at any depth. In a shell, or a
-  terminal outside agent-board, these act for the user on any agent. Each start, message, interrupt, effort, pin, role, continue, restart, pause, wake and close
-  is logged for the user.
-  \`agent-board help orchestrate\` shows the loop.
-
-  new [options] [--] <prompt>
-                        Start an agent with <prompt> as its first message, in any zone; --repo
-                        <path> picks the repo it works in, task by task.
-  send <ref> [--] <message>
-                        Send an agent its next message, once its turn has ended. Also, from
-                        any agent, a reply to an agent that messaged it. --submit or --clear
-                        sends or clears a message left unsent at its prompt.
-  wait [<ref>...] [--crew] [--until finished]
-                        Wait until each agent's turn has ended: it is at its prompt, needs
-                        the user, or has stopped; or until it says its work is finished.
-  watch [<ref>...] [--crew]
-                        Print a line as each thing happens to your crew: a turn ended, it
-                        finished, needs the user, failed, was rate-limited, was paused, ended,
-                        or a pull request was opened. Each once.
-  read <ref> [<path>]   An agent's final message, or a file in its worktree.
-  interrupt <ref>       Stop an agent's turn; it waits at its prompt.
-  effort <ref> <level>  Change an agent's reasoning effort: low, medium, high, xhigh, max or ultra.
-  rename <ref> [<name>] [--description <text>]
-                        Rename any agent's tile (me for yours), or set what it is for.
-  expand <ref> --pin | --unpin
-                        Pin an agent's tile expanded: it stays open where it is, at its size,
-                        and nothing collapses or moves it. --unpin frees it again.
-  watches <ref> [<kind>=<mode>...] [next-round=on|off] [--every <minutes>]
-                        Show or change what a huddle watches on its pull request: reviews,
-                        approvals, merge, checks; each off, tile, chat or both. next-round=off
-                        stops a push starting its next review round.
-  new-agents-on <ref> [huddle|board]
-                        Show or set where a huddle's starts go: inside it, or on the main board.
-  role <ref> <role> [--send-template] | --clear
-                        Give a running agent a role, orchestrator among them, or none; only
-                        its role changes, and --send-template also sends it the role's
-                        template. \`role me orchestrator\` makes you your zone's.
-  continue <ref>        Continue on credits: resume a turn its usage limit stopped.
-  restart <ref> [--fresh [--] [<prompt>]]
-                        Start an ended agent again in its tile, worktree and branch, carrying
-                        on its conversation; --fresh starts a new one instead.
-  pause <ref>           Hibernate an idle agent to free its memory; a message wakes it.
-  wake <ref>            Start a paused agent again, carrying on its conversation.
-  close <ref> [--remove]
-                        End an agent's session and take its tile off the board; its worktree
-                        and branch stay only if they hold unsaved work. --remove deletes it
-                        with its worktree and branch, with nothing unsaved: one you did not
-                        start only once it is finished (any, from a shell).
-  close <ref…> --remove --ask [--timeout <duration>]
-                        Ask the user to remove agents you did not start and may not remove
-                        yourself: one Allow/Deny prompt for them all. Waits for the answer;
-                        nothing goes unless Allow.
-  edge add <from> <to> --carries message|handover|json
-                        Join two agents (or you) with an edge, marked as made by you.
-  edge list             Every edge (as \`edges\`).
-  edge remove <ref>     Remove an edge you, or an agent you started, made.
-
-  Laying out a zone, its tiles anywhere on the board (and you), on its grid, what is in
-  the way moving aside:
-  move <ref> [--to <zone ref>] [--at <x>,<y>] [--near <ref> [--side below|right|left|above]]
-                        Move a tile (an agent, a shell) or a note.
-  move <ref> --board <name|id>
-                        Move a zone, tile or note to another board, with its crew;
-                        move --undo <undo> puts it back.
-  arrange [<zone ref>] [--by issue|role|state] [--layout rows|columns|cards|grid|wrap|masonry|treemap] [--auto on|off]
-          [--place <kind>=cluster|sidebar|top|stay,…] [--once] [--all]
-                        Lay out your zone's tiles: you first, then a lane per issue, its
-                        implementer, reviewer and follow-up in columns, then its note.
-                        Its items too, each kind where --place puts it.
-                        --auto on arranges by itself as you start agents and add notes.
-                        arrange board lays out the whole board's zones and loose tiles;
-                        arrange huddle, a huddle's own board.
-  zone map [<zone ref>] [--boxes]
-                        Your zone as a table of its lanes and what is amiss, to check a
-                        layout; --boxes draws it in characters.
-  zone screenshot [<zone ref>] [--out <file>] [--style board|lofi]
-                        A PNG of your zone as the app draws it, terminals hidden.
-  zone layout free|spine|lanes|shelves|clusters [<zone ref>]
-                        How your zone lays out what it holds: free (as placed), spine (a
-                        band per ticket in columns, kept), lanes (a lane per ticket,
-                        kept), shelves (To do, Doing, Waiting, Done) or clusters. Only
-                        spine and lanes move tiles.
-  zone add --name <name> [--color <c>] [--at <x>,<y>] [--size <w>,<h>]
-                        Make a group beside your zone. \`zone rename|resize\` change any
-                        zone; \`zone remove\` a repo's or a set-up one only with --ask.
-  note add [--] <text> [--near <ref> [--side <s>]] [--color <c>] [--kind sticky|text]
-                        Put a note on the board: --near an agent, in its cluster.
-                        \`note edit|remove\` change any note.
-  delete <item ref> [--force] [--ask [--timeout <duration>]]
-                        Delete a board item as one step the user can undo: any note,
-                        link card or shape at once; a queue, to-do list or steps card
-                        you didn't make with --ask; --force one with open work.
-
-  Drawing a diagram, only when asked for one:
-  shape add <kind> [--] <text> [--attribute <line>]... [--method <line>]... [--near <ref>]
-                        Draw a shape with text: a class's attributes and methods under its
-                        name. \`shape edit|remove\` change yours.
-  connect <from ref> <to ref> [--relation <r>] [--label <t>] [--from-label <t>] [--to-label <t>]
-                        Join two items with a connector, from → to as the relation reads.
-                        \`connector edit|remove\` change yours.
-  diagram add [--file <path>|-] [--to <zone ref>] [--near <ref>] [--] <mermaid>
-                        Draw a Mermaid flowchart or class diagram as shapes and connectors.
-  diagram export [<zone or shape ref>...]
-                        Print shapes and the connectors between them as Mermaid.
-
-  Schedules, each a clock on the board:
-  schedule add '<cron>' (--to <ref> | --fresh [--role <r>]) [--] <prompt>
-                        Message an agent at each fire time, or start a fresh agent with the
-                        task, wait for its turn to end, keep its result and close it.
-                        \`schedule list\` lists them; \`schedule remove <ref>\` removes yours.
-
-  The app's default roles, for \`new --role <name>\` in any zone with no template of its own
-  for the name:
-  roles [list]          Each default role and its template's first line.
-  roles set <name> [--file <path>] [--] <template>
-                        Add or replace one. \`roles remove <name>\` removes one.
-
-  Crew prefabs, a saved crew shape, from one library for every board:
-  new --prefab <name> [--zone <ref>] [--issue <id>] [--] <prompt>
-                        Start a crew: its builder (or its lead) gets <prompt>.
-  prefab [ls]           Each prefab, built-ins first: its members and what it is for.
-  prefab show <name>    One prefab: its members in words, then its .crew.json file.
-  prefab export <name> [--out <path>]
-                        Write its .crew.json file, to share.
-  prefab import <file> [--add [--replace]]
-                        Show a .crew.json file whole; with --add, add it to the library.
-                        \`prefab remove <name>\` removes one you added.
-  prefab draft <file> [--assumed <line>]...
-                        Draft a prefab for the user from a .crew.json file, with what you assumed.
-  crew [ls]             The running crews: each one's round, whose turn it is, and its reviews.
-  crew show|stop|round <crew>
-                        One crew; stop its loop; or another round (or a failed start again).
-  wait <crew>           Until the crew stops: ready to merge, at its limit, or stopped.
-  intake [ls] [--board <ref>]
-                        The intake flows, which sort what comes in from outside into huddles and jobs.
-  intake show|items|log <flow>, intake trail <item>
-                        One flow whole; its items, quoted as data; its log; an item's steps.
-  intake draft <file> [--flow <flow>] [--assumed <line>]...
-                        Draft a flow for the user from a JSON file, or change one: a live one by proposal.
-  intake set <flow> --node <json|file> | --remove-node <id>
-                        Change one step or source of a flow, the same way.
-  intake test-fire <flow> --item <item> | --sample <file>
-                        Run one item through a flow, with nothing done: where it would end.
-
-FOR THE USER
-  activity [--of <ref>] What orchestrators did and tried, newest first.
+        Writes your page: the shelf your sidebar opens on, beside your terminal in your session
+        window.
+  review --file <path|-> [--pr <ref>] | review --clear [--pr <ref>] | review reply <press>
+      [--link <url>] [--failed] [--] <text>
+        Writes your review page of a pull request: what you found, in tabs the user reads in the
+        app, with buttons on the tab foot.
+  alert [--link <url>] [--] <line>
+        Tells the user something is done: a banner (unless they turned those off) and a row in
+        their inbox's Done list, apart from Needs you.
+  needs-you [--via <ref>] [--run <command>] [--] <reason> | needs-you --clear
+        Asks for a look, without a question: nothing waits, and your turn goes on.
+  subscribe [<kind>… | all]
+        The board wakes you with a short message when an event of a kind you name fires, so you
+        need no clock to look for it.
+  unsubscribe [<kind>… | all]
+        Stops events of the kinds you name waking you, or of every kind without one.
+  rest [--] <line>
+        Says you are done for now, waiting on someone else for longer than a few minutes with
+        nothing to do.
+  mcp
+        Serves the board as MCP tools on stdio, the same tools the app serves its Claude agents
+        over HTTP.
+  orchestrate handover <from> <to>
+        Hands one orchestrator's crew and what it made (notes, lane labels, clocks, shapes,
+        connectors, zones and edges) to another, which may then arrange, edit, remove and close
+        them as its own.
+  new [--solo | --on-board] [--zone <ref>] [--board <name|id>] [--name <name>] [--harness
+      claude|codex] [--model <model>] [--effort <level>] [--role <role>] [--repo <path>]
+      [--branch <branch>] [--base <branch or agent ref>] [--edges auto|manual] [--issue <id>]
+      [--description <text>] [--file <path>] [--] <prompt> | new --prefab <name> [--zone <ref>]
+      [--repo <path>] [--issue <id>] [--chat implementer|lead] [--name <name>] [--branch
+      <branch>] [--description <text>] [--file <path>] [--] <prompt>
+        Starts an agent with <prompt> (or the text of --file) as its first message, in a new
+        worktree and branch of its zone's repo, as the user starts one; --repo starts it in
+        another, in any zone.
+  intake [ls] [--board <ref>] | intake show <flow> [--version <n>] | intake items <flow>
+      [--status <s>] [--limit <n>] | intake trail <item> | intake log <flow> [--limit <n>] |
+      intake draft <file> [--flow <flow>] [--board <ref>] [--assumed <line>]... [--why <line>] |
+      intake set <flow> (--node <json|file> | --remove-node <id>) [--why <line>] | intake
+      test-fire <flow> (--item <item> | --sample <file>) [--version <n>] [--source <id>]
+        Intake flows: each sorts what comes in from outside the board (a webhook, GitHub,
+        Linear, Slack, incident.io) into huddles, queue jobs, holds for the user, or drops.
+  prefab [ls] [--json] | prefab show <name> [--json] | prefab export <name> [--out <path>] |
+      prefab import <file> [--add [--replace]] | prefab remove <name> | prefab draft <file>
+      [--assumed <line>]...
+        The app's crew prefabs: saved crew shapes, each its members (a role, harness, model and
+        reasoning each), when each starts, and a round limit.
+  crew [ls] [--json] | crew show <crew> [--json] | crew stop <crew> | crew round <crew>
+        A running crew, started with \`agent-board new --prefab\` from a prefab with reviewers
+        that start at its builder's hand-off.
+  send <ref> [--file <path>] [--] <message> | send <ref> --submit | --clear
+        Sends the agent <message> (or the text of --file) as its next message, as the user
+        typing it would.
+  wait [<ref>...] [--crew] [--until <state,...>] [--any] [--timeout <duration>]
+        Waits until each agent's turn has ended: it is at its prompt (idle or waiting), needs
+        the user, failed, was rate-limited, or has stopped.
+  watch [<ref>...] [--crew] [--only <kind,...>] [--since <cursor>] [--count <n>] [--timeout
+      <seconds>]
+        Prints a line as each thing happens to the agents named, and with --crew (or no refs) to
+        your crew, the agents you started and theirs, as it grows.
+  read <ref> [<path>] [--json]
+        Prints the agent's final message from the turn it last finished, or with <path> a text
+        file in its worktree (relative to it, such as .agent-board/handover.md), which must stay
+        inside it.
+  interrupt <ref> [--json]
+        Interrupts the agent's turn, as Ctrl-C in its terminal would: it waits at its prompt.
+  expand <ref> --pin | --unpin [--json]
+        Pins an agent's tile expanded, as its tile's Keep open does, or unpins it.
+  effort <ref> <level> [--json]
+        Changes an agent's reasoning effort (low, medium, high, xhigh, max or ultra:
+        \`agent-board models\` says which its model takes), as its tile's Reasoning menu does, and
+        says when it takes it.
+  rename <ref> [<name>] [--description <text>] [--json]
+        Renames an agent's tile, \`me\` for your own, and with --description sets what it is for:
+        either or both.
+  reviews <ref|#pr|branch> [--round <n>] [--json]
+        The reviews the board kept of a pull request, by round: each one's verdict, the commit
+        it covered and who wrote it, then the last review whole.
+  watches <ref> [<kind>=<mode>...] [next-round=on|off] [--every 2|5|15] [--json]
+        Shows a huddle's watches on its pull request, or changes them, as its tile's Watches
+        menu does.
+  new-agents-on <ref> [huddle|board] [--json]
+        Shows where a huddle puts the agents it starts, or sets it, as its ⋯ menu's New agents
+        go on does.
+  role <ref> <role> [--send-template] [--json] | role <ref> --clear [--json]
+        Gives a running agent a role, as its tile's Role menu does: a built-in one (implementer,
+        reviewer, follow-up-reviewer), or any other by its name, \`orchestrator\` among them.
+  continue <ref> [--json]
+        Continue on credits: resumes the turn of a Claude agent its usage limit stopped
+        (rate-limited), for its usage credits to pay for, as the user would in its terminal.
+  restart <ref> [--fresh [--] [<prompt>] | --file <path>] [--env <KEY=VALUE>...] [--settings
+      <json>] [--json]
+        Starts an ended agent again, as its tile's Restart does: in the same tile, worktree and
+        branch, carrying on its conversation (Claude with --resume, Codex with codex resume, or
+        a new conversation when Codex can't resume it).
+  pause <ref> [--json]
+        Pauses an idle agent to free what its harness holds (its memory, mostly): its session
+        ends, keeping its tile, worktree, branch and conversation, and its tile shows it paused,
+        by you.
+  wake <ref> [--json]
+        Wakes a paused agent, or one a restart stopped: starts it again in its tile, worktree
+        and branch, carrying on its conversation, as its tile's Wake does (one a restart cut off
+        mid-turn is told to carry on).
+  close <ref> [--remove] [--json] | close <ref…> --remove --ask [--timeout <duration>]
+      [--json]
+        Ends the agent's session and takes its tile off the board, with its reviewers and the
+        notes and documents it holds.
+  usage [--json]
+        Each harness's plan usage: Claude's 5-hour and weekly windows, and the windows Codex's
+        plan has.
+  models [--json]
+        The models the New agent dialog and \`agent-board new --model\` offer for each harness,
+        with the reasoning levels each takes.
+  roles [list] [--json] | roles set <name> [--zone <ref>] [--file <path>] [--] <template> |
+      roles remove <name> [--zone <ref>]
+        The app's default roles: a custom role's name and the template an agent started in it
+        begins with (\`agent-board new --role <name>\`), in any zone that has saved no template of
+        its own for the name (the zone tab's ⋯ › Role templates…).
+  activity [--of <ref>] [--limit <n>] [--json]
+        What orchestrators did and tried, newest first: each start, message, interrupt, restart
+        and close, edge, hand-off, move, arrange, group and note, done or refused (and why).
+  handoff [--to <ref>] [--message <text>] [--handover <path>] [--data <json>] [--json]
+        Hands your finished work to the next agent: along each edge out of your tile
+        (\`agent-board show me\` lists them), or with --to along your edge to that agent alone.
+  edge add <from> <to> --carries message|handover|json [--path <file>] [--trigger
+      auto|manual] [--condition <c>]... | edge list [--all] | edge remove <ref>
+        Edges between agents, for an orchestrator (\`agent-board help orchestrate\`).
+  move <ref> [--to <zone ref>|board|<huddle chat ref>|huddle] [--at <x>,<y>] [--near <ref>
+      [--side below|right|left|above]] | move <ref> --board <name|id> [--json] | move --undo
+      <undo> [--json]
+        Moves a tile (an agent's or a shell's) or a note (any board item), as dragging it would,
+        for an orchestrator (\`agent-board help orchestrate\`).
+  arrange [<zone ref>] [--by issue|role|state] [--layout
+      rows|columns|cards|grid|wrap|masonry|treemap] [--auto on|off] [--place
+      <kind>=<placement>,…] [--once] [--all] [--json] | arrange board [--json] | arrange
+      huddle|<huddle chat ref> [--json]
+        Lays out the tiles of your zone (or <zone ref>) that you may move, for an orchestrator.
+  zone add [--group] --name <name> [--color <#rrggbb>] [--at <x>,<y>] [--size <w>,<h>] |
+      zone rename <ref> <name> [--color <c>] | zone resize <ref> --size <w>,<h> [--at <x>,<y>] |
+      zone remove <ref> [--ask [--timeout <duration>]] | zone map [<ref>] [--boxes] [--sections]
+      | zone screenshot [<ref>] [--out <file.png>] [--style board|lofi] | zone layout
+      free|spine|lanes|shelves|clusters [<ref>]
+        Zones for an agent to sort its crew into (\`agent-board help orchestrate\`).
+  delete <item ref> [--force] [--ask [--timeout <duration>]] [--json]
+        Deletes a board item: a queue, to-do list, steps card, note, shape or any other card but
+        a running crew's, wherever it is on the board.
+  note add [--text <text> | [--] <text>] [--kind sticky|text] [--color <c>] [--lines <n>]
+      [--to <zone ref>] [--at <x>,<y>] [--near <ref> [--side <s>]] | note edit <ref> [--text
+      <text>] [--color <c>] [--size <w>x<h> | --lines <n>] | note remove <ref> | note pass <ref>
+      <agent ref>
+        Notes on the board for an orchestrator (\`agent-board help orchestrate\`), marked as made
+        by you.
+  shape add <kind> [--text <text> | [--] <text>] [--attribute <line>]... [--method
+      <line>]... [--fill <f>] [--to <zone ref>] [--at <x>,<y>] [--near <ref> [--side <s>]] |
+      shape edit <ref> [--kind <kind>] [--text <text>] [--attribute <line>]... [--method
+      <line>]... [--fill <f>] | shape remove <ref>
+        Shapes for an orchestrator (\`agent-board help orchestrate\`) to draw a diagram with,
+        marked as made by you.
+  connect <from ref> <to ref> [--relation <r>] [--style straight|elbow|curved] [--label <t>]
+      [--from-label <t>] [--to-label <t>]
+        Joins two items on the board (shapes, notes, cards) with a connector, marked as made by
+        you: for an orchestrator (\`agent-board help orchestrate\`) drawing a diagram, only when
+        the user asks for one.
+  diagram add [--file <path> | -] [--to <zone ref>] [--at <x>,<y>] [--near <ref> [--side
+      <s>]] [--] [<mermaid>] | diagram export [<zone or shape ref>...]
+        Mermaid in and out of the board, for an orchestrator (\`agent-board help orchestrate\`)
+        drawing a diagram, only when the user asks for one.
+  connector edit <ref> [--relation <r>] [--style straight|elbow|curved] [--label <t>]
+      [--from-label <t>] [--to-label <t>] | connector remove <ref>
+        Changes any connector, whoever made it.
+  steps new [--title <text>] [--file <path>|-] [--] <line>... | steps ls [--mine] | steps
+      read <card> | steps done <card> <n>... [--undo] | steps wait <card> <n> | steps add <card>
+      [--file <path>|-] [--] <line>... | steps answer <card> [<n> <answer>] [--send] | steps
+      close <card>
+        A steps card is an ordered list on the board: questions for the user to step through,
+        and to-dos, each ticked by whoever it names.
+  remind [add] [--] <text>... | remind ls [--mine] | remind done <n> | remind undo <n> |
+      remind rm <n>
+        A to-do list holds reminders for the user: things only they can do, such as sending a
+        pull request for approval, answering a question on it, or restarting the app.
+  queue ls [--all] | queue read <queue> [<job>|--done] | queue add <queue> [--kind <kind>]
+      [--front] [--link <url>] [--body <text>] [--file <path>|-] [--] <line>... | queue take
+      [<queue> [<job>]] | queue drop <queue> <job> | queue done <queue> <job> [--result <text>]
+      | queue edit <queue> <job> [--link <url>] [--] [<text>...] | queue move <queue> <job>
+      <before>|top|last | queue later <queue> <job> | queue up <queue> <job> | queue drain
+      <queue> on|off [--most 1-3] | queue rm <queue> <job> | queue history <queue> <job> | queue
+      restore <queue> <job> <version> | queue new [--for-user] <title>...
+        A queue holds jobs in order, for agents to take one at a time, and info to read.
+  whiteboard new <title>... [--on-board] | whiteboard ls [--all] | whiteboard read
+      <whiteboard> [--item <id> | --from <n>] | whiteboard change <whiteboard> [--seen <n>]
+      ('<steps>' | --file <path>|-) | whiteboard undo <whiteboard> <change> | whiteboard place
+      <whiteboard> tab|board|both | whiteboard history <whiteboard> [--before <n>]
+        A whiteboard is a sheet you, other agents and the user draw and write on together:
+        shapes joined by connectors, sticky notes, sections, code.
+  schedule add '<cron>' (--to <ref> [--conversation carry-on|fresh] | --fresh [--zone <ref>]
+      [--harness claude|codex] [--model <m>] [--role <r>] [--keep] [--result
+      history|note|handoff [--handoff-to <ref>]] | --self [--after hibernate|idle]
+      [--conversation carry-on|fresh]) [--file <path> | [--] <prompt>] | schedule list [--full]
+      | schedule remove <ref> | schedule set [--self | <ref>] (--after hibernate|close|idle |
+      --conversation carry-on|fresh) --why "…" | schedule stop [--self | <ref>] [--until
+      <YYYY-MM-DD>] --why "…" | schedule add --template <name> [<cron> [<prompt>]] [--to <ref> |
+      --self | --fresh …] | schedule template save <name> (--from <ref> | '<cron>' [--after
+      <mode>] [--harness, --model, --role, --keep, --result] [--] <prompt>) | schedule template
+      list | schedule template remove <name>
+        Schedules, each a clock on the board that fires on a five-field cron expression (minute
+        hour day month weekday, or @daily, @hourly…) in the machine's local time.
+  rpc <method> ['<json params>']
+        Calls one of the daemon's JSON-RPC methods (as the app does) and prints its result as
+        JSON, such as \`agent-board rpc agent.list\`.
 "
 `;
 

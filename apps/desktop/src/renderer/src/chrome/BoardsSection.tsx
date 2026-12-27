@@ -1,6 +1,6 @@
 import { useState, type DragEvent } from 'react';
 import { MAX_BOARD_NAME, type Board } from '@agent-board/daemon/protocol';
-import { BellOff, Check, GripVertical, LayoutGrid, Layers, Pause, Plus, Workflow } from 'lucide-react';
+import { BellOff, Check, GripVertical, Layers, Pause, Plus, Workflow } from 'lucide-react';
 import { keyText } from '../keys/registry';
 import { MoreMenu } from '../board/MoreMenu';
 import { Badge, Button, EditableName, EmptyState, Kbd, Tag, useRenaming } from '../ui';
@@ -44,9 +44,9 @@ export interface BoardsSectionProps {
 }
 
 /**
- * The board menu's first section: a row per board the search finds (its mark, its name and how many agents need you on
- * it, a tick on the board shown), each with a ⋯ menu and dragged to reorder when there is no search, then New board…, New
- * flow board… and All boards…. A flow board's row says so, and how many items wait at its Your OK.
+ * The board menu's first section: All boards in its heading, a row per board the search finds (its mark, its name and how many agents need you on
+ * it, a tick on the board shown), each with a ⋯ menu and dragged to reorder when there is no search, then New board…
+ * and New flow board…. A flow board's row says so, and how many items wait at its Your OK.
  */
 /** Nothing at Your OK: a board that isn't a flow board, or one not read yet. */
 const NONE_HELD: HeldTally = { count: 0, more: false };
@@ -120,9 +120,6 @@ export function BoardsSection({ boards, current, search, counts, flowBoards, onO
         </Button>
         <Button size="sm" variant="ghost" icon={<Workflow />} onClick={onNewFlow} data-testid="new-flow-board">
           New flow board…
-        </Button>
-        <Button size="sm" variant="ghost" icon={<LayoutGrid />} onClick={onAllBoards}>
-          All boards…
         </Button>
       </div>
     </section>

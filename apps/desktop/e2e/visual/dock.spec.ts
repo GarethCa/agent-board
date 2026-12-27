@@ -1,8 +1,8 @@
 import { expect } from '@playwright/test';
-import { launch, sessionWindow } from '../agent-helpers.ts';
+import { launch, minimiseWindow, sessionWindow } from '../agent-helpers.ts';
 import { newShell, removeDataDir, tempDataDir, test } from '../launch.ts';
-import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, needsBaselines } from './shared.ts';
+import { RENDER_ARGS, RENDER_ENV, VIEWPORT, pinFonts } from '../render.ts';
+import { needsBaselines, shootAtRest } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -23,8 +23,7 @@ for (const { dock, shot } of MODES) {
     test(`the board with the dock on ${dock}, ${theme}`, async () => {
       needsBaselines(`${shot}${suffix}`);
       const dataDir = tempDataDir();
-      const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
-      const { app, window } = await launch(dataDir, { ...RENDER_ENV, ...appearance, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS, { dock });
+      const { app, window } = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS, { dock });
       try {
         await window.setViewportSize(VIEWPORT);
         await pinFonts(window);
@@ -33,17 +32,14 @@ for (const { dock, shot } of MODES) {
           await newShell(window);
           await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
           if (pinned && dock === 'pinned') await window.getByRole('button', { name: 'Pin to the dock' }).click();
-          await window.getByRole('button', { name: 'Minimise session window' }).click();
+          await minimiseWindow(window);
           await expect(sessionWindow(window)).toBeHidden();
         }
         await expect(window.getByTestId('dock-item')).toHaveCount(dock === 'pinned' ? 1 : 0);
         // The toast that says where an unpinned window went is not what these shots are of.
         for (const dismiss = window.getByRole('button', { name: 'Dismiss' }); await dismiss.count() > 0; ) await dismiss.first().click();
         await expect(window.getByRole('button', { name: 'Dismiss' })).toHaveCount(0);
-        const restorePointer = await ignorePointer(window);
-        await settle(window);
-        await expect.soft(window.locator('.board')).toHaveScreenshot(`${shot}${suffix}.png`, SHOT);
-        await restorePointer();
+        await shootAtRest(window, window.locator('.board'), `${shot}${suffix}.png`);
       } finally {
         await app.close();
         await removeDataDir(dataDir);
@@ -64,27 +60,18 @@ test('the header pin button, unpinned and pinned, and the Captain panel with the
     await newShell(window);
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
     const head = sessionWindow(window).locator('.session-window-head');
-    let restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(head).toHaveScreenshot('dock-header-pin.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, head, 'dock-header-pin.png');
     await window.getByRole('button', { name: 'Pin to the dock' }).click();
     await expect(window.getByRole('button', { name: 'Unpin from the dock' })).toBeVisible();
-    restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(head).toHaveScreenshot('dock-header-pinned.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, head, 'dock-header-pinned.png');
 
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await window.getByRole('button', { name: 'Dismiss' }).click({ timeout: 1000 }).catch(() => {});
     await window.evaluate(() => globalThis.window.agentBoard.dock.set('off'));
     await expect(window.getByTestId('session-dock')).toHaveCount(0);
     await window.getByRole('button', { name: 'Captain' }).click();
     await expect(window.getByTestId('master-panel')).toBeVisible();
-    restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('.board')).toHaveScreenshot('dock-off-captain.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('.board'), 'dock-off-captain.png');
   } finally {
     await app.close();
     await removeDataDir(dataDir);

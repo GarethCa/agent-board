@@ -338,7 +338,7 @@ export function inRepoCheckout(agent: { ownsWorktree: boolean; worktree: string;
 
 /** Why an agent in its group's own folder has no gate, pull request or merge: there is no repo. */
 export function noRepoWhy(name: string): string {
-  return `${name} has no repo: it works in its group's own folder, outside git, so it has no gate, pull request or merge.`;
+  return `${name} has no repo: it works in its zone's own folder, outside git, so it has no gate, pull request or merge.`;
 }
 
 /** Why an agent in the repo's own checkout can't open a pull request or merge one, for the app, the CLI and the MCP tool. */

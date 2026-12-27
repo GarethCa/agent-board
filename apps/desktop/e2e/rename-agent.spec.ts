@@ -19,7 +19,7 @@ test("an agent renames another agent's tile: the new name shows, and its hover c
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Write the docs', { name: 'Docs' });
     const closeWindow = async () => {
-      if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+      if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     };
     await closeWindow();
     await spawnAgent(window, 'monorepo', 'Rename: Docs | Docs writer', { name: 'Lead' });

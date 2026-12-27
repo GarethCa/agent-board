@@ -1,4 +1,5 @@
-// Reading the Codex TUI's screen as it starts, to type a Codex agent's first prompt once its session is up (ADR-0004).
+// Reading the Codex TUI's screen: as it starts, to type a Codex agent's first prompt once its session is up, and where
+// it asks to make edits, to pick its session choice for the user (ADR-0004).
 
 /** Its composer: the prompt glyph, then what is typed or its placeholder. */
 const COMPOSER = /^›(\s|$)/;
@@ -39,6 +40,57 @@ export function codexComposerUp(lines: string[]): boolean {
 
 /** A line that starts a reply (`• Done`) or another prompt: never drawn between the composer and the screen's foot. */
 const REPLY_OR_PROMPT = /^[•›]/;
+
+/**
+ * What the Codex TUI asks over an edit, and the rows and footer it asks with, whitespace out: a narrow terminal wraps
+ * them. No part spans more than a key's name, so a copy of them inside a command's text can't run on to the real ones.
+ */
+const EDITS_TITLE = 'Wouldyouliketomakethefollowingedits?';
+const EDITS_CHOICES =
+  /^(.*?)›?1\.Yes,proceed(?:\(([^()]{1,20})\))?›?2\.Yes,anddon'taskagainforthesefiles(?:\(([^()]{1,20})\))?›?3\.No,andtellCodexwhattododifferently(?:\(([^()]{1,20})\))?Press[^.()]{1,20}toconfirmor[^.()]{1,20}tocancel$/su;
+const FIRST_CHOICE = '1.Yes,proceed';
+/**
+ * What Codex says of an edit it asks about before it tries it. Any other description is a reason, as when it asks to try
+ * again with no sandbox: Codex then keeps no grant for the session, whatever is picked, and the user was shown no reason.
+ */
+const EDITS_DESCRIPTION = 'Description:Applyproposedfileedits';
+
+const squash = (text: string) => text.replace(/\s+/gu, '');
+
+/** One plain character: a key the board can type as it is. */
+const PLAIN_KEY = /^[a-z0-9]$/;
+
+/**
+ * The key that picks "Yes, and don't ask again for these files" where the visible `lines` of a Codex session's screen
+ * (`screenLines`) ask to edit exactly `files` (`CodexPatch.files`), or null where they don't. The question must be the
+ * last thing on the screen, with its three choices, give no reason (`EDITS_DESCRIPTION`), be the agent's own (another thread's is headed `Thread:`), and list
+ * those files and no others as its destinations. The key is the one the row itself names (`(a)` unless the user has
+ * bound another), and takes effect at once, with no Enter; a chord isn't typed, nor a key another row names too. Choices
+ * drawn twice are no prompt of Codex's: one of them is text it shows.
+ */
+export function codexSessionKey(lines: string[], files: readonly string[]): string | null {
+  const screen = squash(lines.join(''));
+  const title = screen.lastIndexOf(EDITS_TITLE);
+  if (title === -1 || files.length === 0) return null;
+  const asked = screen.slice(title + EDITS_TITLE.length);
+  if (asked.indexOf(FIRST_CHOICE) !== asked.lastIndexOf(FIRST_CHOICE)) return null;
+  const [, header = '', once, key = '', refuse] = EDITS_CHOICES.exec(asked) ?? [];
+  const destinations = files.map((file) => `Destination:${squash(file)}`).join('');
+  // Nothing else between the two: more files are ones the user was not told of.
+  if (header !== `${EDITS_DESCRIPTION}${destinations}`) return null;
+  return PLAIN_KEY.test(key) && key !== once && key !== refuse ? key : null;
+}
+
+/**
+ * Whether the visible `lines` of a Codex session's screen ask about an edit of the agent's own, whichever files, reason
+ * and keys it names: to say Codex waits, not to answer it. Its title may be missing, cut on a short terminal.
+ */
+export function codexAsksEdit(lines: string[]): boolean {
+  const [, above] = EDITS_CHOICES.exec(squash(lines.join(''))) ?? [];
+  if (above === undefined) return false;
+  const title = above.lastIndexOf(EDITS_TITLE);
+  return title === -1 || !above.startsWith('Thread:', title + EDITS_TITLE.length);
+}
 
 /** How long a Codex session's output must stay quiet before its screen is read for its composer. */
 const COMPOSER_QUIET_MS = 300;

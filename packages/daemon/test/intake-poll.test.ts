@@ -2,12 +2,11 @@ import { readFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { createMemoryCredentialStore, RECORDED_GH_NEW_ISSUES, RECORDED_LINEAR_NEW_ISSUES, replayFetch, replayGhApi, type HttpInteraction } from '@agent-board/tracker/testing';
 import { beforeEach, describe, expect, it } from 'vitest';
-import { createIntakeStore, type IntakeStore } from '../src/intake-flows.ts';
+import type { IntakeStore } from '../src/intake-flows.ts';
 import { createIntakePolls, watchOf } from '../src/intake-poll.ts';
-import { migrate } from '../src/migrate.ts';
 import type { IntakeGraph, IntakeItemInput, IntakeSource } from '../src/protocol.ts';
-import { createFakeClock, type FakeClock } from './fake-clock.ts';
-import { insertFlowBoard } from './helpers.ts';
+import type { FakeClock } from './fake-clock.ts';
+import { intakeStore } from './helpers.ts';
 
 const linearFixtures = JSON.parse(readFileSync(RECORDED_LINEAR_NEW_ISSUES, 'utf8')) as { interactions: HttpInteraction[] };
 
@@ -23,12 +22,7 @@ let clock: FakeClock;
 let store: IntakeStore;
 
 beforeEach(() => {
-  db = new DatabaseSync(':memory:');
-  db.exec('PRAGMA foreign_keys = ON');
-  migrate(db);
-  insertFlowBoard(db);
-  clock = createFakeClock(new Date('2026-12-02T09:00:00Z'));
-  store = createIntakeStore(db, clock);
+  ({ db, clock, store } = intakeStore('2026-12-02T09:00:00Z'));
 });
 
 /** A poller on the recorded answers, and what it put into which flow. */

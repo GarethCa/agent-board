@@ -135,7 +135,7 @@ export function PrefabEditor({ prefab, imported, onClose, onSaved, inline = fals
       },
     );
 
-  const origin = imported !== undefined ? 'From a file: added to the library once you save' : prefab === null ? 'New' : copy ? `A copy of the built-in ${prefab.name}` : 'Yours';
+  const origin = imported !== undefined ? 'From a file: added to the Crew library once you save' : prefab === null ? 'New' : copy ? `A copy of the built-in ${prefab.name}` : 'Yours';
   return (
     <>
     <Dialog

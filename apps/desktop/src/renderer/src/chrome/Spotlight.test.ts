@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent } from '@agent-board/daemon/protocol';
 import type { Surface } from '@agent-board/daemon/window-layout';
-import { enterAsks, opensBeside, pickedKey, shiftOpensTile, type SpotlightPlace } from './Spotlight';
+import { enterAsks, enterOpensTile, opensBeside, pickedKey, type SpotlightPlace } from './Spotlight';
 import type { SpotlightRow, SpotlightSubject } from './spotlight-results';
 
 const agent: SpotlightSubject = { kind: 'agent', agent: { sessionId: 'a' } as Agent };
@@ -36,26 +36,36 @@ describe('whether ⇧↵ opens a row beside what is open', () => {
 describe('what ↵ on a row asks for, by the keys held', () => {
   const held = (keys: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey', boolean>> = {}) => ({ metaKey: false, ctrlKey: false, shiftKey: false, ...keys });
   const shell = { kind: 'shell', shell: { id: 'sh' } } as SpotlightSubject;
-  // An agent selected on the board: a session or a pull request has one to open beside.
-  const onBoard: SpotlightPlace<null> = { context: null, mode: 'show', shiftOpens: true, opensBeside: () => true };
+  const setting: SpotlightSubject = { kind: 'setting', pane: 'board.tidying' };
+  // An agent selected on the board: a pull request has one to open beside.
+  const onBoard: SpotlightPlace<null> = { context: null, mode: 'show', enterOpens: true, opensBeside: () => true };
   const inView: SpotlightPlace<null> = { context: null, mode: 'switch' };
+  const plain = { open: false, beside: false };
+  const opens = { open: true, beside: false };
 
-  it('on the board, ↵ shows the tile picked, and ⇧↵ opens its view, as ⌘↵ does', () => {
+  it('on the board, ↵ opens the agent or shell picked, as ⌘↵ does, and ⇧↵ only shows its tile', () => {
     for (const subject of [agent, shell]) {
-      expect(enterAsks(subject, onBoard, held())).toEqual({ open: false, beside: false });
-      expect(enterAsks(subject, onBoard, held({ shiftKey: true }))).toEqual({ open: true, beside: false });
-      expect(enterAsks(subject, onBoard, held({ metaKey: true }))).toEqual({ open: true, beside: false });
-      expect(opensBeside(subject, onBoard)).toBe(false);
+      expect(enterAsks(subject, onBoard, held())).toEqual(opens);
+      expect(enterAsks(subject, onBoard, held({ metaKey: true }))).toEqual(opens);
+      expect(enterAsks(subject, onBoard, held({ ctrlKey: true }))).toEqual(opens);
+      expect(enterAsks(subject, onBoard, held({ shiftKey: true }))).toEqual(plain);
+      // ⌘ says open, whatever is held with it.
+      expect(enterAsks(subject, onBoard, held({ metaKey: true, shiftKey: true }))).toEqual(opens);
     }
   });
 
-  it('on the board, a tile row says ⇧↵ opens it; a pull request, a page, or a row in a view does not', () => {
-    expect(shiftOpensTile(agent, onBoard)).toBe(true);
-    expect(shiftOpensTile(shell, onBoard)).toBe(true);
-    expect(shiftOpensTile(pr, onBoard)).toBe(false);
-    expect(shiftOpensTile(web, onBoard)).toBe(false);
-    expect(shiftOpensTile(agent, inView)).toBe(false);
-    expect(shiftOpensTile(agent, undefined)).toBe(false);
+  it('on the board, ↵ and ⇧↵ do one thing on a zone or a setting', () => {
+    for (const subject of [zone, setting]) {
+      expect(enterAsks(subject, onBoard, held())).toEqual(plain);
+      expect(enterAsks(subject, onBoard, held({ shiftKey: true }))).toEqual(plain);
+      expect(enterAsks(subject, onBoard, held({ metaKey: true }))).toEqual(opens);
+    }
+  });
+
+  it('on the board, a tile row says ↵ opens it; a pull request, a page, a zone, a setting, or a row in a view does not', () => {
+    expect([agent, shell, pr, web, zone, setting].map((subject) => enterOpensTile(subject, onBoard))).toEqual([true, true, false, false, false, false]);
+    expect(enterOpensTile(agent, inView)).toBe(false);
+    expect(enterOpensTile(agent, undefined)).toBe(false);
   });
 
   it('on the board, ⇧↵ still opens a pull request or a page beside the agent selected', () => {
@@ -63,10 +73,17 @@ describe('what ↵ on a row asks for, by the keys held', () => {
     expect(enterAsks(web, onBoard, held({ shiftKey: true }))).toEqual({ open: false, beside: true });
   });
 
-  it('in a view an agent is open in, ↵ opens the row there and ⇧↵ opens it beside', () => {
-    expect(enterAsks(agent, inView, held())).toEqual({ open: false, beside: false });
-    expect(enterAsks(agent, inView, held({ shiftKey: true }))).toEqual({ open: false, beside: true });
-    expect(enterAsks(zone, inView, held({ shiftKey: true }))).toEqual({ open: false, beside: false });
+  it('in a view an agent is open in, ↵ switches the view to the row, ⇧↵ opens a session beside, and ⌘↵ opens', () => {
+    for (const subject of [agent, shell]) {
+      expect(enterAsks(subject, inView, held())).toEqual(plain);
+      expect(enterAsks(subject, inView, held({ shiftKey: true }))).toEqual({ open: false, beside: true });
+      expect(enterAsks(subject, inView, held({ metaKey: true }))).toEqual(opens);
+    }
+    for (const subject of [zone, setting]) {
+      expect(enterAsks(subject, inView, held())).toEqual(plain);
+      expect(enterAsks(subject, inView, held({ shiftKey: true }))).toEqual(plain);
+      expect(enterAsks(subject, inView, held({ metaKey: true }))).toEqual(opens);
+    }
   });
 });
 

@@ -8,7 +8,7 @@
 // Backed by `crews` (its graph's state in `run`) and `crew_reviewers`, so a crew carries on across a restart. What a
 // crew's card shows (`card`) is read from the same rows, and `changed` says when to read it again.
 import { createHash, randomBytes } from 'node:crypto';
-import { mkdirSync, readFileSync, statSync, writeFileSync } from 'node:fs';
+import { mkdirSync, statSync, writeFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
@@ -20,7 +20,7 @@ import { systemClock, type Clock } from './clock.ts';
 import { nextRun, parseCron } from './cron.ts';
 import { PullRequestAtAnotherCommit, upstreamMakers, type CrewBranch, type CrewBranches, type CrewKept } from './crew-branches.ts';
 import { TURN_STATES, type CrewNewsKind } from './crew-events.ts';
-import { ownerOf, ownsPath, type SharedWorktree, type Sharer } from './crew-worktree.ts';
+import { ownerOf, ownsPath, type RestoredWork, type SharedWorktree, type Sharer } from './crew-worktree.ts';
 import { parsePrefab, prefabFile } from './crew-prefabs.ts';
 import {
   afterMinutes,
@@ -30,7 +30,6 @@ import {
   fedFromOutside,
   fedFromTicket,
   headed,
-  listed,
   missingLine,
   newGateRun,
   nextGateRun,
@@ -68,6 +67,8 @@ import {
   type SpawnAgentParams,
 } from './protocol.ts';
 import { handOffMessage, sentLine } from './handoff-text.ts';
+import { readOrUndefined } from './quiet-files.ts';
+import { inLine, listed, plural } from './text-words.ts';
 import { BOARD_LEAD } from './sender-marker.ts';
 import { openFindings, parseReviewDoc } from './review-doc.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
@@ -300,16 +301,6 @@ function writtenAt(path: string): number | undefined {
   }
 }
 
-function readText(path: string): string | undefined {
-  try {
-    return readFileSync(path, 'utf8');
-  } catch {
-    return undefined;
-  }
-}
-
-const rounds = (n: number) => `${n} ${n === 1 ? 'round' : 'rounds'}`;
-
 /** What a maker on a branch of its own is told as it starts (ADR-0026). */
 const MAKER_NOTE =
   'You work on a branch of your own, which the crew merges into its crew branch as you hand off: commit your work before you do, as only what you commit is merged.';
@@ -322,6 +313,9 @@ const MERGE_WAIT_MINUTES = 30;
 
 /** How many records of the shared crew worktree's uncommitted work a crew keeps: one before and one after each turn. */
 const RECORDS_KEPT = 10;
+
+/** How many files of a kind the news of a Restore names; the rest are counted. */
+const NAMED_AT_MOST = 10;
 
 /** The end of the key of a note asking a member to hand off, for a merge that waits on its uncommitted files. */
 const MERGE_NUDGE = '>merge-wait';
@@ -540,11 +534,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       const rows = deciderRows(crew, plan, id, state.round);
       const missing = plan.deciders(id).filter((member) => state.words[member] === undefined);
       if (missing.length === 0) continue;
-      const named = missing.map((member) => {
-        const found = rows.find((each) => each.member === member);
-        return found === undefined ? plan.label(member) : deciderName(plan, member, found.session_id);
-      });
-      waits.push({ kind: 'gate', at: id, since: state.openedAt!, missing: named, until: until(state.openedAt!, plan.gate(id)?.timeout) });
+      waits.push({ kind: 'gate', at: id, since: state.openedAt!, missing: missingNames(plan, rows, missing), until: until(state.openedAt!, plan.gate(id)?.timeout) });
     }
     for (const [input, item] of Object.entries(run.waits)) waits.push({ kind: 'user', at: input, since: item.at, missing: ['the user'], until: null });
     for (const merging of run.merges ?? []) {
@@ -739,11 +729,19 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     save(step);
     if (input.as === 'ready') {
       stop(crew, 'ready-to-merge', item.why);
-      options.flag(crew.builder, `${crewFlag(crew.prefab)}is ready to merge: ${item.why}${item.approved === true ? ', with no blocker open' : ''}${opened}`);
+      flagReady(crew, item, opened);
       return;
     }
     stop(crew, 'done', `${item.why}, so the crew closed its agents`);
     await closeAll(crew, run, `its crew's work is done`, 'once its work was done', true);
+  };
+
+  const flagReady = (crew: CrewRow, item: Item, opened: string) =>
+    options.flag(crew.builder, `${crewFlag(crew.prefab)}is ready to merge: ${item.why}${item.approved === true ? ', with no blocker open' : ''}${opened}`);
+
+  /** Closes the agent if it is still on the board; a close that fails is only logged. */
+  const closeQuietly = async (session: string, why: string) => {
+    if (options.agent(session) !== undefined) await options.close(session, why).catch((error: Error) => options.log(error.message));
   };
 
   /**
@@ -762,17 +760,14 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     run.outbox = [];
     delete run.atLimit;
     save(step);
-    if (input.as === 'ready') options.flag(crew.builder, `${crewFlag(crew.prefab)}is ready to merge: ${item.why}${item.approved === true ? ', with no blocker open' : ''}${opened}`);
+    if (input.as === 'ready') flagReady(crew, item, opened);
     options.news(crew.builder, 'crew-waiting', `run ${feeds.runs} reached the ${input.as} end (${item.why}): the crew waits for its next`);
     const fresh = new Set([
       ...reviewersOf(crew.id).filter((each) => plan.fresh(each.member)).map((each) => each.session_id),
       ...Object.entries(run.members).flatMap(([member, { session }]) => (plan.fresh(member) ? [session] : [])),
     ]);
     fresh.delete(crew.builder);
-    for (const session of fresh) {
-      if (options.agent(session) === undefined) continue;
-      await options.close(session, `its crew's run ${feeds.runs} is done`).catch((error: Error) => options.log(error.message));
-    }
+    for (const session of fresh) await closeQuietly(session, `its crew's run ${feeds.runs} is done`);
   };
 
   /** A fed crew's feeds as it starts: no run ended, each clock's first tick from now. */
@@ -970,6 +965,9 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       if (run.conflicts !== undefined) delete run.conflicts[maker];
       merged.push(agent.name);
       if ('files' in result) {
+        if (result.left !== undefined) {
+          options.flag(crew.builder, `${crewFlag(crew.prefab)}merged ${agent.name}'s ${branch} into its crew branch, but left old files in its crew worktree: ${result.left}. Keep what you need of them, then delete them`);
+        }
         crewBranch.head = (await options.shared?.head(crewBranch.worktree, crewBranch.branch).catch(() => null)) ?? crewBranch.head;
         tellOwners(step, result.files, `The board merged ${agent.name}'s ${branch} into the crew branch, which changed`);
       }
@@ -1340,7 +1338,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     if (state !== undefined && state.limit !== null && state.round >= state.limit) {
       run.atLimit = gate;
       const waiting = send.item.name === 'uncommitted' ? `${name}'s changes uncommitted` : `${name}'s branch conflicting with its crew branch`;
-      hold(step, send, `${said} Its limit of ${rounds(state.limit)} is reached`, `stopped at its limit of ${rounds(state.limit)}, with ${waiting}`);
+      hold(step, send, `${said} Its limit of ${plural(state.limit, 'round')} is reached`, `stopped at its limit of ${plural(state.limit, 'round')}, with ${waiting}`);
       return;
     }
     if (state !== undefined) state.pending = state.round;
@@ -1473,7 +1471,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     const agent = options.agent(reviewer.session_id);
     if (agent !== undefined && !turnOver(agent)) return undefined;
     const path = agent === undefined ? undefined : join(agent.worktree, REVIEW);
-    let text = path === undefined ? undefined : readText(path);
+    let text = path === undefined ? undefined : readOrUndefined(path);
     const since = step.run.members[reviewer.member];
     if (text !== undefined && !step.plan.fresh(reviewer.member) && since?.session === reviewer.session_id && (writtenAt(path!) ?? 0) <= Date.parse(since.since)) {
       text = undefined;
@@ -1505,6 +1503,12 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
 
   /** A decider as the crew names it: a fresh one by its agent (`code (round 2)`), one kept each round by its member. */
   const deciderName = (plan: CrewPlan, member: string, session: string) => (plan.fresh(member) ? nameOf(session) : plan.label(member));
+  /** The deciders whose words are missing, as the crew names them: one with no agent yet by its member. */
+  const missingNames = (plan: CrewPlan, rows: readonly ReviewerRow[], missing: readonly string[]) =>
+    missing.map((member) => {
+      const found = rows.find((each) => each.member === member);
+      return found === undefined ? plan.label(member) : deciderName(plan, member, found.session_id);
+    });
 
   /** Reads the words each loop gate's deciders left this round, and those late for a round it went on without. */
   const readWords = async (step: Step) => {
@@ -1571,7 +1575,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       if (!handedOff(agent, since, file)) continue;
       const handover = join(agent.worktree, file);
       const written = writtenAt(handover);
-      const fresh = written !== undefined && written > since ? readText(handover) : undefined;
+      const fresh = written !== undefined && written > since ? readOrUndefined(handover) : undefined;
       state.since = now().toISOString();
       await commitHandOff(step, member, agent);
       const item: Item = {
@@ -1650,17 +1654,16 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       const reviewer = lateRound < round ? reviewersOf(crew.id, lateRound).find((each) => each.session_id === session) : undefined;
       if (reviewer === undefined || !plan.fresh(reviewer.member)) continue;
       delete state.late[session];
-      if (options.agent(session) === undefined) continue;
-      await options.close(session, `loop gate ${id} decided round ${round} without its late review`).catch((error: Error) => options.log(error.message));
+      await closeQuietly(session, `loop gate ${id} decided round ${round} without its late review`);
     }
     if (decision === 'ask') {
       run.atLimit = id;
       step.stopped = true;
       save(step);
-      stop(crew, 'round-limit', `changes still asked for after ${rounds(round)}`);
+      stop(crew, 'round-limit', `changes still asked for after ${plural(round, 'round')}`);
       options.flag(
         crew.builder,
-        `${crewFlag(crew.prefab)}stopped at its limit of ${rounds(state.limit!)}, with changes still asked for: agent-board crew round crew:${crew.id} for one more, or take it over`,
+        `${crewFlag(crew.prefab)}stopped at its limit of ${plural(state.limit!, 'round')}, with changes still asked for: agent-board crew round crew:${crew.id} for one more, or take it over`,
       );
       return;
     }
@@ -1669,11 +1672,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       const word = state.words[each.member];
       return word === undefined ? [] : [{ ...word, name: deciderName(plan, each.member, word.session) }];
     });
-    const missingNames = missing.map((member) => {
-      const found = rows.find((each) => each.member === member);
-      return found === undefined ? plan.label(member) : deciderName(plan, member, found.session_id);
-    });
-    const line = missing.length === 0 ? null : missingLine(missingNames, why);
+    const line = missing.length === 0 ? null : missingLine(missingNames(plan, rows, missing), why);
     const from = words.find((word) => word.again) ?? words[0];
     const sender = from?.session ?? rows[0]?.session_id ?? crew.builder;
     const said =
@@ -1696,12 +1695,12 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
       return;
     }
     state.closed = round;
-    const atCap = decision === 'on' ? `Loop gate ${id} reached its limit of ${rounds(state.limit!)} with changes still asked for, so this goes on.` : null;
+    const atCap = decision === 'on' ? `Loop gate ${id} reached its limit of ${plural(state.limit!, 'round')} with changes still asked for, so this goes on.` : null;
     const reason =
       gate.rule === 'rounds'
-        ? `loop gate ${id} went its ${rounds(round)}`
+        ? `loop gate ${id} went its ${plural(round, 'round')}`
         : decision === 'on'
-          ? `loop gate ${id} went on at its limit of ${rounds(state.limit!)}`
+          ? `loop gate ${id} went on at its limit of ${plural(state.limit!, 'round')}`
           : `every reviewer of round ${round} approved`;
     const approved = decision === 'done' && gate.rule === 'done' && missing.length === 0;
     const item: Item = {
@@ -1814,10 +1813,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     Object.assign(state, { round: round + 1, words: {}, openedAt: null, announced: false, pending: undefined });
     delete state.pending;
     save(step);
-    for (const [, word] of gave) {
-      if (options.agent(word.session) === undefined) continue;
-      await options.close(word.session, `its review went back to ${nameOf(to)}`).catch((error: Error) => options.log(error.message));
-    }
+    for (const [, word] of gave) await closeQuietly(word.session, `its review went back to ${nameOf(to)}`);
   };
 
   /**
@@ -1917,9 +1913,7 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
     }
     save(step);
     if (send.again !== undefined) await landed(step, send.again.gate, send.again.round, session);
-    if (send.closeSender === true && options.agent(send.item.from) !== undefined) {
-      await options.close(send.item.from, `its late review went to ${nameOf(session)}`).catch((error: Error) => options.log(error.message));
-    }
+    if (send.closeSender === true) await closeQuietly(send.item.from, `its late review went to ${nameOf(session)}`);
   };
 
   /** Makes each delivery due, until there are none it hasn't tried this step: a stop on the way ends it. */
@@ -2040,21 +2034,44 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
 
   /**
    * Puts back, for the user, the uncommitted work the crew worktree's newest record that lost some has lost: files it
-   * changed that are now as committed, and that no commit changed since. Its files are named.
+   * changed that are now as committed, and that no commit changed since. Its files are named, and so are those it
+   * recorded that are left as they are though they aren't as recorded (`RestoredWork`), the first few of each.
    */
   const restore = async (step: Step) => {
     const { crew, run } = step;
     const crewBranch = run.crewBranch;
     const shared = options.shared;
     if (crewBranch === undefined || shared === undefined) return;
+    const few = (names: readonly string[]) => listed(names.length > NAMED_AT_MOST ? [...names.slice(0, NAMED_AT_MOST), `${names.length - NAMED_AT_MOST} more`] : names);
+    const leftAlone = ({ kept = [], unchecked }: Omit<RestoredWork, 'files'>, why: string) =>
+      [
+        ...(kept.length === 0 ? [] : [`left as it is, not as in the record ${why}: ${few(kept.map((file) => `${inLine(file.path)} (${file.why})`))}`]),
+        ...(unchecked === undefined ? [] : [`the files left alone couldn't all be checked against the record ${why} (${inLine(unchecked)})`]),
+      ].join('; ');
+    // Of the newest record that has any, for when nothing is put back.
+    let notPutBack = '';
+    const looked = new Set<string>();
     try {
       for (const record of [...(run.records ?? [])].reverse()) {
-        if (record.head === null || (await shared.lost(crewBranch.worktree, record.tree, record.head)).length === 0) continue;
-        const files = await shared.restore(crewBranch.worktree, record.tree, record.head);
-        options.news(crew.builder, 'crew-clash', `put back ${listed(files)} in the crew worktree, from its record ${record.why}`);
+        // The same work recorded again says nothing new, and each look reads its files.
+        const work = `${record.head} ${record.tree}`;
+        if (record.head === null || looked.has(work)) continue;
+        looked.add(work);
+        const lost = await shared.lost(crewBranch.worktree, record.tree, record.head);
+        const { files, left, ...others } = lost.files.length === 0 ? { ...lost, left: undefined } : await shared.restore(crewBranch.worktree, record.tree, record.head);
+        // Or all of it saved anew since it was looked for: none of this record's is lost.
+        const said = leftAlone(others, record.why);
+        if (files.length === 0) {
+          notPutBack ||= said;
+          continue;
+        }
+        options.news(crew.builder, 'crew-clash', `put back ${few(files.map(inLine))} in the crew worktree, from its record ${record.why}${said === '' ? '' : `; ${said}`}`);
+        if (left !== undefined) {
+          options.flag(crew.builder, `${crewFlag(crew.prefab)}put back its crew worktree's work, but left old files there: ${left}. Keep what you need of them, then delete them`);
+        }
         return;
       }
-      options.news(crew.builder, 'crew-clash', `the crew worktree has lost none of the work its records hold`);
+      options.news(crew.builder, 'crew-clash', notPutBack === '' ? 'the crew worktree has lost none of the work its records hold' : `put nothing back in the crew worktree; ${notPutBack}`);
     } catch (error) {
       options.flag(crew.builder, `${crewFlag(crew.prefab)}couldn't put back its crew worktree's work (${(error as Error).message})`);
     }
@@ -2345,37 +2362,43 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
         if (options.agent(crew.builder)?.flag?.reason.startsWith(crewFlag(crew.prefab)) === true) options.clearFlag(crew.builder);
       };
 
+      /** A call on one crew, logged against it: `act` runs once `me` is known to reach it. A `usersOwn` one is refused to an agent first. */
+      const onCrew = (method: keyof CrewMethods, action: OrchestratorAction, act: (crew: CrewRow, me: Orchestrator, fields: Record<string, unknown>) => Crew | Promise<Crew>, usersOwn = false) =>
+        (params: unknown, connection: Context) => {
+          const fields = paramsObject(params);
+          const me = access.caller(method, fields, connection);
+          const entry: ActivityEntry = { detail: String(fields.crewId ?? '') };
+          return access.logged(me, action, entry, () => {
+            if (usersOwn && me.agent !== null) throw new RpcMethodError(BOARD_ERROR.notAllowed, `${method} is the user's own answer to a crew: an agent may not give it`);
+            const crew = reached(me, stringParam(fields, 'crewId'));
+            entry.on = logged(crew);
+            entry.detail = crew.prefab;
+            return act(crew, me, fields);
+          });
+        };
+
       /**
        * One of the user's own answers to a running crew, logged: refused to an agent, as the user's to give. `act`
        * says what to ask of the crew, or throws for a crew with nothing of the kind waiting.
        */
       const usersAnswer = (method: keyof CrewMethods, action: OrchestratorAction, act: (crew: CrewRow, run: Run, fields: Record<string, unknown>) => Action) =>
-        (params: unknown, connection: Context) => {
-          const fields = paramsObject(params);
-          const me = access.caller(method, fields, connection);
-          const entry: ActivityEntry = { detail: String(fields.crewId ?? '') };
-          return access.logged(me, action, entry, async () => {
-            if (me.agent !== null) throw new RpcMethodError(BOARD_ERROR.notAllowed, `${method} is the user's own answer to a crew: an agent may not give it`);
-            const crew = reached(me, stringParam(fields, 'crewId'));
-            entry.on = logged(crew);
-            entry.detail = crew.prefab;
-            if (crew.stopped !== null) throw invalidParams(`crew:${crew.id} has stopped (${crew.stopped})`);
-            const answer = act(crew, runOf(crew), fields);
-            ask(crew.id, answer);
-            clearOwnFlag(crew);
-            await move(crew.id);
-            // Answered only once a step took it and saved where the crew is: one the daemon stopped first is refused, not lost.
-            const left = actions.get(crew.id) ?? [];
-            if (left.includes(answer)) {
-              left.splice(left.indexOf(answer), 1);
-              const stopped = row(crew.id)?.stopped ?? null;
-              throw new Error(
-                stopped !== null && !closing ? `crew:${crew.id} has stopped (${stopped}): nothing waits for an answer now` : `crew:${crew.id} couldn't take that now (the board is stopping): try again`,
-              );
-            }
-            return view(row(crew.id)!);
-          });
-        };
+        onCrew(method, action, async (crew, _me, fields) => {
+          if (crew.stopped !== null) throw invalidParams(`crew:${crew.id} has stopped (${crew.stopped})`);
+          const answer = act(crew, runOf(crew), fields);
+          ask(crew.id, answer);
+          clearOwnFlag(crew);
+          await move(crew.id);
+          // Answered only once a step took it and saved where the crew is: one the daemon stopped first is refused, not lost.
+          const left = actions.get(crew.id) ?? [];
+          if (left.includes(answer)) {
+            left.splice(left.indexOf(answer), 1);
+            const stopped = row(crew.id)?.stopped ?? null;
+            throw new Error(
+              stopped !== null && !closing ? `crew:${crew.id} has stopped (${stopped}): nothing waits for an answer now` : `crew:${crew.id} couldn't take that now (the board is stopping): try again`,
+            );
+          }
+          return view(row(crew.id)!);
+        }, true);
       /** The Your approval the user answers: the one named, or the only one with work waiting. */
       const waitingAt = (crew: CrewRow, run: Run, fields: Record<string, unknown>): string => {
         const input = optionalStringParam(fields, 'input');
@@ -2394,55 +2417,38 @@ export function createCrewLoop(db: DatabaseSync, given: CrewLoopOptions): CrewLo
           if (crewId !== undefined) return [view(reached(me, crewId))];
           return (selectCrews.all() as unknown as CrewRow[]).filter((crew) => reaches(me, crew)).map(view);
         },
-        'orchestrator.stopCrew': (params, connection) => {
-          const fields = paramsObject(params);
-          const me = access.caller('orchestrator.stopCrew', fields, connection);
-          const entry: ActivityEntry = { detail: String(fields.crewId ?? '') };
-          return access.logged(me, 'stop-crew', entry, () => {
-            const crew = reached(me, stringParam(fields, 'crewId'));
-            entry.on = logged(crew);
-            entry.detail = crew.prefab;
-            if (crew.stopped !== null) throw invalidParams(`crew:${crew.id} has stopped already (${crew.stopped})`);
-            stop(crew, 'stopped', `stopped by ${me.agent === null ? 'the user' : me.name}`);
-            schedule(crew.id);
-            // Its next step, after any under way, removes its crew worktree.
-            void move(crew.id);
-            changed(crew.id);
-            return view(row(crew.id)!);
-          });
-        },
-        'orchestrator.crewRound': (params, connection) => {
-          const fields = paramsObject(params);
-          const me = access.caller('orchestrator.crewRound', fields, connection);
-          const entry: ActivityEntry = { detail: String(fields.crewId ?? '') };
-          return access.logged(me, 'crew-round', entry, async () => {
-            const crew = reached(me, stringParam(fields, 'crewId'));
-            entry.on = logged(crew);
-            entry.detail = crew.prefab;
-            // A start that failed: it is tried again now, whether or not its flag was dismissed.
-            if (crew.stopped === null && crew.start_failed === 1) {
-              clearOwnFlag(crew);
-              ask(crew.id, { kind: 'retry' });
-            } else if (crew.stopped === null && runOf(crew).merges?.some((each) => each.asked === true) === true) {
-              clearOwnFlag(crew);
-              ask(crew.id, { kind: 'wait-longer' });
-            } else if (crew.stopped === null && runOf(crew).unready !== undefined) {
-              clearOwnFlag(crew);
-              ask(crew.id, { kind: 'ready-again' });
-            } else if (crew.stopped === 'round-limit') {
-              const atLimit = runOf(crew).atLimit;
-              restart.run(atLimit === planFor(crew).graph.gates[0]?.id ? crew.round_limit + 1 : crew.round_limit, crew.id);
-              clearOwnFlag(crew);
-              ask(crew.id, { kind: 'more' });
-            } else {
-              throw invalidParams(
-                `crew:${crew.id} ${crew.stopped === null ? 'is still running' : `stopped ${crew.stopped}`}: crew round gives another round to a crew stopped at its round limit, or starts again a round that failed to start`,
-              );
-            }
-            await move(crew.id);
-            return view(row(crew.id)!);
-          });
-        },
+        'orchestrator.stopCrew': onCrew('orchestrator.stopCrew', 'stop-crew', (crew, me) => {
+          if (crew.stopped !== null) throw invalidParams(`crew:${crew.id} has stopped already (${crew.stopped})`);
+          stop(crew, 'stopped', `stopped by ${me.agent === null ? 'the user' : me.name}`);
+          schedule(crew.id);
+          // Its next step, after any under way, removes its crew worktree.
+          void move(crew.id);
+          changed(crew.id);
+          return view(row(crew.id)!);
+        }),
+        'orchestrator.crewRound': onCrew('orchestrator.crewRound', 'crew-round', async (crew) => {
+          let answer: Action;
+          // A start that failed: it is tried again now, whether or not its flag was dismissed.
+          if (crew.stopped === null && crew.start_failed === 1) {
+            answer = { kind: 'retry' };
+          } else if (crew.stopped === null && runOf(crew).merges?.some((each) => each.asked === true) === true) {
+            answer = { kind: 'wait-longer' };
+          } else if (crew.stopped === null && runOf(crew).unready !== undefined) {
+            answer = { kind: 'ready-again' };
+          } else if (crew.stopped === 'round-limit') {
+            const atLimit = runOf(crew).atLimit;
+            restart.run(atLimit === planFor(crew).graph.gates[0]?.id ? crew.round_limit + 1 : crew.round_limit, crew.id);
+            answer = { kind: 'more' };
+          } else {
+            throw invalidParams(
+              `crew:${crew.id} ${crew.stopped === null ? 'is still running' : `stopped ${crew.stopped}`}: crew round gives another round to a crew stopped at its round limit, or starts again a round that failed to start`,
+            );
+          }
+          clearOwnFlag(crew);
+          ask(crew.id, answer);
+          await move(crew.id);
+          return view(row(crew.id)!);
+        }),
         'orchestrator.crewGoOn': usersAnswer('orchestrator.crewGoOn', 'crew-go-on', (crew, run, fields) => ({
           kind: 'go-on',
           input: waitingAt(crew, run, fields),

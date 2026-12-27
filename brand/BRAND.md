@@ -4,7 +4,6 @@
 
 - **Default colourway:** desk blue (`blue`).
 - **Dark mode:** `dark`.
-- **Optional:** the other colourways (`green`, `plum`, `warm`, `bold`) are not used by default. Expose them later as a user-selectable app-icon setting.
 
 The source of truth is `svg/`. Everything in `png/` is generated from it. If the mark changes, run `regenerate.sh` (headless Google Chrome renders each SVG); don't hand-edit PNGs. The padded macOS icon, the lockup and the README hero are composed scenes it does not rebuild: update the mark inside them too. The social preview is `social-preview.html`, which it renders around the README's board screenshot.
 
@@ -15,7 +14,7 @@ The source of truth is `svg/`. Everything in `png/` is generated from it. If the
 | `svg/mark.svg` | Master mark: desk blue, needs-you state. In-app header (≈30 px), About window, launch screen. |
 | `svg/mark-dark.svg` | Same mark in the dark colourway, for dark theme surfaces. |
 | `svg/mark-plain.svg` | The mark without its background square. Use on the board's desk background: empty state, README hero. |
-| `svg/mark-{way}-{state}.svg` | Every colourway × state. `way` is blue, green, plum, warm, bold or dark. `state` is needs, working or quiet. |
+| `svg/mark-{way}-{state}.svg` | Every colourway × state. `way` is blue or dark. `state` is needs, working or quiet. |
 | `svg/favicon.svg` | Simplified build for ≤48 px: no face, no legs, no progress bar. Use for the browser favicon and the tray at 1×. |
 | `svg/menubar-template.svg` | One-colour (black on transparent) macOS menu-bar **template image**. |
 | `svg/avatar.svg` | Square, no rounded corners. For GitHub, Linear and Slack avatars, which crop it themselves. |
@@ -29,7 +28,7 @@ The source of truth is `svg/`. Everything in `png/` is generated from it. If the
 | `png/github/social-preview-1280x640.png` | Upload in the repo's Settings › Social preview. |
 | `png/github/readme-hero.png` | Top of `README.md`. |
 | `png/lockup-horizontal.png` | Mark plus wordmark, for docs and slides. |
-| `png/colourways/*-512.png` | Previews for a future icon picker. |
+| `png/colourways/{blue,dark}-512.png` | The mark in each colourway at 512 px, in its needs-you state. |
 | `cli-banner.txt` | Printed by `agent-board daemon` on start. |
 
 ## States (the mark is alive)

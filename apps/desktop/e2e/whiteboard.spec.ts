@@ -18,18 +18,18 @@ const placeOn = async (sheet: Locator, across: number, down: number) => {
 /** What the whiteboard `id` has saved, by kind. */
 const saved = (window: Page, id: string) => window.evaluate(async (asked) => (await globalThis.window.agentBoard.whiteboards.read(asked)).items.map(({ kind }) => kind).sort(), id);
 
-/** A huddle whose chat is given `prompt`. */
-const startChat = (window: Page, repo: string, prompt: string) =>
+/** A huddle whose chat is given `prompt`, in a zone `x` along the board. */
+const startChat = (window: Page, repo: string, prompt: string, x = 0) =>
   window.evaluate(
-    async ({ path, prompt }) => {
+    async ({ path, prompt, x }) => {
       const { agentBoard } = globalThis.window;
-      const added = await agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
+      const added = await agentBoard.zones.addFolder(path, { x, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
       if (added.status !== 'added') throw new Error(added.message);
       const result = await agentBoard.agents.spawn({ zoneId: added.zone.id, prompt: prompt, huddleChat: true, cols: 100, rows: 30 });
       if (result.status !== 'started') throw new Error(result.message);
       return result.agent;
     },
-    { path: repo, prompt },
+    { path: repo, prompt, x },
   );
 
 test("a whiteboard made in a huddle opens from its tile's chip, is drawn on by hand with undo, and is all there after a reload", async () => {
@@ -46,6 +46,7 @@ test("a whiteboard made in a huddle opens from its tile's chip, is drawn on by h
 
     await card.dblclick();
     await popup.getByTestId('agent-popup-plus').click();
+    await window.getByRole('menuitem', { name: /^Open a view/ }).click();
     await window.getByRole('menuitem', { name: /^New whiteboard/ }).click();
     await expect(sheet).toHaveAttribute('data-state', 'open');
     // The keys are the sheet's, and stay so once the menu's timer to give the focus back to its button has run.
@@ -730,6 +731,58 @@ test('a whiteboard put on the board with its tool opens in a pop-up to draw on, 
   }
 });
 
+test('a blank whiteboard is started from its frame, with a card to type in or by asking an agent on its board', async () => {
+  const { repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, env);
+  try {
+    // Close up, where a frame says how to start it, with the agent's zone well out of its way.
+    const pane = await settledBox(window.locator('.react-flow__pane').first());
+    await window.keyboard.press('w');
+    await window.mouse.click(pane.x + pane.width / 4, pane.y + pane.height / 2);
+    const frame = window.getByTestId('whiteboard-frame');
+    const popup = window.getByTestId('whiteboard-full');
+    const starts = frame.getByTestId('whiteboard-empty');
+    await expect(starts).toBeVisible();
+    const id = await window.evaluate(async () => (await globalThis.window.agentBoard.whiteboards.list())[0]!.id);
+    const chat = await startChat(window, repo, 'Plan the checkout', 6000);
+    await settledBox(frame);
+
+    // An agent is asked without opening it, and none is picked for one in no huddle.
+    await starts.getByRole('button', { name: 'Ask an agent' }).click();
+    const box = window.getByRole('dialog', { name: 'Ask an agent to draw' });
+    const send = box.getByRole('button', { name: 'Send' });
+    await box.getByLabel('What to draw').fill('How an order is paid');
+    await expect(send).toBeDisabled();
+    await box.getByLabel('Agent').selectOption(chat.sessionId);
+    await send.click();
+    await expect(box).toBeHidden();
+    await expect(popup).toBeHidden();
+    const heard = () =>
+      window.evaluate(async (sessionId) => {
+        const { entries } = await globalThis.window.agentBoard.agents.transcript(sessionId, 0);
+        return entries.flatMap((entry) => (entry.kind === 'user' ? [entry.text] : []));
+      }, chat.sessionId);
+    await expect.poll(heard, { timeout: 30_000 }).toContain(`Draw into whiteboard:${id.slice(0, 8)}: How an order is paid`);
+
+    // Markdown opens it with one card, already typed in; one undo takes it away, and the ways to start are back.
+    await starts.getByRole('button', { name: 'Markdown' }).click();
+    const sheet = popup.getByTestId('whiteboard-sheet');
+    await expect(sheet.getByTestId('whiteboard-block')).toHaveCount(1);
+    await expect(sheet.getByTestId('whiteboard-block').locator('textarea')).toBeFocused();
+    await expect.poll(() => saved(window, id)).toEqual(['markdown', 'section']);
+    await expect(sheet.getByTestId('whiteboard-empty')).toHaveCount(0);
+    await window.keyboard.press('Escape');
+    await sheet.focus();
+    await window.keyboard.press('ControlOrMeta+z');
+    await expect(sheet.getByTestId('whiteboard-empty')).toBeVisible();
+    await expect.poll(() => saved(window, id)).toEqual(['section']);
+  } finally {
+    await app.close().catch(() => {});
+    await removeDataDir(dataDir);
+  }
+});
+
 test("a whiteboard moves between a huddle's tab and the board both ways, and closing or deleting the huddle asks about one that is only its tab", async () => {
   test.setTimeout(90_000);
   const { repo, env } = scratch('output');
@@ -778,9 +831,11 @@ test("a whiteboard moves between a huddle's tab and the board both ways, and clo
     await expect(popup).toBeHidden();
     const at = await settledBox(frame);
     await window.mouse.dblclick(at.x + at.width / 2, at.y + at.height * 0.7);
+    await expect(popup.getByTestId('huddle-on-board')).toHaveText('Also on the board');
     await more.click();
     await window.getByRole('menuitem', { name: /^Take off the board/ }).click();
     await expect.poll(placed).toEqual({ huddle: chat.sessionId, onBoard: false });
+    await expect(popup.getByTestId('huddle-on-board')).toHaveCount(0);
     // By its button: the menu gave the focus back to its ⋯, whose tooltip takes the first Esc.
     await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
     await expect(popup).toBeHidden();

@@ -14,8 +14,9 @@ import { Composer } from '../session/Composer';
 import { BoardBackdrop } from './BoardBackdrop';
 import { minimapLook } from './minimap';
 import { patched } from './editing/use-history';
-import { itemKind, ITEM_KINDS, ITEM_NODE_TYPES } from './items/kinds';
-import { ItemActionsContext, isItemNode, withItem, withItemChange, withoutItem, type ItemActions, type ItemNodeType } from './items/items';
+import { ITEM_KINDS, ITEM_NODE_TYPES } from './items/kinds';
+import { itemKindLabel } from './items/kind-labels';
+import { ItemActionsContext, isItemNode, nodeSelector, withItem, withItemChange, withoutItem, type ItemActions, type ItemNodeType } from './items/items';
 import { withRotation } from './items/Rotatable';
 import { boardLevelFrom, MEMBER_PREFIX, MEMBER_SIZE, memberNodeId, memberPlaces, savedLevel, shownLevel, stillHeld, huddleMembers, type HeldPlace, type HuddleBoardFocus } from './huddle-board';
 import { HELPER_ICONS, OneButton } from './huddle-parts';
@@ -26,7 +27,7 @@ import { memberDoubleClick, memberTileTip } from './click-opens';
 import { EXPANDED_SIZE } from './expanded';
 import { memberEsc, withMemberExpanded, type EscAt } from './huddle-expand';
 import { agentMenuEntries } from './agent-menu';
-import { useAgentMenuContext } from './use-agent-menu';
+import { useAgentMenuInput } from './use-agent-menu';
 import { pulseTile } from './tile-attention';
 import { motionDuration, tokenNumber } from '../theme';
 import { expandedTrace, FIT_NOTED_MS } from './expanded-trace';
@@ -88,12 +89,13 @@ export type ExpandedMember = ComponentType<{ id: string; agent: Agent }>;
 
 /** Where an Esc was pressed, for what it does to an expanded member: in its message box, in another field, or elsewhere. */
 function escAt(target: EventTarget | null): EscAt {
-  if (target instanceof HTMLTextAreaElement && target.closest('.expanded-tile .composer') !== null) return { in: 'message-box', text: target.value };
+  const box = target instanceof HTMLTextAreaElement ? target.closest('.expanded-tile .composer') : null;
+  if (box !== null) return { in: 'message-box', empty: (target as HTMLTextAreaElement).value === '' && box.querySelector('.attachments') === null };
   return target instanceof HTMLElement && (['INPUT', 'TEXTAREA', 'SELECT'].includes(target.tagName) || target.isContentEditable || target.closest('[data-keys-own]') !== null) ? { in: 'field' } : { in: 'board' };
 }
 
 /** A member's tile on its board, by its node's id, to give it the focus. */
-const memberElement = (root: HTMLElement | null, nodeId: string) => root?.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`) ?? null;
+const memberElement = (root: HTMLElement | null, nodeId: string) => root?.querySelector<HTMLElement>(nodeSelector(nodeId)) ?? null;
 
 // Module-level so React Flow never sees a new object and re-mounts every node.
 const nodeTypes: NodeTypes = {
@@ -281,7 +283,7 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
         const known = itemsRef.current.find((node) => node.data.item.id === params.id);
         if (known === undefined) return;
         setItems((current) => current && withItem(current, patched(known.data.item, params)));
-        window.agentBoard.items.update(params).catch(onError(`save the ${itemKind(known.data.item.kind).label}`));
+        window.agentBoard.items.update(params).catch(onError(`save the ${itemKindLabel(known.data.item.kind)}`));
       },
       remove(id) {
         setItems((current) => current && withoutItem(current, id));
@@ -504,7 +506,7 @@ const ignore = () => {};
  * rows).
  */
 function MemberCorner({ agent, nodeId, onExpand }: { agent: Agent; nodeId: string; onExpand(): void }) {
-  const entries = agentMenuEntries({ place: 'huddle-board', input: { ...useAgentMenuContext(agent, nodeId, ignore), agent } });
+  const entries = agentMenuEntries({ place: 'huddle-board', input: useAgentMenuInput(agent, nodeId, ignore) });
   return (
     <span className="huddle-board-tile-corner nodrag" data-testid="huddle-board-tile-corner">
       <TileButton className="huddle-board-tile-expand" icon={<Expand />} aria-label="Expand" title="Expand it here, with its terminal" onClick={onExpand} />

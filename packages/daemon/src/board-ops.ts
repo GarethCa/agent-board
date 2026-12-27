@@ -7,7 +7,7 @@ import { homedir, tmpdir, userInfo } from 'node:os';
 import { extname, join, resolve as resolvePath, sep } from 'node:path';
 import { BOARD_DATA_DIR_ENV, BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from './board-env.ts';
 import type { AskSpec, PlanSpec } from './asks.ts';
-import { oneLine } from './terminal-input.ts';
+import { promptLine } from './terminal-input.ts';
 import { helpersOf } from './huddles.ts';
 import { connectResilient, DAEMON_RETRY, DaemonClosedError, DaemonRpcError, DaemonUnreachableError, type DaemonClient, type DaemonRetry } from './client.ts';
 import { shortCommit } from './gate-rules.ts';
@@ -77,7 +77,7 @@ import {
   type HuddleWatchChange,
   type KeptReview,
   type NewAgentsOn,
-  type PrefabAssumption,
+  type Assumption,
   type PrefabDraft,
   prefabDraftLink,
   MAX_PREFAB_FILE_BYTES,
@@ -94,13 +94,14 @@ import {
 } from './protocol.ts';
 import { documentFormat } from './document-names.ts';
 import { huddleWatchOf, watchesSummary } from './huddle-watches.ts';
-import { cutText, plural, tildify } from './text-words.ts';
+import { cutText, oneLine, plural, tildify } from './text-words.ts';
 import { withPlainFile } from './user-files.ts';
 import { characterReading, type CharacterReading, type CharacterSet } from './character.ts';
 import { WORK_CATEGORY_LABELS, workCategory } from './work-category.ts';
 import { parsePrefab, prefabFile, prefabFileName } from './crew-prefabs.ts';
 import { minutes, planDecisionText } from './plan-told.ts';
 import { removeAskLeftText, removeAskText } from './remove-ask-told.ts';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 /** The flags whose MCP argument is named otherwise: `arrange`'s `--place` is `placements`. */
 const FLAG_ARGUMENTS: Readonly<Record<string, string>> = { place: 'placements' };
@@ -541,7 +542,7 @@ function tilde(path: string): string {
 }
 
 function cut(text: string, length: number): string {
-  return cutText(text.replace(/\s+/g, ' ').trim(), length);
+  return cutText(oneLine(text), length);
 }
 
 function itemText(item: BoardItem): string {
@@ -938,13 +939,18 @@ function foldedLine(folded: readonly Agent[], face: ReadFace): string {
   return `+${folded.length} more: ${parts.join(', ')}. ${WHOLE_BOARD[face]} lists them.`;
 }
 
+/** What `text` names, which must be a `kind`: anything else is refused, `not` saying what it should have been. */
+export function named<Kind extends BoardObject['kind']>(refs: BoardRefs, text: string, caller: BoardCaller | null, kind: Kind, not = `, not a ${kind}`): Extract<BoardObject, { kind: Kind }> {
+  const object = refs.resolve(text, caller);
+  if (object.kind !== kind) throw new BoardError(`${text} is a ${object.kind}${not}`);
+  return object as Extract<BoardObject, { kind: Kind }>;
+}
+
 /** The zone a `tree` shows: the one `zone` names, else the caller's; null for the whole board (`all`, or no zone of one's own). */
 function treeZone(refs: BoardRefs, caller: BoardCaller | null, zone: string | undefined): string | null {
   if (zone === 'all') return null;
   if (zone === undefined) return caller?.zoneId ?? null;
-  const object = refs.resolve(zone, caller);
-  if (object.kind !== 'zone') throw new BoardError(`${zone} is a ${object.kind}, not a zone: give a zone's ref, or all`);
-  return object.zone.id;
+  return named(refs, zone, caller, 'zone', ", not a zone: give a zone's ref, or all").zone.id;
 }
 
 /**
@@ -1380,20 +1386,10 @@ export function showView(refs: BoardRefs, object: BoardObject, caller: BoardCall
  * Sets the caller's own status: its line (`summary`), its character's pose (`character`), its work category
  * (`category`), or more than one. Throws `BoardError` outside an agent-board session.
  */
-async function setOwnStatus(
-  session: BoardSession,
-  summary: string | undefined,
-  progress: number | undefined,
-  done = false,
-  character?: CharacterSet,
-  category?: WorkCategoryParams,
-  description?: string,
-): Promise<Agent> {
-  if (session.token === undefined || session.caller === null) {
-    throw new BoardError(`Only an agent in an agent-board session can set its status: there is no ${BOARD_TOKEN_ENV} here.`);
-  }
+async function setOwnStatus(session: BoardSession, { summary, progress, done, character, category, description }: StatusSet): Promise<Agent> {
+  const token = agentToken(session, 'set its status');
   return session.client.call('board.setStatus', {
-    token: session.token,
+    token,
     ...(summary === undefined ? {} : { summary }),
     ...(progress === undefined ? {} : { progress }),
     ...(done ? { done } : {}),
@@ -1464,12 +1460,10 @@ function characterAnswer(agent: Agent, face: ReadFace): string {
  * `reason` undefined, clears its flag instead. Throws `BoardError` outside an agent-board session.
  */
 export async function flagOwn(session: BoardSession, reason: string | undefined, via?: string, run?: string): Promise<Agent> {
-  if (session.token === undefined || session.caller === null) {
-    throw new BoardError(`Only an agent in an agent-board session can ask for a look: there is no ${BOARD_TOKEN_ENV} here.`);
-  }
-  if (reason === undefined) return session.client.call('board.needsYou', { token: session.token, clear: true });
+  const token = agentToken(session, 'ask for a look');
+  if (reason === undefined) return session.client.call('board.needsYou', { token, clear: true });
   const crew = via === undefined ? undefined : resolveAgent(new BoardRefs(await readBoard(session.client)), via, session.caller);
-  return session.client.call('board.needsYou', { token: session.token, reason, ...(crew === undefined ? {} : { via: crew.sessionId }), ...(run === undefined ? {} : { run }) });
+  return session.client.call('board.needsYou', { token, reason, ...(crew === undefined ? {} : { via: crew.sessionId }), ...(run === undefined ? {} : { run }) });
 }
 
 /**
@@ -1477,12 +1471,10 @@ export async function flagOwn(session: BoardSession, reason: string | undefined,
  * `kinds`, `subscribe` changes nothing and `unsubscribe` ends them all.
  */
 export async function changeSubscriptions(session: BoardSession, change: 'subscribe' | 'unsubscribe', kinds?: readonly string[]): Promise<BoardView> {
-  if (session.token === undefined || session.caller === null) {
-    throw new BoardError(`Only an agent in an agent-board session can subscribe to events: there is no ${BOARD_TOKEN_ENV} here.`);
-  }
+  const token = agentToken(session, 'subscribe to events');
   const unknown = kinds?.filter((kind) => !(BOARD_EVENT_KINDS as readonly string[]).includes(kind)) ?? [];
   if (unknown.length > 0) throw new BoardError(`no event kind ${unknown.join(', ')}: they are ${BOARD_EVENT_KINDS.join(', ')}`);
-  const now = await session.client.call(`board.${change}`, { token: session.token, ...(kinds === undefined ? {} : { kinds: kinds as BoardEventKind[] }) });
+  const now = await session.client.call(`board.${change}`, { token, ...(kinds === undefined ? {} : { kinds: kinds as BoardEventKind[] }) });
   const rows = BOARD_EVENT_KINDS.map((kind) => `  ${now.includes(kind) ? 'on ' : 'off'}  ${kind.padEnd(15)} ${BOARD_EVENT_WORDS[kind]}`);
   const head = now.length === 0 ? 'No board event wakes you.' : 'The board wakes you with a message for each event that is on; ones that fire together come as one.';
   return { text: [head, ...rows].join('\n'), json: { kinds: now } };
@@ -1493,11 +1485,9 @@ export async function changeSubscriptions(session: BoardSession, change: 'subscr
  * conversation kept; what wakes a paused agent wakes it. The answer says what happens, or why not.
  */
 export async function restOwn(session: BoardSession, line: string): Promise<BoardView> {
-  if (session.token === undefined || session.caller === null) {
-    throw new BoardError(`Only an agent in an agent-board session can rest: there is no ${BOARD_TOKEN_ENV} here.`);
-  }
+  const token = agentToken(session, 'rest');
   if (line.trim() === '') throw new BoardError('say what you wait for, in a line: "waiting for the review of PR #12"');
-  const { agent, pauses } = await session.client.call('board.rest', { token: session.token, line });
+  const { agent, pauses } = await session.client.call('board.rest', { token, line });
   const shown = agent.status === null ? '' : ` Your tile says: "${statusLine(agent.status)}".`;
   return {
     text: pauses
@@ -1526,10 +1516,8 @@ export function flagLine(agent: Agent, cleared = false, face: ReadFace = 'cli'):
  * agent-board session.
  */
 export async function alertUser(session: BoardSession, line: string, link?: string): Promise<Agent> {
-  if (session.token === undefined || session.caller === null) {
-    throw new BoardError(`Only an agent in an agent-board session can alert the user: there is no ${BOARD_TOKEN_ENV} here.`);
-  }
-  return session.client.call('board.alert', { token: session.token, line, ...(link === undefined ? {} : { link }) });
+  const token = agentToken(session, 'alert the user');
+  return session.client.call('board.alert', { token, line, ...(link === undefined ? {} : { link }) });
 }
 
 /** What alerting (`alertUser`) did, in a line: a banner and the Done list, or the Done list alone within the interval. */
@@ -1542,15 +1530,7 @@ export function alertLine(agent: Agent): string {
 }
 
 /** `status set --agent`: the line or pose of an agent in the caller's crew, which its tile says the caller set. */
-async function setCrewStatus(
-  session: BoardSession,
-  ref: string,
-  summary: string | undefined,
-  progress: number | undefined,
-  character?: CharacterSet,
-  category?: WorkCategoryParams,
-  description?: string,
-): Promise<BoardView> {
+async function setCrewStatus(session: BoardSession, ref: string, { summary, progress, character, category, description }: StatusSet): Promise<BoardView> {
   const { token, agent } = await orchestratorTarget(session, ref);
   await session.client.call('orchestrator.setStatus', {
     token,
@@ -1600,9 +1580,9 @@ export function checkStatusSet(set: StatusSet): void {
  */
 export async function setStatus(session: BoardSession, set: StatusSet): Promise<BoardView> {
   checkStatusSet(set);
-  const { summary, progress, character, category, description } = set;
-  if (set.agent !== undefined) return setCrewStatus(session, set.agent, summary, progress, character, category, description);
-  const agent = await setOwnStatus(session, summary, progress, set.done === true, character, category, description);
+  if (set.agent !== undefined) return setCrewStatus(session, set.agent, set);
+  const { summary, character, category, description } = set;
+  const agent = await setOwnStatus(session, set);
   const lines =
     summary === undefined
       ? []
@@ -1750,12 +1730,7 @@ function zoneOnBoard(refs: BoardRefs, board: BoardRecord, named: string | undefi
 /** `new`: starts an agent as the caller, an orchestrator. */
 export async function newAgent(session: BoardSession, options: NewAgentOptions): Promise<BoardView> {
   const { caller, token, refs } = await orchestratingCaller(session);
-  let zoneId: string | undefined;
-  if (options.zone !== undefined) {
-    const object = refs.resolve(options.zone, caller);
-    if (object.kind !== 'zone') throw new BoardError(`${options.zone} is a ${object.kind}, not a zone`);
-    zoneId = object.zone.id;
-  }
+  let zoneId = options.zone === undefined ? undefined : named(refs, options.zone, caller, 'zone').zone.id;
   if (options.board !== undefined) zoneId = zoneOnBoard(refs, resolveBoard((await readBoardList(session)).boards, options.board), zoneId, caller);
   // An agent's ref names its branch: a reviewer starts from its implementer's tip. A reviewer's names the branch it
   // reviews, so a follow-up can be based on the reviewer before it.
@@ -1829,9 +1804,7 @@ export async function defaultRolesView(session: BoardSession): Promise<BoardView
 /** The zone a `roles` command's `--zone` names, if it names one. */
 async function rolesZone(session: BoardSession, ref: string | undefined): Promise<Zone | undefined> {
   if (ref === undefined) return undefined;
-  const object = new BoardRefs(await readBoard(session.client)).resolve(ref, session.caller);
-  if (object.kind !== 'zone') throw new BoardError(`${ref} is a ${object.kind}, not a zone`);
-  return object.zone;
+  return named(new BoardRefs(await readBoard(session.client)), ref, session.caller, 'zone').zone;
 }
 
 /**
@@ -1885,7 +1858,7 @@ async function libraryPrefab(session: BoardSession, name: string): Promise<Libra
   if (found !== undefined) return found;
   const bad = unreadable.find((each) => folded(each.name) === folded(name));
   if (bad !== undefined) throw new BoardError(`the crew prefab ${bad.name} can't be read (${bad.reason}): remove it, or import it again`);
-  throw BoardError.hinted(HINTS.prefabs, (hint) => `the library has no crew prefab named ${name.trim()}: ${hint} lists them`);
+  throw BoardError.hinted(HINTS.prefabs, (hint) => `the Crew library has no crew prefab named ${name.trim()}: ${hint} lists them`);
 }
 
 /** `prefab ls`: every prefab in the library, built-ins first, each with its members and what it is for. */
@@ -2001,14 +1974,14 @@ export async function importPrefab(session: BoardSession, path: string, options:
   }
   const whole = `${prefabLines(prefab)}\n\n${prefabFile(prefab)}`;
   if (!options.add) {
-    return { text: `${tilde(path)} holds this crew prefab:\n\n${whole}\nNothing is added yet: run it again with --add to add it to the library.`, json: prefab };
+    return { text: `${tilde(path)} holds this crew prefab:\n\n${whole}\nNothing is added yet: run it again with --add to add it to the Crew library.`, json: prefab };
   }
   const saved = await session.client.call('orchestrator.savePrefab', { token: session.token, text, ...(options.replace ? { replace: true } : {}) });
-  return { text: `Added ${saved.name} to the crew prefab library:\n\n${whole}`, json: saved };
+  return { text: `Added ${saved.name} to the Crew library:\n\n${whole}`, json: saved };
 }
 
-/** One `--assumed` line as the daemon takes it: `[<id>] <line>` is about the member, input or loop gate with that id. */
-function assumedLine(line: string): PrefabAssumption {
+/** One `--assumed` line as the daemon takes it: `[<id>] <line>` is about the member, input or loop gate (or the flow's step or source) with that id. */
+export function assumedLine(line: string): Assumption {
   const about = /^\s*\[([^\]\s]+)\]\s*(.*)$/s.exec(line);
   return about === null ? { text: line, about: null } : { text: about[2]!, about: about[1]! };
 }
@@ -2030,7 +2003,7 @@ export async function draftPrefab(session: BoardSession, path: string, assumed: 
   const lines = draft.assumptions.map((each) => `  - ${each.about === null ? '' : `[${each.about}] `}${each.text}`);
   return {
     text:
-      `Drafted ${draft.prefab.name} for the user: they open it on its board, then start, save or delete it. It waits in their Needs you, the crew library and ⌘K.` +
+      `Drafted ${draft.prefab.name} for the user: they open it on its board, then start, save or delete it. It waits in their Needs you, the Crew library and ⌘K.` +
       `\nGive them this link in your reply, which opens it: ${prefabDraftLink(draft.id)}` +
       (lines.length === 0 ? '' : `\nWhat you assumed:\n${lines.join('\n')}`),
     json: draft,
@@ -2081,12 +2054,7 @@ export interface StartPrefabOptions {
 /** `new --prefab`: starts a crew from a prefab, its builder or lead with the prompt, and says which members start later. */
 export async function startPrefab(session: BoardSession, options: StartPrefabOptions): Promise<BoardView> {
   const { caller, token, refs } = await orchestratingCaller(session);
-  let zoneId: string | undefined;
-  if (options.zone !== undefined) {
-    const object = refs.resolve(options.zone, caller);
-    if (object.kind !== 'zone') throw new BoardError(`${options.zone} is a ${object.kind}, not a zone`);
-    zoneId = object.zone.id;
-  }
+  const zoneId = options.zone === undefined ? undefined : named(refs, options.zone, caller, 'zone').zone.id;
   const crew = await session.client.call('orchestrator.startPrefab', {
     token,
     name: options.name,
@@ -2201,7 +2169,7 @@ export async function waitForCrew(session: BoardSession, crewRef: string, timeou
       const view = await crewsView(session, crewRef);
       return { ...view, timedOut: crew!.stopped === null };
     }
-    await new Promise((resolve) => setTimeout(resolve, Math.min(CREW_WAIT_POLL_MS, left)));
+    await sleep(Math.min(CREW_WAIT_POLL_MS, left));
   }
 }
 
@@ -2611,13 +2579,11 @@ export async function activityView(session: BoardSession, of: string | undefined
 
 /** `handoff`: the caller hands its work over its own outgoing edges, or with `to` over its edge to that agent alone. */
 export async function handOff(session: BoardSession, options: HandoffPayload & { to?: string }): Promise<BoardView> {
-  if (session.token === undefined || session.caller === null) {
-    throw new BoardError(`Only an agent in an agent-board session can hand off: there is no ${BOARD_TOKEN_ENV} here.`);
-  }
+  const token = agentToken(session, 'hand off');
   const refs = new BoardRefs(await readBoard(session.client));
   const to = options.to === undefined ? undefined : resolveAgent(refs, options.to, session.caller).sessionId;
   const outcomes = await session.client.call('board.handoff', {
-    token: session.token,
+    token,
     ...(to === undefined ? {} : { to }),
     ...(options.message === undefined ? {} : { message: options.message }),
     ...(options.handoverPath === undefined ? {} : { handoverPath: options.handoverPath }),
@@ -2857,7 +2823,7 @@ export async function askUser(
     result.card === undefined
       ? ''
       : ` Your ${several ? 'questions are' : 'question is'} on the board as a steps card (item:${result.card}): the user's answers come as your next message once they send them.`;
-  const each = (result.answers ?? []).map((one, at) => `${at + 1}. ${oneLine(one.question)}\n   ${one.answer === null ? '(skipped)' : one.answer.replace(/\n/g, '\n   ')}`);
+  const each = (result.answers ?? []).map((one, at) => `${at + 1}. ${promptLine(one.question)}\n   ${one.answer === null ? '(skipped)' : one.answer.replace(/\n/g, '\n   ')}`);
   const text =
     result.outcome === 'answered'
       ? several

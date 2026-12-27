@@ -1,9 +1,8 @@
 import { expect, type Page } from '@playwright/test';
-import { launch, sessionWindow, spawnAgent, tile } from './agent-helpers.ts';
+import { viewTransform } from './board-helpers.ts';
+import { launch, minimiseWindow, sessionWindow, setClickOpens, spawnAgent, spawnNew, tile, withApp } from './agent-helpers.ts';
 import { test, addEmptyZone, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
-
-const view = (page: Page) => page.locator('.react-flow__viewport').evaluate((viewport) => (viewport as HTMLElement).style.transform);
 
 const zoneButton = (page: Page, name: string) => page.getByRole('group', { name: 'Zones' }).getByRole('button', { name });
 const tileNamed = (page: Page, name: string) => tile(page).filter({ hasText: name });
@@ -29,20 +28,20 @@ test('with a session window maximised, a click on a zone button only minimises i
 
     // The second session is docked; the first is maximised.
     await tileNamed(window, 'Second').dblclick();
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await expect(dockItemNamed(window, 'Second')).toHaveAttribute('data-placement', 'docked');
     await tileNamed(window, 'Pick a database').dblclick();
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
 
     // A click on a zone button minimises the window and does not also take the view to that zone.
-    const before = await view(window);
+    const before = await viewTransform(window);
     await zoneButton(window, 'Elsewhere').click();
     await expect(dockItemNamed(window, 'Pick a database')).toHaveAttribute('data-placement', 'docked');
-    expect(await view(window)).toBe(before);
+    expect(await viewTransform(window)).toBe(before);
 
     // With nothing maximised, the same button does take the view there.
     await zoneButton(window, 'Elsewhere').click();
-    await expect.poll(() => view(window)).not.toBe(before);
+    await expect.poll(() => viewTransform(window)).not.toBe(before);
 
     // The dock keeps working while a window is maximised: its item swaps the window shown, and its close button works.
     // The jump left the tiles out of view.
@@ -56,17 +55,44 @@ test('with a session window maximised, a click on a zone button only minimises i
     await expect(window.getByTestId('dock-item')).toHaveCount(0);
 
     // Windows opened from compact tiles leave them compact.
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(tile(window)).toHaveCount(2);
     await expect(window.getByTestId('expanded-tile')).toHaveCount(0);
 
     // Nothing is left swallowing clicks: a zone button works at once.
     await window.getByRole('button', { name: 'Fit View' }).click();
-    const fitted = await view(window);
+    const fitted = await viewTransform(window);
     await zoneButton(window, 'Elsewhere').click();
-    await expect.poll(() => view(window)).not.toBe(fitted);
+    await expect.poll(() => viewTransform(window)).not.toBe(fitted);
   } finally {
     await app.close();
     await removeDataDir(dataDir);
   }
+});
+
+test("under Maximised session window a window opens filling the board, its frame's button restores and maximises it, and a restored one stays restored while it is open", async () => {
+  await withApp(
+    async (window) => {
+      await spawnNew(window, 'Pick a database');
+      await setClickOpens(window, 'Maximised session window');
+      const maximised = (yes: boolean) => expect(sessionWindow(window)).toHaveAttribute('data-maximised', String(yes));
+      const press = (name: string) => sessionWindow(window).getByRole('button', { name, exact: true }).click();
+
+      await tile(window).dblclick();
+      await maximised(true);
+      await press('Restore session window');
+      await maximised(false);
+      await press('Maximise session window');
+      await maximised(true);
+      await press('Restore session window');
+      // Nothing makes it full again while it is open.
+      await window.waitForTimeout(500);
+      await maximised(false);
+      await press('Back to its tile');
+      await expect(sessionWindow(window)).toBeHidden();
+      await tile(window).dblclick();
+      await maximised(true);
+    },
+    { setup: scratch('waiting') },
+  );
 });

@@ -43,8 +43,11 @@ The rest of ADR 0029 (versions, the engine, trails, drafts, proposals, the instr
   key: it wakes a resting agent, and waits behind a busy turn or a permission prompt, never answering one. An agent
   that was removed has a new one started in its huddle, with the huddle's zone, repo and harness and no prompt: the
   message is its first, through the outbox too. Later items for the removed agent go to the one started in its place,
-  a start still under way too, so there is only ever one. With `config.ifGone: hold`, or no huddle left, the item is
-  held with why; the user's OK on one `hold` held starts the new agent. Such starts keep to the usage hold, and to 3
+  a start still under way too, so there is only ever one. The new one's repo is checked as one an agent names
+  (ADR-0011), since agents may have committed to it: if it would run under project config they chose, the item is held
+  saying what to do and why: the user puts that config right and OKs the item, or starts one by hand and drops it.
+  With `config.ifGone: hold`, or no huddle left, the item is held with why; the user's OK on one `hold` held starts
+  the new agent. Such starts keep to the usage hold, and to 3
   an hour where no limit counts them, as huddles do. An agent that
   ended but is still on the board is not gone: it refuses the message, and the item is held, saying to resume it or
   remove it first. A send refused with nothing typed is forgotten, so the item run again sends afresh; one typed is not.
@@ -81,8 +84,6 @@ The rest of ADR 0029 (versions, the engine, trails, drafts, proposals, the instr
 
 - Migration 0123 is not backward-safe: an older daemon reads a `zone_id` the flows no longer have. An older daemon
   opening the database refuses it before writing anything, as it does any newer schema.
-- Until the app draws flow boards, the Intake board shows as an empty board in the board list. Nothing can be put on
-  it, and its flows run as before.
 - A flow can send items to zones on several boards. Moving a zone to another board leaves its outcomes pointing at it.
 - An item stuck because its destination is gone waits for the flow to be saved, not for an OK: Your OK can't send it
   anywhere new, and a save that points the step elsewhere sends every item stuck behind it on. Stuck items don't

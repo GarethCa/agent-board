@@ -19,7 +19,7 @@ const watchFocus = (notify: () => void) => {
 export const useWindowFocused = () => useSyncExternalStore(watchFocus, () => document.hasFocus());
 
 /** The page's restyles: a font loaded, a theme or design set, a style sheet added after an item was fitted. */
-const restyles = restyleCount();
+export const restyles = restyleCount();
 
 /**
  * Makes an item tall enough for its text, so what is written is never cut off. It only grows, unless it `shrinks`: an

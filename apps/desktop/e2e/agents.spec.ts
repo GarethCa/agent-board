@@ -2,7 +2,7 @@ import { expect, type ElectronApplication } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, launch, listFinishedTurns, pickInChip, recordCharacters, recordedCharacters, recordedStates, recordStates, screen, spawnAgent, tile, tileAction, TURN_MS, zoneNamed, zones } from './agent-helpers.ts';
+import { agents, launch, openSubmenu, listFinishedTurns, pickInChip, recordCharacters, recordedCharacters, recordedStates, recordStates, screen, spawnAgent, tile, tileAction, TURN_MS, zoneNamed, zones } from './agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone, openAddZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 
@@ -65,7 +65,7 @@ test('a Claude agent runs in its own worktree, its tile follows it running → w
     // The tile still says what the agent was asked to do, not the answer to its question.
     await expect(tile(window)).toContainText('Pick a database');
 
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await tileAction(tile(window), 'Delete agent');
     await window.getByRole('alertdialog', { name: 'Delete agent?' }).getByRole('button', { name: 'Delete agent' }).click();
     await expect(tile(window)).toHaveCount(0);
@@ -197,11 +197,12 @@ test("a zone that trusts its folder, ticked in Add zone and changed from its men
     await expect(window.getByTestId('tile-details')).toContainText("Trusted by its zone's setting", { timeout: TURN_MS });
     await first.dblclick();
     await expect(screen(window)).toContainText('> Pick a database', { timeout: TURN_MS });
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
 
     // From the zone's menu it is turned off, and the next agent asks again.
     const zone = zoneNamed(window, 'monorepo');
     await zone.getByRole('button', { name: 'Zone options' }).click();
+    await openSubmenu(window, 'Linked to');
     await window.getByRole('menuitem', { name: "Stop trusting this zone's folder" }).click();
     await expect.poll(async () => (await zones(window))[0]!.trustsFolder).toBe(false);
     await spawnAgent(window, 'monorepo', 'Pick a cache');
@@ -211,6 +212,7 @@ test("a zone that trusts its folder, ticked in Add zone and changed from its men
 
     // And on again from the menu.
     await zone.getByRole('button', { name: 'Zone options' }).click();
+    await openSubmenu(window, 'Linked to');
     await window.getByRole('menuitem', { name: "Trust this zone's folder for new agents" }).click();
     await expect.poll(async () => (await zones(window))[0]!.trustsFolder).toBe(true);
   } finally {
@@ -346,7 +348,7 @@ test('a Codex agent explains the bypass flag once, shows the Codex mark, and fol
     await window.getByTestId('session-terminal').click();
     await window.keyboard.press('Control+D');
     await expect(tile(window)).toHaveAttribute('data-state', 'done');
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
 
     // Unticking the bypass and cancelling leaves the zone as it was.
     const skipReview = form.getByRole('checkbox', { name: "Skip Codex's hook review in this zone" });

@@ -2,10 +2,20 @@ import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, 
 import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Circle, Link, ListCheck, ListChecks, ListTodo, MessageSquareText, Send, ToggleRight, ArrowUpDown } from 'lucide-react';
 import type { Step, StepAnswer, StepsData } from '@agent-board/daemon/protocol';
 import { Button, ErrorText, Kbd, Truncate } from '../../ui';
-import { useScrollFade } from './CardSizing';
+import { useScrollFade } from '../../ui/scroll-fade';
 import { scrollToShow } from './card-size';
 import { fromStepLink, stepLinkUrl } from './step-link';
-import { kindMarked, sendsWithWords, yoursText, stepRows, stepsView, turnSection, type StepRow, type StepsLookup, type StepsView, type StepView, type ZoomLook } from './steps-view';
+import { kindMarked, sendsWithWords, sendWords, yoursText, stepRows, stepsView, turnSection, type StepRow, type StepsLookup, type StepsView, type StepView, type ZoomLook } from './steps-view';
+
+/** Choosing `at` of a step's choices (Yes is 0, No 1): one of any is toggled. */
+function pickChoice(step: Step, at: number, answer: StepsCardActions['answer']): void {
+  if (step.kind === 'one') answer(step.id, { one: at });
+  else if (step.kind === 'yes-no') answer(step.id, { yes: at === 0 });
+  else if (step.kind === 'any') {
+    const now = step.answer !== null && 'any' in step.answer.value ? step.answer.value.any : [];
+    answer(step.id, { any: now.includes(at) ? now.filter((each) => each !== at) : [...now, at] });
+  }
+}
 
 /**
  * Answers `step` by `key`, as the card's keys do: Space ticks a to-do, 1–9 picks a choice (or toggles one of any), and
@@ -14,14 +24,10 @@ import { kindMarked, sendsWithWords, yoursText, stepRows, stepsView, turnSection
 function answerByKey(step: Step, key: string, actions: Pick<StepsCardActions, 'answer' | 'tick'>): boolean {
   if (key === ' ' && step.kind === 'todo') return (actions.tick(step.id, step.done === null), true);
   const digit = /^[1-9]$/.test(key) ? Number(key) - 1 : -1;
-  if (digit < 0) return false;
-  if (step.kind === 'one' && digit < step.choices.length) return (actions.answer(step.id, { one: digit }), true);
-  if (step.kind === 'yes-no' && digit < 2) return (actions.answer(step.id, { yes: digit === 0 }), true);
-  if (step.kind === 'any' && digit < step.choices.length) {
-    const now = step.answer !== null && 'any' in step.answer.value ? step.answer.value.any : [];
-    return (actions.answer(step.id, { any: now.includes(digit) ? now.filter((each) => each !== digit) : [...now, digit] }), true);
-  }
-  return false;
+  const choices = step.kind === 'yes-no' ? 2 : step.kind === 'one' || step.kind === 'any' ? step.choices.length : 0;
+  if (digit < 0 || digit >= choices) return false;
+  pickChoice(step, digit, actions.answer);
+  return true;
 }
 
 /** What the card asks of the board: the user's answers, ticks and Send, and leaving it. */
@@ -198,7 +204,7 @@ function Controls({ view, actions, onNext, keys, sends }: { view: StepView; acti
   const saveWords = () => {
     const text = words.trim();
     if (text === '' && step.answer === null) return;
-    if (text !== (value !== undefined && 'words' in value ? value.words : '')) actions.answer(step.id, text === '' ? null : { words: text });
+    if (text !== saved) actions.answer(step.id, text === '' ? null : { words: text });
   };
 
   if (step.kind === 'todo') {
@@ -223,14 +229,7 @@ function Controls({ view, actions, onNext, keys, sends }: { view: StepView; acti
   if (!view.yours) return null;
   const picked = (at: number) =>
     value !== undefined && (('one' in value && value.one === at) || ('any' in value && value.any.includes(at)) || ('yes' in value && value.yes === (at === 0)));
-  const pick = (at: number) => {
-    if (step.kind === 'one') actions.answer(step.id, { one: at });
-    else if (step.kind === 'yes-no') actions.answer(step.id, { yes: at === 0 });
-    else if (step.kind === 'any') {
-      const now = value !== undefined && 'any' in value ? value.any : [];
-      actions.answer(step.id, { any: now.includes(at) ? now.filter((each) => each !== at) : [...now, at] });
-    }
-  };
+  const pick = (at: number) => pickChoice(step, at, actions.answer);
   const order = orderOf(step);
   const move = (at: number, by: number) => {
     const to = at + by;
@@ -586,9 +585,6 @@ export function StepsCard({ data, lookup, look, selected, sized = false, stepped
     </div>
   );
 }
-
-/** What Send says: how many answers it sends. */
-const sendWords = (answers: number) => (answers === 0 ? 'Send' : answers === 1 ? 'Send 1 answer' : `Send ${answers} answers`);
 
 /**
  * A set's questions stepped through one at a time, away from its card: in Needs you and above the asking agent's

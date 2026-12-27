@@ -12,20 +12,13 @@ import {
   MIN_STEP_CHOICES,
   type Step,
   type StepAnswer,
-  type StepKind,
-  type StepsWho,
+  type StepDraft,
+  type Who,
 } from './protocol.ts';
 
 /** A step as read from its line: `who` as written after its `@`, or null for none. */
-export interface ParsedStep {
-  kind: StepKind;
-  text: string;
-  section: string | null;
-  required: boolean;
-  choices: string[];
+export interface ParsedStep extends Omit<StepDraft, 'who'> {
   who: string | null;
-  link: string | null;
-  done: boolean;
 }
 
 /** A line that isn't in the format. */
@@ -151,7 +144,7 @@ export function parseSteps(text: string): { title: string | null; steps: ParsedS
 }
 
 /** The step as its line in the format, its `@who` written by `name`. */
-export function stepLine(step: Step, name: (who: StepsWho) => string): string {
+export function stepLine(step: Step, name: (who: Who) => string): string {
   const required = step.required ? ' (required)' : '';
   if (step.kind === 'todo') {
     const who = step.who === null ? '' : ` @${name(step.who)}`;

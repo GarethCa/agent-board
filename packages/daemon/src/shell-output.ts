@@ -1,9 +1,10 @@
-import { constants } from 'node:fs';
-import { open, realpath, type FileHandle } from 'node:fs/promises';
+import { realpath } from 'node:fs/promises';
 import { dirname, isAbsolute, normalize } from 'node:path';
 import { StringDecoder } from 'node:string_decoder';
 import { stripVTControlCharacters } from 'node:util';
+import { readBytes, withClaudeFile } from './claude-files.ts';
 import type { ShellOutput } from './protocol.ts';
+import { CLAUDE_ID } from './workflow-launch.ts';
 
 // The last lines of a shell a Claude agent left running, from the file Claude writes its output to, for
 // `agent.shellOutput` alone (ADR-0004). What a command prints can hold secrets, so nothing here logs it, or its path:
@@ -21,8 +22,6 @@ const MAX_LINES = 20;
 const MAX_LINE_CHARACTERS = 500;
 const TAIL_BYTES = 16 * 1024;
 
-/** Claude's ids, for a task and a session: nothing that could name another folder. */
-const ID = /^[A-Za-z0-9_-]+$/;
 /** What is left to take out once a terminal's escape sequences are gone: control and invisible characters, and line separators. */
 const UNPRINTABLE = /[\p{C}\u2028\u2029]/gu;
 
@@ -32,42 +31,23 @@ const UNPRINTABLE = /[\p{C}\u2028\u2029]/gu;
  * conversations, so no link is followed, at the file or on the way to it.
  */
 export async function readShellOutput({ taskId, path }: ShellOutputFile, sessionId: string): Promise<ShellOutput> {
-  // Windows can't open a file without following a link.
-  if (process.platform === 'win32' || !isOutputPath(path, taskId, sessionId)) return { status: 'unreadable' };
-  let file: FileHandle | undefined;
+  if (!isOutputPath(path, taskId, sessionId)) return { status: 'unreadable' };
   try {
     const folder = dirname(path);
     if ((await realpath(folder)) !== folder) return { status: 'unreadable' };
-    // Without waiting, as a named pipe in its place would hold the open until something wrote to it.
-    file = await open(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
-    // Of the open file, not the path, which may name another by now.
-    const stat = await file.stat();
-    // One with a second name (a hard link) may be any file of the user's; Claude's have one.
-    if (!stat.isFile() || stat.nlink > 1 || stat.uid !== process.getuid?.()) return { status: 'unreadable' };
-    return { status: 'ok', lines: lastLines(await readEnd(file, stat.size), stat.size > TAIL_BYTES) };
+    const output = await withClaudeFile(path, async (file, { size }): Promise<ShellOutput> => {
+      const start = Math.max(0, size - TAIL_BYTES);
+      return { status: 'ok', lines: lastLines(await readBytes(file, start, size - start), start > 0) };
+    });
+    return output ?? { status: 'unreadable' };
   } catch (error) {
     return { status: (error as NodeJS.ErrnoException).code === 'ENOENT' ? 'gone' : 'unreadable' };
-  } finally {
-    await file?.close();
   }
 }
 
 /** Whether the path has the shape of the task's output file in the session's own folder. */
 function isOutputPath(path: string, taskId: string, sessionId: string): boolean {
-  return ID.test(taskId) && ID.test(sessionId) && isAbsolute(path) && normalize(path) === path && path.endsWith(`/${sessionId}/tasks/${taskId}.output`);
-}
-
-/** The file's last `TAIL_BYTES`, or less if it was cut short since it was measured. */
-async function readEnd(file: FileHandle, size: number): Promise<Buffer> {
-  const start = Math.max(0, size - TAIL_BYTES);
-  const buffer = Buffer.alloc(size - start);
-  let filled = 0;
-  while (filled < buffer.length) {
-    const { bytesRead } = await file.read(buffer, filled, buffer.length - filled, start + filled);
-    if (bytesRead === 0) break;
-    filled += bytesRead;
-  }
-  return buffer.subarray(0, filled);
+  return CLAUDE_ID.test(taskId) && CLAUDE_ID.test(sessionId) && isAbsolute(path) && normalize(path) === path && path.endsWith(`/${sessionId}/tasks/${taskId}.output`);
 }
 
 /** The last lines of the text, as a terminal would show them. With `cut`, it starts partway through a line. */

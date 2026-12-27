@@ -120,8 +120,8 @@ export async function handleRpcLine<
   return message.id === undefined ? undefined : response;
 }
 
-function rpcError(id: RpcId, code: number, message: string): RpcResponse {
-  return { jsonrpc: '2.0', id, error: { code, message } };
+function rpcError(id: RpcId, code: number, message: string, data?: unknown): RpcResponse {
+  return { jsonrpc: '2.0', id, error: data === undefined ? { code, message } : { code, message, data } };
 }
 
 function isId(value: unknown): value is RpcId {

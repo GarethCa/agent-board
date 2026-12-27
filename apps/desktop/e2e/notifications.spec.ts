@@ -1,14 +1,13 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { readFileSync, rmSync } from 'node:fs';
+import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { spawn as spawnProcess } from 'node:child_process';
-import type { AppNotification, FakeNotification } from '../src/main/notifications.ts';
-import { launch, listFinishedTurns, screen, spawnAgent, tile, tileAction } from './agent-helpers.ts';
-import { test, type LaunchOptions, pickFolderNext, removeDataDir, stopDaemon, tempDataDir, browseForZone } from './launch.ts';
+import type { AppNotification } from '../src/main/notifications.ts';
+import { listFinishedTurns, screen, spawnNew, tile, tileAction, clickPopOut, sessionWindow, withApp } from './agent-helpers.ts';
+import { test, stopDaemon } from './launch.ts';
 import type { FakeScenario } from '@agent-board/fake-harness';
 import { scratch } from './scratch.ts';
-import { clickPopOut, sessionWindow } from './agent-helpers';
 
 /** The notifications the app raised so far, from its fake notifier (`AGENT_BOARD_FAKE_NOTIFICATIONS`). */
 const notifications = (app: ElectronApplication): Promise<AppNotification[]> =>
@@ -28,14 +27,6 @@ const badge = (app: ElectronApplication) => app.evaluate(({ app: electronApp }) 
 
 const agentTile = (page: Page, agent: Agent) => tile(page).and(page.locator(`[data-session-id="${agent.sessionId}"]`));
 
-/** Starts an agent in the repo's zone and returns it. */
-async function spawn(page: Page, prompt: string): Promise<Agent> {
-  const before = await page.evaluate(() => window.agentBoard.agents.list());
-  await spawnAgent(page, 'monorepo', prompt);
-  const after = await page.evaluate(() => window.agentBoard.agents.list());
-  return after.find((agent) => !before.some((known) => known.sessionId === agent.sessionId))!;
-}
-
 /** Answers the one waiting agent from the needs-you inbox. */
 async function answer(page: Page, text: string): Promise<void> {
   // The inbox opens from the Needs-you pill. A click as the window before it closes can be lost, and a second click
@@ -54,31 +45,14 @@ async function answer(page: Page, text: string): Promise<void> {
  * Runs `body` with the app open on a fresh repo zone whose agents run the fake claude's waiting scenario, Needs you
  * listing every finished turn, so a waiting agent notifies; or with `scenario`, as by default: explicit requests only.
  */
-async function withApp(
-  body: (page: Page, app: ElectronApplication, dataDir: string) => Promise<void>,
-  scenario?: FakeScenario,
-  options: LaunchOptions = {},
-): Promise<void> {
-  const setup = scratch(scenario ?? 'waiting');
-  const dataDir = tempDataDir();
-  const { app, window: page } = await launch(dataDir, setup.env, [], options);
-  try {
-    if (scenario === undefined) await listFinishedTurns(page);
-    await pickFolderNext(app, setup.repo);
-    await browseForZone(page);
-    await body(page, app, dataDir);
-  } finally {
-    await app.close();
-    await removeDataDir(dataDir);
-    rmSync(setup.dir, { recursive: true, force: true });
-  }
-}
+const withNotices = (body: (page: Page, app: ElectronApplication, dataDir: string) => Promise<void>, scenario?: FakeScenario) =>
+  withApp(body, scenario === undefined ? { setup: scratch('waiting'), before: listFinishedTurns } : { setup: scratch(scenario) });
 
 test('by default notifies once per explicit request, with its reason, and never of a turn ending; clicking opens the agent', async () => {
-  await withApp(async (page, app) => {
-    const done = await spawn(page, 'Write the handover');
+  await withNotices(async (page, app) => {
+    const done = await spawnNew(page, 'Write the handover');
     await expect(agentTile(page, done)).toHaveAttribute('data-state', /idle|waiting/);
-    const flagged = await spawn(page, 'Flag: PR #12 is ready for review.');
+    const flagged = await spawnNew(page, 'Flag: PR #12 is ready for review.');
     await expect.poll(() => notifications(app)).toEqual([{ sessionId: flagged.sessionId, title: `${flagged.name} needs you`, body: 'PR #12 is ready for review.' }]);
     await expect.poll(() => badge(app)).toBe(1);
 
@@ -90,12 +64,12 @@ test('by default notifies once per explicit request, with its reason, and never 
 });
 
 test("raises a Done banner and a Done row for an agent's alert, apart from Needs you; the banner and the row's Open each open the agent, which reads it", async () => {
-  await withApp(async (page, app) => {
+  await withNotices(async (page, app) => {
     const alertOf = async (sessionId: string) => (await page.evaluate(() => window.agentBoard.agents.list())).find((agent) => agent.sessionId === sessionId)?.alert;
-    const merged = await spawn(page, 'Alert: PR #12 is merged. | https://example.com/pr/12');
+    const merged = await spawnNew(page, 'Alert: PR #12 is merged. | https://example.com/pr/12');
     await expect.poll(() => notifications(app)).toEqual([{ sessionId: merged.sessionId, title: `${merged.name} is done`, body: 'PR #12 is merged.' }]);
     await expect.poll(async () => (await alertOf(merged.sessionId))?.link).toBe('https://example.com/pr/12');
-    const written = await spawn(page, 'Alert: The docs are written.');
+    const written = await spawnNew(page, 'Alert: The docs are written.');
     await expect.poll(async () => (await notifications(app)).length).toBe(2);
     // No request: nothing on the badge or the pill.
     expect(await badge(app)).toBe(0);
@@ -126,9 +100,9 @@ test("raises a Done banner and a Done row for an agent's alert, apart from Needs
 });
 
 test('with finished turns listed, notifies once when an agent starts waiting, with the inbox size on the badge; clicking opens the agent', async () => {
-  await withApp(async (page, app) => {
+  await withNotices(async (page, app) => {
     expect(await badge(app)).toBe(0);
-    const agent = await spawn(page, 'Pick a database');
+    const agent = await spawnNew(page, 'Pick a database');
 
     await expect.poll(() => notifications(app)).toEqual([
       { sessionId: agent.sessionId, title: 'Pick a database is waiting for you', body: 'Which database should I use, Postgres or SQLite?' },
@@ -140,7 +114,7 @@ test('with finished turns listed, notifies once when an agent starts waiting, wi
     await expect(screen(page)).toContainText('Which database should I use');
 
     // Answered, it works and then waits again: a second notification for the new state change, not one per update.
-    await page.getByRole('button', { name: 'Close session window' }).click();
+    await page.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await answer(page, 'SQLite');
     await expect.poll(async () => (await notifications(app)).length).toBe(2);
     expect((await notifications(app))[1]).toMatchObject({ title: 'Pick a database is waiting for you', body: 'Going with SQLite.' });
@@ -153,10 +127,10 @@ test('with finished turns listed, notifies once when an agent starts waiting, wi
 });
 
 test('a muted agent raises no notifications but still counts on the badge, until it is unmuted', async () => {
-  await withApp(async (page, app) => {
-    const agent = await spawn(page, 'Pick a database');
+  await withNotices(async (page, app) => {
+    const agent = await spawnNew(page, 'Pick a database');
     await expect.poll(async () => (await notifications(app)).length).toBe(1);
-    await tileAction(agentTile(page, agent), 'Mute notifications', 'Settings');
+    await tileAction(agentTile(page, agent), 'Mute notifications', 'Agent');
     await expect(agentTile(page, agent)).toHaveAttribute('data-muted', 'true');
     await expect(agentTile(page, agent).getByTestId('tile-muted')).toBeVisible();
     await answer(page, 'SQLite');
@@ -164,27 +138,10 @@ test('a muted agent raises no notifications but still counts on the badge, until
     expect(await badge(app)).toBe(1);
     expect(await notifications(app)).toHaveLength(1);
 
-    await tileAction(agentTile(page, agent), 'Unmute notifications', 'Settings');
+    await tileAction(agentTile(page, agent), 'Unmute notifications', 'Agent');
     await expect(agentTile(page, agent)).toHaveAttribute('data-muted', 'false');
     await answer(page, 'Ship it');
     await expect.poll(async () => (await notifications(app)).at(-1)?.body).toBe('Done: Ship it.');
-  });
-});
-
-test('clicking a notification after the window was closed opens a new window on the agent', async () => {
-  // Elsewhere the app quits with its last window, as there's no tray to keep it reachable yet.
-  test.skip(process.platform !== 'darwin', 'only macOS keeps the app running with no windows');
-  await withApp(async (page, app) => {
-    const agent = await spawn(page, 'Pick a database');
-    await expect.poll(async () => (await notifications(app)).length).toBe(1);
-
-    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.close());
-    await expect.poll(() => app.windows().length).toBe(0);
-    const reopened = app.waitForEvent('window');
-    await clickNotification(app, 0);
-
-    const next = await reopened;
-    await expect(next.getByTestId('session-window')).toHaveAttribute('data-session-id', agent.sessionId);
   });
 });
 
@@ -205,8 +162,8 @@ for (const state of ['hidden', 'minimised', 'closed'] as const) {
     test.skip(state === 'closed' && process.platform !== 'darwin', 'only macOS keeps the app running with no windows');
     // A hidden (headless) window can't be minimised, and `hide()` changes nothing there, so hidden then only proves one window.
     test.skip(state === 'minimised' && process.env.AGENT_BOARD_HEADED !== '1', 'needs a window the OS draws');
-    await withApp(async (page, app, dataDir) => {
-      const agent = await spawn(page, 'Pick a database');
+    await withNotices(async (page, app, dataDir) => {
+      const agent = await spawnNew(page, 'Pick a database');
       await expect.poll(async () => (await notifications(app)).length).toBe(1);
       expect(await windowsOpen(app)).toHaveLength(1);
 
@@ -242,7 +199,7 @@ for (const state of ['hidden', 'minimised', 'closed'] as const) {
 }
 
 test('a second launch on the same data dir exits and brings the running app\'s one board forward', async () => {
-  await withApp(async (_page, app) => {
+  await withNotices(async (_page, app) => {
     await app.evaluate(({ app: electronApp }) => {
       (globalThis as { secondLaunches?: number }).secondLaunches = 0;
       electronApp.on('second-instance', () => ((globalThis as { secondLaunches?: number }).secondLaunches! += 1));
@@ -268,8 +225,8 @@ test('a second launch on the same data dir exits and brings the running app\'s o
 });
 
 test('after the daemon goes away, the app reconnects by itself and catches up: the badge is right, and a restart raises no notification', async () => {
-  await withApp(async (page, app, dataDir) => {
-    await spawn(page, 'Pick a database');
+  await withNotices(async (page, app, dataDir) => {
+    await spawnNew(page, 'Pick a database');
     await expect.poll(() => badge(app)).toBe(1);
     const before = (await notifications(app)).length;
 
@@ -286,8 +243,8 @@ test('after the daemon goes away, the app reconnects by itself and catches up: t
 });
 
 test("clicking the notification of an agent whose session window is popped out brings that window forward", async () => {
-  await withApp(async (page, app) => {
-    await spawn(page, 'Pick a database');
+  await withNotices(async (page, app) => {
+    await spawnNew(page, 'Pick a database');
     await expect.poll(async () => (await notifications(app)).length).toBe(1);
     await clickNotification(app, 0);
     await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(page))]);
@@ -312,50 +269,4 @@ test("clicking the notification of an agent whose session window is popped out b
     // The board keeps it in its dock as out, rather than showing a second copy.
     await expect(page.getByTestId('session-window')).toHaveCount(0);
   });
-});
-
-/** The banners the app raised so far as they are drawn, with what they list under Options. */
-const banners = (app: ElectronApplication) =>
-  app.evaluate(() => (globalThis.agentBoardNotifications ?? []).map(({ title, subtitle, body, answers }: FakeNotification) => ({ title, subtitle, body, answers })));
-
-test('under the Simplified design, a question’s banner lists its answers and picking one answers it, once', async () => {
-  await withApp(
-    async (page, app) => {
-      const agent = await spawn(page, 'Ask: Which cache should the product pages use? | Redis | CDN only');
-      await expect.poll(() => banners(app)).toEqual([
-        {
-          title: agent.name,
-          subtitle: 'Question',
-          body: 'Which cache should the product pages use?',
-          answers: ['Redis', 'CDN only'],
-        },
-      ]);
-
-      await app.evaluate(() => globalThis.agentBoardNotifications![0]!.answer(1));
-
-      await expect.poll(() => badge(app)).toBe(0);
-      expect(await banners(app)).toHaveLength(1);
-      // The answer picked, "CDN only", is what reached the agent.
-      await clickNotification(app, 0);
-      // Whether its window opens on the chat or the terminal, it says so.
-      await expect(page.getByTestId('session-window')).toContainText('The user answered: CDN only');
-    },
-    'orchestrate',
-    { design: 'simplified' },
-  );
-});
-
-test('under the Simplified design, a permission banner offers nothing to answer with: it opens the agent', async () => {
-  await withApp(
-    async (page, app) => {
-      const agent = await spawn(page, 'Run the tests');
-      await expect.poll(async () => (await banners(app)).length).toBe(1);
-      expect((await banners(app))[0]).toMatchObject({ title: agent.name, subtitle: 'Permission', answers: [] });
-
-      await clickNotification(app, 0);
-      await expect(page.getByTestId('session-window')).toHaveAttribute('data-session-id', agent.sessionId);
-    },
-    'permission',
-    { design: 'simplified' },
-  );
 });

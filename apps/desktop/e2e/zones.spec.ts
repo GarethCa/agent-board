@@ -6,8 +6,8 @@ import { execFileSync } from 'node:child_process';
 import { mkdirSync, mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
-import { settledBox, withDaemon } from './board-helpers.ts';
-import { launch, normalNewZones, spawnAgent, tile } from './agent-helpers.ts';
+import { centreOf, drag, settledBox, withDaemon } from './board-helpers.ts';
+import { launch, openSubmenu, normalNewZones, spawnAgent, tile, zoneNamed } from './agent-helpers.ts';
 import { scratch } from './scratch.ts';
 import { test, connectedDaemonPid, launchApp, pickFolderNext, removeDataDir, stopDaemon, tempDataDir, browseForZone, addEmptyZone, openAddZone } from './launch.ts';
 import { AGENT_TILE_SIZE, leastZoneSize, ZONE_PADDING } from '@agent-board/daemon/board-layout';
@@ -38,10 +38,6 @@ async function zoomOutFromFit(window: Page, zone: Locator, times: number): Promi
   }
 }
 
-async function addZone(window: Page): Promise<void> {
-  await browseForZone(window);
-}
-
 /**
  * Escape, once no tooltip or hover card is up: it closes the topmost layer, and one left by the pointer's last stop
  * would take the key. Both are Radix layers, so either takes Escape before the menu or popover under it.
@@ -50,49 +46,6 @@ async function escapeLayer(window: Page): Promise<void> {
   await expect(window.locator('.ui-tooltip, .ui-hover-card')).toHaveCount(0);
   await window.keyboard.press('Escape');
 }
-
-/** Names an element for the Escape dump: its tag, role, test id and label. */
-const NAME_ELEMENT = `(el) => el === null || el === undefined ? null : { tag: el.tagName.toLowerCase(), role: el.getAttribute('role'), testid: el.getAttribute('data-testid'), label: el.getAttribute('aria-label'), cls: String(el.className).slice(0, 60) }`;
-
-/**
- * Escape that must close `layer`, for the flake where it sometimes does not. If `layer` is still open a
- * moment after the press, attaches `escape-dump.json` to the test before the failure: what had the focus, every open
- * Radix layer, and each Escape keydown the window saw (its target, and whether anything had already prevented it by
- * the capture phase and by the bubble phase, the last place a handler could have taken it).
- */
-async function escapeClosing(window: Page, layer: Locator): Promise<void> {
-  await window.evaluate(`(() => {
-    const seen = (window.__escapes = []);
-    const name = ${NAME_ELEMENT};
-    const record = (phase) => (event) => {
-      if (event.key !== 'Escape') return;
-      if (phase === 'capture') seen.push({ target: name(event.target), prevented: { capture: event.defaultPrevented } });
-      else seen[seen.length - 1].prevented.bubble = event.defaultPrevented;
-    };
-    window.addEventListener('keydown', record('capture'), true);
-    window.addEventListener('keydown', record('bubble'));
-  })()`);
-  await escapeLayer(window);
-  try {
-    await expect(layer).toBeHidden({ timeout: 3000 });
-  } catch (failure) {
-    // The dump is evidence only: if it cannot be taken (the page is gone), the original failure is the one to show.
-    try {
-      const dump = await window.evaluate(`(() => {
-        const name = ${NAME_ELEMENT};
-        const open = [...document.querySelectorAll('[data-radix-popper-content-wrapper], [role=dialog], [data-state=open]')].map(name);
-        return { activeElement: name(document.activeElement), openLayers: open, escapes: window.__escapes };
-      })()`);
-      await test.info().attach('escape-dump.json', { body: JSON.stringify(dump, null, 2), contentType: 'application/json' });
-    } catch (dumpFailure) {
-      await test.info().attach('escape-dump-error.txt', { body: String(dumpFailure), contentType: 'text/plain' }).catch(() => undefined);
-    }
-    throw failure;
-  }
-}
-
-const zoneNamed = (window: Page, name: string): Locator =>
-  window.getByTestId('zone').filter({ has: window.getByTestId('zone-tab').getByText(name, { exact: true }) });
 
 test('adds repo and folder zones from the folder picker, rejects a folder that is gone, and keeps the layout across an app and daemon restart', async () => {
   const scratch = realpathSync(mkdtempSync(join(tmpdir(), 'ab-e2e-zones-')));
@@ -109,12 +62,12 @@ test('adds repo and folder zones from the folder picker, rejects a folder that i
     await connectedDaemonPid(window);
 
     await pickFolderNext(app, repo);
-    await addZone(window);
+    await browseForZone(window);
     const whole = zoneNamed(window, 'monorepo');
     await expect(whole).toHaveAttribute('data-kind', 'repo');
 
     await pickFolderNext(app, join(repo, 'apps', 'web'));
-    await addZone(window);
+    await browseForZone(window);
     const web = zoneNamed(window, 'monorepo/apps/web');
     await expect(web).toHaveAttribute('data-kind', 'folder');
 
@@ -129,7 +82,8 @@ test('adds repo and folder zones from the folder picker, rejects a folder that i
     await popover.getByRole('button', { name: 'Choose a folder…' }).click();
     await expect(popover.getByRole('alert')).toHaveText(`${gone} is not a folder`);
     await popover.hover({ position: { x: 4, y: 4 } });
-    await escapeClosing(window, popover);
+    await escapeLayer(window);
+    await expect(popover).toBeHidden();
     // Counted in the daemon, not on screen: the board draws only the zones in view, and the view has just moved to
     // show the last one added.
     expect(await storedZones(dataDir)).toHaveLength(2);
@@ -140,16 +94,10 @@ test('adds repo and folder zones from the folder picker, rejects a folder that i
     const tab = web.getByTestId('zone-tab');
     // The view is still moving to the zone last added: a tab box read mid-move drags from where the tab no longer is.
     const tabBox = await settledBox(tab);
-    await window.mouse.move(tabBox.x + 10, tabBox.y + tabBox.height / 2);
-    await window.mouse.down();
-    await window.mouse.move(tabBox.x + 60, tabBox.y + 80, { steps: 8 });
-    await window.mouse.up();
+    await drag(window, { x: tabBox.x + 10, y: tabBox.y + tabBox.height / 2 }, { x: tabBox.x + 60, y: tabBox.y + 80 }, { steps: 8 });
     await window.getByRole('button', { name: 'Fit View' }).click();
     const cornerBox = await settledBox(web.locator('.react-flow__resize-control.handle.bottom.left'));
-    await window.mouse.move(cornerBox.x + cornerBox.width / 2, cornerBox.y + cornerBox.height / 2);
-    await window.mouse.down();
-    await window.mouse.move(cornerBox.x - 100, cornerBox.y + 60, { steps: 8 });
-    await window.mouse.up();
+    await drag(window, centreOf(cornerBox), { x: cornerBox.x - 100, y: cornerBox.y + 60 }, { steps: 8 });
 
     let layout: Zone | undefined;
     await expect
@@ -209,29 +157,51 @@ test('Add zone opened from the board menu keeps the focus, so the first Escape c
   }
 });
 
-test('Add zone opened from a crew dialog keeps the focus, so the first Escape closes it, and gives the focus back to the opener when it closes', async () => {
+test('Add zone opened from a crew dialog keeps the focus, so the first Escape closes it', async () => {
   const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, {}, [], { design: 'simplified' });
+  const { app, window } = await launch(dataDir, {});
   try {
     await connectedDaemonPid(window);
-    // The New huddle sheet opens from a menu on the toolbar, so its opener is that menu's button.
-    const opener = window.getByRole('toolbar', { name: 'Create' }).getByRole('button', { name: 'More to start' });
-    await opener.click();
-    await window.getByRole('menuitem', { name: /New huddle/ }).click();
-    // A board with no zone: the sheet offers Add zone.
-    await window.getByRole('dialog', { name: 'New huddle', exact: true }).getByRole('button', { name: 'Add a zone' }).click();
+    await window.getByRole('button', { name: 'Board menu' }).click();
+    await window.getByRole('button', { name: 'Crew library' }).click();
+    const library = window.getByRole('dialog', { name: 'Crew library', exact: true });
+    await library.getByTestId('prefab-card').filter({ hasText: 'Implementer + reviewer' }).getByRole('button', { name: 'Start' }).click();
+    // A board with no zone: the prompt box offers Add zone.
+    await window.getByRole('dialog', { name: 'Start a crew', exact: true }).getByRole('button', { name: 'Add a zone' }).click();
     const popover = window.getByRole('dialog', { name: 'Add zone' });
     await expect(popover).toBeVisible();
-    // The sheet, closed, gives the focus back to its opener a task later: let that task run.
+    // The prompt box, closed, gives its focus back a task later: let that task run.
     await window.evaluate(() => new Promise((done) => setTimeout(done, 50)));
     await expect(popover.getByRole('searchbox', { name: 'Search repos, teams, projects and folders' })).toBeFocused();
     await expect(window.locator('.ui-tooltip')).toHaveCount(0);
     await window.keyboard.press('Escape');
     await expect(popover).toBeHidden();
-    // Add zone has no trigger of its own: the focus goes back to what opened the sheet, not to the page.
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test('Add zone opened from a crew dialog gives the focus back to the opener when it closes, once', async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, {});
+  try {
+    await connectedDaemonPid(window);
+    const opener = window.getByRole('button', { name: 'Hand', exact: true });
+    await opener.focus();
+    // As a popped-out window's ⌘K asks for it: the dialog opens with the focus still on the opener.
+    await window.evaluate(() => globalThis.window.agentBoard.windows.requestBoard({ kind: 'crew', prefab: 'Implementer + reviewer', zoneId: null }));
+    await window.getByRole('dialog', { name: 'Start a crew', exact: true }).getByRole('button', { name: 'Add a zone' }).click();
+    const popover = window.getByRole('dialog', { name: 'Add zone' });
+    await expect(popover).toBeVisible();
+    await window.evaluate(() => new Promise((done) => setTimeout(done, 50)));
+    await expect(popover.getByRole('searchbox', { name: 'Search repos, teams, projects and folders' })).toBeFocused();
+    await window.keyboard.press('Escape');
+    await expect(popover).toBeHidden();
+    // Add zone has no trigger of its own: the focus goes back to what opened the dialog, not to the page.
     await expect(opener).toBeFocused();
 
-    // The opener the sheet handed on is given back once: a later Add zone, from the board menu, does not get it again.
+    // The opener handed on is given back once: a later Add zone, from the board menu, does not get it again.
     await window.getByRole('button', { name: 'Board menu' }).click();
     await window.getByRole('button', { name: 'Add a zone' }).click();
     await expect(popover).toBeVisible();
@@ -252,7 +222,7 @@ test('a zone grows to hold more tiles than its initial height, and cannot be res
   try {
     await normalNewZones(window);
     await pickFolderNext(app, repo);
-    await addZone(window);
+    await browseForZone(window);
     const zone = zoneNamed(window, 'monorepo');
     await expect(zone).toBeVisible();
     const initialHeight = (await storedZones(dataDir))[0]!.height;
@@ -283,11 +253,8 @@ test('a zone grows to hold more tiles than its initial height, and cannot be res
     // Zoomed out, the corner clears the controls and minimap whatever the window size.
     await window.getByRole('button', { name: 'Zoom Out' }).click();
     const corner = await settledBox(zone.locator('.react-flow__resize-control.handle.bottom.left'));
-    await window.mouse.move(corner.x + corner.width / 2, corner.y + corner.height / 2);
-    await window.mouse.down();
     // By the whole grown height, so unclamped the zone would end up far shorter than its tiles.
-    await window.mouse.move(corner.x, corner.y - grown * (await zoneScale(zone)), { steps: 8 });
-    await window.mouse.up();
+    await drag(window, centreOf(corner), { x: corner.x, y: corner.y - grown * (await zoneScale(zone)) }, { steps: 8 });
 
     await expect.poll(async () => (await storedZones(dataDir))[0]!.height).toBeGreaterThanOrEqual(grown);
     expect(Number(await zone.getAttribute('data-height'))).toBeGreaterThanOrEqual(grown);
@@ -303,10 +270,7 @@ test('a zone grows to hold more tiles than its initial height, and cannot be res
     const widthBefore = (await storedZones(dataDir))[0]!.width;
     await window.getByRole('button', { name: 'Zoom Out' }).click();
     const edge = await settledBox(zone.locator('.react-flow__resize-control.handle.bottom.left'));
-    await window.mouse.move(edge.x + edge.width / 2, edge.y + edge.height / 2);
-    await window.mouse.down();
-    await window.mouse.move(edge.x + 400 * (await zoneScale(zone)), edge.y + edge.height / 2, { steps: 16 });
-    await window.mouse.up();
+    await drag(window, centreOf(edge), { x: edge.x + 400 * (await zoneScale(zone)), y: edge.y + edge.height / 2 }, { steps: 16 });
     await expect.poll(async () => (await storedZones(dataDir))[0]!.width).toBeLessThanOrEqual(widthBefore);
     expect((await storedZones(dataDir))[0]!.width).toBeGreaterThan(widthBefore - AGENT_TILE_SIZE.width);
     expect(await onBoard()).toEqual(tilesOnBoard);
@@ -318,10 +282,7 @@ test('a zone grows to hold more tiles than its initial height, and cannot be res
     const placesBefore = (await storedAgents(dataDir)).map((agent) => agent.position!.x);
     const left = await settledBox(zone.locator('.react-flow__resize-control.handle.bottom.left'));
     const widenBy = 100;
-    await window.mouse.move(left.x + left.width / 2, left.y + left.height / 2);
-    await window.mouse.down();
-    await window.mouse.move(left.x + left.width / 2 - widenBy * (await zoneScale(zone)), left.y + left.height / 2, { steps: 8 });
-    await window.mouse.up();
+    await drag(window, centreOf(left), { x: left.x + left.width / 2 - widenBy * (await zoneScale(zone)), y: left.y + left.height / 2 }, { steps: 8 });
     await expect
       .poll(async () => (await storedAgents(dataDir)).map((agent, index) => Math.round(agent.position!.x - placesBefore[index]!)))
       .toEqual(placesBefore.map(() => widenBy));
@@ -341,7 +302,7 @@ test('shrinking a zone past hand-placed tiles packs them inward as it goes, stop
   try {
     await normalNewZones(window);
     await pickFolderNext(app, repo);
-    await addZone(window);
+    await browseForZone(window);
     const zone = zoneNamed(window, 'monorepo');
     await spawnAgent(window, 'monorepo', 'Fix the login page');
     await spawnAgent(window, 'monorepo', 'Write the release notes');
@@ -408,7 +369,7 @@ test('shrinking a zone from its left edge moves only the tile the edge cuts, kee
   try {
     await normalNewZones(window);
     await pickFolderNext(app, repo);
-    await addZone(window);
+    await browseForZone(window);
     const zone = zoneNamed(window, 'monorepo');
     await spawnAgent(window, 'monorepo', 'Fix the login page');
     await spawnAgent(window, 'monorepo', 'Write the release notes');
@@ -475,7 +436,7 @@ test('a group holds shells, asks for a repo for an agent until it is bound as a 
 
     const zone = zoneNamed(window, 'Ideas');
     await expect(zone).toHaveAttribute('data-kind', 'unbound');
-    await expect(zone.getByTestId('zone-tab')).toContainText('group');
+    await expect(zone.getByTestId('zone-tab')).toContainText('zone');
     // With no repo of its own, its New agent is the repo zone's dialog plus a repo chip.
     await zone.getByRole('button', { name: 'New agent' }).click();
     const dialog = window.getByRole('dialog', { name: 'New agent' });
@@ -493,7 +454,7 @@ test('a group holds shells, asks for a repo for an agent until it is bound as a 
     await window.keyboard.type('pwd -P');
     await window.keyboard.press('Enter');
     await expect(window.getByTestId('shell-pane')).toContainText(env.HOME!);
-    await sessionWindow.getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow.getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow).toBeHidden();
     await expect(window.getByTestId('shell-tile')).toHaveCount(1);
 
@@ -531,7 +492,7 @@ test('the Zone tool (Z) drags out where a zone goes, a group by default, which c
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
   try {
-    const zoneTool = window.getByRole('button', { name: 'Zone', exact: true });
+    const zoneTool = window.getByRole('toolbar', { name: 'Create' }).getByRole('button', { name: 'Zone', exact: true });
     const popover = window.getByRole('dialog', { name: 'Add zone' });
     const board = window.getByTestId('board-tool');
 
@@ -558,7 +519,7 @@ test('the Zone tool (Z) drags out where a zone goes, a group by default, which c
     await window.mouse.move(box.x + 650, box.y + 510, { steps: 4 });
     await window.mouse.up();
     // A group first.
-    await expect(popover.getByRole('tab', { name: 'Group' })).toHaveAttribute('aria-selected', 'true');
+    await expect(popover.getByRole('tab', { name: 'Zone' })).toHaveAttribute('aria-selected', 'true');
     await popover.getByRole('textbox', { name: 'Zone name' }).fill('Ideas');
     await expect(popover.getByRole('radio', { name: 'Teal' })).toHaveAttribute('title', '#12b886');
     await popover.getByRole('radio', { name: 'Teal' }).check();
@@ -601,6 +562,7 @@ test('recolours a zone from 16 colours and sets its fill opacity, both saved and
     // The zone menu offers all 16 colours by name, and the slider; a new colour is saved.
     const options = zone.getByRole('button', { name: 'Zone options' });
     await options.click();
+    await openSubmenu(window, 'Colour and fill');
     const colours = window.getByRole('group', { name: 'Colour' }).getByRole('menuitem');
     await expect(colours).toHaveCount(16);
     await window.getByRole('group', { name: 'Colour' }).getByRole('menuitem', { name: 'Graphite' }).click();
@@ -608,6 +570,7 @@ test('recolours a zone from 16 colours and sets its fill opacity, both saved and
 
     // Dragging the slider to 30% saves once the drag ends; the zone's fill and edge follow it.
     await options.click();
+    await openSubmenu(window, 'Colour and fill');
     const slider = window.locator('.ui-menu-slider input[type=range]');
     const track = await sliderBox(slider);
     const y = track.y + track.height / 2;
@@ -623,6 +586,7 @@ test('recolours a zone from 16 colours and sets its fill opacity, both saved and
 
     // Outline only: 0% is a valid fill, and the zone keeps a visible edge.
     await options.click();
+    await openSubmenu(window, 'Colour and fill');
     await window.locator('.ui-menu-slider input[type=range]').fill('0');
     await window.locator('.ui-menu-slider input[type=range]').dispatchEvent('pointerup');
     await expect.poll(async () => (await storedZones(dataDir))[0]?.fillOpacity).toBe(0);
@@ -656,9 +620,10 @@ test('the fill opacity slider is reached and set with the keyboard alone, and a 
     const slider = window.getByRole('slider', { name: 'Fill opacity' });
     const fill = async () => (await storedZones(dataDir))[0]?.fillOpacity;
 
-    // Arrowing down the menu from the last colour reaches the slider (not skipped, no focus trap): Right steps it, Down leaves it.
+    // Arrowing down the menu from the last colour reaches the slider (not skipped, no focus trap): Right steps it, Down leaves it for the first colour again.
     await options.focus();
     await window.keyboard.press('Enter');
+    await openSubmenu(window, 'Colour and fill');
     await window.getByRole('menuitem', { name: 'Graphite' }).focus();
     await window.keyboard.press('ArrowDown');
     await expect(slider).toBeFocused();
@@ -673,11 +638,12 @@ test('the fill opacity slider is reached and set with the keyboard alone, and a 
     await expect.poll(fill).toBe(0);
     await window.keyboard.press('ArrowDown');
     await expect(slider).not.toBeFocused();
-    await expect(window.getByRole('menuitem').filter({ hasText: /default repo/ })).toBeFocused();
+    await expect(window.getByRole('group', { name: 'Colour' }).getByRole('menuitem').first()).toBeFocused();
     await escapeLayer(window);
 
     // Dragged away and back to where it began: nothing is saved, and the zone is drawn as saved.
     await options.click();
+    await openSubmenu(window, 'Colour and fill');
     const input = window.locator('.ui-menu-slider input[type=range]');
     const box = await sliderBox(input);
     const y = box.y + box.height / 2;
@@ -694,6 +660,7 @@ test('the fill opacity slider is reached and set with the keyboard alone, and a 
 
     // Closed mid-drag: the preview is taken back.
     await options.click();
+    await openSubmenu(window, 'Colour and fill');
     const again = await sliderBox(input);
     const againY = again.y + again.height / 2;
     await window.mouse.move(again.x + 2, againY);

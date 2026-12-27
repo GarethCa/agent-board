@@ -37,6 +37,17 @@ export function roundLimitOf(gates: readonly PrefabGate[]): number {
   return Math.min(gate.rule === 'rounds' ? gate.rounds : (gate.cap ?? MAX_REVIEW_CAP), MAX_REVIEW_CAP);
 }
 
+/** Makes ids no id in `used` has, nor one made before: the base, else `base-2` and on. */
+export function freeIds(used: readonly string[]): (base: string) => string {
+  const taken = new Set(used);
+  return (base) => {
+    let id = base;
+    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
+    taken.add(id);
+    return id;
+  };
+}
+
 /**
  * The graph of a prefab whose members say when they start (a version 1 file): a line from the prompt (and the ticket)
  * to each member that starts on it, a lead line to each its lead starts, and for reviewers at the hand-off, a line from
@@ -44,13 +55,7 @@ export function roundLimitOf(gates: readonly PrefabGate[]): number {
  * goes back to the builder and whose done line goes to Ready. A crew without reviewers goes from its first member to Ready.
  */
 export function graphFromStarts(prefab: Pick<CrewPrefab, 'members' | 'roundLimit' | 'onBoard'>): PrefabGraph {
-  const taken = new Set(prefab.members.map((member) => member.id));
-  const freeId = (base: string) => {
-    let id = base;
-    for (let n = 2; taken.has(id); n++) id = `${base}-${n}`;
-    taken.add(id);
-    return id;
-  };
+  const freeId = freeIds(prefab.members.map((member) => member.id));
   const prompt = freeId('prompt');
   const ticket = prefab.onBoard === 'huddle' ? freeId('ticket') : null;
   const end = freeId('end');

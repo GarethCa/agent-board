@@ -61,6 +61,21 @@ function failingKeychain() {
   return { store, credentials, state };
 }
 
+/** A keychain whose first write waits until `firstWrite` settles, and how many writes it has been asked for. */
+function slowFirstKeychain() {
+  const store = createMemoryCredentialStore();
+  const firstWrite = later();
+  let writes = 0;
+  const slowFirst: CredentialStore = {
+    ...store,
+    set: async (account, secret) => {
+      if (writes++ === 0) await firstWrite.promise;
+      await store.set(account, secret);
+    },
+  };
+  return { store, slowFirst, firstWrite, writes: () => writes };
+}
+
 describe('launch settings kept in the keychain', () => {
   it('keeps the values in the keychain and only the names in the row, and gives them back for each launch', async () => {
     const { db, column, onDisk } = board();
@@ -241,16 +256,7 @@ describe('launch settings kept in the keychain', () => {
 
   it('keeps what the last call gave when two writes overlap, whichever the keychain finishes first', async () => {
     const { db, column } = board();
-    const store = createMemoryCredentialStore();
-    const firstWrite = later();
-    let writes = 0;
-    const slowFirst: CredentialStore = {
-      ...store,
-      set: async (account, secret) => {
-        if (writes++ === 0) await firstWrite.promise;
-        await store.set(account, secret);
-      },
-    };
+    const { store, slowFirst, firstWrite } = slowFirstKeychain();
     const { keeper: kept } = keeper(db, slowFirst);
     const old = kept.put('agent-1', { env: { OLD: '1' } });
     const next = kept.put('agent-1', { env: { NEW: '1' } });
@@ -266,16 +272,7 @@ describe('launch settings kept in the keychain', () => {
 
   it("never lets a write the keychain was slow to answer land after the next one", async () => {
     const { db, column } = board();
-    const store = createMemoryCredentialStore();
-    const firstWrite = later();
-    let writes = 0;
-    const slowFirst: CredentialStore = {
-      ...store,
-      set: async (account, secret) => {
-        if (writes++ === 0) await firstWrite.promise;
-        await store.set(account, secret);
-      },
-    };
+    const { store, slowFirst, firstWrite } = slowFirstKeychain();
     const { keeper: kept } = keeper(db, slowFirst, 200);
     await expect(kept.put('agent-1', { env: { OLD: '1' } })).rejects.toThrow('could not be kept in the keychain: the keychain did not answer within 0.2 s');
     // The next waits for the first to be really done, then lands over it.
@@ -291,16 +288,7 @@ describe('launch settings kept in the keychain', () => {
 
   it('never makes a write whose caller stopped waiting before its turn came', async () => {
     const { db, column } = board();
-    const store = createMemoryCredentialStore();
-    const firstWrite = later();
-    let writes = 0;
-    const slowFirst: CredentialStore = {
-      ...store,
-      set: async (account, secret) => {
-        if (writes++ === 0) await firstWrite.promise;
-        await store.set(account, secret);
-      },
-    };
+    const { slowFirst, firstWrite, writes } = slowFirstKeychain();
     const { keeper: kept } = keeper(db, slowFirst, 50);
     const first = kept.put('agent-1', { env: { FIRST: '1' } });
     const second = kept.put('agent-1', { env: { SECOND: '1' } });
@@ -310,7 +298,7 @@ describe('launch settings kept in the keychain', () => {
     firstWrite.settle();
     await vi.waitFor(() => expect(launchSettingNames(column('agent-1'))).toEqual({ env: ['FIRST'], settings: [] }));
     await new Promise((resolve) => setTimeout(resolve, 20));
-    expect(writes).toBe(1);
+    expect(writes()).toBe(1);
     expect(kept.get('agent-1')).toEqual({ env: { FIRST: '1' } });
   });
 

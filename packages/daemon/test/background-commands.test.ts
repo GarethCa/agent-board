@@ -216,6 +216,23 @@ describe('createBackgroundCommands', () => {
     expect(at.changes).toEqual(['claude-agent']);
   });
 
+  it('keeps what it found running through a hook that lands late from an interrupted turn, and not through a new turn', async () => {
+    const at = setup(() => [{ sessionId: 'claude-agent', harness: 'claude' }]);
+    at.commands.onHook('claude-agent', backgroundBash('pnpm dev'));
+    at.setTable([{ pid: 150, ppid: 100, elapsedMs: 1_000, args: CLAUDE_WRAPPER('pnpm dev') }]);
+    at.advance(1_000);
+    at.commands.turnEnded('claude-agent');
+    await at.commands.refresh();
+    const running = [{ command: 'pnpm dev', startedAt: new Date(T0).toISOString() }];
+    expect(at.commands.of('claude-agent')).toEqual(running);
+
+    const late = { hook_event_name: 'PostToolUse', tool_name: 'Read', tool_use_id: 'toolu_0' };
+    at.commands.onHook('claude-agent', late, true);
+    expect(at.commands.of('claude-agent')).toEqual(running);
+    at.commands.onHook('claude-agent', late);
+    expect(at.commands.of('claude-agent')).toEqual([]);
+  });
+
   it.each(['StopFailure', 'Interrupt'])('looks once a turn ends on %s too', async (event) => {
     const at = setup(() => [{ sessionId: 'claude-agent', harness: 'claude' }]);
     at.commands.onHook('claude-agent', backgroundBash('pnpm dev'));
@@ -277,6 +294,7 @@ describe('createBackgroundCommands', () => {
     at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
     at.commands.onHook('claude-agent', { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'toolu_1', tool_response: { backgroundTaskId: 'b9' } });
     at.commands.onHook('claude-agent', { hook_event_name: 'PostToolUse', tool_name: 'KillShell', tool_input: { shell_id: 'b9' }, tool_response: {} });
+    expect(at.commands.hasRecorded('claude-agent')).toBe(false);
     await at.commands.refresh();
     expect(at.reads()).toBe(0);
   });
@@ -339,7 +357,7 @@ describe('createBackgroundCommands', () => {
     expect(at.commands.hasRecorded('claude-agent')).toBe(false);
   });
 
-  it('holds a record of a command its hooks named, even long after its turn, until a read finds it ended or the agent stops it', async () => {
+  it('holds a record of a command its hooks named, even long after its turn, until a read finds it ended', async () => {
     const at = setup(() => [{ sessionId: 'claude-agent', harness: 'claude' }]);
     expect(at.commands.hasRecorded('claude-agent')).toBe(false);
     at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
@@ -354,11 +372,6 @@ describe('createBackgroundCommands', () => {
 
     at.setTable([]);
     await at.commands.refresh();
-    expect(at.commands.hasRecorded('claude-agent')).toBe(false);
-
-    at.commands.onHook('claude-agent', backgroundBash('sleep 600'));
-    at.commands.onHook('claude-agent', { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 'toolu_1', tool_response: { backgroundTaskId: 'b9' } });
-    at.commands.onHook('claude-agent', { hook_event_name: 'PostToolUse', tool_name: 'KillShell', tool_input: { shell_id: 'b9' }, tool_response: {} });
     expect(at.commands.hasRecorded('claude-agent')).toBe(false);
   });
 
@@ -699,8 +712,13 @@ describe('createBackgroundCommands', () => {
     }
   });
 
-  it.skipIf(process.platform === 'win32')('reads no processes on a machine with no ps, as on Windows: says so once, and leaves what may run unknown', async () => {
-    vi.stubEnv('PATH', tempDataDir());
+  it.for([
+    // Windows has no ps to take from the PATH.
+    { where: 'on a machine with no ps, as on Windows: says so once', stub: () => vi.stubEnv('PATH', tempDataDir()), runs: process.platform !== 'win32', says: [expect.stringContaining('no ps')] },
+    { where: 'on Windows, which is no failure', stub: () => vi.spyOn(process, 'platform', 'get').mockReturnValue('win32'), runs: true, says: [] },
+  ])('reads no processes $where, and leaves what may run unknown', async ({ stub, runs, says }, { skip }) => {
+    if (!runs) skip();
+    stub();
     const logged: string[] = [];
     let now = T0;
     const commands = createBackgroundCommands({
@@ -719,35 +737,10 @@ describe('createBackgroundCommands', () => {
       expect(commands.hasRecorded('claude-agent')).toBe(true);
       expect(commands.isUnlooked('claude-agent')).toBe(true);
       expect(commands.hasProcessList()).toBe(false);
-      expect(logged).toEqual([expect.stringContaining('no ps')]);
+      expect(logged).toEqual(says);
     } finally {
       commands.close();
       vi.unstubAllEnvs();
-    }
-  });
-
-  it('reads no processes on Windows, which is no failure, and leaves what may run unknown', async () => {
-    vi.spyOn(process, 'platform', 'get').mockReturnValue('win32');
-    const logged: string[] = [];
-    let now = T0;
-    const commands = createBackgroundCommands({
-      turnOver: () => [{ sessionId: 'claude-agent', harness: 'claude' }],
-      pidOf: () => 100,
-      changed: () => {},
-      now: () => now,
-      pollMs: 60_000,
-      log: (message) => logged.push(message),
-    });
-    try {
-      commands.onHook('claude-agent', backgroundBash('sleep 600'));
-      now += 60_000;
-      expect(await commands.refresh()).toBe(true);
-      expect(commands.hasRecorded('claude-agent')).toBe(true);
-      expect(commands.isUnlooked('claude-agent')).toBe(true);
-      expect(commands.hasProcessList()).toBe(false);
-      expect(logged).toEqual([]);
-    } finally {
-      commands.close();
       vi.restoreAllMocks();
     }
   });

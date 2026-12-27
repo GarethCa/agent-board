@@ -5,6 +5,7 @@ describe('stepLinkUrl', () => {
   it('opens an https link', () => {
     expect(stepLinkUrl('https://example.com/decision-1')).toBe('https://example.com/decision-1');
     expect(stepLinkUrl('  https://example.com/a?b=1  ')).toBe('https://example.com/a?b=1');
+    expect(stepLinkUrl('https://example.com/My Doc.pdf')).toBe('https://example.com/My%20Doc.pdf');
   });
   it('only says anything else', () => {
     for (const link of ['PR #214', 'http://example.com', 'file:///etc/passwd', 'javascript:alert(1)', 'example.com/x', '']) expect(stepLinkUrl(link)).toBeNull();

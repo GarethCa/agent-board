@@ -24,7 +24,7 @@ describe("a zone's tab tools", () => {
   it('take no room at rest, and show where they already are, so nothing on the tab moves', () => {
     const tools = rule('.zone-tab-tools');
     expect(tools).toMatch(/width: 0;/);
-    // The gap before them is given back, and they still sit a gap past ⋯.
+    // The gap before them is given back, and they still sit a gap past New agent.
     expect(tools).toMatch(/margin-left: calc\(-1 \* var\(--space-1-75\)\);/);
     expect(tools).toMatch(/left: var\(--space-1-75\);/);
     expect(rule('.zone-tab')).toMatch(/gap: var\(--space-1-75\);/);

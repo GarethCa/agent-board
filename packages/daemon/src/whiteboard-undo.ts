@@ -2,7 +2,8 @@
 // changed that since, so an undo never loses another writer's work.
 import type { WhiteboardChanged, WhiteboardItem, WhiteboardWho } from './protocol.ts';
 import { RpcMethodError } from './rpc.ts';
-import { connectorsOn, isReal, PAIRED, pictureGone, same, shortId, snapshotOf, touched, whoName, WHOLE, withFields, type Data, type Draft, type Edit, type Items } from './whiteboard-edits.ts';
+import { connectorsOn, isReal, PAIRED, pictureGone, same, shortId, snapshotOf, touched, WHOLE, withFields, type Data, type Draft, type Edit, type Items } from './whiteboard-edits.ts';
+import { whoName } from './who.ts';
 
 /** An item's edits, oldest first. */
 export type HistoryOf = (itemId: string) => Edit[];

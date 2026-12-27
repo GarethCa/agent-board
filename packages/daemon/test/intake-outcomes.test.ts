@@ -4,11 +4,10 @@ import { createIntakeEngine } from '../src/intake-engine.ts';
 import { createIntakeStore, type IntakeStore } from '../src/intake-flows.ts';
 import { createIntakeDeciders, withInstructionCheck } from '../src/intake-nodes.ts';
 import { createIntakeOutcomes } from '../src/intake-outcomes.ts';
-import { migrate } from '../src/migrate.ts';
 import { MAX_JOB_HEADLINE, MAX_JOB_TEXT, orchestratorTextRefusal, type DaemonCall, type IntakeFlow, type IntakeGraph, type IntakeItemInput, type IntakeLimitConfig } from '../src/protocol.ts';
 import { readSender } from '../src/sender-marker.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
-import { insertFlowBoard } from './helpers.ts';
+import { flowDb } from './helpers.ts';
 
 /** Triage sorts bugs to a huddle in their area's lane, questions to a queue, spam to a drop, the rest to Your approval. */
 const GRAPH: IntakeGraph = {
@@ -85,16 +84,14 @@ describe('the intake outcomes', () => {
   const started = () => calls.filter((each) => each.method === 'orchestrator.startPrefab').map((each) => each.params);
 
   beforeEach(() => {
-    db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    migrate(db);
-    db.exec(
-      `INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards LIMIT 1));
+    db = flowDb((db) => {
+      db.exec(
+        `INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards LIMIT 1));
        INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('elsewhere', '/repo', 'other', '#fff', 0, 0, 1, 1, (SELECT id FROM boards LIMIT 1));
        ${queueRow('item:other', 'elsewhere', 'Questions')}
        ${queueRow('item:q', 'z', 'Questions')}`,
-    );
-    insertFlowBoard(db);
+      );
+    });
     clock = createFakeClock(new Date('2026-12-01T09:00:00Z'));
     store = createIntakeStore(db, clock);
     flow = store.create('fb', 'Inbox', withInstructionCheck(GRAPH), { kind: 'user' });
@@ -136,19 +133,23 @@ describe('the intake outcomes', () => {
     expect(prompt).toContain(`From: sam@example.com · Link: https://example.com/t/1 · Trail: item ${item.id}`);
   });
 
-  it('gives a quick agent’s answer in the brief, never its why, which the item could have steered', async () => {
-    const asks = store.create(
+  /** A flow whose quick agent goes to `end` whatever it answers. */
+  const asksFlow = (end: IntakeGraph['nodes'][number]) =>
+    store.create(
       'fb',
       'Asks',
       withInstructionCheck({
         sources: [{ id: 'slack', kind: 'slack', name: 'Slack #bugs', next: 'ask', config: {} }],
         nodes: [
-          { id: 'ask', kind: 'quickAgent', name: 'Bug?', config: { question: 'Is this a bug report?' }, next: { yes: 'huddle', no: 'huddle', unsure: 'huddle' } },
-          { id: 'huddle', kind: 'outcome', name: 'Huddle', outcome: 'huddle', config: { zoneId: 'z' } },
+          { id: 'ask', kind: 'quickAgent', name: 'Bug?', config: { question: 'Is this a bug report?' }, next: { yes: end.id, no: end.id, unsure: end.id } },
+          end,
         ],
       }),
       { kind: 'user' },
     );
+
+  it('gives a quick agent’s answer in the brief, never its why, which the item could have steered', async () => {
+    const asks = asksFlow({ id: 'huddle', kind: 'outcome', name: 'Huddle', outcome: 'huddle', config: { zoneId: 'z' } });
     engine.put(asks.id, 'slack', input());
     await engine.idle();
     const prompt = started()[0]!.prompt as string;
@@ -157,18 +158,7 @@ describe('the intake outcomes', () => {
   });
 
   it('holds or drops an item after a quick agent with its answer as the reason, never its why', async () => {
-    const asks = store.create(
-      'fb',
-      'Asks',
-      withInstructionCheck({
-        sources: [{ id: 'slack', kind: 'slack', name: 'Slack #bugs', next: 'ask', config: {} }],
-        nodes: [
-          { id: 'ask', kind: 'quickAgent', name: 'Bug?', config: { question: 'Is this a bug report?' }, next: { yes: 'hold', no: 'hold', unsure: 'hold' } },
-          { id: 'hold', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} },
-        ],
-      }),
-      { kind: 'user' },
-    );
+    const asks = asksFlow({ id: 'hold', kind: 'outcome', name: 'Your approval', outcome: 'hold', config: {} });
     const added = engine.put(asks.id, 'slack', input());
     await engine.idle();
     expect(store.item(added.id)).toMatchObject({ status: 'held', reason: 'Bug? answered yes (Claude’s answer; its why is in the trail)' });
@@ -345,13 +335,15 @@ describe('the intake outcomes', () => {
     expect((await put({ title: 'Crash again' })).status).toBe('routed');
   });
 
+  /** Lets a held item on, as the user's OK does, and gives it as it then stands. */
+  const ok = async (id: string) => {
+    store.letOn(id, flow, store.wayOf(flow, store.item(id)!) as { does: 'again'; from: string; version: number });
+    engine.wake(flow.id);
+    await engine.idle();
+    return store.item(id)!;
+  };
+
   it('starts the huddle the usage hold or the 3 an hour held, once the user OKs its item', async () => {
-    const ok = async (id: string) => {
-      store.letOn(id, flow, store.wayOf(flow, store.item(id)!) as { does: 'again'; from: string; version: number });
-      engine.wake(flow.id);
-      await engine.idle();
-      return store.item(id)!;
-    };
     usage = { used: 92, hold: 90 };
     const byUsage = await put();
     expect(byUsage.status).toBe('held');
@@ -366,21 +358,16 @@ describe('the intake outcomes', () => {
   });
 
   it('lets an item past only the hold that held it: the other still holds it, until the user lets it past that too', async () => {
-    const ok = async (id: string) => {
-      clock.advance(1);
-      store.letOn(id, flow, store.wayOf(flow, store.item(id)!) as { does: 'again'; from: string; version: number });
-      engine.wake(flow.id);
-      await engine.idle();
-      return store.item(id)!;
-    };
     const HELD = 'the usage hold is on (this week at 92%, held from 90%): it waits for your approval';
     for (const n of [1, 2, 3]) await put({ title: `Crash ${n}` });
     const byCount = await put({ title: 'Crash 4' });
     expect(byCount.reason).toBe(UNCOUNTED);
     usage = { used: 92, hold: 90 };
+    clock.advance(1);
     expect(await ok(byCount.id)).toMatchObject({ status: 'held', reason: HELD });
     expect(started()).toHaveLength(3);
     // Let past both now, one at a time: neither asks again.
+    clock.advance(1);
     expect((await ok(byCount.id)).status).toBe('routed');
 
     // The other way about: past the usage hold, the cap still holds it.
@@ -389,6 +376,7 @@ describe('the intake outcomes', () => {
     expect(byUsage.reason).toBe(HELD);
     usage = null;
     for (const n of [6, 7, 8]) await put({ title: `Crash ${n}` });
+    clock.advance(1);
     expect(await ok(byUsage.id)).toMatchObject({ status: 'held', reason: UNCOUNTED });
   });
 

@@ -289,8 +289,8 @@ describe('colon prefixes', () => {
 });
 
 describe('spotlightGroups and settings', () => {
-  const settingRows = (query: string, simplified = false) =>
-    spotlightGroups(query, { agents: [], shells: [], zones, shows: 'turns', simplified }).find((group) => group.label === 'Settings')?.rows ?? [];
+  const settingRows = (query: string) =>
+    spotlightGroups(query, { agents: [], shells: [], zones, shows: 'turns' }).find((group) => group.label === 'Settings')?.rows ?? [];
 
   it('lists the settings that match after the sessions and zones, under Settings', () => {
     const groups = spotlightGroups('appear', { agents: [agent('Appearance pass')], shells: [], zones, shows: 'turns' });
@@ -324,20 +324,8 @@ describe('spotlightGroups and settings', () => {
     expect(settingRows('s').length).toBe(SETTINGS_LIMIT);
   });
 
-  it('leaves out the settings only the Simplified design draws, under Classic', () => {
-    expect(names(settingRows('technical'))).toEqual([]);
-    expect(names(settingRows('technical', true))).toEqual(['Show technical details']);
-  });
-
-  it("leaves out Classic's Agent notes section under the Simplified design, and lists it under Classic", () => {
+  it('lists the Agent notes section', () => {
     expect(names(settingRows('agent notes'))).toContain('Agent notes');
-    expect(names(settingRows('agent notes', true))).not.toContain('Agent notes');
-    expect(names(settingRows('terminal card', true))).toEqual([]);
-  });
-
-  it('lists no agent sidebar choice under either design', () => {
-    expect(names(settingRows('agent sidebar'))).not.toContain('Agent sidebar');
-    expect(names(settingRows('agent sidebar', true))).not.toContain('Agent sidebar');
   });
 
   it('lists no settings before anything is typed', () => {
@@ -353,7 +341,7 @@ describe('spotlightGroups and windows', () => {
     { kind: 'session' as const, id: 's-api', title: 'API', placement: 'docked' as const },
     { kind: 'session' as const, id: 's-docs', title: 'Docs', placement: 'shown' as const },
   ];
-  const sources = { agents: [docs, api, other], shells: [], zones, shows: 'turns' as const, windows, simplified: true };
+  const sources = { agents: [docs, api, other], shells: [], zones, shows: 'turns' as const, windows, windowsListed: true };
 
   it('lists open windows before minimised ones, first, and not again below', () => {
     const groups = spotlightGroups('', sources);
@@ -389,8 +377,8 @@ describe('spotlightGroups and windows', () => {
     expect(names(group!.rows)).toEqual(['API', 'Docs']);
   });
 
-  it('lists no windows under Classic, whose dock holds them', () => {
-    const groups = spotlightGroups('', { ...sources, simplified: false });
+  it('lists no windows where the dock holds them', () => {
+    const groups = spotlightGroups('', { ...sources, windowsListed: false });
     expect(groups.some((group) => group.label === 'Windows')).toBe(false);
     expect(names(groups.flatMap((group) => group.rows))).toEqual(expect.arrayContaining(['Docs', 'API']));
   });
@@ -400,13 +388,13 @@ describe('the Crews group', () => {
   const sources = { agents: [], shells: [], zones: [], shows: 'turns' as const, canStartAgent: true, prefabs: [{ name: 'Implementer + reviewer', purpose: 'Build and review' }, { name: 'Spike + reviewer', purpose: 'Try an idea' }] };
   const crews = (query: string, more: object = {}) => spotlightGroups(query, { ...sources, ...more }).find((group) => group.label === CREWS_GROUP)?.rows.map((row) => row.subject);
 
-  it('finds prefabs by name and what they are for, and the library, in either design, only once something is typed', () => {
+  it('finds prefabs by name and what they are for, and the library, only once something is typed', () => {
     expect(crews('')).toBeUndefined();
     expect(crews('spike')).toEqual([{ kind: 'crew', prefab: 'Spike + reviewer' }]);
     expect(crews('try an')).toEqual([{ kind: 'crew', prefab: 'Spike + reviewer' }]);
     expect(crews('library')).toEqual([{ kind: 'crew', prefab: null }]);
     expect(crews('describe')).toEqual([{ kind: 'crew', prefab: null, describe: true }]);
-    expect(crews('crew', { simplified: true })).toEqual(expect.arrayContaining([{ kind: 'crew', prefab: 'Implementer + reviewer' }, { kind: 'crew', prefab: null }]));
+    expect(crews('crew')).toEqual(expect.arrayContaining([{ kind: 'crew', prefab: 'Implementer + reviewer' }, { kind: 'crew', prefab: null }]));
   });
 
   it('leads with a crew that matches, so ↵ opens it, and New agent named … with no crew to find', () => {
@@ -434,29 +422,20 @@ describe('the Crews group', () => {
 });
 
 describe('spotlightGroups and actions', () => {
-  const sources = { agents: [], shells: [], zones, shows: 'turns' as const, canStartAgent: true, simplified: true };
+  const sources = { agents: [], shells: [], zones, shows: 'turns' as const, canStartAgent: true };
   const actionNames = (query: string, more = {}) => names(spotlightGroups(query, { ...sources, ...more }).find((group) => group.label === 'Actions')?.rows ?? []);
 
-  it('finds New agent and Open Settings by their name or other words', () => {
-    expect(actionNames('new ag')).toEqual(['New agent']);
-    expect(actionNames('preferences')).toEqual(['Open Settings']);
-    // A whole run of letters, as settings need: scattered ones in "New agent" or "Open Settings" don't.
-    expect(actionNames('ops')).toEqual([]);
-    expect(actionNames('nw')).toEqual([]);
-  });
-
-  it('offers New agent only where one can start, lists no actions before typing, and under Classic only Park a thought', () => {
-    expect(actionNames('new ag', { canStartAgent: false })).toEqual([]);
+  it('lists no actions before typing, and none for New agent or Settings', () => {
     expect(spotlightGroups('', sources).some((group) => group.label === 'Actions')).toBe(false);
-    expect(actionNames('new ag', { simplified: false })).toEqual([]);
-    expect(actionNames('preferences', { simplified: false })).toEqual([]);
+    expect(actionNames('new ag')).toEqual([]);
+    expect(actionNames('preferences')).toEqual([]);
   });
 
-  it('finds Park a thought, under either design, by its name or other words, its key in its sub line', () => {
-    for (const simplified of [true, false]) {
-      expect(actionNames('park', { simplified })).toEqual(['Park a thought']);
-      expect(actionNames('idea', { simplified })).toEqual(['Park a thought']);
-    }
+  it('finds Park a thought by its name or other words, its key in its sub line', () => {
+    expect(actionNames('park')).toEqual(['Park a thought']);
+    expect(actionNames('idea')).toEqual(['Park a thought']);
+    // A whole run of letters, as settings need: scattered ones don't.
+    expect(actionNames('prk')).toEqual([]);
     const row = spotlightGroups('park', sources).find((group) => group.label === 'Actions')?.rows[0];
     expect(row?.sub).toMatch(/your queue · (⌘⇧P|Ctrl\+Shift\+P)$/);
   });
@@ -531,10 +510,10 @@ describe('ranking matches as good as each other', () => {
   });
 
   it('lifts the actions picked often', () => {
-    const sources = { agents: [], shells: [], zones, shows: 'turns' as const, canStartAgent: true, simplified: true, boards: [{ id: 'b1', name: 'Main' } as Board], board: 'b1', now };
+    const sources = { agents: [], shells: [], zones, shows: 'turns' as const, canStartAgent: true, boards: [{ id: 'b1', name: 'Main' } as Board], board: 'b1', now };
     const actions = (picks: ReadonlyMap<string, SpotlightPick>) => names(spotlightGroups('new', { ...sources, picks }).find((group) => group.label === 'Actions')?.rows ?? []);
-    expect(actions(new Map())).toEqual(['New agent', 'New whiteboard', 'New board…']);
-    expect(actions(new Map([['action:newBoard', { count: 4, last: now - 10 * day }]]))).toEqual(['New board…', 'New agent', 'New whiteboard']);
+    expect(actions(new Map())).toEqual(['New whiteboard', 'New board…']);
+    expect(actions(new Map([['action:newBoard', { count: 4, last: now - 10 * day }]]))).toEqual(['New board…', 'New whiteboard']);
   });
 });
 
@@ -620,7 +599,7 @@ describe('fuzzyMatch', () => {
   it('takes no initials from prose or a list of other words, where any three letters start some words in order', () => {
     expect(fuzzyMatch('tid', 'crew prefab team template make new import export duplicate delete', true)).toBeUndefined();
     const prefabs = spotlightGroups('tid', { agents: [], shells: [], zones: [], shows: 'turns' }).find((group) => group.label === 'Settings')?.rows ?? [];
-    expect(prefabs.map((row) => row.name)).not.toContain('Prefabs');
+    expect(prefabs.map((row) => row.name)).not.toContain('Crew library');
   });
 
   it('forgives one typo in a whole word of four letters or more, below any letters in order, and marks the letters in place', () => {
@@ -664,7 +643,7 @@ describe('fuzzyMatch', () => {
   });
 });
 
-describe('spotlightGroups and the Dock setting under Classic', () => {
+describe('spotlightGroups and the Dock setting', () => {
   const docs = agent('Docs', { sessionId: 's-docs' });
   const api = agent('API', { sessionId: 's-api' });
   const windows = [
@@ -1002,23 +981,20 @@ describe('spotlightGroups across boards', () => {
     expect(actions('new white')).toEqual([]);
   });
 
-  it('offers New board… among the actions, under either design, only with the boards', () => {
+  it('offers New board… among the actions, only with the boards', () => {
     const actions = (more = {}) => names(spotlightGroups('new board', { ...sources, agents: [], ...more }).find((group) => group.label === 'Actions')?.rows ?? []);
     expect(actions()).toEqual(['New board…']);
-    expect(actions({ simplified: true })).toEqual(['New board…']);
     expect(actions({ boards: [] })).toEqual([]);
   });
 
-  it('offers Pause board… for the board shown while it runs, and Resume board once it is paused, under either design', () => {
+  it('offers Pause board… for the board shown while it runs, and Resume board once it is paused', () => {
     const actions = (query: string, more = {}) => spotlightGroups(query, { ...sources, agents: [], ...more }).find((group) => group.label === 'Actions')?.rows ?? [];
-    for (const simplified of [true, false]) {
-      expect(names(actions('pause', { simplified }))).toEqual(['Pause board…']);
-      expect(names(actions('resume', { simplified }))).toEqual([]);
-      const paused = { boards: [{ ...shown, pausedAt: '2026-12-01T10:00:00Z' }, website, quiet], simplified };
-      expect(names(actions('resume', paused))).toEqual(['Resume board']);
-      // Never both: on a paused board, "pause" finds Resume board (by "unpause").
-      expect(names(actions('pause', paused))).toEqual(['Resume board']);
-    }
+    expect(names(actions('pause'))).toEqual(['Pause board…']);
+    expect(names(actions('resume'))).toEqual([]);
+    const paused = { boards: [{ ...shown, pausedAt: '2026-12-01T10:00:00Z' }, website, quiet] };
+    expect(names(actions('resume', paused))).toEqual(['Resume board']);
+    // Never both: on a paused board, "pause" finds Resume board (by "unpause").
+    expect(names(actions('pause', paused))).toEqual(['Resume board']);
     expect(actions('pause')[0]).toMatchObject({ key: 'action:pauseBoard', subject: { kind: 'action', action: 'pauseBoard' }, sub: 'Main: its agents rest, its clocks hold' });
     expect(actions('resume', { boards: [{ ...shown, pausedAt: '2026-12-01T10:00:00Z' }] })[0]).toMatchObject({ key: 'action:resumeBoard', sub: 'Main: wake the agents its pause rested' });
     // Found by other words too.

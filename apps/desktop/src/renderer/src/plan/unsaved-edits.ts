@@ -1,6 +1,6 @@
-// The plans the user has changed in a Plan tab and not saved. A draft is its tab's own, in its window (the board's or a
-// popped-out one), but every decision bar on that plan in every window (the tab's, the inbox's and the plan card's) is
-// held while it stands, so a decision never drops it unseen. Each window marks its own drafts with main, which tells
+// The plans the user has changed in a Plan tab and not saved (doc/drafts.ts keeps the drafts, and marks them here, tab
+// showing or not). Every decision bar on that plan in every window (the tab's, the inbox's and the plan card's) is
+// held while one stands, so a decision never drops it unseen. Each window marks its own drafts with main, which tells
 // every window the plans held in any of them.
 import { useSyncExternalStore } from 'react';
 import { planEditKey } from '../../../shared/plan-edits';
@@ -31,7 +31,7 @@ function follow(): void {
   api.unsavedEdits().then(heardUnsavedEdits, () => {});
 }
 
-/** Says whether this window's Plan tab holds a changed, unsaved draft of the agent's plan `planId`. */
+/** Says whether this window has a changed, unsaved draft of the agent's plan `planId`. */
 export function markUnsavedEdit(sessionId: string, planId: string, changed: boolean): void {
   const key = planEditKey(sessionId, planId);
   if (held.has(key) !== changed) {

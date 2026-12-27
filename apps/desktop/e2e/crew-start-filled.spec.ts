@@ -86,7 +86,7 @@ test('every crew dialog starts once each box it shows is filled in, and says why
     await fitView(window);
     await zoneNamed(window, 'monorepo').getByRole('button', { name: 'New agent' }).click();
     await sheet.getByRole('group', { name: 'Start' }).getByRole('button', { name: 'Crew' }).click();
-    await sheet.getByRole('button', { name: 'All prefabs…' }).click();
+    await sheet.getByRole('button', { name: 'Crew library…' }).click();
     await window.getByRole('dialog', { name: 'Crew library', exact: true }).getByTestId('prefab-card').filter({ hasText: 'Drafted fix' }).getByRole('button', { name: 'Start' }).click();
     await box.getByRole('textbox', { name: 'Ticket' }).fill('https://linear.app/acme/issue/ABC-13/add-a-footer');
     await box.getByRole('textbox', { name: 'Prompt' }).fill('Keep it small');

@@ -35,6 +35,120 @@ async function settled<T>(promise: Promise<T>): Promise<{ value: T } | undefined
   return result;
 }
 
+describe("a Codex edit's session choice", () => {
+  const edit = (path: string, fields: Record<string, unknown> = {}) => ({
+    hook_event_name: 'PermissionRequest',
+    tool_name: 'apply_patch',
+    cwd: '/work',
+    tool_input: { command: `*** Begin Patch\n*** Update File: ${path}\n@@\n-a\n+b\n*** End Patch` },
+    ...fields,
+  });
+  /** Holds `payload` as a Codex agent's own request, until answered. */
+  const ask = (permissions: ReturnType<typeof holds>['permissions'], payload: Record<string, unknown>, untilAnswered = true) => {
+    const reply = permissions.hold('s1', payload, open(), false, untilAnswered);
+    return { reply, prompt: permissions.prompts('s1').at(-1)! };
+  };
+  const EVERY = { behavior: 'allow', scope: 'session' } as const;
+
+  it('is offered for its own edit held until answered, naming its files, and never answered through the hook', () => {
+    const { permissions } = holds();
+    const { prompt } = ask(permissions, edit('a.ts'));
+    expect(prompt.sessionGrant).toBe('edits to a.ts');
+    expect(permissions.editAsked('s1', prompt.id)?.files).toEqual(['/work/a.ts']);
+    // The hook's reply can't say "for the session", so it must not become a plain allow.
+    expect(permissions.decide('s1', prompt.id, EVERY)).toBe(false);
+    expect(permissions.prompts('s1')).toHaveLength(1);
+  });
+
+  it.each([
+    ['a command', { ...request(), cwd: '/work' }, true],
+    ["a subagent's edit", edit('a.ts', inSubagent('sub1')), true],
+    ["an edit Codex's own reviewer answers", edit('a.ts'), false],
+  ])('is not offered for %s', (_what, payload, untilAnswered) => {
+    const { permissions } = holds();
+    const { prompt } = ask(permissions, payload, untilAnswered);
+    expect(prompt.sessionGrant).toBeNull();
+    expect(permissions.editAsked('s1', prompt.id)).toBeUndefined();
+  });
+
+  it('is withheld while a subagent is at work, whose own prompt over the same files would look the same', () => {
+    const { permissions } = holds();
+    const { prompt } = ask(permissions, edit('a.ts'));
+    const hook = (hook_event_name: string) => permissions.noteSubagent('s1', { hook_event_name, agent_id: 'sub1' });
+    const withheld = () => {
+      expect(permissions.prompts('s1')).toEqual([{ ...prompt, sessionGrant: null }]);
+      expect(permissions.editAsked('s1', prompt.id)).toBeUndefined();
+    };
+    const offered = () => {
+      expect(permissions.prompts('s1')).toEqual([prompt]);
+      expect(permissions.editAsked('s1', prompt.id)).toBeDefined();
+    };
+
+    // Whatever it is doing, an ask of its own and the agent's turn ending included.
+    for (const event of ['SubagentStart', 'PreToolUse', 'PermissionRequest', 'PostToolUse']) {
+      hook(event);
+      withheld();
+    }
+    permissions.noteSubagent('s1', { hook_event_name: 'Stop' });
+    withheld();
+    hook('SubagentStop');
+    offered();
+    // Given more work, it fires no second `SubagentStart`.
+    hook('PermissionRequest');
+    withheld();
+    // Another one ending leaves this one at work.
+    permissions.noteSubagent('s1', { hook_event_name: 'SubagentStop', agent_id: 'sub2' });
+    withheld();
+    hook('SubagentStop');
+    offered();
+  });
+
+  it('passes on later edits of the files granted, and only those, until its process ends', () => {
+    const { permissions } = holds();
+    expect(permissions.passOn('s1', edit('a.ts'))).toBeUndefined();
+    const { prompt } = ask(permissions, edit('a.ts'));
+    permissions.granted('s1', prompt.id);
+    expect(permissions.prompts('s1')).toEqual([]);
+
+    expect(permissions.passOn('s1', edit('b.ts'))).toBeUndefined();
+    expect(permissions.passOn('s1', edit('a.ts', inSubagent('sub1')))).toBeUndefined();
+    expect(permissions.passOn('s2', edit('a.ts'))).toBeUndefined();
+    const passed = permissions.passOn('s1', edit('a.ts'))!;
+    expect(permissions.passedOn('s1', passed)).toBe(true);
+    expect(permissions.prompts('s1')).toEqual([]);
+
+    permissions.ended('s1');
+    expect(permissions.passedOn('s1', passed)).toBe(false);
+    expect(permissions.passOn('s1', edit('a.ts'))).toBeUndefined();
+  });
+
+  it('holds edits of the files granted again once Codex begins another conversation, which has no grants', () => {
+    const { permissions } = holds();
+    permissions.granted('s1', ask(permissions, edit('a.ts')).prompt.id);
+    permissions.forgetGranted('s1');
+    expect(permissions.passOn('s1', edit('a.ts'))).toBeUndefined();
+  });
+
+  it('lists an edit passed on once Codex asks about it after all, and drops it when the edit runs', () => {
+    const { permissions } = holds();
+    permissions.granted('s1', ask(permissions, edit('a.ts')).prompt.id);
+    const passed = permissions.passOn('s1', edit('a.ts'))!;
+    permissions.list('s1', passed);
+    expect(permissions.prompts('s1')).toMatchObject([{ id: passed, toolName: 'apply_patch', heldUntil: null }]);
+    expect(permissions.passedOn('s1', passed)).toBe(false);
+    expect(permissions.afterHook('s1', { ...edit('a.ts'), hook_event_name: 'PostToolUse' })).toBe(true);
+    expect(permissions.prompts('s1')).toEqual([]);
+  });
+
+  it('forgets an edit passed on once it has run', () => {
+    const { permissions } = holds();
+    permissions.granted('s1', ask(permissions, edit('a.ts')).prompt.id);
+    const passed = permissions.passOn('s1', edit('a.ts'))!;
+    permissions.afterHook('s1', { ...edit('a.ts'), hook_event_name: 'PostToolUse' });
+    expect(permissions.passedOn('s1', passed)).toBe(false);
+  });
+});
+
 // The daemon-level journeys (allow, deny, lapse, two subagents at once) are in agents.test.ts, with the fake claude.
 // These pin the rules for what settles a prompt, which the fake can't reach one by one.
 describe('permission holds', () => {

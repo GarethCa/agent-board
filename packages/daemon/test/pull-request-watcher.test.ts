@@ -90,4 +90,23 @@ describe('watchPullRequests', () => {
       watcher.stop();
     }
   });
+
+  it("tells of a read's pull requests with a stranger's from a fork left out, as it gives them", async () => {
+    const strangers = { ...pr, number: 42, url: `${pr.url}2` };
+    const reads: PullRequest[][] = [];
+    const watcher = watchPullRequests({
+      agents: () => [agent],
+      pullRequests: async () => ({ own: [pr, strangers], pushed: [], strangers: [strangers.url] }),
+      intervalMs: 60_000,
+      onChange: () => {},
+      onRead: (_sessionId, _own, _first, trusted) => reads.push([...trusted]),
+      log: () => {},
+    });
+    try {
+      await expect.poll(() => reads).toEqual([[pr]]);
+      expect(watcher.trusted('s1')).toEqual([pr]);
+    } finally {
+      watcher.stop();
+    }
+  });
 });

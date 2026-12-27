@@ -5,7 +5,7 @@ import type { AddressInfo } from 'node:net';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
-import { BOARD_MCP_INSTRUCTIONS, CREW_HELP_INSTRUCTIONS, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_MCP_TOOLS, type McpCall, type McpMethods } from '../src/board-mcp.ts';
+import { BOARD_MCP_INSTRUCTIONS, BOARD_MCP_TOOLS, CREW_HELP_INSTRUCTIONS, ORCHESTRATOR_INSTRUCTIONS, ORCHESTRATOR_MCP_TOOLS, type McpCall, type McpMethods } from '../src/board-mcp.ts';
 import { createBoardMcpHttp } from '../src/board-mcp-http.ts';
 import type { RpcHandlers } from '../src/rpc.ts';
 import type { Agent, AgentUpdatedEvent, DaemonEvent } from '../src/protocol.ts';
@@ -101,10 +101,7 @@ describe('the board MCP over HTTP', () => {
     // A live agent's own session may act on other agents: started by hand in no role, it leads, so it is told how,
     // and listed the control tools.
     expect((await mcp.initialize()).instructions).toBe(`${BOARD_MCP_INSTRUCTIONS} ${ORCHESTRATOR_INSTRUCTIONS}`);
-    expect(await mcp.listTools()).toEqual([
-      'whoami', 'board', 'boards', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'subscribe', 'unsubscribe', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'whiteboard_new', 'whiteboard_read', 'whiteboard_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'set_review', 'review_reply', 'reviews_read', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template',
-      ...ORCHESTRATOR_MCP_TOOLS.map((tool) => tool.name),
-    ]);
+    expect(await mcp.listTools()).toEqual([...BOARD_MCP_TOOLS, ...ORCHESTRATOR_MCP_TOOLS].map((tool) => tool.name));
     // It adds a clock of its own.
     expect(await mcp.callTool('clock_add', { cron: '0 9 * * 1-5', prompt: 'Check the PRs', after: 'hibernate' })).toEqual({
       text: expect.stringMatching(/^Added item:\S+ {2}Weekdays 09:00 \(0 9 \* \* 1-5\) {2}messages agent:\S+ one, hibernating it after each run/),

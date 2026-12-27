@@ -1,6 +1,7 @@
 import { createContext } from 'react';
 import type { Node } from '@xyflow/react';
 import type { Agent, DocumentSummary, Effort, ExternalSession, Harness, NewAgentsOn, PullRequest, RecentFolder, ReviewPage, Shell, HuddleChatKind, HuddleWatchChange, SimulatorDevice } from '@agent-board/daemon/protocol';
+import type { StartKind } from '../whiteboard/sheet-starts';
 import type { ClickOpens } from './click-opens';
 import type { WindowPath } from './expanded';
 import type { HuddleView, HuddleViews } from './huddle-view';
@@ -111,7 +112,7 @@ export interface TileActions {
   deleteAgent(sessionId: string): void;
   /**
    * Stops the live agent once the user confirms: its session ends, and its worktree, branch and conversation stay. A
-   * paused one is closed as it is, no longer paused.
+   * paused one is ended without waking it.
    */
   stopAgent(sessionId: string): void;
   /**
@@ -197,8 +198,8 @@ export interface TileActions {
   setNewAgentsOn(sessionId: string, on: NewAgentsOn): void;
   /** Opens the implementer's session window on its Review tab. */
   openReview(implementer: string): void;
-  /** Opens the huddle of `chat` on the tab of one of its whiteboards. */
-  openWhiteboard(chat: Agent, whiteboard: string): void;
+  /** Opens the huddle of `chat` on the tab of one of its whiteboards, with a card of kind `start` put on it if given. */
+  openWhiteboard(chat: Agent, whiteboard: string, start?: StartKind): void;
   /**
    * Opens the agent's session window on one of its terminal tabs, by id, or on a new shell tab where it
    * started when `tab` is undefined.

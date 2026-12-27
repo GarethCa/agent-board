@@ -4,33 +4,12 @@ import { createFakeGitHub, createTempKeychain } from '@agent-board/tracker/testi
 import { execFileSync, type ChildProcessWithoutNullStreams } from 'node:child_process';
 import { existsSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import {
-  agents,
-  claudeInTerminal,
-  expectCardBesideTile,
-  launch,
-  LINEAR_API_KEY,
-  listFinishedTurns,
-  recordCharacters,
-  recordedCharacters,
-  recordedStates,
-  recordStates,
-  screen,
-  serveLinearFixtures,
-  sessionWindow,
-  setZoneTracker,
-  SHELL_ENV,
-  spawnAgent,
-  TURN_MS,
-  zoneNamed,
-  zones,
-} from './agent-helpers.ts';
+import { agents, claudeInTerminal, clickPopOut, expectCardBesideTile, launch, LINEAR_API_KEY, listFinishedTurns, minimiseWindow, recordCharacters, recordedCharacters, recordedStates, recordStates, screen, serveLinearFixtures, sessionWindow, setZoneTracker, SHELL_ENV, spawnAgent, TURN_MS, zoneNamed, zones } from './agent-helpers.ts';
 import { run } from './board-helpers.ts';
 import { test, browseForZone, connectedDaemonPid, openAddZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { clickClosing } from './windows.ts';
 import { openSettings, settingsSection, showTileParts } from './settings-helpers.ts';
-import { clickPopOut } from './agent-helpers';
 
 /**
  * The v1 definition of done, walked end to end on the fakes: every line of it in one journey, on one
@@ -202,7 +181,7 @@ test('v1 definition of done: zones, tracker-linked Claude and Codex agents, inbo
       await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
       await expect(screen(window)).toContainText('The explorer found where sessions are created.');
 
-      await window.getByRole('button', { name: 'Minimise session window' }).click();
+      await minimiseWindow(window);
       await expect(sessionWindow(window)).toBeHidden();
       await expect(dockItem(window)).toHaveAttribute('data-placement', 'docked');
       // Its chip's first button restores it; the other closes it.
@@ -214,7 +193,7 @@ test('v1 definition of done: zones, tracker-linked Claude and Codex agents, inbo
       await expect(popped.getByTestId('session-terminal').locator('.xterm-rows')).toContainText('The explorer found where sessions are created.');
       await clickClosing(popped, popped.getByRole('button', { name: 'Back to board' }));
       await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-      await window.getByRole('button', { name: 'Close session window' }).click();
+      await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
       await expect(sessionWindow(window)).toBeHidden();
     });
 
@@ -225,8 +204,6 @@ test('v1 definition of done: zones, tracker-linked Claude and Codex agents, inbo
       await expect(toggle).toBeChecked();
 
       outside = claudeInTerminal(join(repo, 'apps', 'web'), home, ['Pick a database'], 'waiting');
-      outside.stdout.resume();
-      outside.stderr.resume();
       const web = (await zones(window)).find((zone) => zone.kind === 'folder')!;
       const external = window.locator(`[data-testid="external-tile"][data-zone="${web.id}"]`);
       await expect(external).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
@@ -267,7 +244,7 @@ test('v1 definition of done: zones, tracker-linked Claude and Codex agents, inbo
       await panes(again).nth(1).click();
       await run(again, 'echo after-$((40 + 2))');
       await expect(panes(again).nth(1)).toContainText('after-42');
-      await again.getByRole('button', { name: 'Close session window' }).click();
+      await again.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
 
       // Each agent carries on its conversation where it was.
       for (const [agent, line] of [
@@ -279,7 +256,7 @@ test('v1 definition of done: zones, tracker-linked Claude and Codex agents, inbo
         await again.getByTestId('session-terminal').click();
         await run(again, line);
         await expect(screen(again)).toContainText(`Done: ${line}.`);
-        await again.getByRole('button', { name: 'Close session window' }).click();
+        await again.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
       }
       // The outside session too: answered in its own terminal, it finishes.
       outside!.stdin.write('SQLite\n');

@@ -14,8 +14,6 @@ const resumeDialog = (page: Page) => page.getByRole('alertdialog', { name: 'Resu
 async function claudeElsewhere(cwd: string, home: string, sessions: ChildProcessWithoutNullStreams[]): Promise<void> {
   const session = claudeInTerminal(cwd, home, ['-p', 'Tidy the README'], 'output');
   sessions.push(session);
-  session.stdout.resume();
-  session.stderr.resume();
   await new Promise((resolve) => session.on('close', resolve));
 }
 
@@ -24,8 +22,7 @@ test('an external session resumed in agent-board becomes a running agent in the 
   const home = env.HOME!;
   const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'ab-e2e-elsewhere-')));
   const dataDir = tempDataDir();
-  // Never the developer's own ~/.claude or ~/.codex.
-  const app = await launchApp(dataDir, { ...env, CLAUDE_CONFIG_DIR: join(home, '.claude'), CODEX_HOME: join(home, '.codex') });
+  const app = await launchApp(dataDir, env);
   const sessions: ChildProcessWithoutNullStreams[] = [];
   try {
     const page = await app.firstWindow();
@@ -65,7 +62,7 @@ test('an external session resumed in agent-board becomes a running agent in the 
     // Its terminal is here now, showing the conversation it had.
     await tile(page).dblclick();
     await expect(sessionWindow(page).getByTestId('session-terminal').locator('.xterm-rows')).toContainText('Tidy the README');
-    await page.getByRole('button', { name: 'Close session window' }).click();
+    await page.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(page)).toHaveCount(0);
 
     // One in the Unsorted group, from its tile: the agent takes the place its tile was drawn at, in the group.
@@ -97,8 +94,7 @@ test('a session that may still be running elsewhere is only resumed past a warni
   const { dir, repo, env } = scratch('waiting');
   const home = env.HOME!;
   const dataDir = tempDataDir();
-  // Never the developer's own ~/.claude or ~/.codex.
-  const app = await launchApp(dataDir, { ...env, CLAUDE_CONFIG_DIR: join(home, '.claude'), CODEX_HOME: join(home, '.codex') });
+  const app = await launchApp(dataDir, env);
   const sessions: ChildProcessWithoutNullStreams[] = [];
   try {
     const page = await app.firstWindow();
@@ -110,8 +106,6 @@ test('a session that may still be running elsewhere is only resumed past a warni
     // Still at its prompt in another terminal: the warning shows as the dialog opens, and Enter cancels.
     const session = claudeInTerminal(repo, home, ['Pick a database'], 'waiting');
     sessions.push(session);
-    session.stdout.resume();
-    session.stderr.resume();
     const external = externalTile(page);
     await expect(external).toHaveAttribute('data-state', 'waiting');
     await tileAction(external, 'Resume in agent-board');

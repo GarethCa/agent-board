@@ -5,7 +5,7 @@ import { BoxSelect, Workflow } from 'lucide-react';
 import type { WhiteboardBlockData, WhiteboardItem } from '@agent-board/daemon/protocol';
 import { useCopy } from '../session/CopyText';
 import { Button } from '../ui';
-import { nodeIdOf } from './sheet-live';
+import { nodeIdOf } from './sheet-nodes';
 
 /** Turns a Mermaid block into shapes, its source as it is typed now, which `endTyping` saves; undefined on a sheet that is only looked at. */
 export const ConvertContext = createContext<((blockId: string, source: string, endTyping?: () => void) => void) | undefined>(undefined);

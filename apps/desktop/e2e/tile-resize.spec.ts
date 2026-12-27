@@ -1,9 +1,9 @@
-import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { claudeInTerminal, launch, spawnAgent, tile } from './agent-helpers.ts';
+import { claudeInTerminal, launch, restartApp, spawnAgent, tile } from './agent-helpers.ts';
 import { drag, settledBox } from './board-helpers.ts';
-import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone, connectedDaemonPid, launchApp, placeWithTool, stopDaemon } from './launch.ts';
+import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone, connectedDaemonPid, launchApp, placeWithTool } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings, settingsSection, showTileParts } from './settings-helpers.ts';
 
@@ -118,7 +118,7 @@ test('a selected tile resizes from its handles, shows more of its task when bigg
     await drag(window, { x: again.x + again.width / 2, y: again.y + again.height / 2 }, { x: again.x + 200, y: again.y + 120 });
     const kept = await sizeOf(window);
     await expect.poll(() => savedSizes(window)).toContain(`"width":${kept.width}`);
-    ({ app, window } = await restart(app, window, dataDir, env));
+    ({ app, window } = await restartApp(app, window, dataDir, env));
     await expect(tile(window)).toHaveCount(1);
     await expect.poll(() => sizeOf(window)).toEqual(kept);
 
@@ -134,14 +134,6 @@ test('a selected tile resizes from its handles, shows more of its task when bigg
     rmSync(dir, { recursive: true, force: true });
   }
 });
-
-/** A full restart: the app and its daemon both go, so the board must come back from the database. */
-async function restart(app: ElectronApplication, window: Page, dataDir: string, env: Record<string, string>) {
-  const firstDaemon = await connectedDaemonPid(window);
-  await app.close();
-  expect([firstDaemon, undefined]).toContain(await stopDaemon(dataDir));
-  return launch(dataDir, env);
-}
 
 /** Drags the tile `of` to its least size, from wherever it is, and returns that size. */
 async function toLeastSize(page: Page, of: Locator) {
@@ -194,14 +186,14 @@ test('a shell tile resizes, keeps its size across a restart and resets on a doub
     const shellTile = () => window.getByTestId('shell-tile');
     await expect(shellTile()).toHaveCount(1);
     // Its session window opened with it; the board is clear to select the tile once it is closed.
-    await window.getByTestId('session-window').getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(window.getByTestId('session-window')).toHaveCount(0);
     const initial = await sizeOf(window, shellTile());
     await resizeBy(window, shellTile(), 160, 120);
     const bigger = await sizeOf(window, shellTile());
     expect(bigger.width).toBeGreaterThan(initial.width + 100);
     await expect.poll(() => savedSizes(window)).toContain(`"width":${bigger.width}`);
-    ({ app, window } = await restart(app, window, dataDir, appEnv));
+    ({ app, window } = await restartApp(app, window, dataDir, appEnv));
     await expect.poll(() => sizeOf(window, shellTile())).toEqual(bigger);
     await shellTile().click({ position: { x: 40, y: 60 } });
     await handle(window, 'bottom.right').dblclick();
@@ -219,7 +211,7 @@ test('an external session tile resizes and resets on a double-click', async () =
   mkdirSync(join(home, '.claude'), { recursive: true });
   writeFileSync(join(home, '.claude', 'settings.json'), '{}');
   const dataDir = tempDataDir();
-  const app = await launchApp(dataDir, { ...env, CLAUDE_CONFIG_DIR: join(home, '.claude'), CODEX_HOME: join(home, '.codex') });
+  const app = await launchApp(dataDir, env);
   let session: ReturnType<typeof claudeInTerminal> | undefined;
   try {
     const window = await app.firstWindow();
@@ -231,8 +223,6 @@ test('an external session tile resizes and resets on a double-click', async () =
     await expect(toggle).toBeChecked();
     // Started once the hooks are on, as the session is then reported.
     session = claudeInTerminal(repo, home, ['Pick a database'], 'waiting');
-    session.stdout.resume();
-    session.stderr.resume();
     const external = window.getByTestId('external-tile');
     await expect(external).toHaveCount(1);
     const initial = await sizeOf(window, external);

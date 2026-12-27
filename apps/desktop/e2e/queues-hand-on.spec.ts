@@ -1,38 +1,14 @@
 import { expect, type Page } from '@playwright/test';
-import { rmSync } from 'node:fs';
 import type { Agent, BoardItem, QueueData, QueueView } from '@agent-board/daemon/protocol';
-import { launch, spawnAgent, tile } from './agent-helpers.ts';
-import { browseForZone, pickFolderNext, removeDataDir, runDesign, tempDataDir, test } from './launch.ts';
-import { scratch } from './scratch.ts';
+import { spawnNew, tile, withApp, zones } from './agent-helpers.ts';
+import { test } from './launch.ts';
 
 // Part of a queue's life that reaches agents: the user hands a job to an idle agent (only what they write is typed),
 // the user's own queue shows agents' Needs-you rows and goes through them one at a time, and a drain the user turns on
 // starts an agent for a waiting job. The fake claude's `ask-plan` scenario plays the agents.
 
-/** Runs `body` with the app open on a fresh repo zone whose agents run the fake claude's `ask-plan` scenario. */
-async function withApp(body: (page: Page, zoneId: string) => Promise<void>): Promise<void> {
-  const setup = scratch('ask-plan');
-  const dataDir = tempDataDir();
-  const { app, window: page } = await launch(dataDir, setup.env);
-  try {
-    await pickFolderNext(app, setup.repo);
-    await browseForZone(page);
-    const [zone] = await page.evaluate(() => window.agentBoard.zones.list());
-    await body(page, zone!.id);
-  } finally {
-    await app.close();
-    await removeDataDir(dataDir);
-    rmSync(setup.dir, { recursive: true, force: true });
-  }
-}
-
-/** Starts an agent in the zone with `prompt`, and returns it. */
-async function spawn(page: Page, prompt: string, name: string): Promise<Agent> {
-  const before = await page.evaluate(() => window.agentBoard.agents.list());
-  await spawnAgent(page, 'monorepo', prompt, { name });
-  const after = await page.evaluate(() => window.agentBoard.agents.list());
-  return after.find((agent) => !before.some((known) => known.sessionId === agent.sessionId))!;
-}
+/** Runs `body` with the app open on a fresh repo zone, given by its id. */
+const withZone = (body: (page: Page, zoneId: string) => Promise<void>) => withApp(async (page) => body(page, (await zones(page))[0]!.id));
 
 /** Puts a queue in the zone, for `audience`, holding `lines` as jobs. */
 async function queueOf(page: Page, zoneId: string, title: string, audience: 'agents' | 'user', lines: string[], y = 360): Promise<BoardItem> {
@@ -51,8 +27,8 @@ const readQueue = (page: Page, id: string): Promise<QueueView> => page.evaluate(
 const card = (page: Page, title: string) => page.getByTestId('queue-card').filter({ hasText: title });
 
 test('a waiting job is handed to an idle agent with only the words the user sends, and rides on its tile as a ticket', async () => {
-  await withApp(async (page, zoneId) => {
-    const agent = await spawn(page, 'Read the README', 'impl-4');
+  await withZone(async (page, zoneId) => {
+    const agent = await spawnNew(page, 'Read the README', { name: 'impl-4' });
     await expect.poll(async () => (await page.evaluate(() => window.agentBoard.agents.list())).find((each) => each.sessionId === agent.sessionId)?.state).toMatch(/idle|waiting/);
     const queue = await queueOf(page, zoneId, 'Backlog', 'agents', ['Fix the login', 'Write the docs']);
 
@@ -81,17 +57,14 @@ test('a waiting job is handed to an idle agent with only the words the user send
     await row.dragTo(tileOf(agent));
     await expect(dialog).toBeHidden();
 
-    // A Classic tile drops its chips at rest, the ticket among them, and its hover card lists the job; the calm tile shows its ticket.
+    // The tile drops its chips at rest, the ticket among them, and its hover card lists the job.
     const taker = tileOf(agent);
-    if (runDesign() === 'simplified') await expect(taker.getByTestId('tile-ticket')).toContainText('Fix the login');
-    else {
-      await expect(taker.getByTestId('tile-ticket')).toHaveCount(0);
-      await taker.hover();
-      await expect(page.locator('.ui-hover-card')).toContainText('Its job from “Backlog”: Fix the login');
-    }
+    await expect(taker.getByTestId('tile-ticket')).toHaveCount(0);
+    await taker.hover();
+    await expect(page.locator('.ui-hover-card')).toContainText('Its job from “Backlog”: Fix the login');
 
     // Dragged onto an idle agent, Hand on opens with that agent chosen.
-    const idle = await spawn(page, 'Read the CONTRIBUTING file', 'impl-5');
+    const idle = await spawnNew(page, 'Read the CONTRIBUTING file', { name: 'impl-5' });
     await expect(tileOf(idle)).toHaveAttribute('data-state', /^(idle|waiting)$/);
     await row.dragTo(tileOf(idle));
     await expect(dialog).toContainText('Hand “Write the docs” to an agent');
@@ -102,8 +75,8 @@ test('a waiting job is handed to an idle agent with only the words the user send
 });
 
 test("the user's queue shows an agent's question beside its items, and goes through them one at a time in its own tile while the board stays usable", async () => {
-  await withApp(async (page, zoneId) => {
-    const asker = await spawn(page, 'Ask: Keep the old cursor param? | Yes | No', 'impl-3');
+  await withZone(async (page, zoneId) => {
+    const asker = await spawnNew(page, 'Ask: Keep the old cursor param? | Yes | No', { name: 'impl-3' });
     await expect.poll(async () => (await page.evaluate(() => window.agentBoard.agents.list())).find((each) => each.sessionId === asker.sessionId)?.ask?.question).toBe('Keep the old cursor param?');
     const queue = await queueOf(page, zoneId, 'To look at', 'user', ['Load-test findings -> docs/load.md']);
 
@@ -153,7 +126,7 @@ test("the user's queue shows an agent's question beside its items, and goes thro
 });
 
 test('a drain the user turns on starts a fresh agent for the waiting job, taken for it', async () => {
-  await withApp(async (page, zoneId) => {
+  await withZone(async (page, zoneId) => {
     const queue = await queueOf(page, zoneId, 'web jobs', 'agents', ['Empty-cart state']);
     const jobs = card(page, 'web jobs');
     await expect(jobs).toContainText('No one is taking these');

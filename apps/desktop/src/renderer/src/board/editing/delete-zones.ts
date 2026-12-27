@@ -1,4 +1,4 @@
-import { tildify } from '@agent-board/daemon/text-words';
+import { listed, tildify } from '@agent-board/daemon/text-words';
 import type { Zone } from '@agent-board/daemon/protocol';
 import { keyText } from '../../keys/registry';
 
@@ -9,11 +9,6 @@ export interface ZoneToDelete {
   tiles: number;
   /** The connectors on the zone itself, which go with it. */
   connectors: number;
-}
-
-/** Spells out `names` as "A, B and C". */
-function listed(names: string[]): string {
-  return names.length < 2 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`;
 }
 
 /**

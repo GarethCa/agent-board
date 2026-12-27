@@ -3,7 +3,7 @@
 // daemon's calls, so which command drove which device is worked out in one place. The tab goes once its device is off.
 // The user moves the phone between the two: out of the pop-up onto a tile of its own, and back.
 import type { DatabaseSync } from 'node:sqlite';
-import type { Size } from './board-layout.ts';
+import { type Size, zoneCorner } from './board-layout.ts';
 import { keyedQueue } from './keyed-queue.ts';
 import type { PlacementTurn } from './orchestrator-layout.ts';
 import { invalidParams, paramsObject, stringParam } from './params.ts';
@@ -149,7 +149,7 @@ export function createSimulatorTabs(options: SimulatorTabsOptions): SimulatorTab
       const device = (await options.call('simulators.list', undefined)).devices.find((each) => each.udid === udid);
       if (device === undefined) throw invalidParams(`there is no simulator ${udid}`);
       const data: SimulatorItemData = { udid, deviceName: device.name, lastDriver: device.lastDriver ?? null, ...from };
-      const spot = (await options.place(owner.sessionId, SIMULATOR_TILE_SIZE)) ?? { zoneId: owner.zoneId, x: 0, y: 0, boardId: owner.boardId };
+      const spot = (await options.place(owner.sessionId, SIMULATOR_TILE_SIZE)) ?? zoneCorner(owner);
       const made = await options.call('item.create', { kind: 'simulator', ...spot, ...SIMULATOR_TILE_SIZE, data: { ...data } });
       await clearOthers();
       return made;

@@ -6,6 +6,7 @@
 // when no such end can come: its session stopped, the daemon did, or the message was handed back, never typed.
 import type { IntakeStore } from './intake-flows.ts';
 import type { Agent, DaemonEvent, IntakeGraph, IntakeLimitConfig, IntakeLimitNode, IntakeNode, QueueJob } from './protocol.ts';
+import { errorMessage } from './text-words.ts';
 
 export const HOUR_MS = 60 * 60 * 1000;
 export const DAY_MS = 24 * HOUR_MS;
@@ -106,7 +107,7 @@ export function createIntakeLimitEvents(options: IntakeLimitEventsOptions) {
     try {
       flows = run();
     } catch (error) {
-      options.log?.(`intake limits could not free a slot: ${error instanceof Error ? error.message : String(error)}`);
+      options.log?.(`intake limits could not free a slot: ${errorMessage(error)}`);
       return;
     }
     if (flows.length > 0) queueMicrotask(() => flows.forEach((flowId) => options.wake(flowId)));

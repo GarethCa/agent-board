@@ -6,7 +6,7 @@
 import { readFileSync } from 'node:fs';
 import { describe, expect, it, vi } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import type { Agent, AgentUpdatedEvent, DaemonEvent, HookEvent } from '../../src/protocol.ts';
+import type { Agent, HookEvent } from '../../src/protocol.ts';
 import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from '../helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
@@ -31,13 +31,6 @@ async function sendingDaemon(options: { dataDir?: string; home?: string; noSessi
 }
 
 type Setup = Awaited<ReturnType<typeof sendingDaemon>>;
-
-async function untilAgent(recorder: Setup['recorder'], sessionId: string, match: (agent: Agent) => boolean): Promise<Agent> {
-  const event = await recorder.waitFor(
-    (e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent),
-  );
-  return event.agent;
-}
 
 /** Every prompt the agent's harness has taken as a turn, in order. */
 function prompts(recorder: Setup['recorder'], sessionId: string): string[] {
@@ -69,7 +62,7 @@ async function agentAtPrompt(setup: Setup, prompt = 'Say hello') {
   const agent = await setup.client.call('agent.spawn', { zoneId: zone.id, name: 'builder', prompt, ...SIZE });
   await setup.client.call('session.attach', { sessionId: agent.sessionId });
   await untilPrompt(setup.recorder, agent.sessionId, prompt);
-  await untilAgent(setup.recorder, agent.sessionId, idle);
+  await setup.recorder.waitForAgent(agent.sessionId, idle);
   return agent;
 }
 
@@ -80,7 +73,7 @@ describe('a message sent to an agent', () => {
 
     expect(await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Add a test' })).toMatchObject({ queued: false });
     await untilPrompt(setup.recorder, agent.sessionId, 'Add a test');
-    await untilAgent(setup.recorder, agent.sessionId, idle);
+    await setup.recorder.waitForAgent(agent.sessionId, idle);
     expect(prompts(setup.recorder, agent.sessionId)).toEqual(['Say hello', 'Add a test']);
   });
 
@@ -91,7 +84,7 @@ describe('a message sent to an agent', () => {
 
     expect(await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
     await untilPrompt(setup.recorder, agent.sessionId, 'Also lint');
-    await untilAgent(setup.recorder, agent.sessionId, idle);
+    await setup.recorder.waitForAgent(agent.sessionId, idle);
     expect(prompts(setup.recorder, agent.sessionId)).toEqual(['Say hello', 'Also lint']);
   });
 
@@ -99,11 +92,11 @@ describe('a message sent to an agent', () => {
     const setup = await sendingDaemon();
     const agent = await agentAtPrompt(setup);
     await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Work slowly' });
-    await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.state === 'running');
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'running');
 
     await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Then add a test' });
     await untilPrompt(setup.recorder, agent.sessionId, 'Then add a test');
-    await untilAgent(setup.recorder, agent.sessionId, idle);
+    await setup.recorder.waitForAgent(agent.sessionId, idle);
     expect(prompts(setup.recorder, agent.sessionId)).toEqual(['Say hello', 'Work slowly', 'Then add a test']);
     const screen = setup.recorder.screenText(agent.sessionId);
     expect(screen.indexOf('Slow work done.')).toBeGreaterThan(-1);
@@ -148,7 +141,7 @@ describe('a message sent to an agent', () => {
     const busy = await agentAtPrompt(first);
     const lead = await leadOf(first, busy.zoneId!);
     await first.client.call('agent.answer', { sessionId: busy.sessionId, text: 'Work slowly' });
-    await untilAgent(first.recorder, busy.sessionId, (seen) => seen.state === 'running');
+    await first.recorder.waitForAgent(busy.sessionId, (seen) => seen.state === 'running');
     expect(await lead.connection.call('orchestrator.send', { token: lead.token, sessionId: busy.sessionId, text: 'Then add a test' })).toMatchObject({
       delivery: 'queued-after-turn',
     });
@@ -171,7 +164,7 @@ describe('a message sent to an agent', () => {
     const first = await sendingDaemon({ dataDir, home });
     const busy = await agentAtPrompt(first);
     await first.client.call('agent.answer', { sessionId: busy.sessionId, text: 'Work slowly' });
-    await untilAgent(first.recorder, busy.sessionId, (seen) => seen.state === 'running');
+    await first.recorder.waitForAgent(busy.sessionId, (seen) => seen.state === 'running');
     expect(await first.client.call('agent.answer', { sessionId: busy.sessionId, text: 'Then add a test' })).toMatchObject({ queued: false });
     await first.daemon.stop();
 
@@ -192,7 +185,7 @@ describe('a message sent to an agent', () => {
     const first = await sendingDaemon({ dataDir, home, queueMidTurn: true });
     const busy = await agentAtPrompt(first);
     await first.client.call('agent.answer', { sessionId: busy.sessionId, text: 'Work slowly in two steps' });
-    await untilAgent(first.recorder, busy.sessionId, (seen) => seen.state === 'running');
+    await first.recorder.waitForAgent(busy.sessionId, (seen) => seen.state === 'running');
     await first.client.call('agent.answer', { sessionId: busy.sessionId, text: 'Then add a test' });
     // Its first step's end, where it takes the message; its second runs on as the daemon stops.
     const step = await first.recorder.waitFor(
@@ -207,7 +200,7 @@ describe('a message sent to an agent', () => {
     expect((await next.client.call('agent.list')).find((one) => one.sessionId === busy.sessionId)).toMatchObject({ state: 'stopped-by-restart', undelivered: [] });
     await next.client.call('session.attach', { sessionId: busy.sessionId });
     await next.client.call('agent.resume', { sessionId: busy.sessionId });
-    await untilAgent(next.recorder, busy.sessionId, idle);
+    await next.recorder.waitForAgent(busy.sessionId, idle);
     expect(taken()).toHaveLength(1);
     expect(prompts(next.recorder, busy.sessionId)).not.toContain('Then add a test');
   }, 40_000);

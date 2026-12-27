@@ -10,16 +10,12 @@ export interface UsageMeterWindow {
   short: string;
   /** `5-hour window`. */
   label: string;
-  /** The toolbar popover's name for it: `5-hour`, `Weekly`, `30-day`. */
+  /** Its name by itself: `5-hour`, `Weekly`, `30-day`. */
   name: string;
-  /** The toolbar island's name for it in the figures: `5h`, `wk`, `30d`. */
-  figure: string;
   used: number;
   left: number;
   /** `resets 14:00`, or empty when the reading didn't say. */
   resets: string;
-  /** `refills 14:00`, as the toolbar's popover words it; empty when the reading didn't say. */
-  refills: string;
   /** `14:00`, when a full window resets, for its figure; empty when the reading didn't say, or another full one of its harness's resets later. */
   fullUntil: string;
   /** Nearly used up by a reading that isn't stale, or full. */
@@ -112,11 +108,9 @@ function meterWindow(
     short,
     label: `${count}-${unit} window`,
     name: weekly ? 'Weekly' : `${count}-${unit}`,
-    figure: weekly ? 'wk' : short,
     used: Math.round(usedPercent),
     left: Math.round(remainingPercent),
     resets: resetsAt === null ? '' : `resets ${when(resetsAt)}`,
-    refills: resetsAt === null ? '' : `refills ${when(resetsAt)}`,
     fullUntil: !full || lesser || resetsAt === null ? '' : when(resetsAt),
     hot: full || (!stale && Math.round(usedPercent) >= HOT_PERCENT),
     full,
@@ -129,12 +123,6 @@ function meterWindow(
 function usageWords({ used, full, fullUntil }: UsageMeterWindow): string {
   if (!full) return `${used}%`;
   return fullUntil === '' ? 'full' : `full, resets ${fullUntil}`;
-}
-
-/** The toolbar island's figures in words: each window's figure name and use, `5h 86% · wk 41%`, after its harness's name if it has one. */
-export function usageIslandText({ name, windows }: UsageMeter): string {
-  const figures = windows.map((each) => `${each.figure} ${usageWords(each)}`).join(' · ');
-  return name === undefined ? figures : `${name} ${figures}`;
 }
 
 /** The pill's words for a screen reader: each harness's windows, and whether its reading is stale. */

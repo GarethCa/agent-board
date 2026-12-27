@@ -92,6 +92,10 @@ async function rectsIn(client: DaemonClient, zoneId: string): Promise<Map<string
   return rects;
 }
 
+/** Waits until every agent is between turns. */
+const untilSettled = (client: DaemonClient) =>
+  vi.waitFor(async () => expect((await client.call('agent.list')).map((agent) => agent.state).filter((state) => state !== 'idle' && state !== 'waiting')).toEqual([]), { timeout: 15_000, interval: 20 });
+
 /** Asserts no two of `rects` (tiles with the room above them for their characters, and items) come within a gap of each other. */
 function expectNoOverlap(rects: Map<string, Rect>) {
   const all = [...rects].map(([name, rect]) => [name, name.startsWith('item:') ? rect : sizedFootprint(rect, rect)] as const);
@@ -103,6 +107,17 @@ async function lastLine(client: DaemonClient) {
   const [line] = await client.call('orchestrator.activity', { limit: 1 });
   return line!;
 }
+
+/** The board's MCP server as the agent holding `token` runs it, ready for tool calls. */
+async function mcpFor(setup: Setup, token: string) {
+  const env = { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token };
+  const mcp = new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env }, tempDataDir());
+  await mcp.initialize();
+  return mcp;
+}
+
+/** The daemon's methods, as the layout code calls them. */
+const daemonCall = (client: DaemonClient) => ((method: DaemonMethod, params: unknown) => client.call(method, params as never)) as DaemonCall;
 
 describe('orchestrator.move', () => {
   it('never moves a tile pinned expanded, by name, by arranging its zone or the board; the rest go round it', async () => {
@@ -330,16 +345,6 @@ describe('orchestrator.move', () => {
     expect(await me.connection.call('orchestrator.zoneLayout', { token: me.token, zoneId: setup.other.id, mode: 'shelves' })).toMatchObject({ layoutMode: 'shelves' });
   });
 
-  it("moves an agent into a group the user made, as into any zone", async () => {
-    const setup = await layoutDaemon();
-    const me = await lead(setup, setup.zone.id);
-    const users = await setup.client.call('zone.addUnbound', { name: 'review', x: 0, y: 2000 });
-    const worker = await me.connection.call('orchestrator.spawn', { token: me.token, name: 'worker' });
-    await me.connection.call('orchestrator.move', { token: me.token, target: { kind: 'agent', id: worker.sessionId }, zoneId: users.id });
-    const moved = (await setup.client.call('agent.list')).find((agent) => agent.sessionId === worker.sessionId)!;
-    expect(moved.zoneId).toBe(users.id);
-  });
-
   it('moves itself within its zone, or out of it into another', async () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
@@ -347,7 +352,7 @@ describe('orchestrator.move', () => {
     await me.connection.call('orchestrator.move', { token: me.token, target: self, at: { x: 600, y: 300 } });
     // Still in its zone: it arranges it.
     expect(await me.connection.call('orchestrator.arrange', { token: me.token })).toMatchObject({ zoneId: setup.zone.id });
-    const group = await me.connection.call('orchestrator.addZone', { token: me.token, name: 'review' });
+    const group = await setup.client.call('zone.addUnbound', { name: 'review', x: 0, y: 2000 });
     expect(await me.connection.call('orchestrator.move', { token: me.token, target: self, zoneId: group.id })).toMatchObject({ zoneId: group.id });
   });
 
@@ -862,7 +867,7 @@ describe('orchestrator.arrange', () => {
     db.close();
     const helper = (await setup.client.call('agent.list')).find((agent) => agent.sessionId === review.sessionId)!;
     expect(helper).toMatchObject({ huddle: chat.sessionId, position: right });
-    const call = ((method: DaemonMethod, params: unknown) => setup.client.call(method, params as never)) as DaemonCall;
+    const call = daemonCall(setup.client);
     expect(await spotBesideAgent(call, chat.sessionId, CREW_CARD_SIZE)).toMatchObject({ zoneId: setup.zone.id, ...right });
   });
 
@@ -945,6 +950,8 @@ describe('orchestrator.arrange', () => {
       }
       await setup.client.call('agent.move', { sessionId: me.agent.sessionId, zoneId: setup.zone.id, ...tileSlot(0, 1200) });
       const arrangeAgain = () => me.connection.call('orchestrator.arrange', { token: me.token, layout });
+      // The crew's note says each agent's state, so one still in its turn could change it between the two arranges.
+      await untilSettled(setup.client);
       const result = await arrangeAgain();
       const rects = await rectsIn(setup.client, setup.zone.id);
       const top = rects.get('lead')!;
@@ -993,7 +1000,7 @@ describe('orchestrator.arrange', () => {
       await setup.client.call('view.set', { key: 'expandedTiles', value: [{ id: `agent:${me.agent.sessionId}`, width: 960, height: 600 }] });
       // Lanes go by state, so wait until every agent has settled between turns: the lead's Stop comes a while after its identity is
       // printed, and left to chance, a loaded run arranges one daemon's crew still starting or its lead still mid-turn.
-      await vi.waitFor(async () => expect((await setup.client.call('agent.list')).map((agent) => agent.state).filter((state) => state !== 'idle' && state !== 'waiting')).toEqual([]), { timeout: 15_000, interval: 20 });
+      await untilSettled(setup.client);
       for (const [index, at] of starts.entries()) {
         const clock = await me.connection.call('orchestrator.addClock', { token: me.token, data: { cron: '@daily', does: 'fresh', prompt: `sweep ${index}` } });
         await setup.client.call('item.update', { id: clock.id, ...at });
@@ -1911,7 +1918,7 @@ describe('groups an orchestrator makes', () => {
     const moved = (await setup.client.call('agent.list')).find((agent) => agent.sessionId === worker.sessionId)!;
     expect({ zoneId: moved.zoneId, x: moved.position!.x, y: moved.position!.y }).toEqual({ zoneId: null, ...at });
     // A note it makes goes right beside its tile, inside the room the folded zone opens to.
-    const call = ((method: DaemonMethod, params: unknown) => setup.client.call(method, params as never)) as DaemonCall;
+    const call = daemonCall(setup.client);
     const spot = (await spotBesideAgent(call, worker.sessionId, AGENT_NOTE_SIZE))!;
     expect(spot.zoneId).toBeNull();
     expect(spot.y).toBe(at.y);
@@ -2058,9 +2065,24 @@ describe('notes an orchestrator makes', () => {
     expectNoOverlap(rects);
   });
 
-  describe.each([{ auto: false }, { auto: true }])('a note near an agent, auto-arrange $auto', ({ auto }) => {
-    const OPEN = { width: 960, height: 600 };
+  /** A tile expanded in place. */
+  const OPEN = { width: 960, height: 600 };
 
+  it('appends the text, with the note below everything, when beside the tile would grow the zone over another', async () => {
+    const setup = await layoutDaemon();
+    const me = await lead(setup, setup.zone.id);
+    const worker = await me.connection.call('orchestrator.spawn', { token: me.token, name: 'worker' });
+    await me.connection.call('orchestrator.arrange', { token: me.token });
+    const web = (await setup.client.call('zone.list')).find((zone) => zone.id === setup.zone.id)!;
+    await setup.client.call('zone.update', { id: setup.other.id, x: web.x + web.width + 20, y: web.y, width: 600, height: 400 });
+    await setup.client.call('view.set', { key: 'expandedTiles', value: [{ id: `agent:${worker.sessionId}`, ...OPEN }] });
+    const note = await me.connection.call('orchestrator.addNote', { token: me.token, text: 'Waiting on review', near: { kind: 'agent', id: worker.sessionId } });
+    expect(note.data.text).toContain('Waiting on review');
+    const tile = { ...(await rectsIn(setup.client, setup.zone.id)).get('worker')!, ...OPEN };
+    expect(clearOf(sizedFootprint(tile, tile), [{ x: note.x, y: note.y, width: note.width, height: note.height }])).toBe(true);
+  });
+
+  describe.each([{ auto: false }, { auto: true }])('a note near an agent, auto-arrange $auto', ({ auto }) => {
     /** A crew of the lead with the first worker expanded in place (or not), then the zone's map: what a note near it leaves. */
     async function noteNear(expanded: boolean, near: 'worker' | 'me', extra: object = {}) {
       const setup = await layoutDaemon();
@@ -2118,20 +2140,6 @@ describe('notes an orchestrator makes', () => {
       for (let line = 0; line < 12; line++) await me.connection.call('orchestrator.addNote', { token: me.token, text: `line ${line} of what the worker is doing`, near });
       const now = (await setup.client.call('item.list')).find((item) => item.id === sticky.id)!;
       expect([now.x, now.y]).toEqual([sticky.x, sticky.y]);
-    });
-
-    it('appends the text, with the note below everything, when beside the tile would grow the zone over another', async () => {
-      const setup = await layoutDaemon();
-      const me = await lead(setup, setup.zone.id);
-      const worker = await me.connection.call('orchestrator.spawn', { token: me.token, name: 'worker' });
-      await me.connection.call('orchestrator.arrange', { token: me.token });
-      const web = (await setup.client.call('zone.list')).find((zone) => zone.id === setup.zone.id)!;
-      await setup.client.call('zone.update', { id: setup.other.id, x: web.x + web.width + 20, y: web.y, width: 600, height: 400 });
-      await setup.client.call('view.set', { key: 'expandedTiles', value: [{ id: `agent:${worker.sessionId}`, ...OPEN }] });
-      const note = await me.connection.call('orchestrator.addNote', { token: me.token, text: 'Waiting on review', near: { kind: 'agent', id: worker.sessionId } });
-      expect(note.data.text).toContain('Waiting on review');
-      const tile = { ...(await rectsIn(setup.client, setup.zone.id)).get('worker')!, ...OPEN };
-      expect(clearOf(sizedFootprint(tile, tile), [{ x: note.x, y: note.y, width: note.width, height: note.height }])).toBe(true);
     });
 
     it('puts it beside an expanded tile on the side asked, never on it', async () => {
@@ -2204,9 +2212,7 @@ describe('the layout tools and commands', () => {
   it('draws a class diagram with the shape and connector tools, and reads it back with board', async () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
-    const env = { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: me.token };
-    const mcp = new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env }, tempDataDir());
-    await mcp.initialize();
+    const mcp = await mcpFor(setup, me.token);
 
     const order = await mcp.callTool('add_shape', { shape: 'class', text: 'Order', attributes: ['+ id: UUID'], methods: ['+ total(): Money'] });
     expect(order).toMatchObject({ text: expect.stringMatching(/^Added item:\S+ {2}shape class {2}"Order" {2}\(1 attribute, 1 method\)/), isError: false });
@@ -2235,9 +2241,7 @@ describe('the layout tools and commands', () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
     await me.connection.call('orchestrator.spawn', { token: me.token, name: 'worker' });
-    const env = { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: me.token };
-    const mcp = new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env }, tempDataDir());
-    await mcp.initialize();
+    const mcp = await mcpFor(setup, me.token);
 
     expect(await mcp.callTool('arrange', {})).toMatchObject({ isError: false, text: expect.stringMatching(/^Arranged zone:\S+ web/) });
     // auto as a model may send it: "true" turns it on, an unknown word is refused, never read as off.
@@ -2530,9 +2534,7 @@ describe('orchestrators drawing a diagram', () => {
   it('draws a Mermaid diagram as one block of its own shapes and connectors, and exports it as Mermaid again', async () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
-    const env = { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: me.token };
-    const mcp = new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env }, tempDataDir());
-    await mcp.initialize();
+    const mcp = await mcpFor(setup, me.token);
     const mermaid = ['classDiagram', '  class Order {', '    +UUID id', '    +total() Money', '  }', '  Order "1" *-- "1..*" Line : holds', '  Base <|-- Order', '  note for Order "kept"'].join('\n');
 
     const drawn = await mcp.callTool('add_diagram', { mermaid });
@@ -2689,9 +2691,7 @@ describe('orchestrator.arrangeBoard', () => {
     const me = await lead(setup, setup.zone.id);
     // Where `other` would go, right of web.
     const note = await setup.client.call('item.create', { kind: 'sticky', zoneId: null, x: 1300, y: 100, ...STICKY_SIZE, data: { text: 'mine', color: '#fff3a3' } });
-    const env = { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: me.token };
-    const mcp = new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env }, tempDataDir());
-    await mcp.initialize();
+    const mcp = await mcpFor(setup, me.token);
 
     expect(await mcp.callTool('arrange', { zone: 'board' })).toMatchObject({ isError: false, text: expect.stringMatching(/^Arranged the board:\n {2}zone:\S+ other at /) });
     const other = (await setup.client.call('zone.list')).find((zone) => zone.id === setup.other.id)!;
@@ -2724,7 +2724,7 @@ describe('orchestrator.arrangeBoard', () => {
 describe('spotFor', () => {
   it('puts something loose on the board clear of the zones, as an agent’s new note or tile is', async () => {
     const setup = await layoutDaemon();
-    const board = await readLayoutBoard(((method: DaemonMethod, params: unknown) => setup.client.call(method, params as never)) as DaemonCall);
+    const board = await readLayoutBoard(daemonCall(setup.client));
     const spot = spotFor(board, undefined, AGENT_TILE_SIZE, {}, null, false, { drawn: () => undefined });
     const box = { ...spot, ...AGENT_TILE_SIZE };
     expect(board.zones.length).toBeGreaterThan(0);
@@ -2741,7 +2741,7 @@ describe('spotFor', () => {
     // Where the daemon starts a new agent (a clock's or a queue's), and where it slots one the user started with no place.
     const ways = {
       'started by the daemon': async (setup: Setup) => {
-        const board = await readLayoutBoard(((method: DaemonMethod, params: unknown) => setup.client.call(method, params as never)) as DaemonCall);
+        const board = await readLayoutBoard(daemonCall(setup.client));
         return spotFor(board, board.zones.find((each) => each.id === setup.zone.id), AGENT_TILE_SIZE, {}, null, false, { drawn: () => undefined });
       },
       'slotted with no place': async (setup: Setup) => {
@@ -2786,7 +2786,7 @@ describe('spotFor', () => {
       const builder = await userAgent(setup.client, setup.zone.id, 'builder');
       await setup.client.call('agent.move', { sessionId: builder.sessionId, zoneId: setup.zone.id, ...gridPoint(0, 0, roomy) });
       // A card taller than a row, where the daemon puts a crew's beside its builder: it hangs into the next row.
-      const call = ((method: DaemonMethod, params: unknown) => setup.client.call(method, params as never)) as DaemonCall;
+      const call = daemonCall(setup.client);
       const spot = (await spotBesideAgent(call, builder.sessionId, CREW_CARD_SIZE))!;
       expect(spot.x).toBe(gridPoint(0, 0, roomy).x + AGENT_TILE_SIZE.width + TILE_GAP);
       expect(spot.y + CREW_CARD_SIZE.height).toBeGreaterThan(gridPoint(0, 1, roomy).y);
@@ -2906,6 +2906,8 @@ describe('sizes the app measured', () => {
     const setup = await measuredDaemon();
     const { me } = await arrangedCrew(setup);
     expect((await me.connection.call('orchestrator.map', { token: me.token })).unmeasured).toBe(true);
+    // An arrange goes ahead from estimates, and says so.
+    expect((await me.connection.call('orchestrator.arrange', { token: me.token })).unmeasured).toBe(true);
     const window = await app(setup);
     expect((await me.connection.call('orchestrator.map', { token: me.token })).unmeasured).toBe(false);
     window.client.close();
@@ -3023,12 +3025,6 @@ describe('sizes the app measured', () => {
     expect(note.height).toBe(Math.max(AGENT_TILE_SIZE.height, agentNoteSize(String(note.data.text), note.width, 0).height));
   });
 
-  it('arranges from estimates with no app window, and says so', async () => {
-    const setup = await measuredDaemon();
-    const { me } = await arrangedCrew(setup);
-    expect((await me.connection.call('orchestrator.arrange', { token: me.token })).unmeasured).toBe(true);
-  });
-
   it("writes a lane's new text into its note first, then sizes the lane to the height the app measures it at", async () => {
     for (const measured of [150, 420]) {
       const setup = await measuredDaemon();
@@ -3110,11 +3106,10 @@ describe('sizes the app measured', () => {
 
   /**
    * An arrange that writes 'a long story' into a lane's note first, then is refused for growing its zone over another.
-   * Once the note says it, the app's window gives it the height `resize` asks for (at the width the arrange measures it
-   * at, so the measure holds) and measures its new text `FIT` tall. The note as it was, and as the refusal left it.
+   * Once the note says it, the app's window makes the `patchOf` change to it (at the width the arrange measures it at, so
+   * the measure holds) and measures its text `fitHeight` tall. The note as it was, as the refusal left it, and the change.
    */
-  const FIT = 400;
-  async function refusedWhileResized(resize: (height: number) => number) {
+  async function refusedWhile(patchOf: (item: BoardItem) => { height?: number; data?: Record<string, unknown> }, fitHeight: number) {
     const setup = await measuredDaemon({ measureWaitMs: 300 });
     const { me, impl } = await arrangedCrew(setup);
     await setup.client.call('zone.update', { id: setup.other.id, x: 0, y: 610, width: 1200, height: 400 });
@@ -3123,55 +3118,48 @@ describe('sizes the app measured', () => {
     const window = await connectTestClient(setup.daemon);
     await window.call('capture.serve');
     await window.call('layout.measured', { boxes: [], expanded: [] });
-    let resized: number | undefined;
+    let written: ReturnType<typeof patchOf> | undefined;
     window.onEvent((event: DaemonEvent) => {
-      if (resized !== undefined || event.type !== 'item.updated' || event.item.kind !== 'agent-note' || !String(event.item.data.text).includes('a long story')) return;
-      const { id, height, data } = event.item;
-      resized = resize(height);
-      void window.call('item.update', { id, height: resized }).then((item) => {
+      if (written !== undefined || event.type !== 'item.updated' || event.item.kind !== 'agent-note' || !String(event.item.data.text).includes('a long story')) return;
+      const patch = patchOf(event.item);
+      written = patch;
+      const text = String(patch.data?.text ?? event.item.data.text);
+      void window.call('item.update', { id: event.item.id, ...patch }).then((item) => {
         const box = { x: item.x, y: item.y, width: item.width, height: item.height };
-        return window.call('layout.measured', { boxes: [{ key: `item:${item.id}`, saved: box, drawn: box, fits: { height: FIT, text: measuredText(String(data.text)) } }], expanded: [] });
+        return window.call('layout.measured', { boxes: [{ key: `item:${item.id}`, saved: box, drawn: box, fits: { height: fitHeight, text: measuredText(text) } }], expanded: [] });
       });
     });
     await me.connection.call('orchestrator.setStatus', { token: me.token, sessionId: impl.sessionId, summary: 'a long story' });
     await expect(me.connection.call('orchestrator.arrange', { token: me.token })).rejects.toThrow(/over other/);
-    expect(resized).toBeDefined();
-    return { before, after: await noteOf(), resized: resized! };
+    expect(written).toBeDefined();
+    return { before, after: await noteOf(), written: written! };
   }
+
+  /** How tall the window measures the text the arrange wrote. */
+  const FIT = 400;
+
+  it('leaves a note the user edited while the arrange waited as they wrote it, when the arrange is refused', async () => {
+    // The user's edit, long, which the window measures.
+    const mine = 'mine now, and a long story of my own';
+    const { after } = await refusedWhile(() => ({ data: { text: mine, editedByUser: true } }), 480);
+    expect(after.data).toMatchObject({ text: mine, editedByUser: true });
+  });
 
   it('puts back what a note said, but keeps a height the user gave it while the arrange waited, when the arrange is refused', async () => {
     // Taller than its new text needs: the user's doing.
-    const { before, after, resized } = await refusedWhileResized(() => FIT + 120);
-    expect({ text: after.data.text, width: after.width, height: after.height }).toEqual({ text: before.data.text, width: before.width, height: resized });
+    const { before, after, written } = await refusedWhile(() => ({ height: FIT + 120 }), FIT);
+    expect({ text: after.data.text, width: after.width, height: after.height }).toEqual({ text: before.data.text, width: before.width, height: written.height });
   });
 
   it('keeps the size and the mark of a note the user dragged while the arrange waited, when the arrange is refused', async () => {
-    const setup = await measuredDaemon({ measureWaitMs: 300 });
-    const { me, impl } = await arrangedCrew(setup);
-    await setup.client.call('zone.update', { id: setup.other.id, x: 0, y: 610, width: 1200, height: 400 });
-    const noteOf = async () => (await setup.client.call('item.list')).find((item) => item.kind === 'agent-note')!;
-    const window = await connectTestClient(setup.daemon);
-    await window.call('capture.serve');
-    await window.call('layout.measured', { boxes: [], expanded: [] });
-    let dragged = false;
-    window.onEvent((event: DaemonEvent) => {
-      if (dragged || event.type !== 'item.updated' || event.item.kind !== 'agent-note' || !String(event.item.data.text).includes('a long story')) return;
-      dragged = true;
-      // Dragged to just the height the window measures the text at, as the app saves it: it looks like the board's own growing.
-      void window.call('item.update', { id: event.item.id, height: FIT, data: { userSized: true } }).then((item) => {
-        const box = { x: item.x, y: item.y, width: item.width, height: item.height };
-        return window.call('layout.measured', { boxes: [{ key: `item:${item.id}`, saved: box, drawn: box, fits: { height: FIT, text: measuredText(String(item.data.text)) } }], expanded: [] });
-      });
-    });
-    await me.connection.call('orchestrator.setStatus', { token: me.token, sessionId: impl.sessionId, summary: 'a long story' });
-    await expect(me.connection.call('orchestrator.arrange', { token: me.token })).rejects.toThrow(/over other/);
-    expect(dragged).toBe(true);
-    expect(await noteOf()).toMatchObject({ height: FIT, data: { userSized: true } });
+    // Dragged to just the height the window measures the text at, as the app saves it: it looks like the board's own growing.
+    const { after } = await refusedWhile(() => ({ height: FIT, data: { userSized: true } }), FIT);
+    expect(after).toMatchObject({ height: FIT, data: { userSized: true } });
   });
 
   it('puts back the size of a note the app grew to fit the text the arrange wrote, when the arrange is refused', async () => {
     // As the window in front grows a note to show its text whole: just as tall as it measures that text at.
-    const { before, after } = await refusedWhileResized(() => FIT);
+    const { before, after } = await refusedWhile(() => ({ height: FIT }), FIT);
     expect({ text: after.data.text, width: after.width, height: after.height }).toEqual({ text: before.data.text, width: before.width, height: before.height });
   });
 

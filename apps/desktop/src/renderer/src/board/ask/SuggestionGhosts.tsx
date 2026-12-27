@@ -3,13 +3,13 @@ import { useStore, type ReactFlowState } from '@xyflow/react';
 import { Check, X } from 'lucide-react';
 import { DEFAULT_CONNECTOR_LOOK, type BoardItem, type Connector, type ConnectorEndType, type SuggestedEdit, type UpdateItemParams } from '@agent-board/daemon/protocol';
 import type { Rect } from '../../geometry';
-import { nodeIdOf } from '../connectors/endpoints';
+import { nodeIdOf, sidePoint } from '../connectors/endpoints';
 import { agentNoteData } from '../items/agent-note';
 import { CanvasLayer } from '../items/CanvasLayer';
 import { boundsOnBoard, isItemNode, placeOnBoard, UNSAVED_BOARD } from '../items/items';
 import { ShapeParts } from '../items/shapes/ShapeArt';
 import { newShapeData } from '../items/text-style';
-import { chipAt, sideMiddle, suggestionPlan, withoutSuggestions, type SuggestionPlan } from './suggestions';
+import { chipAt, suggestionPlan, withoutSuggestions, type SuggestionPlan } from './suggestions';
 
 /** What a note's suggested edits can be asked to do: become real, or go. All of them without `ids`. */
 export interface SuggestionActions {
@@ -134,8 +134,8 @@ export const SuggestionGhosts = memo(function SuggestionGhosts() {
               ))}
               <svg className="suggestion-ghost-lines" aria-hidden>
                 {plan.connectors.map((connector) => {
-                  const a = sideMiddle(connector.fromRect, connector.from.side);
-                  const b = sideMiddle(connector.toRect, connector.to.side);
+                  const a = sidePoint(connector.fromRect, connector.from.side, 0.5);
+                  const b = sidePoint(connector.toRect, connector.to.side, 0.5);
                   return <path key={connector.id} d={`M${a.x} ${a.y}L${b.x} ${b.y}`} markerEnd="url(#suggestion-arrow)" />;
                 })}
               </svg>

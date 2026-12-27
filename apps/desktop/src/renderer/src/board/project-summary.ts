@@ -1,6 +1,5 @@
-// What a project's heading says about its agents under the Simplified design: how many need the user, and a short count
-// of the rest by status, a huddle counted once, by its crew. Pure, so it is unit-tested; Board hands it to every project
-// through the context.
+// What a folded zone's chip says about its agents: how many need the user, and a short count of the rest by status, a
+// huddle counted once, by its crew. Pure, so it is unit-tested; Board hands it to every zone through the context.
 
 import { createContext } from 'react';
 import type { Agent, NeedsYouShows } from '@agent-board/daemon/protocol';
@@ -8,7 +7,7 @@ import { HUMAN_STATUS_LABELS, HUMAN_STATUSES, humanStatus, type HumanStatus } fr
 import { heldByHuddle } from '@agent-board/daemon/huddles';
 import { helperLive } from './huddle';
 
-/** How many of a project's agents need the user, and the rest counted by status ("1 working · 2 done"), or "" for none. */
+/** How many of a zone's agents need the user, and the rest counted by status ("1 working · 2 done"), or "" for none. */
 export interface ProjectSummary {
   needsYou: number;
   line: string;
@@ -30,7 +29,7 @@ function crewStatus(chat: Agent, helpers: readonly Agent[], statusOf: (agent: Ag
 }
 
 /**
- * Each project's summary, by its zone's id; a project with no agents has none. A helper its huddle holds (its chat in
+ * Each zone's summary, by its id; a zone with no agents has none. A helper its huddle holds (its chat in
  * the same zone) is counted in its huddle, one tile; a helper away from its chat counts as any agent.
  */
 export function projectSummaries(agents: readonly Agent[], shows: NeedsYouShows): ReadonlyMap<string, ProjectSummary> {

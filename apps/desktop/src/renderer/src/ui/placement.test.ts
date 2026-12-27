@@ -1,8 +1,9 @@
 import { describe, expect, it } from 'vitest';
-import { collisionPaddingFor, fitInWindow, lightsFrom, type Box, type Room } from './placement';
+import type { Rect } from '../geometry';
+import { collisionPaddingFor, fitInWindow, lightsFrom, type Room } from './placement';
 
 const room: Room = { width: 1000, height: 800, edge: 8 };
-const box = (x: number, y: number, width = 200, height = 300): Box => ({ x, y, width, height });
+const box = (x: number, y: number, width = 200, height = 300): Rect => ({ x, y, width, height });
 
 describe('fitInWindow', () => {
   it('leaves a box that fits where it is', () => {

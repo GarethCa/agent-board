@@ -81,7 +81,7 @@ export async function readSleeps(since: Date): Promise<Sleep[]> {
 export function batteryNote(batt: string): string | undefined {
   if (!batt.includes("drawing from 'Battery Power'")) return undefined;
   const charge = /\t(\d+)%;/.exec(batt)?.[1];
-  return `On battery${charge === undefined ? '' : ` at ${charge}%`}: plug in, a closed lid or a low battery will still sleep the machine mid-run.`;
+  return `On battery${charge === undefined ? '' : ` at ${charge}%`}: plug in. The tests run slower, and a closed lid or a low battery will still sleep the machine mid-run.`;
 }
 
 /** The battery warning for this Mac now (see `batteryNote`); undefined elsewhere, on AC power, or when pmset fails. */

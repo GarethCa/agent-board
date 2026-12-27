@@ -376,11 +376,12 @@ export function createFlowEdgeHost(options: FlowEdgeHostOptions): FlowEdgeHost {
     };
   };
   const find = (id: string) => selectOne.get(id) as FlowEdgeRow | undefined;
-  const get = (id: string): FlowEdge => {
+  const requireRow = (id: string): FlowEdgeRow => {
     const row = find(id);
     if (row === undefined) throw invalidParams(`no flow edge ${id}`);
-    return toFlowEdge(row);
+    return row;
   };
+  const get = (id: string): FlowEdge => toFlowEdge(requireRow(id));
   const announce = (edge: FlowEdge): FlowEdge => {
     options.broadcast({ type: 'flowEdge.updated', edge });
     return edge;
@@ -543,6 +544,13 @@ export function createFlowEdgeHost(options: FlowEdgeHostOptions): FlowEdgeHost {
       return { outcome: 'held', name: payload.name, reason };
     });
 
+  /** The size of `text` in bytes; throws `invalidParams` for one over `MAX_PAYLOAD_BYTES`, calling it `what`. */
+  const sized = (what: string, text: string): number => {
+    const bytes = Buffer.byteLength(text);
+    if (bytes > MAX_PAYLOAD_BYTES) throw invalidParams(`the ${what} is over ${MAX_PAYLOAD_BYTES / 1024} KB, too big to hand on`);
+    return bytes;
+  };
+
   /**
    * What an explicit hand-off gives the edge to carry, by what it carries: a final message the `message` (and nothing
    * without one, since its last is from an earlier turn), a handover the file `handoverPath`, JSON the value `json`; or
@@ -554,9 +562,7 @@ export function createFlowEdgeHost(options: FlowEdgeHostOptions): FlowEdgeHost {
    */
   const checkLoosePayload = async (sessionId: string, payload: HandoffPayload): Promise<void> => {
     for (const [what, text] of [['message', payload.message], ['JSON', payload.json === undefined ? undefined : JSON.stringify(payload.json)]] as const) {
-      if (text !== undefined && Buffer.byteLength(text) > MAX_PAYLOAD_BYTES) {
-        throw invalidParams(`the ${what} is over ${MAX_PAYLOAD_BYTES / 1024} KB, too big to hand on`);
-      }
+      if (text !== undefined) sized(what, text);
     }
     const agent = options.agent(sessionId);
     if (payload.handoverPath === undefined || agent === undefined) return;
@@ -566,11 +572,6 @@ export function createFlowEdgeHost(options: FlowEdgeHostOptions): FlowEdgeHost {
 
   const givenFor = (row: FlowEdgeRow, payload: HandoffPayload): (() => Promise<PayloadOrProblem>) | undefined => {
     const name = payloadName(row.payload, row.path);
-    const sized = (what: string, text: string) => {
-      const bytes = Buffer.byteLength(text);
-      if (bytes > MAX_PAYLOAD_BYTES) throw invalidParams(`the ${what} is over ${MAX_PAYLOAD_BYTES / 1024} KB, too big to hand on`);
-      return bytes;
-    };
     switch (row.payload) {
       case 'final-message': {
         const { message } = payload;
@@ -892,8 +893,7 @@ export function createFlowEdgeHost(options: FlowEdgeHostOptions): FlowEdgeHost {
       'flowEdge.create': (params) => create(params),
       'flowEdge.update': (params) => {
         const fields = paramsObject(params);
-        const row = find(stringParam(fields, 'id'));
-        if (row === undefined) throw invalidParams(`no flow edge ${String(fields.id)}`);
+        const row = requireRow(stringParam(fields, 'id'));
         // How it is drawn changes nothing it does, so a reshape alone touches none of its rules, holds or queue. Every
         // field is checked before any is saved, so a call refused for one changes nothing.
         const shape = shapeParams(fields, toFlowEdge(row));
@@ -969,8 +969,7 @@ export function createFlowEdgeHost(options: FlowEdgeHostOptions): FlowEdgeHost {
       },
       'flowEdge.send': async (params) => {
         const id = stringParam(paramsObject(params), 'id');
-        const row = find(id);
-        if (row === undefined) throw invalidParams(`no flow edge ${id}`);
+        const row = requireRow(id);
         // A one-off edge replays what its last named hand-off carried.
         const payload = await current(row);
         if ('problem' in payload) throw invalidParams(payload.problem);
@@ -985,15 +984,13 @@ export function createFlowEdgeHost(options: FlowEdgeHostOptions): FlowEdgeHost {
       },
       'flowEdge.preview': async (params) => {
         const id = stringParam(paramsObject(params), 'id');
-        const row = find(id);
-        if (row === undefined) throw invalidParams(`no flow edge ${id}`);
+        const row = requireRow(id);
         const payload = await current(row);
         return 'problem' in payload ? payload : { name: payload.name, text: payload.shown, bytes: payload.bytes };
       },
       'flowEdge.commands': async (params) => {
         const id = stringParam(paramsObject(params), 'id');
-        const row = find(id);
-        if (row === undefined) throw invalidParams(`no flow edge ${id}`);
+        const row = requireRow(id);
         const agent = options.agent(row.from_session_id);
         if (agent === undefined) throw invalidParams(`flow edge ${id}'s agent has been deleted`);
         const approvals = approvalsFor(row, agent.worktree);
@@ -1013,8 +1010,7 @@ export function createFlowEdgeHost(options: FlowEdgeHostOptions): FlowEdgeHost {
         const fingerprint = stringParam(fields, 'fingerprint');
         // The sender the user looked at it for: an approval is for one agent's worktree, never another's.
         const seenFor = fields.from === undefined ? undefined : stringParam(fields, 'from');
-        const row = find(id);
-        if (row === undefined) throw invalidParams(`no flow edge ${id}`);
+        const row = requireRow(id);
         if (!commandsOf(conditionsOf(row)).includes(command)) throw invalidParams(`flow edge ${id} runs no ${command}`);
         const movedAway = () => invalidParams(`flow edge ${id} hands off from another agent now: look at what ${command} runs there again`);
         if (seenFor !== undefined && seenFor !== row.from_session_id) throw movedAway();
@@ -1035,8 +1031,7 @@ export function createFlowEdgeHost(options: FlowEdgeHostOptions): FlowEdgeHost {
       },
       'flowEdge.drop': (params) => {
         const id = stringParam(paramsObject(params), 'id');
-        const row = find(id);
-        if (row === undefined) throw invalidParams(`no flow edge ${id}`);
+        const row = requireRow(id);
         const held = row.held_since !== null && clearHold.run(id, row.held_since).changes > 0;
         const queued = row.queued_since !== null && clearQueue.run(id, row.queued_since).changes > 0;
         if (held || queued) record(id, 'skipped', `${held ? row.held_name : row.queued_name} was dropped by you`);
@@ -1044,7 +1039,7 @@ export function createFlowEdgeHost(options: FlowEdgeHostOptions): FlowEdgeHost {
       },
       'flowEdge.lastPayload': (params) => {
         const id = stringParam(paramsObject(params), 'id');
-        if (find(id) === undefined) throw invalidParams(`no flow edge ${id}`);
+        requireRow(id);
         return lastPayloads.get(id) ?? null;
       },
     }),

@@ -94,7 +94,7 @@ test('the Boards home opens from ⌘⇧B, All boards and the mark, finds, shows,
 
     // All boards in the board menu opens it; a click on a card shows that board.
     await boardButton(window, 'My board').click();
-    await window.getByTestId('board-menu-boards').getByRole('button', { name: 'All boards…' }).click();
+    await window.getByTestId('board-menu-boards').getByRole('button', { name: /^All boards/ }).click();
     await expect(home(window)).toBeVisible();
     await card(window, 'Payments').locator('.boards-home-open').click();
     await expect(home(window)).toBeHidden();

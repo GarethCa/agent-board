@@ -1,40 +1,19 @@
-import { fakeHarnessEnv, type FakeScenario } from '@agent-board/fake-harness';
+import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { connectDaemon } from '../src/client.ts';
 import { detachedDaemonLaunch, RESTART_FROM_INSIDE, runAgentBoardCli } from '../src/cli.ts';
-import type { DaemonOptions } from '../src/daemon.ts';
 import { paneIds } from '../src/pane-layout.ts';
 import { daemonPaths } from '../src/paths.ts';
-import type { AgentUpdatedEvent, BuildInfo, DaemonEvent } from '../src/protocol.ts';
+import type { BuildInfo } from '../src/protocol.ts';
 import { restartDaemon } from '../src/restart.ts';
 import { createFakeClock } from './fake-clock.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, daemonOptions, recordEvents, startTestDaemon, tempDataDir, tempRepo, untilState } from './helpers.ts';
 
 const OLD_BUILD: BuildInfo = { sha: 'aaaaaaa', date: '2026-10-01T12:00:00Z' };
 const NEW_BUILD: BuildInfo = { sha: 'bbbbbbb', date: '2026-10-02T12:00:00Z' };
 const SIZE = { cols: 100, rows: 30 };
-
-/**
- * A daemon on `dataDir` whose agents run the fake claude's `scenario`, its conversations kept under `home`, whose start
- * brings back what the restart before it stopped.
- */
-function daemonOptions(dataDir: string, home: string, scenario: FakeScenario, extra: Partial<DaemonOptions> = {}): Partial<DaemonOptions> {
-  return {
-    dataDir,
-    worktreesDir: home,
-    resumeAfterRestart: true,
-    agentEnv: fakeHarnessEnv({ scenario, home, idleNotifyMs: 200, hangTool: scenario === 'output' }),
-    ...extra,
-  };
-}
-
-async function untilState(recorder: ReturnType<typeof recordEvents>, sessionId: string, state: string) {
-  await recorder.waitFor(
-    (e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && e.agent.state === state,
-  );
-}
 
 describe('restartDaemon', () => {
   it('starts nothing when no daemon is running', async () => {

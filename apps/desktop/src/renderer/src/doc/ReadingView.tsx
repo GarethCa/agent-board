@@ -19,7 +19,7 @@ import {
   type Spy,
 } from './reading';
 import type { Outline } from './remark-findings';
-import { useReadingWidth } from '../board/view-settings';
+import { useViewSetting } from '../board/view-settings';
 import { columnFills, type ReadingWidth } from './reading-width';
 import { watchRoom } from './watch-room';
 import './reading.css';
@@ -78,7 +78,7 @@ export function ReadingView({ text, title, path, onOpenLink, onStatus, testId, c
   const root = useRef<HTMLDivElement>(null);
   const scroller = useRef<HTMLDivElement>(null);
   const [width, setWidth] = useState(Number.POSITIVE_INFINITY);
-  const setWidthTo = useReadingWidth();
+  const setWidthTo = useViewSetting('readingWidth');
   const column = shownWidth ?? setWidthTo;
   const [override, setOverride] = useState<boolean>();
   const [at, setAt] = useState<Spy>(NO_SPY);

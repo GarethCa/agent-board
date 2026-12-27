@@ -79,12 +79,6 @@ export function withHuddleView(views: HuddleViews, id: string, view: HuddleView)
   return views[id] === view ? views : { ...views, [id]: view };
 }
 
-/** Only the switched tiles still on the board. */
-export function keepHuddleViews(views: HuddleViews, present: ReadonlySet<string>): HuddleViews {
-  const ids = Object.keys(views);
-  return ids.every((id) => present.has(id)) ? views : Object.fromEntries(ids.filter((id) => present.has(id)).map((id) => [id, views[id]!]));
-}
-
 /** A huddle's size as it first shows its terminal: room for an 80-column terminal and its helper strip. */
 export const HUDDLE_TERMINAL_SIZE = { width: 720, height: 520 };
 

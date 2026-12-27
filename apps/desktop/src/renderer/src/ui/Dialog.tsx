@@ -27,8 +27,11 @@ interface DialogProps {
   role?: 'dialog' | 'alertdialog';
   /** Makes the dialog a form: Enter in a field submits it, through the footer's submit button. */
   onSubmit?(event: FormEvent<HTMLFormElement>): void;
-  /** ⌘↵ (or Ctrl+↵) submits the form from anywhere in it, the cards and menus opened from it too. */
-  submitKey?: boolean;
+  /**
+   * ⌘↵ (or Ctrl+↵) submits the form from anywhere in it, the cards and menus opened from it too; with `body`, not from
+   * its header or footer, so that it starts nothing with the focus on Cancel.
+   */
+  submitKey?: boolean | 'body';
   /** Drawn open in place, not over the page: for the component gallery. */
   inline?: boolean;
   /** Wider, for a footer of three actions, kept on one row: a button whose label is long gives way with an ellipsis. */
@@ -76,7 +79,7 @@ export function Dialog({ title, headEnd, onClose, footer, footerStart, children,
     'aria-describedby': undefined,
   };
   const body = onSubmit === undefined ? <div {...props}>{card}</div> : (
-    <form {...props} onSubmit={onSubmit} onKeyDownCapture={submitKey ? submitOnKey : undefined}>
+    <form {...props} onSubmit={onSubmit} onKeyDownCapture={submitKey === false ? undefined : (event) => submitOnKey(event, submitKey === 'body')}>
       {card}
     </form>
   );
@@ -135,10 +138,12 @@ export function Dialog({ title, headEnd, onClose, footer, footerStart, children,
 
 /**
  * ⌘↵ in a form. It is heard on the way down to the control, so that a button or a menu doesn't take it as its own ↵,
- * and a card opened over the dialog, which keeps its keys from the board, still passes it on.
+ * and a card opened over the dialog, which keeps its keys from the board, still passes it on. With `bodyOnly`, the
+ * dialog's header and footer keep it.
  */
-function submitOnKey(event: KeyboardEvent<HTMLFormElement>) {
+export function submitOnKey(event: KeyboardEvent<HTMLFormElement>, bodyOnly: boolean) {
   if (event.key !== 'Enter' || !(event.metaKey || event.ctrlKey)) return;
+  if (bodyOnly && event.target instanceof Element && event.target.closest('.ui-dialog-head, .ui-dialog-foot') !== null) return;
   event.preventDefault();
   event.stopPropagation();
   const form = event.currentTarget;

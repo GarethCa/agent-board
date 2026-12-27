@@ -1,6 +1,7 @@
 // What the user's edits do to a flow's graph: add a step, join two with a line, take a line or a step out; and the undo
 // and redo of saved changes. Pure, so the rules are unit-tested; FlowBoard saves each edit as a new version of its flow.
 import type { IntakeDeciderKind, IntakeDeciderNode, IntakeFlow, IntakeGraph, IntakeLoose, IntakeNode, IntakeOutcomeKind, IntakePlace, IntakeSource, IntakeSourceKind } from '@agent-board/daemon/protocol';
+import { firstFree } from '../first-free';
 import { answersOf, quickAgentAnswers } from './flow-board-words';
 
 /** What the toolbar adds to a flow: not a huddle or a message, which come with a flow's starter or draft. */
@@ -37,10 +38,7 @@ const ID_BASES: Record<AddKind, string> = { source: 'source', rule: 'rule', quic
 /** An id no source or step of `graph` has yet: `base`, else `base-2`, `base-3`… */
 export function freshId(graph: IntakeGraph, base: string): string {
   const taken = new Set([...graph.sources.map((source) => source.id), ...graph.nodes.map((node) => node.id)]);
-  if (!taken.has(base)) return base;
-  let n = 2;
-  while (taken.has(`${base}-${n}`)) n++;
-  return `${base}-${n}`;
+  return taken.has(base) ? firstFree(taken, (n) => `${base}-${n}`) : base;
 }
 
 /**
@@ -278,7 +276,5 @@ const NEW_FLOW = 'New flow';
 /** A name none of `flows` has: New flow, else New flow 2, 3… */
 export function newFlowName(flows: readonly IntakeFlow[]): string {
   const taken = new Set(flows.map((flow) => flow.name));
-  let n = 1;
-  while (taken.has(n === 1 ? NEW_FLOW : `${NEW_FLOW} ${n}`)) n++;
-  return n === 1 ? NEW_FLOW : `${NEW_FLOW} ${n}`;
+  return taken.has(NEW_FLOW) ? firstFree(taken, (n) => `${NEW_FLOW} ${n}`) : NEW_FLOW;
 }

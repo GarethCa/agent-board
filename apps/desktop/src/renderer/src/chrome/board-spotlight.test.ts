@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { boardPlace, boardToPickOn, expandedPlace, pendingPickStep, pickLanding, popUpPick, popUpPlace, tabHostOf, type BoardContext } from './board-spotlight';
+import { boardPlace, boardToPickOn, expandedPlace, opensOnOtherBoard, pendingPickStep, pickLanding, popUpPick, popUpPlace, tabHostOf, takesWindowRow, type BoardContext } from './board-spotlight';
 import type { ClickOpens } from '../board/click-opens';
 import type { BoardSubject } from './spotlight-results';
 
@@ -19,7 +19,7 @@ describe('⌘K in the pop-up', () => {
   it('opens the agent picked in the pop-up, in its place; picking its own agent only closes the switcher', () => {
     const place = popUpPlace('s-1');
     expect(place).toMatchObject({ context: { kind: 'popup', id: 's-1' }, mode: 'switch', current: 'agent:s-1' });
-    expect(place.shiftOpens).toBeUndefined();
+    expect(place.enterOpens).toBeUndefined();
   });
 
   it('opens nothing beside the agent, and a pull request or page as from the board: the pop-up takes no tab from it', () => {
@@ -39,9 +39,9 @@ describe('⌘K in the pop-up', () => {
 });
 
 describe('⌘K on the board', () => {
-  it('shows the tile picked, ⇧↵ opening its view; a pull request opens beside as the board says', () => {
+  it('opens the tile picked, ⇧↵ only showing it; a pull request opens beside as the board says', () => {
     const opens = () => true;
-    expect(boardPlace(opens)).toEqual({ context: { kind: 'board' }, mode: 'show', shiftOpens: true, opensBeside: opens });
+    expect(boardPlace(opens)).toEqual({ context: { kind: 'board' }, mode: 'show', enterOpens: true, opensBeside: opens });
   });
 });
 
@@ -49,7 +49,7 @@ describe('where a pick in ⌘K lands', () => {
   const agent = (windowedRow = false) => ({ agent: true, windowedRow });
   const lands = (setting: ClickOpens, context: BoardContext['kind'], pick = agent()) => pickLanding(setting, context, pick);
 
-  it('on the board, or in an expanded tile, the board: ↵ moves the view to its tile, ⌘↵ opens it as a double-click does', () => {
+  it('on the board, or in an expanded tile, the board, which shows its tile or opens it as a double-click does', () => {
     for (const setting of ['popup', 'window', 'maximised', 'expand'] as const) {
       expect(lands(setting, 'board')).toEqual({ lands: 'board', windowed: false });
       expect(lands(setting, 'expanded')).toEqual({ lands: 'board', windowed: false });
@@ -71,6 +71,13 @@ describe('where a pick in ⌘K lands', () => {
     expect(lands('popup', 'window', agent(true))).toEqual({ lands: 'switch', windowed: false });
     expect(lands('window', 'board', agent(true))).toEqual({ lands: 'window', windowed: true });
     expect(lands('maximised', 'popup', agent(true))).toEqual({ lands: 'window', windowed: true });
+  });
+
+  it('a Windows group row brings its window back, but not for ⇧↵ on the board, which opens nothing', () => {
+    expect(takesWindowRow('board', true, true)).toBe(true);
+    expect(takesWindowRow('board', true, false)).toBe(false);
+    for (const context of ['window', 'popup', 'expanded'] as const) expect(takesWindowRow(context, true, false)).toBe(true);
+    expect(takesWindowRow('board', false, true)).toBe(false);
   });
 
   it('anything but an agent is taken as its row says', () => {
@@ -96,6 +103,15 @@ describe('a pick on another board', () => {
     const { windowed } = pickLanding('popup', 'board', { agent: true, windowedRow: true });
     expect(boardToPickOn('brd_b', 'brd_a', boards, windowed)).toBe('brd_b');
     expect(boardToPickOn('brd_b', 'brd_a', boards, pickLanding('window', 'board', { agent: true, windowedRow: true }).windowed)).toBeUndefined();
+  });
+
+  it('opens the session there for ↵ on the board, and for ↵ or ⇧↵ in the pop-up or a session window; ⇧↵ on the board only shows it', () => {
+    expect(opensOnOtherBoard('board', true)).toBe(true);
+    expect(opensOnOtherBoard('board', false)).toBe(false);
+    expect(opensOnOtherBoard('popup', false)).toBe(true);
+    expect(opensOnOtherBoard('window', false)).toBe(true);
+    expect(opensOnOtherBoard('expanded', false)).toBe(false);
+    expect(opensOnOtherBoard('expanded', true)).toBe(true);
   });
 
   it('waits for the switch, tries once the board is shown, and drops when another board is shown or time runs out', () => {

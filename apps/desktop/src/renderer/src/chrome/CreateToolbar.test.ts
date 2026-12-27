@@ -43,7 +43,7 @@ describe('Classic’s creation toolbar at narrow widths', () => {
   });
 });
 
-describe('New crew, in Simplified’s ▾ beside New agent', () => {
+describe('New crew', () => {
   it('lists your prefabs, then the built-ins, each under its heading, then the library', () => {
     const picked: (string | null)[] = [];
     const prefabs = [
@@ -52,20 +52,20 @@ describe('New crew, in Simplified’s ▾ beside New agent', () => {
     ] as unknown as LibraryPrefab[];
     const menu = crewMenu(prefabs, (prefab) => picked.push(prefab)) as Submenu;
     expect(menu.label).toBe('New crew');
-    expect(menu.entries.map((entry) => (entry === 'separator' ? '—' : 'heading' in entry ? `# ${entry.heading}` : entry.label))).toEqual(['# Your prefabs', 'Reviewer', '—', '# Built in', 'Huddle', '—', 'Library…']);
+    expect(menu.entries.map((entry) => (entry === 'separator' ? '—' : 'heading' in entry ? `# ${entry.heading}` : entry.label))).toEqual(['# Your prefabs', 'Reviewer', '—', '# Built in', 'Huddle', '—', 'Crew library…']);
     for (const entry of menu.entries) if (typeof entry === 'object' && 'onSelect' in entry) entry.onSelect();
     expect(picked).toEqual(['Reviewer', 'Huddle', null]);
   });
 
   it('says how many agents each prefab starts, at its row’s end', () => {
-    const one = { id: 'a', harness: 'claude', starts: 'prompt' };
+    const one = { id: 'a', name: null, harness: 'claude', starts: 'prompt' };
     const prefabs = [
-      { name: 'Huddle', builtIn: true, members: [one] },
+      { name: 'Mine', builtIn: false, members: [one] },
       { name: 'Pair', builtIn: true, members: [one, { ...one, id: 'b' }] },
     ] as unknown as LibraryPrefab[];
     const menu = crewMenu(prefabs, noop) as Submenu;
     expect(menu.entries.flatMap((entry) => (typeof entry === 'object' && 'detail' in entry ? [[entry.label, entry.detail]] : []))).toEqual([
-      ['Huddle', '1 agent'],
+      ['Mine', '1 agent'],
       ['Pair', '2 agents'],
     ]);
   });

@@ -3,13 +3,13 @@ import type { DaemonClient, DaemonLink } from '@agent-board/daemon/client';
 import type {
   DaemonEvent,
   SessionExitedEvent,
-  SessionInfo,
   SessionOutputEvent,
   SessionSnapshotEvent,
   TerminalSize,
 } from '@agent-board/daemon/protocol';
 import { SESSION_IPC, type SessionStreamEvent } from '../preload/api';
 import { forwardEvents } from './broadcast';
+import { passthrough, passthroughVoid } from './passthrough';
 import { revealFile, revealFolder } from './reveal-folder';
 
 /** The daemon events a session window gets about the session it shows. */
@@ -38,11 +38,9 @@ export function registerSessionIpc(daemon: DaemonLink, connect: () => Promise<Da
   // Every window hears about every session that ends, so lists of sessions stay current.
   forwardEvents(daemon, ['session.exited'], SESSION_IPC.exited);
 
-  ipcMain.handle(SESSION_IPC.list, () => daemon.call('session.list'));
-  ipcMain.handle(SESSION_IPC.resize, async (_event, sessionId: string, size: TerminalSize) => {
-    await daemon.call('session.resize', { sessionId, ...size });
-  });
-  ipcMain.handle(SESSION_IPC.kill, (_event, sessionId: string): Promise<SessionInfo> => daemon.call('session.kill', { sessionId }));
+  passthrough(daemon, SESSION_IPC.list, 'session.list');
+  passthroughVoid(daemon, SESSION_IPC.resize, 'session.resize', (sessionId: string, size: TerminalSize) => ({ sessionId, ...size }));
+  passthrough(daemon, SESSION_IPC.kill, 'session.kill', (sessionId: string) => ({ sessionId }));
   ipcMain.handle(SESSION_IPC.cwd, async (_event, sessionId: string): Promise<string> => (await daemon.call('session.cwd', { sessionId })).cwd);
   ipcMain.handle(SESSION_IPC.revealFolder, (_event, path: string) => revealFolder(path));
   ipcMain.handle(SESSION_IPC.revealFile, (_event, path: string) => revealFile(path));

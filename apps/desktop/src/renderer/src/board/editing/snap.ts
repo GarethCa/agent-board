@@ -13,19 +13,6 @@ export interface Guide {
   to: number;
 }
 
-/** The box round `rects`, or undefined for none. */
-export function boundsOf(rects: readonly Rect[]): Rect | undefined {
-  if (rects.length === 0) return undefined;
-  const left = Math.min(...rects.map((rect) => rect.x));
-  const top = Math.min(...rects.map((rect) => rect.y));
-  return {
-    x: left,
-    y: top,
-    width: Math.max(...rects.map((rect) => rect.x + rect.width)) - left,
-    height: Math.max(...rects.map((rect) => rect.y + rect.height)) - top,
-  };
-}
-
 /** Lines are the same if this close, in board units: snapped positions are sums of floats. */
 const EPSILON = 0.5;
 

@@ -139,7 +139,8 @@
 }
 
 /* A toggle button while it is on, such as an armed tool or a style in use: it stays on under the pointer. */
-.ui-button[aria-pressed='true']:not(:disabled, [aria-disabled='true']) {
+.ui-button[aria-pressed='true']:not(:disabled, [aria-disabled='true']),
+.ui-button:is([data-variant='primary'], [data-variant='danger'])[aria-pressed='true']:not(:disabled, [aria-disabled='true']) {
   background: var(--toggle-on);
   color: var(--toggle-on-ink);
 }
@@ -862,11 +863,33 @@
   min-width: var(--size-menu);
   /* A row with a long label (a zone's or an agent's name) cuts it with an ellipsis rather than widen the menu. */
   max-width: min(var(--size-menu-max), var(--radix-dropdown-menu-content-available-width, 100%));
-  /* A menu taller than the window (a zone's ⋯ in a short one) scrolls inside it, every row still reachable. */
+  /* A menu taller than the window (a zone's ⋯ in a short one) scrolls its rows inside it, every one still reachable. */
+  display: flex;
+  flex-direction: column;
   max-height: var(--radix-dropdown-menu-content-available-height);
-  overflow-y: auto;
   padding: var(--space-1-25);
   animation: ui-fade var(--motion-fast) var(--ease-out);
+}
+
+/* What scrolls of a menu, between its head and its foot. Its fade is most of a row deep, so the words of the last row show it. */
+.ui-menu-rows {
+  --scroll-fade: var(--space-6);
+
+  flex: 0 1 auto;
+  min-height: 0;
+  /* Out to the card's edges, so a scrollbar is at the edge and not over a row's end. */
+  margin-inline: calc(-1 * var(--space-1-25));
+  padding-inline: var(--space-1-25);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  /* A row the keyboard moves to stops clear of the fade. */
+  scroll-padding-block: var(--scroll-fade);
+}
+
+/* Its line's margins are part of its height, under the rows or scrolling with them. */
+.ui-menu-foot {
+  display: flow-root;
+  flex: none;
 }
 
 /*
@@ -939,20 +962,18 @@
   white-space: nowrap;
 }
 
-/* A submenu's words sit just before its chevron. */
-.ui-menu-detail + .ui-menu-chevron {
+/* A submenu's words sit just before its chevron: `.ui-menu-item` outweighs the chevron's own rule below. */
+.ui-menu-item .ui-menu-detail + .ui-menu-chevron {
   margin-left: 0;
 }
 
 /*
  * A menu's head: what it is for (a zone's name) and a grip, dragging the menu round the window. It stays at the top as
- * a tall menu scrolls, so it can always be taken hold of.
+ * a tall menu's rows scroll under it, so it can always be taken hold of.
  */
 .ui-menu-head {
-  position: sticky;
-  top: calc(-1 * var(--space-1-25));
-  z-index: 1;
   display: flex;
+  flex: none;
   align-items: center;
   gap: var(--space-1-5);
   margin: calc(-1 * var(--space-1-25)) calc(-1 * var(--space-1-25)) var(--space-1);
@@ -1050,7 +1071,7 @@
   font-weight: var(--weight-semibold);
 }
 
-/* A row with a second thing to do at its end, an icon button shown as the row is hovered or either is focused. */
+/* A row with a second thing to do at its end, an icon button shown as the row is hovered or either is focused, or always. */
 .ui-menu-pair {
   position: relative;
 }
@@ -1081,6 +1102,7 @@
   height: var(--icon-sm);
 }
 
+.ui-menu-aside[data-shown='true'],
 .ui-menu-pair:is(:hover, :focus-within) > .ui-menu-aside {
   opacity: 1;
 }
@@ -1288,10 +1310,32 @@
   -webkit-line-clamp: 8;
 }
 
-/* Top centre, between the board's controls and the inbox: clear of the dock and of the zones' resize handles below. */
+/*
+ * Top centre, just under the board's top bar, so they cover none of its buttons: clear of the dock and of the zones'
+ * resize handles below. Whatever else holds that spot, or has bars of its own lower down, is named here, and they sit
+ * under the lowest of them, wherever it is.
+ */
 .ui-toasts {
   position: fixed;
-  top: var(--space-3);
+  top: min(
+    calc(
+      max(
+        var(--island-inset) + var(--island-height),
+        anchor(--toast-toolbar bottom, 0px),
+        anchor(--toast-paused bottom, 0px),
+        anchor(--toast-restart bottom, 0px),
+        anchor(--toast-window-head bottom, 0px),
+        anchor(--toast-window-tabs bottom, 0px),
+        anchor(--toast-window-side bottom, 0px),
+        anchor(--toast-window-strip bottom, 0px),
+        anchor(--toast-window-panes bottom, 0px),
+        anchor(--toast-window-shell-head bottom, 0px),
+        anchor(--toast-content-head bottom, 0px)
+      ) + var(--space-2)
+    ),
+    /* A window dragged to the foot of the screen leaves them in sight. */
+    calc(100vh - var(--island-height) * 2)
+  );
   left: 50%;
   z-index: var(--layer-toast);
   display: flex;
@@ -1303,6 +1347,72 @@
   translate: -50% 0;
   list-style: none;
   pointer-events: none;
+}
+
+.create-toolbar {
+  anchor-name: --toast-toolbar;
+}
+
+.paused-bar {
+  anchor-name: --toast-paused;
+}
+
+.restart-banner {
+  anchor-name: --toast-restart;
+}
+
+/* A session window's or pop-up's header, tab strips and side panel's tabs: never those of a tile on the board. */
+:is(.session-window, .agent-popup) .session-window-head {
+  anchor-name: --toast-window-head;
+}
+
+:is(.session-window, .agent-popup) .agent-popup-tabs {
+  anchor-name: --toast-window-tabs;
+}
+
+:is(.session-window, .agent-popup) .agent-shelves-tabs {
+  anchor-name: --toast-window-side;
+}
+
+:is(.session-window, .agent-popup) .session-window-strip {
+  anchor-name: --toast-window-strip;
+}
+
+/* Only the top panes' strips: of several with one name the last in the page counts, which would be a lower pane's. */
+:is(.session-window, .agent-popup) .window-pane[data-top] > .session-tabs {
+  anchor-name: --toast-window-panes;
+}
+
+/* A split shell's panes have headers of their own, the top ones' under the strip. */
+:is(.session-window, .agent-popup) .shell-pane[data-top] > .shell-pane-head:not([data-lower] *) {
+  anchor-name: --toast-window-shell-head;
+}
+
+/* The rows of buttons heading what a window shows: a document, a plan, a web page, a whiteboard. Not in a
+   lower pane, which would take the message halfway down the window. */
+:is(.session-window, .agent-popup) :is(.doc-head, .plan-head, .web-head, .simulator-tab-head, .pr-head, .whiteboard-sections):not([data-lower] *) {
+  anchor-name: --toast-content-head;
+}
+
+/* A full-screen view opens over everything and nothing can anchor to it: the message goes up over the
+   start of its head, its name, as its buttons are at the other end; past the Mac window buttons, drawn over
+   the page. */
+body:has(.full-screen) .ui-toasts {
+  top: var(--island-inset);
+  left: max(var(--space-8), var(--island-start));
+  translate: 0;
+}
+
+/* In a narrow window it stops short of the buttons at the head's other end, the boards home's taking the most. */
+body:has(.full-screen) .ui-toast {
+  max-width: min(var(--size-toast), calc(100vw - var(--size-toast) - var(--space-6)));
+}
+
+/* Settings has its search box right under its bar: at the right, clear of it and of the page's heading. */
+body:has(.settings-window) .ui-toasts {
+  left: auto;
+  right: var(--space-4);
+  translate: 0;
 }
 
 .ui-toast {
@@ -1338,10 +1448,12 @@
 .ui-toast-message {
   flex: 1;
   min-width: 0;
+  overflow-wrap: anywhere;
 }
 
 .ui-toast-actions {
   display: flex;
+  align-items: center;
   gap: var(--space-1);
   margin-left: auto;
 }
@@ -1565,7 +1677,8 @@
   color: var(--on-primary);
 }
 
-.ui-button:disabled .ui-kbd {
+.ui-button:disabled .ui-kbd,
+.ui-menu-item[data-disabled] .ui-kbd {
   border-color: var(--disabled-edge);
   background: transparent;
   color: inherit;
@@ -1685,8 +1798,9 @@
   outline-offset: calc(-1 * var(--focus-ring-width));
 }
 
-.ui-tool[aria-pressed='true'],
-.ui-tool[data-state='open'] {
+/* On, it stays on under the pointer, as a toggle button does. */
+.ui-tool[aria-pressed='true']:not([aria-disabled='true']),
+.ui-tool[data-state='open']:not([aria-disabled='true']) {
   background: var(--toggle-on);
   color: var(--toggle-on-ink);
 }

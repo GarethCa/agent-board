@@ -6,7 +6,7 @@ import type { SimulatorDevice } from '@agent-board/daemon/protocol';
 import { Button, IconButton, Select, useToast } from '../../ui';
 import { cx } from '../../ui/cx';
 import { useNow } from '../../inbox/use-now';
-import { why } from './ListCardNodeParts';
+import { errorMessage } from '../../../../shared/errors';
 import { afterAsk, notBootedNote, notBootedTitle, simulatorTile, stillAge, wantsScreen, type SimulatorFace, type SimulatorSeen, type SimulatorTileState } from './simulator-tile';
 import { usePhone, type PhoneView } from './use-phone';
 import { createScreenAsks, useSimulators } from './use-simulators';
@@ -311,7 +311,7 @@ export function useSimulatorScreen({
   const state = afterAsk(heard, useScreenWant(udid, holder, wanted, tries));
 
   const failed = useCallback(
-    (doing: string) => (error: unknown) => toast.show({ tone: 'error', id: `simulator-${holder}`, message: `Could not ${doing}: ${why(error)}` }),
+    (doing: string) => (error: unknown) => toast.show({ tone: 'error', id: `simulator-${holder}`, message: `Could not ${doing}: ${errorMessage(error)}` }),
     [holder, toast],
   );
   const actions = useMemo<SimulatorCardActions>(() => {

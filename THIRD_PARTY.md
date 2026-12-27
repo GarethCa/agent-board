@@ -85,6 +85,13 @@ app carries it in `Resources/licenses/mermaid/LICENSES.txt`. They are under the 
 licences. DOMPurify, offered under the Mozilla Public License 2.0 or the Apache License 2.0, is used under the Apache
 License. Mermaid's optional ELK layout (`elkjs`, under the Eclipse Public License) is left out of the build.
 
+## sax, which checks a drawn diagram
+
+What Mermaid drew is read again with [sax](https://github.com/isaacs/sax-js) (npm `sax`, version 1.6.1), by Isaac Z.
+Schlueter and contributors, under the [Blue Oak Model License 1.0.0](https://blueoakcouncil.org/license/1.0.0). It is
+built into the app. Its licence is in [`licenses/sax/LICENSE.md`](licenses/sax/LICENSE.md), and the built app carries it
+in `Resources/licenses/sax/LICENSE.md`.
+
 ## Fonts
 
 The app bundles five typefaces through [Fontsource](https://fontsource.org) packages, all under the SIL Open Font

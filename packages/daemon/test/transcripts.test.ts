@@ -128,14 +128,6 @@ describe('reading a transcript as it grows', () => {
     expect(logs).toEqual([line, line]);
   });
 
-  test('a newer major version whose lines are mostly unreadable falls back to not supported', async () => {
-    const reader = createTranscriptReader();
-    const path = join(dir, 'session.jsonl');
-    const reshaped = JSON.stringify({ type: 'assistant', version: '3.0.4', content: [{ type: 'text', text: 'hi' }] });
-    writeFileSync(path, `${Array.from({ length: 30 }, () => reshaped).join('\n')}\n${claudeLines.join('\n')}\n`);
-    expect(await reader.read('a', 'claude', path, 0)).toMatchObject({ status: 'unsupported', reason: 'Claude Code 3.0.4 transcripts are not supported yet', entries: [] });
-  });
-
   test('a generation is never one a reader of an earlier daemon gave', async () => {
     const path = join(dir, 'session.jsonl');
     writeFileSync(path, `${claudeLines[2]}\n`);

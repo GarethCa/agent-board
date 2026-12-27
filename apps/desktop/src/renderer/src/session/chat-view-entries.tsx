@@ -4,7 +4,7 @@ import type { ChatHead } from './ChatControls';
 import { setIncludeAgents, useHasAgentMessages, useIncludeAgents } from './chat-filter';
 import { CHAT_LOOKS } from './chat-looks';
 import { CHAT_STYLES, setChatStyle, useChatStyle } from './chat-style';
-import { CHAT_WIDTH_FULL, CHAT_WIDTH_NARROW, CHAT_WIDTH_STEP, chatWidthText, endChatWidthPreview, previewChatWidth, setChatWidth, useShownChatWidth, WIDTH_PLACE_LABELS } from './chat-width';
+import { CHAT_WIDTH_FULL, CHAT_WIDTH_NARROW, CHAT_WIDTH_STEP, chatWidthText, endChatWidthPreview, keepChatWidthPreview, previewChatWidth, useShownChatWidth, WIDTH_PLACE_LABELS } from './chat-width';
 import { CHAT_THEME_LABELS, CHAT_THEMES, setChatTheme, useChatTheme } from './chat-theme';
 
 /**
@@ -19,7 +19,7 @@ export function useChatViewEntries(chat: ChatHead | undefined): MenuEntry[] {
   const include = useIncludeAgents(chat?.sessionId ?? '');
   const held = useHasAgentMessages(chat?.sessionId ?? '');
   if (chat === undefined) return [];
-  const { sessionId, runs, onRuns, rail } = chat;
+  const { sessionId, runs, onRuns } = chat;
   const expanded = runs === 'expanded';
   return [
     {
@@ -27,26 +27,19 @@ export function useChatViewEntries(chat: ChatHead | undefined): MenuEntry[] {
       icon: <Rows3 />,
       entries: [
         { label: expanded ? 'Collapse all' : 'Expand all', icon: expanded ? <ChevronsDownUp /> : <ChevronsUpDown />, onSelect: () => onRuns(expanded ? 'collapsed' : 'expanded') },
-        ...(rail
-          ? []
-          : [
-              { heading: 'Look' },
-              ...CHAT_STYLES.map((each) => ({ label: CHAT_LOOKS[each].name, checked: each === style, onSelect: () => setChatStyle(each) })),
-              {
-                label: WIDTH_PLACE_LABELS[widthPlace],
-                value: width,
-                min: CHAT_WIDTH_NARROW,
-                max: CHAT_WIDTH_FULL,
-                step: CHAT_WIDTH_STEP,
-                format: chatWidthText,
-                onChange: (picked: number) => previewChatWidth(style, widthPlace, picked),
-                onCommit: (picked: number) => {
-                  setChatWidth(style, widthPlace, picked);
-                  endChatWidthPreview();
-                },
-                onCancel: endChatWidthPreview,
-              },
-            ]),
+        { heading: 'Look' },
+        ...CHAT_STYLES.map((each) => ({ label: CHAT_LOOKS[each].name, checked: each === style, onSelect: () => setChatStyle(each) })),
+        {
+          label: WIDTH_PLACE_LABELS[widthPlace],
+          value: width,
+          min: CHAT_WIDTH_NARROW,
+          max: CHAT_WIDTH_FULL,
+          step: CHAT_WIDTH_STEP,
+          format: chatWidthText,
+          onChange: (picked: number) => previewChatWidth(style, widthPlace, picked),
+          onCommit: keepChatWidthPreview,
+          onCancel: endChatWidthPreview,
+        },
         { heading: 'Chat colours' },
         ...CHAT_THEMES.map((each) => ({ label: CHAT_THEME_LABELS[each], checked: each === theme, onSelect: () => setChatTheme(each) })),
         ...(held ? ['separator' as const, { label: include ? 'Hide messages from other agents' : 'Show messages from other agents', onSelect: () => setIncludeAgents(sessionId, !include) }] : []),

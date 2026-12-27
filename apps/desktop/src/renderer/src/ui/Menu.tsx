@@ -1,10 +1,11 @@
-import { useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
-import { createPortal } from 'react-dom';
+import { useCallback, useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactElement, type ReactNode, type RefObject } from 'react';
+import { createPortal, flushSync } from 'react-dom';
 import * as RadixMenu from '@radix-ui/react-dropdown-menu';
 import { ChevronRight, Circle, CircleDot, GripHorizontal } from 'lucide-react';
 import { Swatch } from './Field';
 import { Kbd } from './Label';
 import { placementProps } from './placement';
+import { useScrollFade } from './scroll-fade';
 import { Truncate } from './Truncate';
 import { useFitInWindow } from './use-fit-in-window';
 
@@ -31,9 +32,10 @@ export interface MenuAction {
   badge?: string;
   /**
    * A second thing to do with what the row names, as an icon button at its end, shown as the row is hovered or focused,
-   * such as opening a prefab to change it: a row of the menu's own, so the arrow keys reach it too.
+   * such as opening a prefab to change it: a row of the menu's own, so the arrow keys reach it too. `shown` keeps it in
+   * sight at rest. With an `id`, the menu bar, which has no such button, lists it as a row after this one.
    */
-  aside?: { label: string; icon: ReactNode; onSelect(): void };
+  aside?: { id?: string; label: string; icon: ReactNode; shown?: boolean; onSelect(): void };
 }
 
 /** A choice's radio button, picked or not; nothing for a row that is no choice. */
@@ -196,6 +198,8 @@ interface MenuProps {
   onCloseFocus?(event: Event): void;
   /** A head above its rows naming what it is for, such as a zone's name, that drags the menu round the window. */
   head?: string;
+  /** Rows kept in view at its foot, under a line, while those above them scroll. */
+  foot?: MenuEntry[];
 }
 
 /** The rows of a menu, its submenus' too. */
@@ -265,12 +269,57 @@ function Entries({ entries }: { entries: MenuEntry[] }) {
     return (
       <div key={entry.label} className="ui-menu-pair">
         {item}
-        <RadixMenu.Item className="ui-menu-aside" aria-label={entry.aside.label} title={entry.aside.label} onSelect={entry.aside.onSelect}>
+        <RadixMenu.Item className="ui-menu-aside" data-shown={entry.aside.shown || undefined} aria-label={entry.aside.label} title={entry.aside.label} onSelect={entry.aside.onSelect}>
           {entry.aside.icon}
         </RadixMenu.Item>
       </div>
     );
   });
+}
+
+/** What a menu too tall for its space may be cut after: a row, not a line or a heading over the rows past the cut. */
+const ENDS_ON = ':not(.ui-menu-separator, .ui-menu-heading)';
+
+/** The rows of a menu's foot, as the page has them. */
+const footRows = (foot: HTMLElement | null): HTMLElement[] => [...(foot?.querySelectorAll<HTMLElement>('[role^="menuitem"]') ?? [])];
+
+/**
+ * A menu's rows in its card, scrolling between its head and its foot when they are too many for the window: they fade out
+ * at each edge with more past it, and open cut after a whole row, its hint with it. In a window too short to show a row
+ * whole above the foot, the foot scrolls with them.
+ */
+function Rows({ entries, foot }: { entries: MenuEntry[]; foot?: MenuEntry[] | undefined }) {
+  const [footScrolls, setFootScrolls] = useState(false);
+  const footBox = useRef<HTMLDivElement>(null);
+  // Which of the foot's rows the keys are on as it moves: moving draws it anew, and the focus would be lost.
+  const focused = useRef(-1);
+  const onScrolls = useCallback((scrolls: boolean) => {
+    // Before the page is next painted, and not inside React's own commit, where the list may be measured.
+    queueMicrotask(() => {
+      focused.current = footRows(footBox.current).findIndex((row) => row === document.activeElement);
+      flushSync(() => setFootScrolls(scrolls));
+    });
+  }, []);
+  useLayoutEffect(() => {
+    if (focused.current >= 0) footRows(footBox.current)[focused.current]?.focus();
+    focused.current = -1;
+  }, [footScrolls]);
+  const fade = useScrollFade<HTMLDivElement>({ whole: ENDS_ON, roomForRow: true, ...(foot !== undefined && { foot: { box: '.ui-menu-foot', onScrolls } }) });
+  const footRowsBox = foot !== undefined && (
+    <div className="ui-menu-foot" role="none" ref={footBox}>
+      <RadixMenu.Separator className="ui-menu-separator" />
+      <Entries entries={foot} />
+    </div>
+  );
+  return (
+    <>
+      <div className="ui-menu-rows" role="none" ref={fade}>
+        <Entries entries={entries} />
+        {footScrolls && footRowsBox}
+      </div>
+      {!footScrolls && footRowsBox}
+    </>
+  );
 }
 
 /** An open submenu's card, kept inside the window as a menu's is. */
@@ -279,7 +328,7 @@ function SubCard({ entries }: { entries: MenuEntry[] }) {
   const fit = useFitInWindow(content);
   return (
     <RadixMenu.SubContent className="ui-card ui-menu" sideOffset={6} {...placementProps({ fitted: true })} loop onKeyDown={(event) => event.stopPropagation()} ref={content} style={fit.style}>
-      <Entries entries={entries} />
+      <Rows entries={entries} />
     </RadixMenu.SubContent>
   );
 }
@@ -303,7 +352,7 @@ const contentProps = {
  * and typing a label's first letters move between rows, wrapping round; Enter or a click picks one; Esc or a click elsewhere closes it
  * and gives focus back to the button.
  */
-export function Menu({ children, entries, align = 'start', side = 'bottom', open, onOpenChange, onCloseFocus, head }: MenuProps) {
+export function Menu({ children, entries, align = 'start', side = 'bottom', open, onOpenChange, onCloseFocus, head, foot }: MenuProps) {
   const button = useRef<HTMLButtonElement>(null);
   return (
     <RadixMenu.Root modal={false} open={open} onOpenChange={onOpenChange}>
@@ -311,7 +360,7 @@ export function Menu({ children, entries, align = 'start', side = 'bottom', open
         {children}
       </RadixMenu.Trigger>
       <RadixMenu.Portal>
-        <MenuCard entries={entries} align={align} side={side} onCloseFocus={onCloseFocus} head={head} button={button} />
+        <MenuCard entries={entries} align={align} side={side} onCloseFocus={onCloseFocus} head={head} foot={foot} button={button} />
       </RadixMenu.Portal>
     </RadixMenu.Root>
   );
@@ -321,7 +370,7 @@ export function Menu({ children, entries, align = 'start', side = 'bottom', open
  * An open menu's card, kept inside the window wherever its button is. It is drawn only while it is open, so a menu
  * dragged by its head opens beside its button again.
  */
-function MenuCard({ entries, align, side, onCloseFocus, head, button }: Pick<MenuProps, 'entries' | 'align' | 'side' | 'onCloseFocus' | 'head'> & { button: RefObject<HTMLButtonElement | null> }) {
+function MenuCard({ entries, align, side, onCloseFocus, head, foot, button }: Pick<MenuProps, 'entries' | 'align' | 'side' | 'onCloseFocus' | 'head' | 'foot'> & { button: RefObject<HTMLButtonElement | null> }) {
   const content = useRef<HTMLDivElement>(null);
   const fit = useFitInWindow(content);
   return (
@@ -344,7 +393,7 @@ function MenuCard({ entries, align, side, onCloseFocus, head, button }: Pick<Men
       data-headed={head === undefined ? undefined : true}
     >
       <MenuHead head={head} fit={fit} />
-      <Entries entries={entries} />
+      <Rows entries={entries} foot={foot} />
     </RadixMenu.Content>
   );
 }
@@ -392,7 +441,7 @@ function ContextCard({ entries, label, head }: { entries: MenuEntry[]; label: st
   return (
     <RadixMenu.Content {...contentProps} {...placementProps({ fitted: true })} sideOffset={0} align="start" side="bottom" aria-label={label} ref={content} style={fit.style} data-headed={head === undefined ? undefined : true}>
       <MenuHead head={head} fit={fit} />
-      <Entries entries={entries} />
+      <Rows entries={entries} />
     </RadixMenu.Content>
   );
 }
@@ -422,17 +471,7 @@ export function MenuPreview({ entries, active }: { entries: MenuEntry[]; active?
             </div>
           );
         }
-        if (isSliderRow(entry)) {
-          return (
-            <div key={entry.label} role="group" className="ui-menu-slider" aria-label={entry.label}>
-              <div className="ui-menu-label">{entry.label}</div>
-              <div className="ui-menu-slider-row">
-                <input type="range" aria-label={entry.label} min={entry.min} max={entry.max} step={entry.step} value={entry.value} readOnly />
-                <output>{entry.format(entry.value)}</output>
-              </div>
-            </div>
-          );
-        }
+        if (isSliderRow(entry)) return null;
         const submenu = isSubmenu(entry);
         return (
           <div

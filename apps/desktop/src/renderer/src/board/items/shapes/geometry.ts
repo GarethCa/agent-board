@@ -1,12 +1,6 @@
 // How a shape is drawn: its parts, in the box it is drawn in. Pure, so the board and the picker draw the same thing.
 
-/** A box: its top-left and size. */
-export interface Box {
-  x: number;
-  y: number;
-  width: number;
-  height: number;
-}
+import type { Rect } from '../../../geometry';
 
 /**
  * How a part is inked (row CK): `shape` takes the fill and the stroke, `line` the stroke alone, and `solid` is filled
@@ -52,7 +46,7 @@ export type Fit = 'stretch' | 'contain';
 const round = (value: number) => Math.round(value * 100) / 100;
 
 /** `parts` drawn in the mock's `frame`, mapped onto `box` as `fit` says. */
-export function fitParts(parts: readonly MockPart[], frame: readonly [number, number, number, number], fit: Fit, box: Box): ShapePart[] {
+export function fitParts(parts: readonly MockPart[], frame: readonly [number, number, number, number], fit: Fit, box: Rect): ShapePart[] {
   const [left, top, right, bottom] = frame;
   let sx = box.width / (right - left);
   let sy = box.height / (bottom - top);

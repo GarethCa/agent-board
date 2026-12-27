@@ -14,7 +14,7 @@ import {
   type NeedsYouShows,
   type PullRequest,
 } from '@agent-board/daemon/protocol';
-import { HUMAN_STATUS_LABELS, humanStatus, type HumanStatus } from '@agent-board/daemon/human-status';
+import { listed, plural } from '@agent-board/daemon/text-words';
 import { memberLabel } from '../../crews/prefab-flow';
 import { TILE_STATE_LABELS, agentPill } from '../../states';
 import { clockTime } from './agent-note';
@@ -53,8 +53,6 @@ export interface CrewRow {
   /** Its pill: its agent's own while its turn is on, else in the state's colours with `mark`. */
   pill: { state: AgentState; label: string };
   mark?: CrewMark;
-  /** Its agent's status as the Simplified design reads agents, where the card is asked for it: drawn in place of the pill. */
-  status?: HumanStatus;
   /** What follows its name: what its agent is doing, the round it reviewed, what it waits for. */
   detail: string;
   /** Its agent, while it has one on the board: the row opens its tile. */
@@ -98,8 +96,6 @@ export interface CrewCardModel {
 /** The most rounds drawn as chips: a longer limit is given in words alone. */
 const MAX_ROUND_CHIPS = 6;
 
-const plural = (count: number, one: string, many = `${one}s`) => `${count} ${count === 1 ? one : many}`;
-
 /** A member's name on the card: its own, else its key in words. */
 const nameOf = (member: CrewCardMember) => memberLabel({ id: member.id, name: member.name === member.id ? null : member.name });
 
@@ -112,9 +108,6 @@ function nextRunText(iso: string, now = new Date()): string {
   const day = soon ? at.toLocaleDateString('en-GB', { weekday: 'short' }) : `${at.getDate()} ${at.toLocaleDateString('en-GB', { month: 'short' })}`;
   return `${day} ${time}`;
 }
-
-/** Names in a list: `A`, `A and B`, `A, B and C`. */
-const listed = (names: string[]) => (names.length < 2 ? names.join('') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)}`);
 
 /** How each flag the crew raises on its builder starts (the daemon's `crewFlag`): its own flag is no one asking. */
 const crewFlag = (prefab: string) => `The ${prefab} crew `;
@@ -168,11 +161,8 @@ function checksSaid(pr: PullRequest | undefined): string {
 
 /**
  * What the card draws for `data`, with the board's `agents` as they are and the pills as the inbox's `shows` has them.
- * With `human` (the Simplified design, its technical details off) a row whose agent's turn is on reads that agent by its
- * status, as its tile does, rather than by its raw state; where the crew has a member (waits, approved, changes, gone)
- * reads the same in both.
  */
-export function crewCardModel(data: CrewCardData, agents: readonly Agent[], shows: NeedsYouShows, human = false): CrewCardModel {
+export function crewCardModel(data: CrewCardData, agents: readonly Agent[], shows: NeedsYouShows): CrewCardModel {
   const { crew } = data;
   const agent = (sessionId: string) => agents.find((each) => each.sessionId === sessionId);
   const running = crew.stopped === null;
@@ -188,10 +178,7 @@ export function crewCardModel(data: CrewCardData, agents: readonly Agent[], show
   const live = (sessionId: string) => {
     const found = agent(sessionId);
     if (found === undefined) return undefined;
-    const row = { pill: agentPill(found, shows, TILE_STATE_LABELS), detail: found.status?.summary ?? '', sessionId };
-    if (!human) return row;
-    const { status } = humanStatus(found, shows, found.reviewOf === null ? null : (agent(found.reviewOf) ?? null));
-    return { ...row, pill: { ...row.pill, label: HUMAN_STATUS_LABELS[status] }, status };
+    return { pill: agentPill(found, shows, TILE_STATE_LABELS), detail: found.status?.summary ?? '', sessionId };
   };
   // A merged crew closed its agents itself; any other agent that is no longer there was closed from under it.
   const gone: Pick<CrewRow, 'pill' | 'mark' | 'detail'> = { pill: { state: 'idle', label: crew.stopped === 'merged' ? 'closed' : 'gone' }, mark: 'gone', detail: '' };

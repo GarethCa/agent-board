@@ -1,7 +1,7 @@
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, vi } from 'vitest';
 import type { Agent } from '@agent-board/daemon/protocol';
 import type { SessionWindows } from '../windows/session-windows';
-import { alwaysOpen, escClosesFromBehind, isViewKey, whiteboardOfTab, whiteboardTab, helpersOpenAtFirst, helpersKeptKey, sidebarViews, popUpEnded, popUpHelpers, popUpOpening, popUpPlan, popUpShown, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpTarget, popUpViews, viewKeyOf, viewsOpenAtFirst, windowedTiles } from './agent-popup';
+import { alwaysOpen, BOARD_TAB, REVIEW_TAB, escClosesFromBehind, isViewKey, leaveView, whiteboardOfTab, whiteboardTab, helpersOpenAtFirst, helpersKeptKey, sidebarViews, popUpEnded, popUpHelpers, popUpOpening, popUpPlan, popUpShown, popUpRow, popUpRowOwner, popUpTabOn, popUpTabShown, popUpTarget, popUpViews, viewKeyOf, viewsOpenAtFirst, windowedTiles } from './agent-popup';
 
 import { expandTile, keptOnBoard, pinnedToOpen, windowedExpanded } from './expanded';
 
@@ -97,11 +97,12 @@ describe('escClosesFromBehind', () => {
   });
 });
 
+const card = { startup: null, undelivered: [], trustFolder: null, untypedPrompt: null, unsent: null, hooksSilent: false, endedAt: null };
+const chat = { ...card, sessionId: 'chat', zoneId: 'z1', huddle: null, huddleChat: true } as unknown as Agent;
+const builder = { ...card, sessionId: 'builder', zoneId: 'z1', huddle: 'chat', huddleChat: false } as unknown as Agent;
+
 describe("a huddle's pop-up", () => {
-  const card = { startup: null, undelivered: [], trustFolder: null, untypedPrompt: null, unsent: null, hooksSilent: false, endedAt: null };
-  const chat = { ...card, sessionId: 'chat', zoneId: 'z1', huddle: null, huddleChat: true } as unknown as Agent;
   const designer = { ...card, sessionId: 'designer', zoneId: 'z1', huddle: 'chat', huddleChat: false } as unknown as Agent;
-  const builder = { ...card, sessionId: 'builder', zoneId: 'z1', huddle: 'chat', huddleChat: false } as unknown as Agent;
   const elsewhere = { ...card, sessionId: 'far', zoneId: 'z2', huddle: 'chat', huddleChat: false } as unknown as Agent;
   const other = { ...card, sessionId: 'other', zoneId: 'z1', huddle: null, huddleChat: false } as unknown as Agent;
 
@@ -208,9 +209,6 @@ describe("a huddle's pop-up", () => {
 });
 
 describe('what a pop-up opens on', () => {
-  const card = { startup: null, undelivered: [], trustFolder: null, untypedPrompt: null, unsent: null, hooksSilent: false };
-  const chat = { ...card, sessionId: 'chat', zoneId: 'z1', huddle: null, huddleChat: true } as unknown as Agent;
-  const builder = { ...card, sessionId: 'builder', zoneId: 'z1', huddle: 'chat', huddleChat: false } as unknown as Agent;
   const lone = { ...card, sessionId: 'lone', zoneId: 'z1', huddle: null, huddleChat: false } as unknown as Agent;
 
   it('opens an agent on itself, and a huddle on the tab it names', () => {
@@ -224,9 +222,6 @@ describe('what a pop-up opens on', () => {
 });
 
 describe('what popping a huddle up does', () => {
-  const card = { startup: null, undelivered: [], trustFolder: null, untypedPrompt: null, unsent: null, hooksSilent: false };
-  const chat = { ...card, sessionId: 'chat', zoneId: 'z1', huddle: null, huddleChat: true } as unknown as Agent;
-  const builder = { ...card, sessionId: 'builder', zoneId: 'z1', huddle: 'chat', huddleChat: false } as unknown as Agent;
   const agents = [chat, builder];
   const popped = (id: string): SessionWindows => [{ kind: 'session', id, title: id, placement: 'popped' }];
   const shown = (id: string): SessionWindows => [{ kind: 'session', id, title: id, placement: 'shown' }];
@@ -301,5 +296,30 @@ describe("a huddle's whiteboards in its pop-up", () => {
   it('are views by key alone, so one just made can be gone to before it is listed', () => {
     expect(isViewKey(key)).toBe(true);
     expect(isViewKey('chat')).toBe(false);
+  });
+});
+
+describe('a tab the user opens while a view is on', () => {
+  const pickedFrom = (view: string | undefined) => {
+    const picked: string[] = [];
+    leaveView({ view, shown: { sessionId: 'helper' }, pick: (key) => void picked.push(key) });
+    return picked;
+  };
+
+  it('goes back to the agent under the Board or the Review, whose panes hold the new tab', () => {
+    expect(pickedFrom(BOARD_TAB)).toEqual(['helper']);
+    expect(pickedFrom(REVIEW_TAB)).toEqual(['helper']);
+  });
+
+  it('leaves the row as it is with no view on', () => {
+    expect(pickedFrom(undefined)).toEqual([]);
+  });
+
+  it('leaves the row as it is once another agent is picked, a shell slow to start then coming up behind', () => {
+    const pick = vi.fn();
+    leaveView({ view: BOARD_TAB, shown: { sessionId: 'helper' }, pick }, 'chat');
+    expect(pick).not.toHaveBeenCalled();
+    leaveView({ view: BOARD_TAB, shown: { sessionId: 'helper' }, pick }, 'helper');
+    expect(pick).toHaveBeenCalledWith('helper');
   });
 });

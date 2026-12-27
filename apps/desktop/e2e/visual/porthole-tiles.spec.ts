@@ -2,25 +2,9 @@ import { expect } from '@playwright/test';
 import { GLANCE_STATES } from '../../src/renderer/src/board/glance-tile.ts';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
 import { ignorePointer, pinFonts, settle } from '../render.ts';
-import { SHOT, expectAgeWhole, expectCaptainClear, expectControlsClear, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
+import { SHOT, clearOfAction, expectAgeWhole, expectCaptainClear, expectControlsClear, expectPairMark, hoverReviewers, inside, needsBaselines, THEMES, launchGallery, gallerySection } from './shared.ts';
 
 test.use({ viewport: null });
-
-// Whether every shown child of a foot ends before its action starts, and the action ends inside it (true when it has no action).
-function clearOfAction(foot: Element): boolean {
-  const action = foot.querySelector('.porthole-action');
-  if (action === null) return true;
-  const { left: start, right: end } = action.getBoundingClientRect();
-  if (end > foot.getBoundingClientRect().right + 0.5) return false;
-  const corner = action.parentElement!;
-  return [...foot.children].filter((each) => each !== corner && getComputedStyle(each).display !== 'none').every((each) => each.getBoundingClientRect().right <= start + 0.5);
-}
-
-// Whether every shown child of a foot ends inside it.
-function inside(foot: Element): boolean {
-  const end = foot.getBoundingClientRect().right + 0.5;
-  return [...foot.children].filter((each) => getComputedStyle(each).display !== 'none').every((each) => each.getBoundingClientRect().right <= end);
-}
 
 // Whether a reviewer's mark sits on its name's row, after the name, and ends inside the tile.
 function markAfterName(tile: Element): boolean {
@@ -50,7 +34,7 @@ for (const { theme, suffix } of THEMES) {
       ...ICONS.map((state) => `porthole-tile-${state}-icons${suffix}`),
     );
     const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, {}, gallerySection('porthole-tile-gallery'));
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('porthole-tile-gallery'));
     try {
       const gallery = window.getByTestId('porthole-tile-gallery');
       await expect(gallery.getByTestId('agent-tile')).toHaveCount(GLANCE_STATES.length + 6);
@@ -81,9 +65,7 @@ for (const { theme, suffix } of THEMES) {
       await expect.soft(reviewerLong).toHaveScreenshot(`porthole-tile-reviewer-long${suffix}.png`, SHOT);
       // A builder and its reviewer side by side show the same name: only the reviewer has the mark after it.
       const pair = window.getByTestId('porthole-tile-reviewer-pair');
-      await expect(pair.locator('.glance-tile-name')).toHaveText(['Fix login redirect', 'Fix login redirect']);
-      await expect(pair.getByTestId('agent-tile').first().getByTestId('tile-reviewer-mark')).toHaveCount(0);
-      await expect(pair.getByTestId('agent-tile').last().getByTestId('tile-reviewer-mark')).toBeVisible();
+      await expectPairMark(pair);
       await expect.soft(pair).toHaveScreenshot(`porthole-tile-reviewer-pair${suffix}.png`, SHOT);
       const captain = window.getByTestId('porthole-tile-captain');
       await expectCaptainClear(captain);
@@ -112,18 +94,11 @@ for (const { theme, suffix } of THEMES) {
         await expect(tile.getByTestId('tile-controls')).toHaveCSS('opacity', '1');
         await expectControlsClear(tile);
         // Its action keeps its own room in the foot: nothing shown there runs under it.
-        expect(await tile.getByTestId('tile-meta').evaluate(clearOfAction)).toBe(true);
+        expect(await tile.getByTestId('tile-meta').evaluate(clearOfAction, '.porthole-action')).toBe(true);
         await expect.soft(tile).toHaveScreenshot(`porthole-tile-${state}-hover${suffix}.png`, SHOT);
       }
       // A hovered reviewer shows its tray and its mark, the mark clear of the tray, a long name cut short before both.
-      for (const name of ['reviewer-working', 'reviewer-long'] as const) {
-        const tile = window.getByTestId(`porthole-tile-${name}`);
-        await tile.scrollIntoViewIfNeeded();
-        await tile.getByTestId('porthole').hover();
-        await expect(tile.getByTestId('tile-controls')).toHaveCSS('opacity', '1');
-        await expect(tile.getByTestId('tile-reviewer-mark')).toHaveCount(1);
-        await expectControlsClear(tile);
-      }
+      await hoverReviewers(window, 'porthole-tile', 'porthole');
       await expect.soft(window.getByTestId('porthole-tile-reviewer-long')).toHaveScreenshot(`porthole-tile-reviewer-long-hover${suffix}.png`, SHOT);
       await window.evaluate(() => {
         localStorage.setItem('agent-board.character-style', 'off');
@@ -135,32 +110,6 @@ for (const { theme, suffix } of THEMES) {
       await settle(window);
       for (const state of ICONS) {
         await expect.soft(window.getByTestId(`porthole-tile-${state}`)).toHaveScreenshot(`porthole-tile-${state}-icons${suffix}.png`, SHOT);
-      }
-    } finally {
-      await app.close();
-      await removeDataDir(dataDir);
-    }
-  });
-}
-
-// Under the Simplified design its tokens set the line's sizes: a line at the cap, and a long command, each whole in its box.
-for (const { theme, suffix } of THEMES) {
-  test(`an agent's tile in the Porthole design under Simplified: the whole of a line at the cap, and a long command, ${theme}`, async () => {
-    needsBaselines(`porthole-tile-long-simplified${suffix}`, `porthole-tile-permission-simplified${suffix}`);
-    const dataDir = tempDataDir();
-    const { app, window } = await launchGallery(dataDir, theme, undefined, { design: 'simplified' }, gallerySection('porthole-tile-gallery'));
-    try {
-      await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
-      const gallery = window.getByTestId('porthole-tile-gallery');
-      await expect(gallery.getByTestId('agent-tile')).toHaveCount(GLANCE_STATES.length + 6);
-      await pinFonts(window);
-      await ignorePointer(window);
-      await settle(window);
-      for (const name of ['long', 'permission'] as const) {
-        const tile = window.getByTestId(`porthole-tile-${name}`);
-        const line = tile.getByTestId('tile-line');
-        expect(await line.evaluate((each) => ({ over: each.hasAttribute('data-over'), spills: each.scrollHeight - each.clientHeight <= 2 }))).toEqual({ over: false, spills: true });
-        await expect.soft(tile).toHaveScreenshot(`porthole-tile-${name}-simplified${suffix}.png`, SHOT);
       }
     } finally {
       await app.close();

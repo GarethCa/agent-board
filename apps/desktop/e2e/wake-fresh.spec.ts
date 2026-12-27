@@ -27,7 +27,7 @@ test('a clock that starts its agent fresh wakes it in a new conversation each ru
     await spawnAgent(page, 'monorepo', 'Check the build');
     await expect(tile(page)).toHaveAttribute('data-state', 'waiting');
 
-    await tileAction(tile(page), 'Schedule', 'Settings');
+    await tileAction(tile(page), 'Schedule', 'Agent');
     const dialog = page.getByRole('dialog', { name: 'Clock' });
     await dialog.getByLabel(/^Cron/).fill('30 6 * * *');
     await dialog.getByLabel('Each run sends it').fill('Check last night’s build');

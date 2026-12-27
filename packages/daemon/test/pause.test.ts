@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, type FakeScenario } from '@agent-board/fake-harness';
-import { RPC_ERROR, type Agent, type AgentUpdatedEvent, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
+import { RPC_ERROR, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
 import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
@@ -22,15 +22,6 @@ async function pauseDaemon(scenario: FakeScenario, options: { dataDir?: string; 
 
 type Setup = Awaited<ReturnType<typeof pauseDaemon>>;
 
-/** Waits for an update to the agent, after the first `after` events, in which it matches `match`. */
-async function untilAgent(setup: Setup, sessionId: string, match: (agent: Agent) => boolean, after = 0): Promise<Agent> {
-  const event = await setup.recorder.waitFor(
-    (e: DaemonEvent): e is AgentUpdatedEvent =>
-      e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent) && setup.recorder.events.indexOf(e) >= after,
-  );
-  return event.agent;
-}
-
 /** Waits for the agent's `event` hook after the first `after` events. */
 const hookAfter = (setup: Setup, sessionId: string, event: string, after: number) =>
   setup.recorder.waitFor(
@@ -41,7 +32,7 @@ const hookAfter = (setup: Setup, sessionId: string, event: string, after: number
 async function idleAgent(setup: Setup, harness: Harness = 'claude') {
   const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, harness, prompt: 'Run the tests', ...SIZE });
   await hookAfter(setup, agent.sessionId, 'Stop', 0);
-  return untilAgent(setup, agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+  return setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
 }
 
 /** The agent as the daemon lists it now. */
@@ -68,14 +59,14 @@ describe('pausing an agent', () => {
   it('refuses an agent mid-turn, one already paused or ended, and an unknown one', async () => {
     const setup = await pauseDaemon('output', { stepDelayMs: 300 });
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Run the tests', ...SIZE });
-    await untilAgent(setup, agent.sessionId, (seen) => seen.state === 'thinking');
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'thinking');
 
     await expect(setup.client.call('agent.pause', { sessionId: agent.sessionId })).rejects.toMatchObject({
       code: RPC_ERROR.invalidParams,
       message: expect.stringContaining("can't be paused: it is mid-turn"),
     });
     await hookAfter(setup, agent.sessionId, 'Stop', 0);
-    await untilAgent(setup, agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
     await setup.client.call('agent.pause', { sessionId: agent.sessionId });
     await expect(setup.client.call('agent.pause', { sessionId: agent.sessionId })).rejects.toMatchObject({
       message: expect.stringContaining('it is already paused'),

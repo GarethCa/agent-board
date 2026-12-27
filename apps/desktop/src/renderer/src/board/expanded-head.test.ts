@@ -9,9 +9,7 @@ describe("an expanded tile's header", () => {
     const free = headButtons({ agent: { ...galleryAgent('waiting'), pinnedExpanded: false } });
     const pinned = headButtons({ agent: { ...galleryAgent('waiting'), pinnedExpanded: true } });
     expect(pinned.maximise).toEqual(free.maximise);
-    expect(pinned.popOut).toEqual(free.popOut);
     expect(pinned.maximise).toMatchObject({ label: 'Maximise', tooltip: 'Maximise into its session window' });
-    expect(pinned.popOut).toBe(true);
     expect(JSON.stringify(pinned)).not.toMatch(/unpin it/i);
   });
 
@@ -28,12 +26,12 @@ describe("an expanded tile's header", () => {
 
   it("opens an agent's pop-up from ⤢ under the pop-up's setting, and its session window under the others", () => {
     const agent = { agent: galleryAgent('waiting') };
-    expect(headButtons(agent, 'popup').maximise).toMatchObject({ label: 'Open the pop-up', open: 'popUp', path: 'popUp' });
-    expect(headButtons(agent, 'expand').maximise).toMatchObject({ label: 'Maximise', open: 'maximise' });
-    expect(headButtons(agent, 'window').maximise).toMatchObject({ label: 'Maximise', open: 'maximise', path: 'maximise' });
-    expect(headButtons(agent, 'maximised').maximise).toMatchObject({ open: 'maximise' });
+    expect(headButtons(agent, 'popup').maximise).toMatchObject({ label: 'Open the pop-up', path: 'popUp' });
+    expect(headButtons(agent, 'expand').maximise).toMatchObject({ label: 'Maximise', path: 'maximise' });
+    expect(headButtons(agent, 'window').maximise).toMatchObject({ label: 'Maximise', path: 'maximise' });
+    expect(headButtons(agent, 'maximised').maximise).toMatchObject({ path: 'maximise' });
     // A shell has no pop-up.
-    expect(headButtons({ shell: { id: 's1' } as Shell }, 'popup').maximise).toMatchObject({ label: 'Maximise', open: 'maximise' });
+    expect(headButtons({ shell: { id: 's1' } as Shell }, 'popup').maximise).toMatchObject({ label: 'Maximise', path: 'maximise' });
     const { maximise } = headButtons({ agent: { ...galleryAgent('waiting'), pinnedExpanded: true } }, 'popup');
     expect(keptOnBoard('agent:1', new Set(['agent:1']), expandTile([], 'agent:1'), maximise!.path)).toBe(false);
   });
@@ -41,7 +39,6 @@ describe("an expanded tile's header", () => {
   it('has no window buttons for an external session', () => {
     const external = headButtons({});
     expect(external.maximise).toBeUndefined();
-    expect(external.popOut).toBeUndefined();
   });
 });
 
@@ -49,17 +46,17 @@ describe("a double-click on an expanded tile's header", () => {
   const pinned = { agent: { ...galleryAgent('waiting'), pinnedExpanded: true } };
 
   it('opens what a double-click on its tile opens, the pop-up by default, by a path the pin lets through', () => {
-    expect(headDoubleClick('popup', pinned)).toEqual({ open: 'popUp', path: 'popUp' });
-    expect(headDoubleClick('window', pinned)).toEqual({ open: 'maximise', path: 'maximise' });
-    expect(headDoubleClick('maximised', pinned)).toEqual({ open: 'maximise', path: 'maximise' });
+    expect(headDoubleClick('popup', pinned)).toBe('popUp');
+    expect(headDoubleClick('window', pinned)).toBe('maximise');
+    expect(headDoubleClick('maximised', pinned)).toBe('maximise');
     const open = headDoubleClick('popup', pinned)!;
-    expect(keptOnBoard('agent:1', new Set(['agent:1']), expandTile([], 'agent:1'), open.path)).toBe(false);
+    expect(keptOnBoard('agent:1', new Set(['agent:1']), expandTile([], 'agent:1'), open)).toBe(false);
   });
 
   it('opens nothing under Expand in place, nor for an external session; a shell opens its window', () => {
     expect(headDoubleClick('expand', pinned)).toBeUndefined();
     expect(headDoubleClick('popup', {})).toBeUndefined();
     // A shell has no pop-up: its window.
-    expect(headDoubleClick('popup', { shell: { id: 's1' } as Shell })).toEqual({ open: 'maximise', path: 'maximise' });
+    expect(headDoubleClick('popup', { shell: { id: 's1' } as Shell })).toBe('maximise');
   });
 });

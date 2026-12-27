@@ -4,12 +4,14 @@ import type { Agent } from '@agent-board/daemon/protocol';
 import { WhiteboardSheet } from '../../whiteboard/WhiteboardSheet';
 import { WhiteboardStoreContext } from '../../whiteboard/whiteboards';
 import { FullScreen } from './FullScreen';
+import { nodeElement } from './items';
 import { closeWhiteboard, escIsTheSheets, useOpenWhiteboard, type OpenWhiteboard } from './open-whiteboard';
 import { itemsText } from './whiteboard-frame';
 
 interface WhiteboardFullProps {
   /** The board it is on, which the breadcrumb starts with; "Board" without one. */
   boardName?: string;
+  boardId: string | undefined;
   agents: readonly Agent[];
   onOpenAgent(agent: Agent): void;
 }
@@ -22,7 +24,7 @@ export function WhiteboardFullHost(props: WhiteboardFullProps) {
 
 const sheetOf = (within: ParentNode) => within.querySelector<HTMLElement>('.whiteboard-sheet');
 
-function WhiteboardFull({ open: { id, nodeId }, boardName = 'Board', agents, onOpenAgent }: WhiteboardFullProps & { open: OpenWhiteboard }) {
+function WhiteboardFull({ open: { id, nodeId }, boardName = 'Board', boardId, agents, onOpenAgent }: WhiteboardFullProps & { open: OpenWhiteboard }) {
   const store = useContext(WhiteboardStoreContext);
   const read = () => store.all().get(id);
   const whiteboard = useSyncExternalStore(store.subscribe, read, read);
@@ -37,10 +39,11 @@ function WhiteboardFull({ open: { id, nodeId }, boardName = 'Board', agents, onO
       onClose={closeWhiteboard}
       initialFocus={sheetOf}
       escapeStays={escIsTheSheets}
-      object={() => document.querySelector<HTMLElement>(`.react-flow__node[data-id="${CSS.escape(nodeId)}"]`)}
+      object={() => nodeElement(nodeId)}
     >
       <WhiteboardSheet
         id={id}
+        boardId={boardId}
         agents={agents}
         onOpenAgent={(agent) => {
           closeWhiteboard();

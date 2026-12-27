@@ -2,7 +2,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { migrate } from '../src/migrate.ts';
 import { BOARD_PAUSED, type ClockData } from '../src/protocol.ts';
-import { createScheduleHost, type Fired, type ScheduleHost } from '../src/schedules.ts';
+import { createScheduleHost, type Fired, type ScheduleHost, type ScheduleHostOptions } from '../src/schedules.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
 import { pinTimeZone } from './pin-time-zone.ts';
 
@@ -51,7 +51,7 @@ interface Harness {
   remove(id: string): void;
 }
 
-function scheduler(options: { db?: DatabaseSync; clock?: FakeClock } = {}): Harness {
+function scheduler(options: { db?: DatabaseSync; clock?: FakeClock; afterFire?: ScheduleHostOptions['afterFire']; log?: (line: string) => void } = {}): Harness {
   const db = options.db ?? database();
   const clock = options.clock ?? createFakeClock(START);
   const runs: Harness['runs'] = [];
@@ -65,8 +65,9 @@ function scheduler(options: { db?: DatabaseSync; clock?: FakeClock } = {}): Harn
       answer.during?.(firing.id);
       return answer.next;
     },
+    afterFire: options.afterFire,
     onChange: (clockId) => changed.push(clockId),
-    log: () => {},
+    log: options.log ?? (() => {}),
   });
   const set = (id: string, data: Partial<ClockData>, zoneId: string | null = 'z') => {
     db.prepare(
@@ -160,20 +161,9 @@ describe('schedules', () => {
 
   it('tells its caller of each run as it is recorded, with the skips in a row', () => {
     const fired: { id: string; count: number | null }[] = [];
-    const db = database();
-    const clock = createFakeClock(START);
-    const schedules = createScheduleHost({
-      db,
-      clock,
-      fire: () => ({ started: false, reason: 'it was still working', busy: true }),
-      afterFire: (firing, status) => fired.push({ id: firing.id, count: status.skips?.count ?? null }),
-      onChange: () => {},
-      log: () => {},
-    });
-    db.prepare("INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data, board_id) VALUES ('c', 'clock', 'z', 0, 0, 256, 76, 1, ?, (SELECT id FROM boards))").run(
-      JSON.stringify(clockData({ cron: '*/1 * * * *' })),
-    );
-    schedules.replan('c');
+    const { clock, set, answer } = scheduler({ afterFire: (firing, status) => fired.push({ id: firing.id, count: status.skips?.count ?? null }) });
+    answer.next = { started: false, reason: 'it was still working', busy: true };
+    set('c', { cron: '*/1 * * * *' });
     clock.advanceTo(at(2026, 10, 10, 7, 33));
     expect(fired).toEqual([
       { id: 'c', count: 1 },
@@ -185,23 +175,13 @@ describe('schedules', () => {
   it('goes on firing when its caller throws after a run, and logs it', () => {
     const logged: string[] = [];
     let fires = 0;
-    const db = database();
-    const clock = createFakeClock(START);
-    const schedules = createScheduleHost({
-      db,
-      clock,
-      fire: () => ({ started: false, reason: 'it was still working', busy: true }),
-      afterFire: () => {
-        fires += 1;
-        throw new Error('no flag');
-      },
-      onChange: () => {},
-      log: (line) => logged.push(line),
-    });
-    db.prepare("INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data, board_id) VALUES ('c', 'clock', 'z', 0, 0, 256, 76, 1, ?, (SELECT id FROM boards))").run(
-      JSON.stringify(clockData({ cron: '*/1 * * * *' })),
-    );
-    schedules.replan('c');
+    const afterFire = () => {
+      fires += 1;
+      throw new Error('no flag');
+    };
+    const { clock, set, answer } = scheduler({ afterFire, log: (line) => logged.push(line) });
+    answer.next = { started: false, reason: 'it was still working', busy: true };
+    set('c', { cron: '*/1 * * * *' });
     clock.advanceTo(at(2026, 10, 10, 7, 33));
     expect(fires).toBe(3);
     expect(logged).toContain('clock c: after its run: no flag');
@@ -456,20 +436,8 @@ describe('schedules', () => {
 
   it('tells its caller nothing of a run skipped for its paused board: a held clock never flags its agent', () => {
     const fired: string[] = [];
-    const db = database();
-    const clock = createFakeClock(START);
-    const schedules = createScheduleHost({
-      db,
-      clock,
-      fire: () => ({ started: true }),
-      afterFire: (firing) => fired.push(firing.id),
-      onChange: () => {},
-      log: () => {},
-    });
-    db.prepare("INSERT INTO board_items (id, kind, zone_id, x, y, width, height, z, data, board_id) VALUES ('c', 'clock', 'z', 0, 0, 256, 76, 1, ?, (SELECT id FROM boards))").run(
-      JSON.stringify(clockData({ cron: '*/1 * * * *' })),
-    );
-    schedules.replan('c');
+    const { db, clock, schedules, set } = scheduler({ afterFire: (firing) => fired.push(firing.id) });
+    set('c', { cron: '*/1 * * * *' });
     db.prepare("UPDATE boards SET paused_at = '2026-10-10T06:31:00.000Z'").run();
 
     clock.advanceTo(at(2026, 10, 10, 7, 40));

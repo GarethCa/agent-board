@@ -6,7 +6,7 @@
 import type { DatabaseSync } from 'node:sqlite';
 import type { AgentHost } from './agents.ts';
 import { agentNoteAuthor } from './agent-notes.ts';
-import type { Point, Size } from './board-layout.ts';
+import { type Point, type Size, zoneCorner } from './board-layout.ts';
 import { boardCaller, isOwnLiveSession, type BoardCallerSources, type BoardConnection } from './board.ts';
 import type { ImageStore } from './image-store.ts';
 import type { ImageSweeper } from './image-sweeper.ts';
@@ -28,6 +28,7 @@ import {
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
 import { createWhiteboardStore, type Applied } from './whiteboard-store.ts';
+import { USER } from './who.ts';
 
 type WhiteboardMethods = Pick<
   DaemonMethods,
@@ -53,7 +54,6 @@ export interface WhiteboardHostOptions extends BoardCallerSources {
 const MIN_REF = 4;
 /** How far apart the whiteboards of one huddle gone are put, so that each one's title shows. */
 const RESCUE_STEP = 48;
-const USER: WhiteboardWho = { kind: 'user' };
 
 export function createWhiteboardHost(options: WhiteboardHostOptions) {
   const { agents, broadcast, call, log } = options;
@@ -112,7 +112,7 @@ export function createWhiteboardHost(options: WhiteboardHostOptions) {
     const tile = agents.get(huddleOf(me) ?? me.sessionId) ?? me;
     return options.placementTurn(tile.zoneId, async () => {
       const spot = await options.place(tile.sessionId, WHITEBOARD_OBJECT_SIZE);
-      await putOnBoard(whiteboard, spot === undefined || spot.huddle ? { zoneId: tile.zoneId, x: 0, y: 0, boardId: tile.boardId } : spot);
+      await putOnBoard(whiteboard, spot === undefined || spot.huddle ? zoneCorner(tile) : spot);
     });
   };
 

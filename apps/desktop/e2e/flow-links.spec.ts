@@ -56,8 +56,18 @@ test('a zone, a queued job and an agent open the flow board on the flow behind t
     const zoneChip = window.getByTestId('zone-flow-chip');
     await goHome();
 
-    // The zone's chip opens the flow board with the step that lands there picked.
+    // Pointing at the zone's tab opens it over the chip, which keeps its place; on the zone selected, the chip is beside it.
     await expect(zoneChip).toContainText('Inbox flow lands here');
+    const chipX = async () => (await settledBox(zoneChip)).x;
+    const atRest = await chipX();
+    const tab = window.getByTestId('zone-tab');
+    await tab.hover({ position: { x: 12, y: 12 } });
+    await expect(tab.locator('.zone-tab-tools')).toHaveCSS('opacity', '1');
+    expect(Math.abs((await chipX()) - atRest)).toBeLessThan(1);
+    await tab.click({ position: { x: 12, y: 12 } });
+    await expect.poll(chipX).toBeGreaterThan(atRest + 1);
+
+    // The chip opens the flow board with the step that lands there picked.
     await zoneChip.click();
     await expect(flowBoard.locator('[data-testid="flow-board-step"][data-picked]')).toHaveAccessibleName('Ask support');
 

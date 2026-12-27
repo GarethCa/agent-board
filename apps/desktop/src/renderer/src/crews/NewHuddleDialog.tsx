@@ -1,4 +1,4 @@
-import { useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
+import { useRef, useState, type ReactNode } from 'react';
 import { Hammer, MessagesSquare, PenLine, Search, Ticket } from 'lucide-react';
 import { DEFAULT_HUDDLE_CHAT_KIND, type LibraryPrefab, type HuddleChatKind, type Zone } from '@agent-board/daemon/protocol';
 import { Button, Choice, Choices, Dialog, ErrorText, Field, Fieldset, Hint, Input, Kbd, Select, Textarea } from '../ui';
@@ -90,12 +90,6 @@ export function NewHuddleDialog({ prefabs, prefab: asked, zones, zone: inZone, s
   const leave = () => {
     if (!busy) onCancel();
   };
-  const submitOnKey = (event: KeyboardEvent<HTMLElement>) => {
-    if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) {
-      event.preventDefault();
-      submit();
-    }
-  };
 
   return (
     <Dialog
@@ -119,6 +113,7 @@ export function NewHuddleDialog({ prefabs, prefab: asked, zones, zone: inZone, s
         event.preventDefault();
         submit();
       }}
+      submitKey="body"
       footer={
         <>
           <Button variant="ghost" disabled={busy} onClick={leave}>
@@ -131,7 +126,7 @@ export function NewHuddleDialog({ prefabs, prefab: asked, zones, zone: inZone, s
         </>
       }
     >
-      <div className="crew-prompt new-huddle" onKeyDown={submitOnKey}>
+      <div className="crew-prompt new-huddle">
         {zones.length === 0 && (
           <div className="crew-prompt-no-zone">
             <Hint>A huddle starts in a zone, and the board has none yet.</Hint>
@@ -217,7 +212,7 @@ export function NewHuddleDialog({ prefabs, prefab: asked, zones, zone: inZone, s
               />
             ))}
           </div>
-          {presets.length === 0 && <Hint>No prefab starts inside a huddle: make one in the crew library.</Hint>}
+          {presets.length === 0 && <Hint>No prefab starts inside a huddle: make one in the Crew library.</Hint>}
           {presets.length > 0 && why('helpers')}
         </Fieldset>
         {error && <ErrorText>{error}</ErrorText>}

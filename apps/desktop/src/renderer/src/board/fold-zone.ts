@@ -6,6 +6,7 @@ import { BOARD_ARRANGE_GAP, zoneRoom } from '@agent-board/daemon/arrange-board';
 import { overlaps, sizedFootprint, type Point, type Rect, type Size } from '@agent-board/daemon/board-layout';
 import { HUMAN_STATUS_BY_STATE } from '@agent-board/daemon/human-status';
 import { drawnZoneSize, type Agent, type ExternalSession, type Shell, type Zone, type ZoneFoldResult, type ZoneUnfoldResult } from '@agent-board/daemon/protocol';
+import { plural } from '@agent-board/daemon/text-words';
 import type { ProjectSummary } from './project-summary';
 import type { TileNodeType } from './tile';
 import { EXTERNAL_NODE_PREFIX, isSessionTile, isZone, layoutOf, type BoardNode } from './tiles';
@@ -157,8 +158,6 @@ export interface FoldToast {
   message: string;
 }
 
-const agentCount = (count: number) => `${count} ${count === 1 ? 'agent' : 'agents'}`;
-
 /**
  * Each agent a fold or an unfold left as it was, with why: "Alpha, as it is mid-turn". The daemon's reason may end in
  * what to do about it, after a colon ("it is mid-turn: finish its turn first"), which a list of several has no room for.
@@ -172,7 +171,7 @@ const leftAs = (left: readonly { name: string; why: string }[]) => left.map(({ n
 export function foldedToast({ zone, paused, kept }: ZoneFoldResult): FoldToast {
   return {
     tone: kept.length > 0 ? 'info' : 'success',
-    message: [`${zone.name} is folded.`, ...(paused.length > 0 ? [`${agentCount(paused.length)} paused.`] : []), ...(kept.length > 0 ? [`Left running: ${leftAs(kept)}.`] : [])].join(' '),
+    message: [`${zone.name} is folded.`, ...(paused.length > 0 ? [`${plural(paused.length, 'agent')} paused.`] : []), ...(kept.length > 0 ? [`Left running: ${leftAs(kept)}.`] : [])].join(' '),
   };
 }
 
@@ -187,9 +186,9 @@ export function unfoldedToast({ zone, woken, asleep }: ZoneUnfoldResult, paused:
     tone: asleep.length > 0 ? 'info' : 'success',
     message: [
       `${zone.name} is unfolded.`,
-      ...(woken.length > 0 ? [`${agentCount(woken.length)} waking.`] : []),
+      ...(woken.length > 0 ? [`${plural(woken.length, 'agent')} waking.`] : []),
       ...(asleep.length > 0 ? [`Still paused: ${leftAs(asleep)}.`] : []),
-      ...(rest > 0 ? [`${agentCount(rest)} ${rest === 1 ? 'stays' : 'stay'} paused until you wake ${rest === 1 ? 'it' : 'them'}.`] : []),
+      ...(rest > 0 ? [`${plural(rest, 'agent')} ${rest === 1 ? 'stays' : 'stay'} paused until you wake ${rest === 1 ? 'it' : 'them'}.`] : []),
     ].join(' '),
   };
 }

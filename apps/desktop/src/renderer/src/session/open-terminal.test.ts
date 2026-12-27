@@ -20,20 +20,13 @@ function hiddenTerminal() {
 }
 
 describe('openTerminal', () => {
-  it('opens the terminal in its element', () => {
-    const { terminal } = hiddenTerminal();
-    const element = {} as HTMLElement;
-    vi.spyOn(console, 'warn').mockImplementation(() => {});
-    openTerminal(terminal, element);
-    expect(terminal.open).toHaveBeenCalledWith(element);
-    vi.restoreAllMocks();
-  });
-
   // The slow path this guards: a terminal in a tab behind another measured every cell again at each redraw.
-  it('holds a hidden terminal from redrawing its rows', () => {
+  it('opens the terminal in its element, and holds a hidden one from redrawing its rows', () => {
     const { terminal, renderer, renderRows } = hiddenTerminal();
     const warn = vi.spyOn(console, 'warn').mockImplementation(() => {});
-    openTerminal(terminal, {} as HTMLElement);
+    const element = {} as HTMLElement;
+    openTerminal(terminal, element);
+    expect(terminal.open).toHaveBeenCalledWith(element);
     renderer.renderRows(0, 23);
     expect(renderRows).not.toHaveBeenCalled();
     expect(warn).not.toHaveBeenCalledWith(expect.stringContaining('hidden-redraw'));

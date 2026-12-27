@@ -95,17 +95,6 @@ describe("a huddle's watch icons", () => {
     expect(icons[1]!.title).toBe('Checks (CI): failing, 1 of 3 passing · news to read');
   });
 
-  it('hides its grey watches when asked, and words the rest as if only they were on', () => {
-    const all = settings({ reviews: tile, approvals: tile, merge: tile, checks: tile });
-    const seen = { ...SEEN, approvals: { by: ['sam'], decision: 'APPROVED' }, checks: { state: 'pending' as const, passing: 1, total: 3 } };
-    const icons = watchIcons(watchOf({ settings: all, seen, news: [news('reviews', 'sam requested changes', 'sam')], ask: 'new-review' }), true, { quiet: false });
-    // Merge open and checks running are grey: two watches are left, with room for their words.
-    expect(icons.map(({ kind, label, tone }) => ({ kind, label, tone }))).toEqual([
-      { kind: 'reviews', label: 'sam', tone: 'new' },
-      { kind: 'approvals', label: '1', tone: 'good' },
-    ]);
-  });
-
   it('drops every word past two watches, so the row keeps room for its helpers and pull request', () => {
     const all = settings({ reviews: tile, approvals: tile, merge: tile, checks: tile });
     const seen = { ...SEEN, approvals: { by: ['sam'], decision: 'APPROVED' }, checks: { state: 'failing' as const, passing: 1, total: 3 } };

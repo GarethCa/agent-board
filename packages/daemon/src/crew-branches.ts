@@ -1,19 +1,24 @@
 // A crew's own branch (ADR-0026). A crew with two or more makers on branches of their own gets a crew branch, in a
 // crew worktree the crew owns, cut from its builder's branch as it starts. Each maker after the builder is cut from it;
 // where makers' work meets (a member that takes the work of two, the next maker, an end) each maker's branch is merged
-// into it with --no-ff. A merge that conflicts is aborted, with the files it was in, for the crew to send back. A ready
+// into it with a merge commit. One that conflicts is not made, and the crew sends back the files it was in. A ready
 // end opens one pull request, of the crew branch. Git is run without a shell, on branch names it resolves to commits, with hooks off (`runGit`),
 // and not at all when the repo's own config names a merge driver or filter.
-import { existsSync, mkdirSync } from 'node:fs';
+import { copyFileSync, existsSync, readFileSync, writeFileSync } from 'node:fs';
 import { dirname } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
 import { createPullRequest, findOwnOpenPullRequest } from '@agent-board/tracker';
 import { changedFiles, samePath } from './crew-worktree.ts';
-import { STOP_AT_REPOS, unsavedReposInside } from './repos-inside.ts';
-import { checkCheckoutConfig, pushBranch, runGit } from './git.ts';
+import { filesToBring, withPrivateCheckout } from './folder-bring.ts';
+import { folderIdAt } from './folder-walk.ts';
+import { checkRefLinks } from './ref-links.ts';
+import { UNSAVED_TIMEOUT_MS, unsavedReposInside } from './repos-inside.ts';
+import { checkCheckoutConfig, filesAt, gitSaid, type GitResult, LOGGED_AS, NOT_UTF8, pushBranch, runGit, WHOLE_INDEX } from './git.ts';
 import type { PrefabLine } from './protocol.ts';
 import { call as trackerCall } from './trackers.ts';
-import { addCheckedWorktree, addWorktree, agentWorktreePath, freeBranchName, freeWorktreePath, neverCheckedOut, removeWorktree, unsavedWork } from './worktrees.ts';
+import { addCheckedWorktree, addWorktree, agentWorktreePath, freeBranchName, freeWorktreePath, gitIsAtLeast, neverCheckedOut, removeWorktree, setUpstream, unsavedWork } from './worktrees.ts';
+import { samePlace } from './worktree-entries.ts';
+import { withHeldIndex } from './worktree-index.ts';
 
 /** A crew's own branch: where it is, and the pull request the crew opened of it, once it has. */
 export interface CrewBranch {
@@ -36,10 +41,10 @@ export interface CrewBranch {
 }
 
 /**
- * What came of merging a maker's branch: merged, with the files it brought in (false: nothing new), the files it
- * conflicted in, the crew worktree's uncommitted files it would touch and so waits on, or why it failed.
+ * What came of merging a maker's branch: merged, with the files it brought in (false: nothing new) and what it says of old
+ * files it `left` beside them, as they could not be deleted or were written to meanwhile; the files it conflicted in, the crew worktree's uncommitted files it would touch and so waits on, or why it failed.
  */
-export type CrewMerge = { merged: false } | { merged: true; files: string[] } | { conflicts: string[] } | { waits: string[] } | { error: string };
+export type CrewMerge = { merged: false } | { merged: true; files: string[]; left?: string } | { conflicts: string[] } | { waits: string[] } | { error: string };
 
 /** Why a removal kept the crew branch: and its worktree too, while that has uncommitted changes. */
 export interface CrewKept {
@@ -56,7 +61,7 @@ export interface CrewBranches {
    */
   cut(repoRoot: string, from: string, at?: CrewBranch): Promise<CrewBranch>;
   /**
-   * Merges the tip of `branch` into the crew branch with a merge commit; one that conflicts is aborted. Uncommitted
+   * Merges the tip of `branch` into the crew branch with a merge commit; one that conflicts touches nothing. Uncommitted
    * changes in files it doesn't touch stay as they were, but unstaged; one in a file it touches makes it wait.
    */
   merge(crew: CrewBranch, branch: string, message: string): Promise<CrewMerge>;
@@ -72,8 +77,164 @@ export interface CrewBranches {
 /** The paths `-z` output lists, as git wrote them: no quotes, no escapes. */
 const zPaths = (stdout: string) => stdout.split('\0').filter((path) => path !== '');
 
-/** The crew branches of a board whose worktrees are made under `worktreesDir`. */
-export function gitCrewBranches(worktreesDir: string): CrewBranches {
+/** The first git whose `merge-tree` merges two commits (`--write-tree`). */
+const MERGE_TREE_GIT = [2, 38] as const;
+const NEEDS_GIT = `a crew's merge needs git ${MERGE_TREE_GIT.join('.')} or later`;
+
+/** How many times as long as a read a step of a merge may take that writes objects or files: some repos are large. */
+const WRITE_TIMES = 10;
+
+/** Git in a crew worktree, its files taken to be there whatever its config names: `said` is what a call that failed printed, or that it took too long. */
+interface CrewGit {
+  read(args: readonly string[], env?: Record<string, string>): Promise<CrewGitResult>;
+  /** For one that writes objects or files, which may take `WRITE_TIMES` as long. */
+  write(args: readonly string[], env?: Record<string, string>): Promise<CrewGitResult>;
+  /** How long a read may take, and a write. */
+  readMs: number;
+  writeMs: number;
+}
+
+type CrewGitResult = GitResult & { said: string };
+
+/** Whether git was ended before it could answer, which is no "no". */
+const tooLate = ({ exitCode }: CrewGitResult) => exitCode === null;
+
+function crewGit(folder: string, readMs: number): CrewGit {
+  const writeMs = readMs * WRITE_TIMES;
+  const within = (timeoutMs: number) => async (args: readonly string[], env?: Record<string, string>) => {
+    const result = await runGit(folder, [filesAt(folder), ...args], timeoutMs, env);
+    return { ...result, said: result.ok ? '' : gitSaid(result, timeoutMs) };
+  };
+  return { read: within(readMs), write: within(writeMs), readMs, writeMs };
+}
+
+/** A merge commit the crew's branch, at `from`, is to go to. */
+interface MadeMerge {
+  from: string;
+  to: string;
+}
+
+/**
+ * Merges the commit `tip` into the crew branch's as a commit no branch is at yet, by git's own merge (`merge-tree`) with
+ * the environment `env`; or the files it conflicts in. It writes only objects. `git merge` writes a file in the shared
+ * `.git` for each step it takes (`MERGE_MSG`, the index, `ORIG_HEAD`), through a link an agent puts there meanwhile.
+ */
+async function mergeCommit(crew: CrewBranch, git: CrewGit, tip: string, message: string, env: Record<string, string>): Promise<MadeMerge | { conflicts: string[] } | { error: string }> {
+  const head = await git.read(['rev-parse', '--verify', '--quiet', `refs/heads/${crew.branch}^{commit}`]);
+  if (!head.ok) return { error: head.said === '' ? `there is no commit on ${crew.branch}` : head.said };
+  const from = head.stdout;
+  const merged = await git.write(['merge-tree', '--write-tree', '--name-only', '--no-messages', '-z', from, tip], env);
+  // The merge's tree, then each file it conflicts in: exit code 1 for any.
+  const [tree = '', ...conflicts] = zPaths(merged.stdout);
+  if (merged.exitCode === 1 && conflicts.length > 0) return { conflicts };
+  if (!merged.ok) {
+    const old = merged.exitCode !== 1 && !(await gitIsAtLeast(crew.worktree, MERGE_TREE_GIT, git.readMs));
+    return { error: old ? NEEDS_GIT : merged.said || 'it conflicts, in no file git names' };
+  }
+  // The user is its author, and the board its committer, as in its branch's log.
+  const commit = await git.write(['commit-tree', '--no-gpg-sign', '-p', from, '-p', tip, '-m', message, tree], LOGGED_AS);
+  return commit.ok ? { from, to: commit.stdout } : { error: commit.said };
+}
+
+/**
+ * Brings the files of the crew worktree, and the index `env` names (a copy of its own), from the commit `from`, where both
+ * are, to the commit `to`. Git checks the files that differ out in a folder of the daemon's own, and `filesToBring` puts them
+ * in the crew worktree: git's checkout there would follow a link an agent swaps in for a folder meanwhile. Throws, with the
+ * files as they were, when one there is in the way, somebody saves one meanwhile, or one can't be brought; or says what is
+ * not. Resolves to what it says of old files it could not delete, if any.
+ */
+async function changeFiles(crew: CrewBranch, git: CrewGit, from: string, to: string, env: Record<string, string>): Promise<string> {
+  const must = async (args: string[], extraEnv: Record<string, string> = {}) => {
+    const done = await git.write([...WHOLE_INDEX, ...args], { ...env, ...extraEnv });
+    if (!done.ok) throw new Error(`could not merge into its files: ${done.said || done.stdout}`);
+    return done.stdout;
+  };
+  const id = folderIdAt(crew.worktree);
+  if (id === undefined) throw new Error('its crew worktree is not a folder');
+  return withPrivateCheckout(async ({ made, index, lists }) => {
+    copyFileSync(env.GIT_INDEX_FILE!, index);
+    const names = async (filter: string) => zPaths(await must(['diff', '--name-only', '--no-renames', `--diff-filter=${filter}`, '-z', from, to]));
+    const gone = await names('D');
+    // The process that brings them goes into a folder, and is told what to delete, by a name that is text.
+    const unread = [...gone, ...(await names('d')).map((path) => dirname(path))].find((path) => path.includes(NOT_UTF8));
+    if (unread !== undefined) throw new Error(`could not merge into its files: the name of ${unread} isn't UTF-8`);
+    // There no file is in its way, so it checks out those that differ, and no others.
+    await must([filesAt(made), 'read-tree', '-m', '-u', from, to], { GIT_INDEX_FILE: index });
+    const files = filesToBring(crew.worktree, id, { made, gone, lists }, git.writeMs);
+    // Before the trial, so what is saved after it is seen to have changed, and stops this.
+    await files.look();
+    await refreshIndex(git, env);
+    // As a trial, last of all, so a file in the way has it refused with nothing touched.
+    await must(['read-tree', '--dry-run', '-m', '-u', from, to]);
+    // The index that checkout wrote, which leaves out what a sparse checkout does. Before the files, as this too can fail.
+    copyFileSync(index, env.GIT_INDEX_FILE!);
+    const left = await files.put().catch((error: Error & { changed?: boolean }) => {
+      throw new Error(`could not merge into its files${error.changed === false ? '' : ', some of which may be changed by now'}: ${error.message}`);
+    });
+    await refreshIndex(git, env);
+    return left;
+  });
+}
+
+/** Brings the index `env` names to `commit`, leaving the crew worktree's files as they are, and has it know those that match. */
+async function resetIndex(git: CrewGit, commit: string, env: Record<string, string>): Promise<void> {
+  const reset = await git.write([...WHOLE_INDEX, 'read-tree', '--reset', commit], env);
+  if (!reset.ok) throw new Error(`could not bring its crew worktree's index to ${commit}: ${reset.said}`);
+  await refreshIndex(git, env);
+}
+
+/** Has the index `env` names know the files that match it. Git's exit code says only whether some file doesn't. */
+const refreshIndex = (git: CrewGit, env: Record<string, string>) => git.write([...WHOLE_INDEX, 'update-index', '-q', '--refresh'], env);
+
+/**
+ * Brings the crew worktree's files, its index and its branch to a merge made (`mergeCommit`), in that order: git writes the
+ * index `env` names, a copy, which `put` puts in place. The branch moves last, so a daemon stopped part way leaves the merge
+ * in no commit, its files changed and perhaps staged, which the next merge that touches them waits for: an index left behind
+ * the branch would undo the merge in the next commit made there. `look` is the last look for a link before index and branch
+ * are written. Throws with files, branch and index as they were when any of it fails; or says so, when some were changed and
+ * not put back. Resolves to what `changeFiles` does.
+ */
+async function moveTo(
+  crew: CrewBranch,
+  git: CrewGit,
+  { from, to }: MadeMerge,
+  { env, put, look }: { env: { GIT_INDEX_FILE: string }; put: () => Promise<void>; look: () => Promise<{ error: string } | undefined> },
+): Promise<string> {
+  const own = `refs/heads/${crew.branch}`;
+  const copy = env.GIT_INDEX_FILE;
+  const before = existsSync(copy) ? readFileSync(copy) : undefined;
+  // Git merges into no index that differs from HEAD: what an agent staged is unstaged, its files left as they are.
+  await resetIndex(git, from, env);
+  const left = await changeFiles(crew, git, from, to, env);
+  let isPut = false;
+  try {
+    // Again, as all that took a while.
+    const link = await look();
+    if (link !== undefined) throw new Error(link.error);
+    await put();
+    isPut = true;
+    // Its own ref, never one that names another by now; and only from the commit merged into.
+    const moved = await git.write(['update-ref', '--no-deref', '-m', 'merge: made by agent-board', own, to, from], env);
+    // One ended for taking too long may have moved it by then.
+    if (!moved.ok && (await git.read(['rev-parse', '--verify', '--quiet', own])).stdout !== to) throw new Error(`could not move ${crew.branch}: ${moved.said}`);
+    return left;
+  } catch (error) {
+    const why = [(error as Error).message, left];
+    try {
+      why.push(await changeFiles(crew, git, to, from, env));
+      if (isPut) {
+        if (before !== undefined) writeFileSync(copy, before);
+        await put();
+      }
+    } catch (back) {
+      why.push(`and its files and index could not be put back: ${(back as Error).message}`);
+    }
+    throw new Error(why.filter((each) => each !== '').join('; '), { cause: error });
+  }
+}
+
+/** The crew branches of a board whose worktrees are made under `worktreesDir`. A read of a merge may take `timeoutMs`, and a write `WRITE_TIMES` that. */
+export function gitCrewBranches(worktreesDir: string, timeoutMs = UNSAVED_TIMEOUT_MS): CrewBranches {
   const place = async (repoRoot: string, from: string): Promise<CrewBranch> => {
     const branch = await freeBranchName(repoRoot, `${from}-crew`);
     return { repoRoot, branch, worktree: freeWorktreePath(agentWorktreePath(worktreesDir, repoRoot, branch)) };
@@ -82,19 +243,20 @@ export function gitCrewBranches(worktreesDir: string): CrewBranches {
     place,
 
     async cut(repoRoot, from, at) {
+      // Said now, not at the first merge, when its makers' work is done.
+      if (!(await gitIsAtLeast(repoRoot, MERGE_TREE_GIT, timeoutMs))) throw new Error(NEEDS_GIT);
       const crew = at ?? (await place(repoRoot, from));
       if (existsSync(crew.worktree)) {
         const head = await runGit(crew.worktree, ['symbolic-ref', '--quiet', '--short', 'HEAD']);
         if (!head.ok || head.stdout !== crew.branch) throw new Error(`${crew.worktree} is there already, and isn't the crew branch ${crew.branch}`);
         // One made but never checked out (the daemon stopped between the two) is checked out again, below, not taken up.
         if (!(await neverCheckedOut(crew.worktree))) return crew;
-        const removed = await runGit(repoRoot, ['worktree', 'remove', '--force', crew.worktree]);
-        if (!removed.ok) throw new Error(`its crew worktree ${crew.worktree} was never checked out, and won't be removed: ${removed.stderr}`);
       }
+      // That one goes, and so does the repo's entry for one whose folder is gone: it holds the path and the branch.
+      await removeWorktree(repoRoot, crew.worktree, crew.branch, true);
       const cut = await runGit(repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${crew.branch}^{commit}`]);
       if (cut.ok) {
-        await runGit(repoRoot, ['worktree', 'prune']);
-        mkdirSync(dirname(crew.worktree), { recursive: true });
+        await checkRefLinks(repoRoot, [`refs/heads/${crew.branch}`]);
         // By its short name, a slug made here from a branch's (never an option), so git checks the branch out, not detached.
         await addCheckedWorktree(repoRoot, crew.worktree, [crew.worktree, crew.branch]).catch((error: Error) => {
           throw new Error(`could not check out its crew branch ${crew.branch} again: ${error.message}`);
@@ -106,22 +268,36 @@ export function gitCrewBranches(worktreesDir: string): CrewBranches {
     },
 
     async merge(crew, branch, message) {
-      const tip = await runGit(crew.repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]);
-      if (!tip.ok) return { error: `there is no branch ${branch} to merge` };
+      const git = crewGit(crew.worktree, timeoutMs);
+      const tip = await git.read(['rev-parse', '--verify', '--quiet', `refs/heads/${branch}^{commit}`]);
+      if (!tip.ok) return { error: tip.said === '' ? `there is no branch ${branch} to merge` : `could not read the branch ${branch}: ${tip.said}` };
+      const own = `refs/heads/${crew.branch}`;
+      const linked = async (): Promise<{ error: string } | undefined> => {
+        // The merge goes to what HEAD names there, which an agent may have changed, or made name another branch in turn.
+        const on = await git.read(['rev-parse', '--symbolic-full-name', 'HEAD']);
+        if (!on.ok) return { error: `could not read which branch its crew worktree is on: ${on.said}` };
+        if (on.stdout !== own) return { error: `its crew worktree is on ${on.stdout === 'HEAD' ? 'no branch' : on.stdout}, not on its crew branch ${crew.branch}` };
+        return checkRefLinks(crew.worktree, [own], { timeoutMs }).then(() => undefined, (error: Error) => ({ error: error.message }));
+      };
+      const link = await linked();
+      if (link !== undefined) return link;
+      // As its config has it, so not by `git`, which says where they are.
+      const top = await runGit(crew.worktree, ['rev-parse', '--show-toplevel'], timeoutMs);
+      if (!top.ok) return { error: `could not read where git keeps its crew worktree's files: ${gitSaid(top, timeoutMs)}` };
+      if (!samePlace(top.stdout, crew.worktree)) return { error: `the config of its crew worktree has git keep its files in ${top.stdout} (core.worktree)` };
       // A merge driver or filter the repo's own config names would run as the board, on files a maker's branch picks.
       // Its git then runs with the pins the check gives, so a key written since can't name one either.
-      const checked = await checkCheckoutConfig(crew.worktree, 'merge', { trees: ['HEAD', tip.stdout], worktree: true });
+      const checked = await checkCheckoutConfig(crew.worktree, 'merge', { trees: ['HEAD', tip.stdout], worktree: true }, process.env, timeoutMs);
       if ('refused' in checked) return { error: checked.refused };
       const { env } = checked;
       // What the config came to name since the check comes before any other reason: its program may have run.
       const failed = async (why: string) => ({ error: (await checked.after()) ?? why });
-      // A merge left half-done (the daemon stopped between a conflict and its abort) is no one's now: it goes first.
-      const mergeHead = () => runGit(crew.worktree, ['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']);
-      if ((await mergeHead()).ok) {
-        const aborted = await runGit(crew.worktree, ['merge', '--abort'], undefined, env);
-        if (!aborted.ok) return failed(`its crew worktree is mid-merge, and that merge wouldn't abort: ${aborted.stderr}`);
-      }
-      const done = await runGit(crew.worktree, ['merge-base', '--is-ancestor', tip.stdout, 'HEAD']);
+      // The board's own merges leave none half-done: this is somebody's, to finish or to undo.
+      const midMerge = await git.read(['rev-parse', '--verify', '--quiet', 'MERGE_HEAD']);
+      if (tooLate(midMerge)) return failed(`could not read whether its crew worktree is in the middle of a merge: ${midMerge.said}`);
+      if (midMerge.ok) return failed('its crew worktree is in the middle of another merge: finish that one there, or undo it with git merge --abort');
+      const done = await git.read(['merge-base', '--is-ancestor', tip.stdout, 'HEAD']);
+      if (tooLate(done)) return failed(`could not read whether ${branch} is merged: ${done.said}`);
       if (done.ok) return { merged: false };
       let dirty: string[];
       try {
@@ -129,35 +305,29 @@ export function gitCrewBranches(worktreesDir: string): CrewBranches {
       } catch (error) {
         return { error: `could not read its crew worktree's status: ${(error as Error).message}` };
       }
-      const base = await runGit(crew.worktree, ['merge-base', 'HEAD', tip.stdout]);
-      const touched = await runGit(crew.worktree, ['diff', '--name-only', '--no-renames', '-z', base.ok ? base.stdout : '4b825dc642cb6eb9a060e54bf8d69288fbee4904', tip.stdout], undefined, env);
-      if (!touched.ok) return failed(`could not read what ${branch} changes: ${touched.stderr}`);
+      const base = await git.read(['merge-base', 'HEAD', tip.stdout]);
+      if (tooLate(base)) return failed(`could not read where ${branch} left its crew branch: ${base.said}`);
+      const touched = await git.read(['diff', '--name-only', '--no-renames', '-z', base.ok ? base.stdout : '4b825dc642cb6eb9a060e54bf8d69288fbee4904', tip.stdout], env);
+      if (!touched.ok) return failed(`could not read what ${branch} changes: ${touched.said}`);
       const files = zPaths(touched.stdout);
       const brought = new Set(files.map(samePath));
       const waits = dirty.filter((path) => brought.has(samePath(path)));
       if (waits.length > 0) return { waits };
-      // A merge refuses an index that differs from HEAD: what an agent staged is unstaged, its files left as they are.
-      const staged = await runGit(crew.worktree, ['diff', '--cached', '--quiet']);
-      if (!staged.ok) {
-        const unstaged = await runGit(crew.worktree, ['reset', '--quiet'], undefined, env);
-        if (!unstaged.ok) return failed(`could not unstage its crew worktree's index: ${unstaged.stderr}`);
+      const made = await mergeCommit(crew, git, tip.stdout, message, env);
+      if ('error' in made) return failed(`could not merge ${branch}: ${made.error}`);
+      if ('conflicts' in made) {
+        const changed = await checked.after();
+        return changed === undefined ? made : { error: changed };
       }
-      const merged = await runGit(crew.worktree, ['merge', '--no-ff', '--no-edit', '--no-verify', '--no-gpg-sign', '-m', message, tip.stdout], undefined, env);
+      let left: string;
+      try {
+        left = await withHeldIndex(crew.repoRoot, crew.worktree, (index) => moveTo(crew, git, made, { env: { ...env, ...index.env }, put: index.put, look: linked }), timeoutMs);
+      } catch (error) {
+        return failed((error as Error).message);
+      }
       const changed = await checked.after();
-      if (changed !== undefined) {
-        // Fetching nothing now: that would run the program the config came to name. The files it puts back were checked out here.
-        if (!merged.ok && (await mergeHead()).ok) await runGit(crew.worktree, ['merge', '--abort'], undefined, { ...env, GIT_NO_LAZY_FETCH: '1' });
-        return { error: merged.ok ? `${branch} merged, but ${changed}` : changed };
-      }
-      if (merged.ok) return { merged: true, files };
-      const why = merged.stderr || merged.stdout;
-      // A merge git refused before it began (a file in the way) left nothing to abort.
-      if (!(await mergeHead()).ok) return { error: why };
-      const unmerged = await runGit(crew.worktree, ['diff', '--name-only', '--diff-filter=U', STOP_AT_REPOS], undefined, env);
-      const conflicts = unmerged.ok ? unmerged.stdout.split('\n').filter((file) => file !== '') : [];
-      const aborted = await runGit(crew.worktree, ['merge', '--abort'], undefined, env);
-      if (!aborted.ok) return { error: `the merge of ${branch} failed (${why}), and so did its abort: ${aborted.stderr}` };
-      return conflicts.length > 0 ? { conflicts } : { error: why };
+      if (changed !== undefined) return { error: `${branch} merged, but ${[changed, left].filter((each) => each !== '').join('; ')}` };
+      return { merged: true, files, ...(left !== '' && { left }) };
     },
 
     async remove(crew, keepBranch) {
@@ -171,8 +341,9 @@ export function gitCrewBranches(worktreesDir: string): CrewBranches {
         return { why: `its crew worktree ${crew.worktree} has uncommitted changes in ${files}, so the worktree is kept too: commit or drop them, then remove it`, worktree: true };
       }
       const unsaved = keepBranch ? undefined : await unsavedWork(crew.repoRoot, crew.worktree, crew.branch);
-      await removeWorktree(crew.repoRoot, crew.worktree, crew.branch, keepBranch || unsaved !== undefined);
-      return unsaved === undefined ? undefined : { why: unsaved, worktree: false };
+      let why = unsaved;
+      await removeWorktree(crew.repoRoot, crew.worktree, crew.branch, keepBranch || unsaved !== undefined, { onBranchKept: (kept) => (why = `git can't delete it: ${kept}`) });
+      return why === undefined ? undefined : { why, worktree: false };
     },
 
     uncommitted: changedFiles,
@@ -202,9 +373,14 @@ export async function openCrewPullRequest(
   const tip = await runGit(crew.worktree, ['rev-parse', '--verify', '--quiet', `refs/heads/${crew.branch}^{commit}`]);
   if (!tip.ok) throw new Error(`could not push ${crew.branch}: ${tip.stderr.trim() || 'there is no such branch'}`);
   const commit = tip.stdout.trim();
+  // Git notes what it pushed in the branch's remote-tracking ref.
+  await checkRefLinks(crew.worktree, [`refs/remotes/origin/${crew.branch}`]).catch((error: Error) => {
+    throw new Error(`could not push ${crew.branch}: ${error.message}`);
+  });
   const pushed = await pushBranch(crew.worktree, 'origin', commit, crew.branch);
   if (!pushed.ok) throw new Error(`could not push ${crew.branch}: ${pushed.stderr}`);
-  await runGit(crew.worktree, ['branch', `--set-upstream-to=origin/${crew.branch}`, crew.branch]);
+  // Only for the `git push` of whoever works in it, so one that can't be set holds nothing up.
+  await setUpstream(crew.worktree, crew.branch);
   // One open at that commit is the crew's: a daemon that stopped after opening it, before saving it, opened it, or the
   // builder did, on a branch it shares. One of the same name from a fork may be anyone's. GitHub takes a moment to show
   // a push on a pull request already open, so the repo's own at another commit is looked at again.

@@ -1,5 +1,5 @@
 import { execFile } from 'node:child_process';
-import { closeSync, openSync, unlinkSync } from 'node:fs';
+import { closeSync, openSync } from 'node:fs';
 import { cpus, homedir } from 'node:os';
 import { isAbsolute, join } from 'node:path';
 import {
@@ -20,9 +20,11 @@ import {
 } from './protocol.ts';
 import type { BoardConnection } from './orchestrator-types.ts';
 import { finiteNumberParam, invalidParams, oneOf, paramsObject, stringParam } from './params.ts';
+import { unlinkQuietly } from './quiet-files.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import { createSimulatorFallback } from './simulator-fallback.ts';
 import { createSimulatorHost } from './simulator-host.ts';
+import { setTimeout as sleep } from 'node:timers/promises';
 
 /**
  * Xcode's simulators: listed, booted and shut down with `simctl`, their screens streamed by the stream host
@@ -133,8 +135,6 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
   let refreshKept = 0;
   /** Device Hub's flag for each booted device, read once a boot and again by `simulators.list`. */
   const deviceHubs = new Map<string, boolean | null>();
-  /** Devices this daemon booted, until they are seen shut down. */
-  const bootedHere = new Set<string>();
   /** Who drove each device last, until it is seen shut down. */
   const drivers = new Map<string, SimulatorDriver>();
   /** The boot or shutdown this daemon has under way per device, shown until `simctl list` catches up. */
@@ -202,7 +202,6 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
         stream,
         streamUrl: stream === 'live' ? hostUrl(device.udid) : null,
         viewOnly,
-        bootedHere: bootedHere.has(device.udid),
         ...(driver === undefined ? {} : { lastDriver: driver }),
       };
     }),
@@ -272,7 +271,6 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
       setDevices(next);
       const booted = new Set(next.filter((device) => device.state === 'booted' || device.state === 'booting').map((device) => device.udid));
       for (const udid of [...deviceHubs.keys()]) if (!booted.has(udid)) deviceHubs.delete(udid);
-      for (const udid of [...bootedHere]) if (!booted.has(udid)) bootedHere.delete(udid);
       for (const udid of [...drivers.keys()]) if (!booted.has(udid)) drivers.delete(udid);
       for (const [udid, hub] of hubs) deviceHubs.set(udid, hub);
       for (const device of next) device.deviceHub = device.state === 'booted' ? (deviceHubs.get(device.udid) ?? null) : null;
@@ -394,11 +392,9 @@ export function createSimulators(options: SimulatorsOptions): Simulators {
         await refresh(udid).catch(publish);
         throw new RpcMethodError(SIMULATOR_ERROR.failed, `simctl ${change} failed: ${lastLine(done.stderr)}`);
       }
-      if (change === 'boot' && done.ok) bootedHere.add(udid);
       if (reached) settle(udid, settled);
     }
     if (change === 'shutdown') {
-      bootedHere.delete(udid);
       await letGo(udid);
     }
     try {
@@ -605,7 +601,7 @@ const TURNED_RIGHT: Record<SimulatorOrientation, SimulatorOrientation> = {
 };
 
 /** `input` as serve-sim's WebSocket takes it: a tag byte, then JSON. A turn goes as the rotate it comes to. */
-export function encodeInput(input: Exclude<SimulatorInput, { kind: 'turn' }>): Uint8Array<ArrayBuffer> {
+function encodeInput(input: Exclude<SimulatorInput, { kind: 'turn' }>): Uint8Array<ArrayBuffer> {
   const [tag, body] = ((): [number, object] => {
     switch (input.kind) {
       case 'touch':
@@ -680,7 +676,7 @@ function openInputChannel(base: string, readyMs: number, ended: () => void): Inp
       } catch {
         // Not answering yet: ask again.
       }
-      await new Promise((resolve) => setTimeout(resolve, CONFIG_POLL_MS));
+      await sleep(CONFIG_POLL_MS);
     }
   })();
 
@@ -770,14 +766,6 @@ function claimFile(folder: string, base: string): string {
         throw new RpcMethodError(SIMULATOR_ERROR.failed, `Can't save a screenshot in ${folder}: ${(error as Error).message}`);
       }
     }
-  }
-}
-
-function unlinkQuietly(path: string): void {
-  try {
-    unlinkSync(path);
-  } catch {
-    // Gone already.
   }
 }
 

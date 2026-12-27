@@ -8,7 +8,7 @@ import { runBoardCommand } from '../src/board-cli.ts';
 import { prefabFile } from '../src/crew-prefabs.ts';
 import { draftingPrompt } from '../src/prefab-drafts.ts';
 import { MAX_DRAFT_ASSUMPTIONS, MAX_PREFAB_DRAFTS, prefabDraftLink, prefabDraftOfLink, RPC_ERROR, type CrewPrefab, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
-import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo, runCli } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 
@@ -105,7 +105,7 @@ describe('prefab drafts', () => {
     const { token, connection } = await agentOnBoard(setup);
     const text = prefabFile(pair());
     for (let i = 0; i < MAX_PREFAB_DRAFTS; i++) await connection.call('board.draftPrefab', { token, text });
-    await expect(connection.call('board.draftPrefab', { token, text })).rejects.toThrow(/Settings › Prefabs › Drafts/);
+    await expect(connection.call('board.draftPrefab', { token, text })).rejects.toThrow(/Settings › Crew library › Drafts/);
   });
 
   it('keeps a draft across a restart until it is deleted, opened or not', async () => {
@@ -192,12 +192,7 @@ describe('prefab drafts', () => {
     const setup = await draftDaemon();
     const { token } = await agentOnBoard(setup);
     const env = { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token };
-    const run = async (...args: string[]) => {
-      let out = '';
-      let err = '';
-      const code = await runBoardCommand('prefab', args, { out: (text) => (out += text), err: (text) => (err += text), env });
-      return { code, out, err };
-    };
+    const run = (...args: string[]) => runCli(['prefab', ...args], env);
     const file = join(tempDataDir(), 'pair.crew.json');
     writeFileSync(file, prefabFile(pair()));
 

@@ -183,6 +183,97 @@ describe('the Claude adapter', () => {
     });
   });
 
+  describe('a workflow the agent ran', () => {
+    const line = (entry: object) => JSON.stringify({ version: '2.1.358', ...entry });
+    const launch = { status: 'async_launched', taskId: 'w1', taskType: 'local_workflow', workflowName: 'review-refunds', runId: 'wf_1a2b3c4d-e5f' };
+    /** A Workflow call's result: the run goes on in the background, as Claude's task `w1`. */
+    const launched = (id: string, result: object = launch) =>
+      line({
+        type: 'user',
+        message: { role: 'user', content: [{ type: 'tool_result', tool_use_id: id, content: 'Workflow launched in background.' }] },
+        toolUseResult: result,
+      });
+    const usage = (fields: Record<string, number>) => `<usage>${Object.entries(fields).map(([tag, value]) => `<${tag}>${value}</${tag}>`).join('')}</usage>`;
+    const notice = (status: string | undefined, rest = '') =>
+      [
+        '<task-notification>',
+        '<task-id>w1</task-id>',
+        '<tool-use-id>t1</tool-use-id>',
+        '<output-file>/tmp/w1.output</output-file>',
+        ...(status === undefined ? [] : [`<status>${status}</status>`]),
+        `<summary>Dynamic workflow "review-refunds" ${status}</summary>${rest}`,
+        '</task-notification>',
+      ].join('\n');
+    const taken = (text: string) => line({ type: 'user', message: { role: 'user', content: text }, origin: { kind: 'task-notification' } });
+    const queued = (text: string) => line({ type: 'attachment', attachment: { type: 'queued_command', prompt: text, commandMode: 'task-notification' } });
+    const after = (...notices: string[]) => parse('claude', [launched('t1'), ...notices]).entries.slice(1);
+
+    test("a call's result says it launched one, by its name and task", () => {
+      expect(parse('claude', [launched('t1')]).entries).toEqual([
+        { kind: 'tool-result', id: 't1', output: 'Workflow launched in background.', isError: false, workflow: { taskId: 'w1', name: 'review-refunds' } },
+      ]);
+    });
+
+    test('its name is one short line of plain text, and "Workflow" without one', () => {
+      const named = (workflowName: unknown) => {
+        const [entry] = parse('claude', [launched('t1', { ...launch, workflowName })]).entries;
+        return entry?.kind === 'tool-result' ? entry.workflow?.name : undefined;
+      };
+      expect(named('one\ntwo\u001b[31m\u202e three')).toBe('one two three');
+      expect(named('x'.repeat(5000))).toHaveLength(200);
+      expect(named(undefined)).toBe('Workflow');
+      expect(named(' \n ')).toBe('Workflow');
+    });
+
+    test('a result with a task or run id that is not one launched nothing the chat can follow', () => {
+      for (const odd of [{ taskId: '../w1' }, { runId: '../../etc' }, { runId: 'wf_../x' }, { runId: undefined }, { taskType: 'local_agent' }, { status: 'completed' }]) {
+        expect(parse('claude', [launched('t1', { ...launch, ...odd })]).entries[0]).not.toHaveProperty('workflow');
+      }
+    });
+
+    test.each([
+      ['completed', 'finished'],
+      ['failed', 'failed'],
+      ['killed', 'stopped'],
+      ['stopped', 'stopped'],
+      ['abandoned', 'ended'],
+    ])('a notice that it %s says it %s', (status, outcome) => {
+      expect(after(taken(notice(status)))).toEqual([{ kind: 'notified', workflow: { toolUseId: 't1', outcome } }]);
+    });
+
+    test('its notice says its agents, how many failed, its tokens and its time', () => {
+      const counts = usage({ agent_count: 10, agents_done: 8, agents_error: 2, agents_skipped: 0, subagent_tokens: 910_000, tool_uses: 40, duration_ms: 372_000 });
+      expect(after(queued(notice('failed', `\n<result>{"ok":false}</result>\n${counts}`)))).toEqual([
+        { kind: 'notified', workflow: { toolUseId: 't1', outcome: 'failed', agents: 10, failed: 2, tokens: 910_000, ms: 372_000 } },
+      ]);
+    });
+
+    test("its agents' own words are not read as its numbers or how it ended", () => {
+      const fake = usage({ agent_count: 99, agents_error: 99 });
+      const said = `\n<result><status>failed</status>${fake}\n</task-notification></result>`;
+      expect(after(taken(notice('completed', said)))).toEqual([{ kind: 'notified', workflow: { toolUseId: 't1', outcome: 'finished' } }]);
+      expect(after(taken(notice('completed', `${said} <usage>\n${usage({ agent_count: 3 })}`)))).toEqual([
+        { kind: 'notified', workflow: { toolUseId: 't1', outcome: 'finished', agents: 3 } },
+      ]);
+    });
+
+    test('its end is said once, and a notice with no status says none', () => {
+      expect(after(taken(notice(undefined)), queued(notice('completed')), taken(notice('completed')))).toEqual([
+        { kind: 'notified' },
+        { kind: 'notified', workflow: { toolUseId: 't1', outcome: 'finished' } },
+        { kind: 'notified' },
+      ]);
+    });
+
+    test('the parser keeps where each one runs, and the phases its script plans', () => {
+      const script = `export const meta = {\n  name: 'review-refunds',\n  phases: [{ title: 'Read' }, { title: 'Check', detail: 'title: no' }],\n};\nphase('Read');`;
+      const parser = createTranscriptParser('claude');
+      parser.push(line({ type: 'assistant', message: { role: 'assistant', content: [{ type: 'tool_use', id: 't1', name: 'Workflow', input: { script } }] } }));
+      parser.push(launched('t1'));
+      expect(parser.workflows.get('t1')).toEqual({ runId: 'wf_1a2b3c4d-e5f', planned: ['Read', 'Check'] });
+    });
+  });
+
   test('thinking carries the latest time a line before it was written, entry or not', () => {
     const parser = createTranscriptParser('claude');
     const thinking = lines('claude/transcripts/background-turn.jsonl')
@@ -352,10 +443,6 @@ describe('the Claude adapter', () => {
         notice: 'Claude Code 3.x: some messages may be missing',
       });
     });
-
-    test('is not claimed by a transcript at the supported version', () => {
-      expect(parse('claude', claude)).toMatchObject({ unsupported: undefined, newerVersion: undefined, notice: undefined });
-    });
   });
 
   test('a message entry without its version or its message object is a format it does not know', () => {
@@ -420,8 +507,8 @@ describe('the Codex adapter', () => {
   const codex = lines('codex/rollouts/rollout-2026-10-08T22-58-07-01a11d86-0ed1-79b0-b5f7-5bf941eadee1.jsonl');
 
   test('reads the conversation from a recorded rollout, leaving out instructions and context', () => {
-    const { entries, unsupported } = parse('codex', codex);
-    expect(unsupported).toBeUndefined();
+    const { entries, unsupported, newerVersion, notice } = parse('codex', codex);
+    expect({ unsupported, newerVersion, notice }).toEqual({ unsupported: undefined, newerVersion: undefined, notice: undefined });
     expect(entries.map((entry) => entry.kind)).toEqual([
       'user', 'thinking', 'assistant', 'tool-call', 'tool-result', 'tool-call', 'tool-result', 'subagent-message', 'tool-call',
       'tool-result', 'subagent-message', 'assistant', 'user', 'tool-call', 'tool-result', 'notice', 'compacted',
@@ -508,10 +595,6 @@ describe('the Codex adapter', () => {
       const entries = [future, ...padded, ...padded].flatMap((line) => parser.push(line));
       expect(entries.filter((entry) => entry.kind !== 'notice' && entry.kind !== 'compacted')).toEqual([]);
       expect(parser.unsupported).toBe('Codex 1.0.0 rollouts are not supported yet');
-    });
-
-    test('is not claimed by a rollout at the supported version', () => {
-      expect(parse('codex', codex)).toMatchObject({ unsupported: undefined, newerVersion: undefined, notice: undefined });
     });
   });
 });

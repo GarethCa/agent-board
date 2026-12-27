@@ -6,7 +6,7 @@ import { hasFlag, listFlag, parseArgs, stringFlag, type FlagSpec } from './args.
 import { ConfigError, mergeHooks, parseHooksJson, readHooksFile, validateMatchers, type HooksConfig } from './hooks.ts';
 import { appendJsonl, readJsonlFile } from './jsonl.ts';
 import { parseClaudeMcpConfig, type McpServerConfig } from './mcp.ts';
-import type { BackgroundReport, ConversationMessage, Dialect, Invocation, Transcript } from './session.ts';
+import type { BackgroundReport, ConversationMessage, Dialect, Invocation, Transcript, WorkflowLaunchCall } from './session.ts';
 import { toolOutput } from './tool-output.ts';
 
 const FLAGS: FlagSpec = {
@@ -116,11 +116,7 @@ function authStatus(env: NodeJS.ProcessEnv): Invocation {
 function mcpConfigFlags(values: string[], env: NodeJS.ProcessEnv): Record<string, McpServerConfig> {
   return Object.assign(
     {},
-    ...values.map((value) => {
-      if (value.trim().startsWith('{')) return parseClaudeMcpConfig(value, '--mcp-config', env);
-      if (!existsSync(value)) throw new ConfigError(`--mcp-config file not found: ${value}`);
-      return parseClaudeMcpConfig(readFileSync(value, 'utf8'), value, env);
-    }),
+    ...values.map((value) => parseClaudeMcpConfig(...jsonOrFile('--mcp-config', value), env)),
   );
 }
 
@@ -151,10 +147,14 @@ function statusLineOf(settings: string | undefined, rateLimits: () => Record<str
 
 /** `--settings` takes inline JSON or a file path. */
 function settingsFlagHooks(value: string | undefined): HooksConfig | undefined {
-  if (value === undefined) return undefined;
-  if (value.trim().startsWith('{')) return parseHooksJson(value, '--settings');
-  if (!existsSync(value)) throw new ConfigError(`--settings file not found: ${value}`);
-  return parseHooksJson(readFileSync(value, 'utf8'), value);
+  return value === undefined ? undefined : parseHooksJson(...jsonOrFile('--settings', value));
+}
+
+/** The JSON `flag` was given, inline or in a file, and what to call it in an error: the flag, or the file. */
+function jsonOrFile(flag: string, value: string): [json: string, source: string] {
+  if (value.trim().startsWith('{')) return [value, flag];
+  if (!existsSync(value)) throw new ConfigError(`${flag} file not found: ${value}`);
+  return [readFileSync(value, 'utf8'), value];
 }
 
 /** `~/.claude/projects/<cwd with non-alphanumerics as dashes>/<session-id>.jsonl`, one entry per line. */
@@ -213,6 +213,44 @@ class ClaudeTranscript implements Transcript {
     const origin = { kind: 'task-notification' };
     if (!midTurn) this.append({ type: 'user', message: { role: 'user', content: text }, origin });
     else this.append({ type: 'attachment', attachment: { type: 'queued_command', prompt: text, commandMode: 'task-notification', origin, timestamp: now() } });
+  }
+
+  /** As Claude Code 2.1.358 keeps a run: a journal of its agents, and each one's own conversation. */
+  workflowStarted(runId: string): void {
+    const folder = join(this.projectDir, this.sessionId, 'subagents', 'workflows', runId);
+    mkdirSync(folder, { recursive: true });
+    const journal = join(folder, 'journal.jsonl');
+    appendJsonl(journal, { type: 'launched', inputSha256: 'fake' });
+    const agents = [
+      { agentId: `a${randomUUID().replaceAll('-', '').slice(0, 16)}`, label: 'read:cart', phase: 'Read', path: 'src/cart.ts' },
+      { agentId: `a${randomUUID().replaceAll('-', '').slice(0, 16)}`, label: 'check:cart', phase: 'Check', path: 'src/cart.test.ts' },
+    ];
+    for (const { agentId, label, phase, path } of agents) {
+      appendJsonl(journal, { type: 'started', key: `v2:${agentId}`, agentId, label, phase });
+      const record = join(folder, `agent-${agentId}.jsonl`);
+      const base = { isSidechain: true, agentId, sessionId: this.sessionId, cwd: this.cwd, version: CLAUDE_VERSION };
+      appendJsonl(record, { ...base, timestamp: now(), type: 'user', message: { role: 'user', content: `Work on ${path}.` } });
+      const call = { type: 'tool_use', id: `toolu_${agentId}`, name: 'Read', input: { file_path: join(this.cwd, path) } };
+      appendJsonl(record, { ...base, timestamp: now(), type: 'assistant', message: this.assistantMessage([call], 'tool_use') });
+    }
+    const [first] = agents;
+    appendJsonl(journal, { type: 'result', key: `v2:${first!.agentId}`, agentId: first!.agentId, result: {} });
+  }
+
+  workflowEnded({ taskId, toolUseId, name }: WorkflowLaunchCall, status: string): () => void {
+    const text = [
+      '<task-notification>',
+      `<task-id>${taskId}</task-id>`,
+      `<tool-use-id>${toolUseId}</tool-use-id>`,
+      `<output-file>${this.taskOutput(taskId)}</output-file>`,
+      `<status>${status}</status>`,
+      `<summary>Dynamic workflow "${name}" ${status}</summary>`,
+      '<usage><agent_count>2</agent_count><agents_error>0</agents_error><subagent_tokens>1200</subagent_tokens><duration_ms>1000</duration_ms></usage>',
+      '</task-notification>',
+    ].join('\n');
+    // Queued as it ends, whether or not a turn runs: no hook says so.
+    appendJsonl(this.path, { type: 'queue-operation', operation: 'enqueue', timestamp: now(), sessionId: this.sessionId, content: text });
+    return () => this.append({ type: 'user', message: { role: 'user', content: text }, origin: { kind: 'task-notification' } });
   }
 
   interruptedForToolUse(): void {

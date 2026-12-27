@@ -25,8 +25,9 @@ import type {
   IntakeScriptAuthor,
   IntakeScriptChange,
   IntakeScriptTry,
-  IntakeWho,
+  Who,
 } from './protocol.ts';
+import { errorMessage } from './text-words.ts';
 
 /** How long a script may run on one item. */
 export const SCRIPT_TIME_LIMIT_MS = 50;
@@ -226,7 +227,7 @@ function scriptProblem(source: string): string | undefined {
     vm.compileFunction(source, ['item', 'answers']);
     return undefined;
   } catch (error) {
-    return `does not parse: ${clip(error instanceof Error ? error.message : String(error))}`;
+    return `does not parse: ${clip(errorMessage(error))}`;
   }
 }
 
@@ -340,7 +341,7 @@ export async function decideScript(
 }
 
 /** Who wrote a script, as the node keeps it. */
-const authorOf = (who: IntakeWho): IntakeScriptAuthor => (who.kind === 'user' ? 'you' : 'claude');
+const authorOf = (who: Who): IntakeScriptAuthor => (who.kind === 'user' ? 'you' : 'claude');
 
 /**
  * `graph` with each script step's authorship as `who` changes it from `before`: a script changed (or new) is the
@@ -351,7 +352,7 @@ const authorOf = (who: IntakeWho): IntakeScriptAuthor => (who.kind === 'user' ? 
 export function stampScripts(
   graph: IntakeGraph,
   before: IntakeGraph | null,
-  who: IntakeWho,
+  who: Who,
   keep: boolean,
 ): IntakeGraph {
   const prior = new Map((before?.nodes ?? []).map((node) => [node.id, node]));
@@ -506,7 +507,7 @@ export function createScriptTrial(flow: IntakeFlow, graph: IntakeGraph, budget: 
         }
         const { answer, reason } = await decideScript(step.node, item, proposed).catch((error: unknown) => ({
           answer: null,
-          reason: error instanceof Error ? error.message : String(error),
+          reason: errorMessage(error),
         }));
         step.tried.push({ itemId: item.id, title: item.title, answer, reason });
       }

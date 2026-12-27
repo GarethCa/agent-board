@@ -1,4 +1,4 @@
-// An agent's window shows its shelves, under either design: the shelves open on the agent's own page, with the rest a
+// An agent's window shows its shelves: the shelves open on the agent's own page, with the rest a
 // tab away. Shells, tab windows and a session with no agent keep the details strip.
 import { storedValue } from '../stored-value';
 

@@ -480,7 +480,7 @@ export function displaced(
     const node = byId.get(id);
     return node !== undefined && isSessionTile(node);
   };
-  /** Whether a movable is a note or doc that stays with its agent's tile: gathered by a Clean up, never put by hand. */
+  /** Whether a movable is a note or doc that stays with its agent's tile: gathered by a tidy, never put by hand. */
   const gathered = (id: string) => {
     const node = byId.get(id);
     return node !== undefined && isItemNode(node) && isGatheredKind(node.data.item.kind) && node.data.item.data.placedByHand !== true;

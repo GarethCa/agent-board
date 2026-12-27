@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
 import { useToast } from '../ui';
 import { paneIds, setSplitRatio, type SplitDirection } from '@agent-board/daemon/pane-layout';
-import { isOwnedBy, type PackageScripts, type Shell } from '@agent-board/daemon/protocol';
+import { isOwnedBy, type PackageScripts, type Shell, type ShellOwner } from '@agent-board/daemon/protocol';
 import {
   OWN_SURFACE,
   paneOfSurface,
@@ -11,14 +11,17 @@ import {
   selectSurface,
   singlePane,
   surfaceKey,
-  updateSurface,
+  changeWebTab,
   windowPanes,
   type Placement,
   type Surface,
-  type WebSurface,
   type WindowLayout,
 } from '@agent-board/daemon/window-layout';
 import { errorMessage } from '../../../shared/errors';
+import { closedShell, openShellAgain } from './closed-shell';
+import type { ClosedTab } from './closed-tabs';
+import { canShowAgain } from './reopen-tab';
+import { couldNotReopen, useReopening, type ClosedIn, type Reopen } from './use-reopening';
 import { hasPage } from '../review/review-page';
 import { useAllReviewPages } from '../review/ReviewPagesProvider';
 import { useSimulatorsAway } from '../board/items/simulators-on-board';
@@ -27,7 +30,10 @@ import { rowDigitTabs } from '../board/popup-tab-row';
 import { bySession, nearestInDirection, paneGeometry, type Direction, type Rect } from './pane-geometry';
 import { arrivalPlacement, expectArrival, noteDepartures, settleArrival } from './placements';
 import { dropKey, dropMove, type TabDrag, type TabMove } from './shell-moves';
+import { fullPath } from './folder-path';
+import type { NewShell } from './new-tab-menu';
 import { placeRequest, splitBeside } from './open-beside';
+import { recordScriptRun, scriptsFolderOf } from './recent-scripts';
 import { noRoomToSplit } from './split-room';
 import { chosenFontSize, DEFAULT_FONT_SIZE } from './terminal-size';
 import { useTabRequest, type TabRequest } from './tab-request';
@@ -56,7 +62,7 @@ import {
 import { useDirectoryAgents, useLiveShells } from './use-live-board';
 import { draggedWithin, givesUp, surfaceDrag, surfaceMoveInto } from './window-drags';
 import { ownTabNotice, windowPaneKey, type WindowPaneKey } from './window-keys';
-import { pressOwnTab, useShownWindowClose } from './close-key';
+import { closeTarget, pressOwnTab, useShownWindowClose, type CoveringView } from './close-key';
 
 /** One pane of the window as it is drawn: where it is, and its strip's surfaces, the one it shows among them. */
 export interface PaneView {
@@ -97,10 +103,17 @@ export interface WindowPanesControl {
   /** The tab waiting to be closed until the user says so, as its shells still run. */
   closing: WindowSurface | undefined;
   confirmClose(confirmed: boolean): void;
-  /** Opens a shell tab in the pane (else the focused one), where the window's shells start, in `cwd`, or running a script. */
-  newTab(paneId?: string, options?: { cwd?: string; script?: string }): void;
-  /** Opens a shell tab in the pane, in a folder the user browses for. */
-  newTabAt(paneId?: string): void;
+  /** Its closed tabs, and those of the pop-up it is in: the last one reopens where it was. */
+  reopen: Reopen;
+  /**
+   * Opens a shell tab in the pane (else the focused one), or `beside` it in a pane of its own: where the window's shells
+   * start, in `cwd`, or running a script.
+   */
+  newTab(paneId?: string, options?: NewShell, beside?: boolean): void;
+  /** Opens a shell tab in the pane, or `beside` it, in a folder the user browses for. */
+  newTabAt(paneId?: string, beside?: boolean): void;
+  /** What the window's scripts run last are kept by (`scriptsFolderOf`), once its agent is known. */
+  scriptsFolder: string | undefined;
   scripts(): Promise<PackageScripts>;
   /** The other agents and shell tiles the + menu offers to show here as a tab. */
   sessionChoices: WindowSurface[];
@@ -123,20 +136,22 @@ export interface WindowPanesControl {
   /** Shows `url` in a web tab: one of the window's already at it, else a new one in the pane (else the focused one). */
   openWeb(url: string, paneId?: string): void;
   /** Keeps where a web tab's page went, to reload it there at the next start. */
-  navigated(web: WebSurface): void;
+  navigated(id: string, url: string): void;
+  /** Names web tab `id`, kept as its page moves and at the next start; a blank name goes back to the page's. */
+  nameWeb(id: string, name: string): void;
   /**
-   * Opens a new web tab with no page in the pane (else the focused one): its address bar is for typing in, over the
-   * `localServers` it offers. A `private` one keeps no login past itself.
+   * Opens a web tab in the pane, or `beside` it: at `url`, else with no page, its address bar for typing in, over the
+   * `localServers` it offers. A `private` one keeps no login past itself, and is always a new one.
    */
-  openBlankWeb(paneId?: string, options?: { private?: boolean }): void;
+  openWebTab(paneId: string, options: { url?: string; private?: boolean }, beside: boolean): void;
   /** The local dev servers the window's running shells listen on, each with the shell that runs it, for a blank web tab to offer. */
   localServers: LocalServer[];
   /** The agent's pull requests the + menu offers to open as a tab. */
   pullRequestChoices: { label: string; surface: Surface }[];
   /** The agent's to-do list, for the + menu to open as a tab: undefined outside an agent's window, or once it is shown. */
   todoChoice: Surface | undefined;
-  /** Splits the pane (else the focused one), a new shell tab in the new pane, beside it or below it, with the keyboard. */
-  split(direction: SplitDirection, paneId?: string): void;
+  /** Splits the pane (else the focused one), a new shell tab (as `newTab` opens one) in the new pane, beside it or below it, with the keyboard. */
+  split(direction: SplitDirection, paneId?: string, options?: NewShell): void;
   /**
    * The details' Split: a shell tile's own panes split inside its tab, tmux-style, as they always have;
    * anything else splits the window, as ⌘D does. Undefined while the focused pane shows another session.
@@ -231,9 +246,15 @@ export function useWindowPanes(
     inRow?: boolean;
     /** Whether the window's agent waits on the user. */
     waiting: boolean;
+    /** Hears that a tab the user opened is in place, new or there already; not of one asked for from outside the window (`useTabRequest`). */
+    onOpened?: (() => void) | undefined;
+    /** The view drawn over the panes, if one is on: ⌘W acts on it, not on the tab hidden under it. */
+    view?: CoveringView | undefined;
+    /** The pop-up the panes are in, whose closed tabs are one list. */
+    closedIn?: ClosedIn | undefined;
   },
 ): WindowPanesControl | undefined {
-  const { onProblem, moves, inRow = false, waiting } = options;
+  const { onProblem, moves, inRow = false, waiting, onOpened, view, closedIn } = options;
   const named = owner === undefined ? undefined : windowOwner(owner);
   /** Whose shells the window's are: none in a tab window. */
   const shellsOf = owner === undefined ? undefined : shellOwner(owner);
@@ -406,6 +427,19 @@ export function useWindowPanes(
     openRef.current?.(next);
   }, [loaded, requested]);
 
+  const showClosed = useRef<(tab: ClosedTab) => void>(undefined);
+  const reopening = useReopening({
+    own: key,
+    ready: loaded,
+    host: closedIn,
+    show: showClosed,
+    can({ owner: from, tab }) {
+      if (tab.kind !== 'surface' || owner === undefined) return true;
+      const other = from === key ? undefined : agents?.find((agent) => dropKey({ kind: 'agent', id: agent.sessionId }) === from);
+      return canShowAgain(tab.surface, other === undefined ? owner : { kind: 'agent', agent: other }, { agents: agents ?? [], tiles: shells ?? [], simulators, onBoard }, reviewPages);
+    },
+  });
+
   if (owner === undefined || named === undefined || empty) return undefined;
 
   /** Changes the layout as it is now, which an answer arriving later may find moved on, and gives the result. */
@@ -452,20 +486,39 @@ export function useWindowPanes(
   const showNew = (shell: Shell, placement: Placement) => {
     apply(shell);
     placeAndShow({ kind: 'shell', shellId: shell.id }, placement);
+    onOpened?.();
   };
   const paneOrFocused = (paneId: string | undefined) => (panes.some((pane) => pane.id === paneId) ? paneId! : focusedPane.id);
-  const newTab = (paneId?: string, options?: { cwd?: string; script?: string }) => {
+  const agentOf = agents?.find((each) => owner.kind === 'agent' && each.sessionId === owner.agent.sessionId);
+  const scriptsFolder = owner.kind === 'shell' ? scriptsFolderOf({ shell: owner.shell, agents: agents ?? [] }) : agentOf && scriptsFolderOf({ agent: agentOf });
+  /** Makes a shell tab, and keeps the script it runs as the one run last. */
+  const makeShell = async (of: ShellOwner, { cwd, script }: NewShell) => {
+    const shell = await window.agentBoard.shells.createTab(of, { ...(cwd !== undefined && { cwd: await fullPath(cwd) }), ...(script !== undefined && { script }) });
+    if (script !== undefined && scriptsFolder !== undefined) recordScriptRun(scriptsFolder, script);
+    return shell;
+  };
+  const newTab = (paneId?: string, options: NewShell = {}, beside = false) => {
     if (shellsOf === undefined) return;
     const pane = paneOrFocused(paneId);
-    run('open a shell', async () => showNew(await window.agentBoard.shells.createTab(shellsOf, options), { pane }));
+    if (beside) split(roomBeside({ kind: 'own' }, surfaceIn(pane)).edge === 'right' ? 'horizontal' : 'vertical', pane, options);
+    else run('open a shell', async () => showNew(await makeShell(shellsOf, options), { pane }));
   };
+  /** What the pane shows, for a tab to open beside. */
+  const surfaceIn = (paneId: string) => panes.find((pane) => pane.id === paneId)?.active.surface;
   const tabs = windowTabs(owner, owned);
   /** Ends a shell tab's shells, and with them the tab; or a shell tile's own panes, its next tab taking their place there. */
   const end = (surface: WindowSurface) => {
     if (surface.kind !== 'tab' || surface.tab.shell === undefined) return;
     const { shell } = surface.tab;
+    // As they are now: both go with the shell.
+    const was = placeOfSurface(working.current!, surface.key)?.placement;
+    const kept = closedShell(shell, focusIn(surface));
+    const ended = () => shellsOf !== undefined && reopening.shellClosed(shellsOf, was, kept, surface.label);
     if (surface.tab.id !== OWN_TAB) {
-      run('close the tab', () => window.agentBoard.shells.delete(shell.id).then(() => {}));
+      run('close the tab', async () => {
+        await window.agentBoard.shells.delete(shell.id);
+        ended();
+      });
       return;
     }
     // The tab that becomes the tile's own is its next, in their order: the own tab takes its place in the window.
@@ -474,6 +527,7 @@ export function useWindowPanes(
     run('close the tab', async () => {
       const { tile, promoted } = await window.agentBoard.shells.closeOwnPanes(shell.id);
       apply(tile);
+      ended();
       if (promoted !== next || at === undefined) return;
       const nextKey = tabKey(promoted);
       change((current) => {
@@ -507,14 +561,19 @@ export function useWindowPanes(
     });
     if (pane !== undefined) setFocusedPaneId(pane);
   };
+  /** Places a surface beside another; one that names the window's own session is shown as its own tab. */
+  const placeBeside = (surface: Surface, besideOf?: Surface) => {
+    const own = surface.kind === 'session' && owner.kind === 'agent' && surface.target.kind === 'agent' && surface.target.id === owner.agent.sessionId;
+    place({ surface: own ? { kind: 'own' } : surface, beside: true, ...(besideOf === undefined ? {} : { besideOf }), opening: false });
+  };
   const toasts = useToast();
   const closeWindow = useShownWindowClose();
   /**
-   * ⌘W on a tab that can't be closed. An agent's own tab, in the session window shown on the board, closes the window
-   * instead (its session keeps running); a shell's only tab keeps its window, with a notice; never the app's window.
+   * ⌘W on a tab that can't be closed. An agent's own tab, or a view that stays, in the session window shown on the board,
+   * closes the window instead (its session keeps running); a shell's only tab keeps its window, with a notice; never the app's window.
    */
   const keepOwnTab = (repeat: boolean) => {
-    const kind = owner.kind === 'shell' ? 'shell' : 'agent';
+    const kind = view !== undefined ? 'view' : owner.kind === 'shell' ? 'shell' : 'agent';
     pressOwnTab(kind, repeat, closeWindow, () => toasts.show({ tone: 'info', message: ownTabNotice(kind) }));
   };
   const closable = (surface: WindowSurface) => surface.kind !== 'tab' || surface.tab.id !== OWN_TAB || (owner.kind === 'shell' && tabs.length > 1);
@@ -522,14 +581,32 @@ export function useWindowPanes(
     const surface = byKey.get(closeKey);
     if (surface === undefined || !closable(surface)) return;
     if (surface.kind !== 'tab') {
+      reopening.closed(placeOfSurface(working.current!, closeKey)?.placement, { kind: 'surface', surface: surface.surface });
       change((current) => removeSurface(current, closeKey));
       // A web tab's page goes, and its cookies and storage with it.
-      if (surface.kind === 'web') window.agentBoard.webTabs.forget(surface.web.id).catch(() => {});
+      if (surface.kind === 'web') window.agentBoard.webTabs.forget(surface.surface.id).catch(() => {});
       return;
     }
     // Asked first while a shell in it runs, as deleting a shell tile is.
     if (tabLiveShells(surface.tab) > 0) setClosingKey(closeKey);
     else end(surface);
+  };
+  showClosed.current = ({ at, tab }) => {
+    if (tab.kind === 'row') return;
+    /** Where it was, or in the focused pane once its own has gone. */
+    const place = () => (at !== undefined && windowPanes(working.current!).some((pane) => pane.id === at.pane) ? at : { pane: focusedPane.id });
+    if (tab.kind === 'surface') {
+      // A web tab's page and logins went with its id: it loads its address afresh.
+      const surface = tab.surface.kind === 'web' ? { ...tab.surface, id: newId() } : tab.surface;
+      if (paneOf(surfaceKey(surface)) === undefined) placeAndShow(surface, place());
+      else select(surfaceKey(surface));
+      onOpened?.();
+    } else if (shellsOf !== undefined) {
+      openShellAgain(shellsOf, tab).then(
+        (shell) => showNew(shell, place()),
+        (error: unknown) => toasts.show({ tone: 'error', message: couldNotReopen(tab.paneName ?? tab.name, error) }),
+      );
+    }
   };
   /** Says why, and returns true, when the pane drawn by `selector` is too small to split; a pane not drawn, or not showing, is let be. */
   const noRoom = (selector: string, direction: SplitDirection) => {
@@ -539,11 +616,11 @@ export function useWindowPanes(
     if (why !== undefined) onProblem(why);
     return why !== undefined;
   };
-  const split = (direction: SplitDirection, paneId?: string) => {
+  const split = (direction: SplitDirection, paneId?: string, options: NewShell = {}) => {
     if (shellsOf === undefined) return;
     const pane = paneOrFocused(paneId);
     if (noRoom(`[data-testid="window-pane"][data-pane="${CSS.escape(pane)}"]`, direction)) return;
-    run('split', async () => showNew(await window.agentBoard.shells.createTab(shellsOf), { pane, edge: direction === 'horizontal' ? 'right' : 'bottom' }));
+    run('split', async () => showNew(await makeShell(shellsOf, options), { pane, edge: direction === 'horizontal' ? 'right' : 'bottom' }));
   };
   /** Splits the shell tile's own panes at its focused one, tmux-style, the new shell after it with the keyboard. */
   const splitTile = (surface: WindowSurface & { kind: 'tab' }, direction: SplitDirection) => {
@@ -604,40 +681,46 @@ export function useWindowPanes(
       const surface = closingKey === undefined ? undefined : byKey.get(closingKey);
       if (confirmed && surface !== undefined) end(surface);
     },
+    reopen: reopening,
     newTab,
-    newTabAt: (paneId) =>
+    newTabAt: (paneId, beside) =>
       run('open a shell', async () => {
-        if (shellsOf === undefined) return;
         const pane = paneOrFocused(paneId);
-        const folder = await window.agentBoard.zones.browseFolder('Open a shell in');
-        if (folder !== undefined) showNew(await window.agentBoard.shells.createTab(shellsOf, { cwd: folder }), { pane });
+        const cwd = await window.agentBoard.zones.browseFolder('Open a shell in');
+        if (cwd !== undefined) newTab(pane, { cwd }, beside);
       }),
+    scriptsFolder,
     scripts: () => (shellsOf === undefined ? Promise.resolve({ runner: 'npm', scripts: [] }) : window.agentBoard.shells.scripts(shellsOf)),
     sessionChoices: sessionChoices(owner, shown, { agents: agents ?? [], tiles: shells ?? [], simulators, onBoard }),
-    showSession: (paneId, surface) => placeAndShow(surface, { pane: paneId }),
+    showSession(paneId, surface) {
+      placeAndShow(surface, { pane: paneId });
+      onOpened?.();
+    },
     unsplit: (surface) => placeAndShow(surface, { pane: paneOf(OWN_SURFACE)?.id ?? focusedPane.id }),
     open(surface, paneId) {
       const openKey = surfaceKey(surface);
       if (paneOf(openKey) !== undefined) select(openKey);
       else if (surface.kind !== 'own' && surface.kind !== 'shell') placeAndShow(surface, { pane: paneOrFocused(paneId) });
+      onOpened?.();
     },
     openBeside(surface, besideOf) {
-      const own = surface.kind === 'session' && owner.kind === 'agent' && surface.target.kind === 'agent' && surface.target.id === owner.agent.sessionId;
-      place({ surface: own ? { kind: 'own' } : surface, beside: true, ...(besideOf === undefined ? {} : { besideOf }), opening: false });
+      placeBeside(surface, besideOf);
+      onOpened?.();
     },
-    openWeb(url, paneId) {
-      const open = surfaces.find((surface) => surface.kind === 'web' && surface.web.url === url && surface.web.private !== true);
-      if (open !== undefined) select(open.key);
-      else control.open({ kind: 'web', id: newId(), url }, paneId);
-    },
-    openBlankWeb(paneId, options) {
+    openWeb: (url, paneId) => control.openWebTab(paneOrFocused(paneId), { url }, false),
+    openWebTab(paneId, { url = '', private: isPrivate = false }, beside) {
+      const open = url === '' || isPrivate ? undefined : surfaces.find((surface) => surface.kind === 'web' && surface.surface.url === url && surface.surface.private !== true);
       const id = newId();
-      newWebTabs.add(id);
-      control.open(options?.private === true ? { kind: 'web', id, url: '', private: true } : { kind: 'web', id, url: '' }, paneId);
+      // A blank one takes the keyboard for its address.
+      if (url === '') newWebTabs.add(id);
+      const web: Surface = open?.surface ?? { kind: 'web', id, url, ...(isPrivate && { private: true }) };
+      if (beside) control.openBeside(web, surfaceIn(paneId));
+      else control.open(web, paneId);
     },
-    navigated: (web) => void change((current) => updateSurface(current, web)),
+    navigated: (id, url) => void change((current) => changeWebTab(current, id, { url })),
+    nameWeb: (id, name) => void change((current) => changeWebTab(current, id, { name })),
     localServers: localServersOf(shellStates),
-    pullRequestChoices: pullRequestChoices(agents?.find((each) => owner.kind === 'agent' && each.sessionId === owner.agent.sessionId)?.pullRequests ?? [], shown),
+    pullRequestChoices: pullRequestChoices(agentOf?.pullRequests ?? [], shown),
     todoChoice: todoChoice(owner, shown),
     split,
     splitFromDetails,
@@ -672,10 +755,9 @@ export function useWindowPanes(
       // Before the terminal, and the board, whose ⌘D duplicates its selection, and the app menu, whose ⌘W closes the OS window.
       event.preventDefault();
       event.stopPropagation();
-      // A tab with no ×, an agent's own, is not closed by ⌘W: the window shown on the board is, and never the app's.
-      if (pressed.kind === 'close' && !closable(focusedPane.active)) return keepOwnTab(event.repeat);
-      // A held key opens one tab or split, and closes one tab.
-      if (event.repeat && (pressed.kind === 'newTab' || pressed.kind === 'close' || pressed.kind === 'split')) return;
+      if (pressed.kind === 'close') return closeShown(focusedPane, event.repeat);
+      // A held key opens one tab or split, and reopens one.
+      if (event.repeat && (pressed.kind === 'newTab' || pressed.kind === 'split' || pressed.kind === 'reopen')) return;
       act(pressed, focusedPane);
     },
     paneKey(paneId, key) {
@@ -683,14 +765,13 @@ export function useWindowPanes(
       if (pressed === undefined || closingKey !== undefined) return pressed !== undefined;
       const pane = panes.find((each) => each.id === paneId) ?? focusedPane;
       setFocusedPaneId(pane.id);
-      if (pressed.kind !== 'close' || closable(pane.active)) act(pressed, pane);
-      else keepOwnTab(false);
+      act(pressed, pane);
       return true;
     },
   };
   openRef.current = (request) => {
-    // A request that names a session may name the window's own, which `openBeside` shows as its own tab.
-    if (request.beside && request.besideOf === undefined) control.openBeside(request.surface);
+    // A request that names a session may name the window's own, which `placeBeside` shows as its own tab.
+    if (request.beside && request.besideOf === undefined) placeBeside(request.surface);
     else place(request);
   };
 
@@ -698,12 +779,22 @@ export function useWindowPanes(
   function act(pressed: WindowPaneKey, pane: PaneView) {
     if (pressed.kind === 'focus') moveFocus(pressed.direction, pane);
     else if (pressed.kind === 'newTab') newTab(pane.id);
-    else if (pressed.kind === 'close') close(pane.active.key);
+    else if (pressed.kind === 'close') closeShown(pane, false);
     else if (pressed.kind === 'split') split(pressed.direction, pane.id);
+    else if (pressed.kind === 'reopen') reopening.reopen();
     else {
       const surface = tabAtDigit(inRow ? rowDigitTabs(panes, pane, OWN_SURFACE) : pane.surfaces, pressed.digit);
       if (surface !== undefined) select(surface.key);
     }
+  }
+
+  /** ⌘W: closes what shows, the view over the panes or `pane`'s tab. One with no × stays, and the window shown on the board closes, never the app's. A held key closes once. */
+  function closeShown(pane: PaneView, repeat: boolean) {
+    const target = closeTarget(view, closable(pane.active));
+    if (target === 'kept') keepOwnTab(repeat);
+    else if (repeat) return;
+    else if (target === 'view') view?.close?.();
+    else close(pane.active.key);
   }
 
   /**
@@ -733,7 +824,7 @@ export function useWindowPanes(
 }
 
 /** Where the surface is in the layout, as a placement that puts something in its place, and whether its pane shows it. */
-function placeOfSurface(layout: WindowLayout, key: string): { placement: Placement; showing: boolean } | undefined {
+function placeOfSurface(layout: WindowLayout, key: string): { placement: { pane: string; index: number }; showing: boolean } | undefined {
   const pane = paneOfSurface(layout, key);
   if (pane === undefined) return undefined;
   return { placement: { pane: pane.id, index: pane.tabs.findIndex((tab) => surfaceKey(tab) === key) }, showing: pane.active === key };

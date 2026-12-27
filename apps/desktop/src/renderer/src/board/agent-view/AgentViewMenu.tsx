@@ -4,8 +4,10 @@ import { ContextMenu, type MenuEntry } from '../../ui';
 import { agentMenuEntries } from '../agent-menu';
 import { withoutRows, type BesideChoice, type ModelEntry } from '../menu-model';
 import { MoreMenu } from '../MoreMenu';
-import { useAgentMenuContext } from '../use-agent-menu';
+import { tileNodeId } from '../tiles';
+import { useAgentMenuInput } from '../use-agent-menu';
 import type { ChatHead } from '../../session/ChatControls';
+import { aboveLastGroup, useReopenEntry } from '../../session/reopen-entry';
 import { useChatViewEntries } from '../../session/chat-view-entries';
 import { useHuddleChatMenu } from '../use-huddle-chat-menu';
 import { useSwitchHuddleView, useHuddleView, viewRows } from '../huddle-parts';
@@ -32,7 +34,7 @@ interface WindowRows {
   chatShown?: ChatHead | undefined;
   /** In a group above the menu's last, Delete agent or Close huddle…: a session window's steps through its zone. */
   zone?: MenuEntry[] | undefined;
-  /** After the rest: a popped-out window's own. */
+  /** In a group above the menu's last too, under `zone`: a popped-out window's own. */
   end?: MenuEntry[] | undefined;
 }
 
@@ -40,40 +42,40 @@ interface WindowRows {
 function useWindowRows(entries: readonly ModelEntry[], { chatShown, zone = [], end = [] }: WindowRows): MenuEntry[] {
   const chat = useChatViewEntries(chatShown);
   const last = entries.lastIndexOf('separator');
-  return [...entries.slice(0, last), ...(chat.length > 0 ? ['separator' as const, ...chat] : []), ...(zone.length > 0 ? ['separator' as const, ...zone] : []), ...entries.slice(last), ...(end.length > 0 ? ['separator' as const, ...end] : [])];
+  return [...entries.slice(0, last), ...(chat.length > 0 ? ['separator' as const, ...chat] : []), ...(zone.length > 0 ? ['separator' as const, ...zone] : []), ...(end.length > 0 ? ['separator' as const, ...end] : []), ...entries.slice(last)];
 }
 
-/** A lone agent's header ⋯: its pull requests with their checks, then the same menu as an agent tab's ⋯. */
-export function AgentViewMenu({ agent, nodeId, menu, ...rows }: { agent: Agent; nodeId: string; menu: PopUpMenuHooks } & WindowRows) {
-  const entries = useWindowRows(usePopUpAgentEntries('pop-up-header', agent, nodeId, menu), rows);
-  return <MoreMenu entries={entries} size="sm" aria-label="More" tooltip="More: Pause, Run gate, Rename, Stop session, Delete…" />;
+/** A lone agent's header ⋯: the same menu as an agent tab's ⋯, and its window's rows. */
+export function AgentViewMenu({ agent, menu, ...rows }: { agent: Agent; menu: PopUpMenuHooks } & WindowRows) {
+  const entries = useWindowRows(usePopUpAgentEntries(agent, menu), rows);
+  return <MoreMenu entries={entries} size="sm" aria-label="More" tooltip="More: Rename, Run, Agent, Delete…" />;
 }
 
 /** ⋯ on the agent's tab that is on: its menu, the same as a right-click on its tab. */
-export function TabMoreMenu({ agent, nodeId, menu }: { agent: Agent; nodeId: string; menu: PopUpMenuHooks }) {
+export function TabMoreMenu({ agent, menu }: { agent: Agent; menu: PopUpMenuHooks }) {
   return (
     <MoreMenu
       align="start"
-      entries={usePopUpAgentEntries('pop-up-tab', agent, nodeId, menu)}
+      entries={usePopUpAgentEntries(agent, menu)}
       className="agent-popup-tab-more"
       data-testid="agent-popup-tab-more"
       size="xs"
       variant="ghost"
       aria-label={`More for ${agent.name}`}
-      tooltip="Pause, Run gate, Rename, Stop session, Delete…"
+      tooltip="Rename, Run, Agent, Delete…"
     />
   );
 }
 
 /** The menu a right-click on an agent's tab opens, at the pointer. */
-export function TabContextMenu({ agent, nodeId, menu, at, onClose }: { agent: Agent; nodeId: string; menu: PopUpMenuHooks; at: { x: number; y: number }; onClose(): void }) {
-  return <ContextMenu at={at} entries={usePopUpAgentEntries('pop-up-tab', agent, nodeId, menu)} label={`${agent.name}'s menu`} onClose={onClose} />;
+export function TabContextMenu({ agent, menu, at, onClose }: { agent: Agent; menu: PopUpMenuHooks; at: { x: number; y: number }; onClose(): void }) {
+  return <ContextMenu at={at} entries={aboveLastGroup(usePopUpAgentEntries(agent, menu), useReopenEntry())} label={`${agent.name}'s menu`} onClose={onClose} />;
 }
 
 /** An agent's menu in its pop-up, on its tab or a lone agent's header, wired to the board's actions and the pop-up's own. */
-function usePopUpAgentEntries(place: 'pop-up-tab' | 'pop-up-header', agent: Agent, nodeId: string, { rename, openBeside, openBesideThis, closeSide, drops }: PopUpMenuHooks): ModelEntry[] {
-  const input = { ...useAgentMenuContext(agent, nodeId, rename), agent, openBeside, openBesideThis, closeSide };
-  const entries = agentMenuEntries({ place, input });
+function usePopUpAgentEntries(agent: Agent, { rename, openBeside, openBesideThis, closeSide, drops }: PopUpMenuHooks): ModelEntry[] {
+  const input = { ...useAgentMenuInput(agent, tileNodeId('agent', agent.sessionId), rename), openBeside, openBesideThis, closeSide };
+  const entries = agentMenuEntries({ place: 'pop-up', input });
   return drops === undefined ? entries : withoutRows(entries, drops);
 }
 
@@ -106,7 +108,7 @@ export function HuddleMoreMenu({
   /** As `PopUpMenuHooks`' `drops`. */
   drops?: readonly string[] | undefined;
 } & WindowRows) {
-  const own = agentMenuEntries({ place: 'huddle-pop-up', input: { ...useAgentMenuContext(chat, nodeId, rename), agent: chat } });
+  const own = agentMenuEntries({ place: 'huddle-pop-up', input: useAgentMenuInput(chat, tileNodeId('agent', chat.sessionId), rename) });
   const view = useHuddleView(nodeId);
   const switchView = useSwitchHuddleView(nodeId, chat.sessionId);
   // Its Watches… opens the sheet under this ⋯, in a pop-up or a window of its own as on its tile.

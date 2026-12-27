@@ -65,6 +65,35 @@ export async function settledBox(locator: Locator): Promise<Box> {
   return JSON.parse(last);
 }
 
+/** How many screen pixels a board pixel is, read from the zone `zone`. */
+export const scaleOf = async (zone: Locator): Promise<number> => (await settledBox(zone)).width / Number(await zone.getAttribute('data-width'));
+
+/** A zone's layout as the daemon stores it: the one zone, or the one named `name`. */
+export const storedZone = (page: Page, name?: string) =>
+  page.evaluate(async (name) => {
+    const zones = await window.agentBoard.zones.list();
+    const zone = (name === undefined ? zones[0] : zones.find((one) => one.name === name))!;
+    return { id: zone.id, x: zone.x, y: zone.y, width: zone.width, height: zone.height, lanes: zone.lanes, spacing: zone.spacing };
+  }, name);
+
+/** Whether `node` (a React Flow node or edge, or something in one) is selected. */
+export const isSelected = (node: Locator) =>
+  node.evaluate((element) => element.closest('.react-flow__node, .react-flow__edge')!.classList.contains('selected'));
+
+/** A point of the zone's well checked first to be the zone itself, nothing in it. */
+export async function bareWellPoint(page: Page, zone: Locator): Promise<Point> {
+  const box = await settledBox(zone);
+  const candidates = [0.1, 0.5, 0.9].flatMap((across) => [box.height - 30, box.height / 2].map((down) => ({ x: box.x + box.width * across, y: box.y + down })));
+  const at = await page.evaluate((points) =>
+    points.find(({ x, y }) => {
+      const hit = document.elementFromPoint(x, y);
+      return hit?.closest('.react-flow__node-zone') !== null && hit?.closest('.react-flow__node-tile, .shelf-card, .shelf-row, .shelf-chip, .cluster, .zone-lanes-handle, button') === null;
+    }),
+  candidates);
+  expect(at, 'a point of bare zone').toBeDefined();
+  return at!;
+}
+
 /** Whether the element is what a press on its middle lands on: nothing beside it is drawn over it there. */
 export const onTop = (locator: Locator): Promise<boolean> =>
   locator.evaluate((element) => {
@@ -82,6 +111,12 @@ export async function drag(window: Page, from: Point, to: Point, { steps = 12, h
   await window.mouse.move(to.x, to.y, { steps });
   await window.mouse.up();
   if (hold !== undefined) await window.keyboard.up(hold);
+}
+
+/** Drags the middle of `handle` by `dx`, `dy`. */
+export async function dragBy(window: Page, handle: Locator, dx: number, dy: number, steps = 8): Promise<void> {
+  const from = centreOf((await handle.boundingBox())!);
+  await drag(window, from, { x: from.x + dx, y: from.y + dy }, { steps });
 }
 
 /** Types a line into whatever has the keyboard, a terminal usually, and presses Enter. */
@@ -112,6 +147,16 @@ export async function untilStill(read: () => Promise<string>, { every = 400, tim
 /** The board's view, as React Flow transforms it: a pan or zoom changes it. */
 export const viewTransform = (page: Page): Promise<string> =>
   page.locator('.react-flow__viewport').evaluate((viewport) => (viewport as HTMLElement).style.transform);
+
+/** The board's view: where it is panned to, in screen pixels, and its zoom. */
+export async function viewport(page: Page): Promise<{ x: number; y: number; zoom: number }> {
+  const style = (await page.locator('.react-flow__viewport').getAttribute('style')) ?? '';
+  // A number as CSS writes it, exponent too: a pan that eases to a stop can leave `-1.3635e-06px`.
+  const number = String.raw`(-?[\d.]+(?:e[-+]?\d+)?)`;
+  const match = new RegExp(String.raw`translate\(${number}px,\s*${number}px\)\s*scale\(${number}\)`).exec(style);
+  if (!match) throw new Error(`unexpected viewport transform: ${style}`);
+  return { x: Number(match[1]), y: Number(match[2]), zoom: Number(match[3]) };
+}
 
 /**
  * Waits for the view to stop moving once tiles have expanded: it follows a tile that opened past the edge when its

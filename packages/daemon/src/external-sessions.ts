@@ -1,8 +1,7 @@
 // External sessions: harness sessions agent-board did not spawn, reported by the opt-in global hooks
 // (`external-hooks.ts`) and drawn on the board in the zone matching their folder, or in the Unsorted group.
-import { readFileSync } from 'node:fs';
 import { realpath } from 'node:fs/promises';
-import { basename, dirname, join, relative, sep } from 'node:path';
+import { basename, dirname, relative, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { AGENT_TILE_SIZE, freeZoneSpot, sizedFootprint, ZONE_GAP, type Point } from './board-layout.ts';
 import { stateAfterHook } from './harness-state.ts';
@@ -17,7 +16,6 @@ import type {
   DaemonMethods,
   ExternalSession,
   Harness,
-  StatusFile,
   TileMove,
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
@@ -90,43 +88,6 @@ export function zoneForPlace(zones: readonly PlacementZone[], place: SessionPlac
   return best?.id ?? null;
 }
 
-/**
- * `status` if it is `row`'s own: a file that names no session belongs to whichever session is in its worktree, one
- * that does belongs only to that session.
- */
-function statusOf(row: { session_id: string; harness: Harness }, status: StatusFile | null): StatusFile | null {
-  if (status === null || status.sessionId === null) return status;
-  return status.sessionId === row.session_id && (status.harness === null || status.harness === row.harness) ? status : null;
-}
-
-/** The status file a worker's hooks write in its worktree. */
-function statusFilePath(worktree: string): string {
-  return join(worktree, '.agent-board', 'status.json');
-}
-
-/** The worker status in `worktree`, or null if there is no readable status file with a state. */
-export function readStatusFile(worktree: string): StatusFile | null {
-  let file: Record<string, unknown>;
-  try {
-    file = JSON.parse(readFileSync(statusFilePath(worktree), 'utf8')) as Record<string, unknown>;
-  } catch {
-    return null;
-  }
-  if (typeof file !== 'object' || file === null || typeof file.state !== 'string') return null;
-  const text = (value: unknown) => (typeof value === 'string' && value !== '' ? value : null);
-  return {
-    state: file.state,
-    summary: text(file.summary) ?? '',
-    issue: text(file.issue),
-    role: text(file.role),
-    handover: text(file.handover),
-    reviewDoc: text(file.review_doc),
-    updatedAt: text(file.updated_at),
-    sessionId: text(file.session_id),
-    harness: text(file.harness),
-  };
-}
-
 interface ExternalRow extends PositionColumns {
   position_zone_id: string | null;
   id: string;
@@ -167,8 +128,6 @@ export interface ExternalSessionHostOptions {
   log(message: string): void;
   /** Where groups' own folders are (`groupFolder`), which the Unsorted group it makes is told of. */
   groupsDir: string;
-  /** How often a live session's status file is checked for changes. */
-  statusPollMs?: number;
 }
 
 export interface ExternalSessionHost {
@@ -191,19 +150,15 @@ export interface ExternalSessionHost {
   resumable(id: string): ResumableSession | undefined;
   /** Forgets a session adopted as an agent: its tile is the agent's now, and its hooks are the agent's. */
   adopted(id: string): void;
-  /** Stops watching status files. */
-  stop(): void;
 }
 
 /**
  * Owns external sessions, in the `external_sessions` table so they outlive the daemon (which exits when the app has
- * been closed a while, while the sessions run on). A session's tile follows its hooks as an agent's does (ADR-0004),
- * and shows its worktree's status file, watched while the session is live. Ended sessions are dropped a day after
- * they end, and silent ones after a week, when a daemon starts.
+ * been closed a while, while the sessions run on). A session's tile follows its hooks as an agent's does (ADR-0004).
+ * Ended sessions are dropped a day after they end, and silent ones after a week, when a daemon starts.
  */
 export function createExternalSessionHost(options: ExternalSessionHostOptions): ExternalSessionHost {
   const { db } = options;
-  const statusPollMs = options.statusPollMs ?? 1_000;
   const selectShown = db.prepare('SELECT * FROM external_sessions WHERE dismissed_at IS NULL ORDER BY created_at, rowid');
   const selectOne = db.prepare('SELECT * FROM external_sessions WHERE id = ?');
   const selectZones = db.prepare('SELECT id, repo_root, folder FROM zones ORDER BY rowid');
@@ -255,8 +210,6 @@ export function createExternalSessionHost(options: ExternalSessionHostOptions): 
     zones = selectZones.all() as unknown as PlacementZone[],
     unsorted: string | null = unsortedId(),
   ): ExternalSession => {
-    const status = row.worktree === null ? null : statusOf(row, readStatusFile(row.worktree));
-    const workerName = [status?.issue, status?.role].filter(Boolean).join(' ');
     // Where it was put, while that zone is still there; else where its folder puts it, to be slotted in.
     const position = tilePosition(row);
     const placed = isPlaced(row, zones);
@@ -271,13 +224,12 @@ export function createExternalSessionHost(options: ExternalSessionHostOptions): 
       sessionId: row.session_id,
       zoneId,
       position: placed ? position : null,
-      name: workerName || basename(row.worktree ?? row.cwd) || row.cwd,
+      name: basename(row.worktree ?? row.cwd) || row.cwd,
       cwd: row.cwd,
       worktree: row.worktree,
       branch: row.branch,
       description: row.description,
       state: row.state,
-      status,
       createdAt: row.created_at,
       lastEventAt: row.last_event_at,
       endedAt: row.ended_at,
@@ -335,30 +287,12 @@ export function createExternalSessionHost(options: ExternalSessionHostOptions): 
     if (session !== undefined) options.broadcast({ type: 'external.updated', session });
   };
 
-  /**
-   * Status files of live sessions, watched by reading them on an interval: it works on files that don't exist yet.
-   * Their content is compared, not their stat (`fs.watchFile`), whose first stat is taken later than the first read
-   * and so can miss a change made in between.
-   */
-  const watched = new Map<string, () => void>();
-  const watchStatus = (id: string, worktree: string | null) => {
-    if (worktree === null || watched.has(id)) return;
-    let last = JSON.stringify(readStatusFile(worktree));
-    const timer = setInterval(() => {
-      const next = JSON.stringify(readStatusFile(worktree));
-      if (next === last) return;
-      last = next;
-      broadcast(id);
-    }, statusPollMs);
-    timer.unref();
-    watched.set(id, () => clearInterval(timer));
-  };
-  const unwatchStatus = (id: string) => {
-    watched.get(id)?.();
-    watched.delete(id);
+  /** A session off the board: its subagents forgotten, and every client told. */
+  const announceRemoved = (id: string) => {
+    subagents.delete(id);
+    options.broadcast({ type: 'external.removed', id });
   };
 
-  for (const row of selectShown.all() as unknown as ExternalRow[]) if (row.ended_at === null) watchStatus(row.id, row.worktree);
   // A board from before Unsorted was a group has sessions in no zone: they go in it, where the old area was.
   placeUnsorted();
 
@@ -424,8 +358,6 @@ export function createExternalSessionHost(options: ExternalSessionHostOptions): 
         // Only a session that has just appeared (or is back) may be one no zone holds.
         if (!hidden && (appeared || revived)) placeUnsorted();
         subagents.set(id, nextSubagents);
-        if (ended || hidden) unwatchStatus(id);
-        else watchStatus(id, row.worktree);
         if (changed && !hidden) broadcast(id);
       });
     },
@@ -443,9 +375,7 @@ export function createExternalSessionHost(options: ExternalSessionHostOptions): 
       if (row === undefined || row.dismissed_at !== null) throw invalidParams(`no external session ${id}`);
       if (row.ended_at === null) markDismissed.run(id);
       else remove.run(id);
-      unwatchStatus(id);
-      subagents.delete(id);
-      options.broadcast({ type: 'external.removed', id });
+      announceRemoved(id);
     },
 
     move(id, move) {
@@ -467,13 +397,7 @@ export function createExternalSessionHost(options: ExternalSessionHostOptions): 
 
     adopted(id) {
       remove.run(id);
-      unwatchStatus(id);
-      subagents.delete(id);
-      options.broadcast({ type: 'external.removed', id });
-    },
-
-    stop() {
-      for (const id of [...watched.keys()]) unwatchStatus(id);
+      announceRemoved(id);
     },
   };
 }

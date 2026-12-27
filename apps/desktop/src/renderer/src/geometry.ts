@@ -3,7 +3,7 @@
 import type { Point, Rect } from '@agent-board/daemon/board-layout';
 
 // The board's layout geometry (`board-layout`) is the daemon's too: its rects and sums are these.
-export { clamp, overlaps, rotatedBounds, type Point, type Rect, type Size } from '@agent-board/daemon/board-layout';
+export { boundsOf, clamp, grown, overlaps, rotatedBounds, union, type Point, type Rect, type Size } from '@agent-board/daemon/board-layout';
 
 /** Whether `point` is inside `rect`, its edges included. */
 export function contains(rect: Rect, point: Point): boolean {

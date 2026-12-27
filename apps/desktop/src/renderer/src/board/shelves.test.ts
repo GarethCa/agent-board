@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, BoardItem, ClusterPlaces, Zone } from '@agent-board/daemon/protocol';
+import { agent as idleAgent } from '../../../../../../packages/daemon/test/shelf-fixtures';
 import { itemNode } from './items/items';
 import { clusterMoved, clusterTileDrops, clusterTileMoved, foldedStack, islandJoins, laidOutTile, pinnedLead, withClusterDraft, withShelves, type ShelfView, type ShelvesChoice } from './shelves';
 import type { TileNodeType } from './tile';
@@ -13,40 +14,7 @@ const T0 = '2026-01-05T09:00:00.000Z';
 const zone = (id: string, layoutMode: Zone['layoutMode']): Zone =>
   ({ id, kind: 'unbound', name: id, x: 0, y: 0, width: 720, height: 480, spacing: 'normal', layoutMode, repoRoot: null, lanes: null, placements: {}, handPlaced: [] }) as unknown as Zone;
 
-function agent(sessionId: string, fields: Partial<Agent> = {}): Agent {
-  return {
-    sessionId,
-    name: sessionId,
-    zoneId: 'z',
-    branch: `${sessionId}-a1b2c3`,
-    reviews: null,
-    reviewOf: null,
-    role: null,
-    roleName: null,
-    master: false,
-    spawnedBy: null,
-    orphanedFrom: null,
-    huddle: null,
-    huddleChat: false,
-    issue: null,
-    state: 'running',
-    endedAt: null,
-    exitCode: null,
-    shellSessionId: null,
-    shellHarness: null,
-    permissions: [],
-    ask: null,
-    plan: null,
-    flag: null,
-    ledBy: null,
-    seen: false,
-    pullRequests: [],
-    finishedAt: null,
-    lastMessage: null,
-    createdAt: T0,
-    ...fields,
-  } as Agent;
-}
+const agent = (sessionId: string, fields: Partial<Agent> = {}) => idleAgent(sessionId, { state: 'running', ...fields });
 
 /** A tile node for `id` (`agent:…`, `shell:…`) in zone `z`, saved at `x`, `y`. */
 const tile = (id: string, x: number, y: number, parentId = 'z'): TileNodeType => ({ id, type: 'tile', parentId, position: { x, y }, width: 256, height: 136, draggable: true, data: { label: id, harness: null } });

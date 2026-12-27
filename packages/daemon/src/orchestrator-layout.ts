@@ -28,6 +28,7 @@ import {
   rotatedBounds,
   sizedFootprint,
   slotUnplaced,
+  type Slotting,
   snapToGrid,
   TILE_GAP,
   EXPANDED_HIDDEN_VIEW_KEY,
@@ -60,7 +61,7 @@ import { notReadBecause } from './item-scope.ts';
 import { checkedData } from './items.ts';
 import { keyedQueue } from './keyed-queue.ts';
 import type { ActivityEntry, Orchestrator, OrchestratorAccess } from './orchestrator-types.ts';
-import { finiteNumberParam, invalidParams, oneOf, optionalBooleanParam, optionalCountParam, optionalStringParam, paramsObject, placementsParam, stringParam } from './params.ts';
+import { finiteNumberParam, invalidParams, oneOf, optionalBooleanParam, optionalCountParam, optionalStringParam, outOfScope, paramsObject, placementsParam, stringParam } from './params.ts';
 import type { RemoveAskEnd, RemoveAskStore } from './remove-asks.ts';
 import {
   AGENT_STATES,
@@ -78,7 +79,6 @@ import {
   type ArrangePlacement,
   type ArrangePlacements,
   type ZoneMapPlaced,
-  BOARD_ERROR,
   DEFAULT_ARRANGE_SETTINGS,
   DEFAULT_ZONE_SIZE,
   DONE_LINE_HEIGHT,
@@ -187,6 +187,8 @@ export interface LayoutHandlerOptions {
   db: DatabaseSync;
   access: OrchestratorAccess;
   call: DaemonCall;
+  /** The sessions `call` leaves out of its lists: deleted, with an Undo still open. */
+  deleted: () => DeletedSessions;
   /** Starts an agent as an orchestrator (`orchestrators.ts`): a reviewer it starts then joins its implementer's cluster. */
   spawn: (params: unknown, connection: BoardConnection) => Promise<OrchestratorSpawned>;
   /** Closes (or removes) an agent as an orchestrator (`orchestrators.ts`): its zone is then arranged, if its orchestrator arranges by itself. */
@@ -263,7 +265,7 @@ function spineSaved(value: unknown): SpineSaved | undefined {
 function spineZone(board: Board, id: string): Zone {
   const zone = board.zones.find((each) => each.id === id);
   if (zone === undefined) throw invalidParams(`no zone ${id}`);
-  if (zone.layoutRule !== 'spine') throw invalidParams(`${zone.name} isn't laid out by Spine: Clean up gathers a Spine zone's bands`);
+  if (zone.layoutRule !== 'spine') throw invalidParams(`${zone.name} isn't laid out by Spine: Tidy gathers a Spine zone's bands`);
   return zone;
 }
 
@@ -303,6 +305,9 @@ const keptInPlace = (me: Orchestrator, agent: Agent): boolean => agent.pinnedExp
  */
 
 const THE_RULE: Orchestrator = { sessionId: 'user', name: 'the rule', zoneId: null, repoRoot: '', agent: null };
+
+/** What an arrange reads of an agent's work, on a tile that is no agent's. */
+const BARE_TILE = { role: null, issue: null, state: null, reviewOf: null, lead: false } as const;
 
 /** Where each orchestrator's arrange settings are kept (`ArrangeSettings`), by its session id. */
 const ARRANGE_SETTINGS_VIEW_KEY = 'arrangeSettings';
@@ -394,6 +399,14 @@ export interface Board {
   compact: Record<string, Size>;
   /** Of those, the ones open on the board now, which the app draws its neighbours pushed aside round. */
   open: ReadonlySet<string>;
+  /** The sessions deleted with an Undo still open: in none of the lists, but keeping their places empty (`deletedPlaces`). */
+  deleted: DeletedSessions;
+}
+
+/** The agents and shells a deleted tile's Undo would still bring back (`delete-holds.ts`). */
+export interface DeletedSessions {
+  agents: Agent[];
+  shells: Shell[];
 }
 
 /**
@@ -412,6 +425,16 @@ const zoneCoveredBy = (board: Board, zone: Zone, layout: Rect): Zone | undefined
   return board.zones.find((other) => other.id !== zone.id && overlaps(room, rooms.get(other.id)!));
 };
 
+/** Where a command puts something new: the board `place` comes to, read afresh, and what the command's log calls it (`name`). */
+interface Ground {
+  place: LayoutPlace;
+  board: Board;
+  huddle: string | null;
+  zoneId: string | null;
+  zone: Zone | undefined;
+  name: string;
+}
+
 /** A tile or item on the board, where it is and what it is. */
 interface Placed {
   key: string;
@@ -426,8 +449,6 @@ interface Placed {
   saved: boolean;
   name: string;
 }
-
-const outOfScope = (message: string) => new RpcMethodError(BOARD_ERROR.outOfScope, message);
 
 /** What a refusal calls a card that only its audience reads. */
 const SCOPED_NAMES: Partial<Record<BoardItem['kind'], string>> = {
@@ -452,11 +473,20 @@ function itemName(item: BoardItem): string {
   return `${item.kind} item`;
 }
 
+/** Every tile and item on the board, where the board draws it. */
+const placedOf = (board: Board): Placed[] => drawnOf(board).placed;
+
 /**
- * Every tile and item on the board, where the board draws it: a tile with no place of its own yet is slotted as the
- * board slots it (`slotUnplaced`), since the board never saves that place.
+ * The places the tiles deleted with an Undo still open come back to (`Board.deleted`), in `zoneId` or loose (null): kept
+ * clear of, and no tile an agent may see, move or name.
  */
-function placedOf(board: Board): Placed[] {
+const deletedPlaces = (board: Board, zoneId: string | null): Placed[] => drawnOf(board).deleted.filter((each) => each.zoneId === zoneId);
+
+/**
+ * Where the board draws every tile and item, and would draw the deleted ones an Undo brings back: a tile with no place
+ * of its own yet is slotted as the board slots it (`slotUnplaced`), since the board never saves that place.
+ */
+function drawnOf(board: Board): { placed: Placed[]; deleted: Placed[] } {
   const zones = new Map(board.zones.map((zone) => [zone.id, zone]));
   const items = board.items.map((item): Placed => ({
     key: `item:${item.id}`,
@@ -479,14 +509,18 @@ function placedOf(board: Board): Placed[] {
     name: subject.name,
     from: from ?? undefined,
   });
+  const sessions = ({ agents, shells }: DeletedSessions): Slotted[] => [
+    ...agents.map((agent) => tile('agent', agent.sessionId, agent, agent.spawnedBy)),
+    ...shells.map((shell) => tile('shell', shell.id, shell)),
+  ];
   // In the board's order, as it slots them; a tile of a zone that has gone isn't drawn.
-  const tiles = [
-    ...board.agents.map((agent) => tile('agent', agent.sessionId, agent, agent.spawnedBy)),
-    ...board.shells.map((shell) => tile('shell', shell.id, shell)),
-    ...board.externals.map((session) => tile('external', session.id, session)),
-  ].filter((each) => each.zoneId === null || zones.has(each.zoneId));
-  const saved = new Set(tiles.filter((each) => each.at !== undefined).map((each) => each.key));
-  slotUnplaced(tiles, {
+  const drawn = (each: Slotted) => each.zoneId === null || zones.has(each.zoneId);
+  const tiles = [...sessions(board), ...board.externals.map((session) => tile('external', session.id, session))].filter(drawn);
+  // A deleted helper comes back to its huddle, so it has no place here to keep.
+  const everyAgent = [...board.agents, ...board.deleted.agents];
+  const deleted = sessions({ ...board.deleted, agents: board.deleted.agents.filter((agent) => !heldByHuddle(agent, everyAgent)) }).filter(drawn);
+  const saved = new Set([...tiles, ...deleted].filter((each) => each.at !== undefined).map((each) => each.key));
+  const slotting: Slotting<Slotted> = {
     zoneOf: (each) => each.zoneId ?? undefined,
     placeOf: (each) => each.at,
     place: (each, spot) => (each.at = spot),
@@ -499,11 +533,12 @@ function placedOf(board: Board): Placed[] {
     zoneGrid: (zoneId) => zoneTileGrid(zones.get(zoneId)!, board.items),
     zones: board.zones,
     items: (zoneId) => items.filter((item) => item.zoneId === (zoneId ?? null)).map(takenBy),
-  });
-  return [
-    ...tiles.map(({ key, kind, id, zoneId, name, at, size }): Placed => ({ key, kind, id, zoneId, name, rect: { ...at!, ...size }, rotation: 0, saved: saved.has(key) })),
-    ...items,
-  ];
+  };
+  // The board draws its tiles as if the deleted ones weren't there; one of those that comes back is slotted round them.
+  slotUnplaced(tiles, slotting);
+  slotUnplaced([...tiles, ...deleted], slotting);
+  const placed = ({ key, kind, id, zoneId, name, at, size }: Slotted): Placed => ({ key, kind, id, zoneId, name, rect: { ...at!, ...size }, rotation: 0, saved: saved.has(key) });
+  return { placed: [...tiles.map(placed), ...items], deleted: deleted.map(placed) };
 }
 
 /**
@@ -682,8 +717,11 @@ function lineBudgetParam(fields: Record<string, unknown>, clears: boolean): numb
   return fields.lines;
 }
 
-/** Everything on the board a layout reads, through the daemon's own methods. */
-export async function readLayoutBoard(call: DaemonCall): Promise<Board> {
+/**
+ * Everything on the board a layout reads, through the daemon's own methods. `deleted` are the sessions `call` leaves out
+ * of its lists as deleted with an Undo still open; none, for the daemon's own `call`, which still lists them.
+ */
+export async function readLayoutBoard(call: DaemonCall, deleted: () => DeletedSessions = () => ({ agents: [], shells: [] })): Promise<Board> {
   const [zones, agents, shells, externals, items, sizes, unfolded, expanded, hidden, expandedSizes] = await Promise.all([
     call('zone.list', undefined),
     call('agent.list', undefined),
@@ -696,11 +734,13 @@ export async function readLayoutBoard(call: DaemonCall): Promise<Board> {
     call('view.get', { key: EXPANDED_HIDDEN_VIEW_KEY }),
     call('view.get', { key: EXPANDED_SIZES_VIEW_KEY }),
   ]);
+  const gone = deleted();
+  const everyAgent = [...agents, ...gone.agents];
   const resized = typeof sizes === 'object' && sizes !== null ? (sizes as Record<string, Size>) : {};
   const open = new Set(unfoldedFrom(unfolded));
   // A closed agent the user hasn't unfolded is a chip on the board, so it takes a chip's room.
-  const chips = Object.fromEntries(agents.filter((agent) => isFolded(agent, open)).map((agent) => [tileSizeKey('agent', agent.sessionId), CHIP_SIZE]));
-  const pinned = agents.filter((agent) => agent.pinnedExpanded).map((agent) => tileSizeKey('agent', agent.sessionId));
+  const chips = Object.fromEntries(everyAgent.filter((agent) => isFolded(agent, open)).map((agent) => [tileSizeKey('agent', agent.sessionId), CHIP_SIZE]));
+  const pinned = everyAgent.filter((agent) => agent.pinnedExpanded).map((agent) => tileSizeKey('agent', agent.sessionId));
   const opened = expandedRoomFrom({ expanded, hidden, sizes: expandedSizes, pinned });
   return {
     zones,
@@ -713,6 +753,7 @@ export async function readLayoutBoard(call: DaemonCall): Promise<Board> {
     sizes: { ...resized, ...chips, ...opened },
     compact: Object.fromEntries(Object.keys(opened).map((key) => [key, chips[key] ?? resized[key] ?? AGENT_TILE_SIZE])),
     open: new Set(Object.keys(expandedSizesFrom(expanded))),
+    deleted: { agents: gone.agents, shells: gone.shells.filter((shell) => shell.owner === null) },
   };
 }
 
@@ -743,7 +784,7 @@ function drawnAs(measures: Pick<LayoutMeasures, 'drawn'>, placed: Placed, at?: r
  * there but `exclude`, beside `near` where the app last drew it (`measures`).
  */
 export function spotFor(board: Board, zone: Zone | undefined, size: Size, place: LayoutPlace, exclude: string | null, isNote: boolean, measures: Pick<LayoutMeasures, 'drawn'>): Point {
-  const here = placedOf(board).filter((each) => each.key !== exclude && each.zoneId === (zone?.id ?? null));
+  const here = [...placedOf(board).filter((each) => each.key !== exclude && each.zoneId === (zone?.id ?? null)), ...deletedPlaces(board, zone?.id ?? null)];
   const blocking = here.map(takenBy);
   if (zone === undefined) blocking.push(...zoneRooms(board));
   const region =
@@ -925,6 +966,7 @@ export function layoutHandlers<Context extends BoardConnection>({
   db,
   access,
   call,
+  deleted,
   spawn,
   close,
   capture,
@@ -963,7 +1005,7 @@ export function layoutHandlers<Context extends BoardConnection>({
   const madeBy = (statement: typeof itemMadeBy, id: string): string | null =>
     (statement.get(id) as { made_by: string | null } | undefined)?.made_by ?? null;
 
-  const readBoard = () => readLayoutBoard(call);
+  const readBoard = () => readLayoutBoard(call, deleted);
 
   /**
    * Ends the overlaps of the tiles `freed` (by key) that the app saves with its view, as its own arrange ends them: the
@@ -1015,6 +1057,8 @@ export function layoutHandlers<Context extends BoardConnection>({
    */
   const roomFor = (me: Orchestrator, board: Board, zone: Zone, rect: Rect, exclude: string | null): { placed: Placed; spot: Point }[] => {
     const here = placedOf(board).filter((each) => each.key !== exclude && each.zoneId === zone.id);
+    const kept = deletedPlaces(board, zone.id).map(takenBy);
+    if (!clearOf(rect, kept)) throw outOfScope('a tile the user just deleted may still come back there with Undo: pick another spot, or try again in a few seconds');
     const fixed = here.filter((each) => !mayMove(me, board, each));
     const there = fixed.find((each) => !clearOf(rect, [takenBy(each)]));
     if (there !== undefined) {
@@ -1027,7 +1071,7 @@ export function layoutHandlers<Context extends BoardConnection>({
     const moves = makeRoom(
       rect,
       here.filter((each) => mayMove(me, board, each)).map((each) => ({ id: each.key, rect: takenBy(each) })),
-      fixed.map(takenBy),
+      [...fixed.map(takenBy), ...kept],
       undefined,
       zoneGrid(zone.spacing),
     );
@@ -1125,7 +1169,7 @@ export function layoutHandlers<Context extends BoardConnection>({
 
   /** The board a layout puts things on: the main board (null), or a huddle's own, which holds items and no zone or tile. */
   const boardAt = async (board: Board, huddle: string | null): Promise<Board> =>
-    huddle === null ? board : { ...board, zones: [], agents: [], shells: [], externals: [], items: await call('item.list', { huddle }) };
+    huddle === null ? board : { ...board, zones: [], agents: [], shells: [], externals: [], deleted: { agents: [], shells: [] }, items: await call('item.list', { huddle }) };
 
   /** What a layout command's reply and log call a board: the huddle's, by its chat's name, or the zone's (`zone`), or the main board. */
   const boardName = (board: Board, huddle: string | null, zone: Zone | undefined): string =>
@@ -1147,6 +1191,30 @@ export function layoutHandlers<Context extends BoardConnection>({
     const huddle = place.huddle !== undefined ? place.huddle : near !== undefined ? near : place.zoneId !== undefined ? null : fallback;
     if (huddle !== null) checkHuddle(board, huddle);
     return huddle;
+  };
+
+  /** Runs `put` on the board `place` puts things on, as it is once its layout queue (the zone's, or the huddle's board's) comes round. */
+  const inPlace = async <T>(me: Orchestrator, place: LayoutPlace, connection: BoardConnection, put: (ground: Ground) => Promise<T>): Promise<T> => {
+    const first = await readBoard();
+    const huddle = await huddleOfPlace(first, place, ownHuddleOf(me, first), connection);
+    return arranging(huddle ?? zoneOfPlace(first, place, me.zoneId) ?? '', async () => {
+      const board = await boardAt(await readBoard(), huddle);
+      const zoneId = huddle === null ? zoneOfPlace(board, place, me.zoneId) : null;
+      const zone = checkDestination(me, board, zoneId);
+      return put({ place, board, huddle, zoneId, zone, name: boardName(first, huddle, zone) });
+    });
+  };
+
+  /** Has `create` make something new of `size` on `ground`, at `slot` or where `place` says: what is in its way moves aside, and its zone grows to hold it all. */
+  const putNew = async <T>(me: Orchestrator, { place, board, zoneId, zone }: Ground, size: Size, create: (spot: Point) => Promise<T>, slot?: Point): Promise<T> => {
+    const spot = slot ?? spotFor(board, zone, size, place, null, true, measures);
+    const aside = zone === undefined || (place.at === undefined && place.near === undefined) ? [] : roomFor(me, board, zone, { ...spot, ...size }, null);
+    const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, true, null, aside);
+    if (zone !== undefined) checkGrowth(board, zone, grown!, 'put there,');
+    const made = await create(spot);
+    for (const each of aside) await moveTo(each.placed, zoneId, each.spot);
+    if (grown !== undefined) await growTo(zone, grown);
+    return made;
   };
 
   /** The huddle whose own board `me`'s notes go on when it names no place: a helper's huddle's, while its huddle holds it. */
@@ -1493,6 +1561,13 @@ export function layoutHandlers<Context extends BoardConnection>({
     return new Set([...[...members].map((sessionId) => tileSizeKey('agent', sessionId)), ...notes.map((item) => `item:${item.id}`)]);
   };
 
+  /** Runs a quiet arrange, logged only if it `changed` anything or was refused. */
+  const loggedIfChanged = (me: Orchestrator, entry: ActivityEntry, arrange: () => Promise<ArrangeResult>, changed: () => boolean): Promise<ArrangeResult> =>
+    arrange().then(
+      (result) => (changed() ? access.logged(me, 'arrange', entry, () => result) : result),
+      (error: unknown) => access.logged(me, 'arrange', entry, () => Promise.reject(error as Error)),
+    );
+
   /**
    * The tiles of `zone` that `me` arranges: the agents it may act on (itself the lead) and the shells; and the clocks it or
    * its crew made there (on the user's side, any agent; never the user's own), which go in the zone's top row whatever
@@ -1512,11 +1587,7 @@ export function layoutHandlers<Context extends BoardConnection>({
           id: tileSizeKey('shell', shell.id),
           name: shell.name,
           kind: 'shell',
-          role: null,
-          issue: null,
-          state: null,
-          reviewOf: null,
-          lead: false,
+          ...BARE_TILE,
           ...(board.sizes[tileSizeKey('shell', shell.id)] === undefined ? {} : { size: board.sizes[tileSizeKey('shell', shell.id)] }),
         })),
       ...board.items
@@ -1529,11 +1600,7 @@ export function layoutHandlers<Context extends BoardConnection>({
           id: `item:${item.id}`,
           name: 'clock',
           kind: 'clock',
-          role: null,
-          issue: null,
-          state: null,
-          reviewOf: null,
-          lead: false,
+          ...BARE_TILE,
           createdAt: item.createdAt,
           size: { width: item.width, height: item.height },
         })),
@@ -1573,11 +1640,7 @@ export function layoutHandlers<Context extends BoardConnection>({
         id: key,
         name: itemName(item),
         kind: 'item',
-        role: null,
-        issue: null,
-        state: null,
-        reviewOf: null,
-        lead: false,
+        ...BARE_TILE,
         createdAt: item.createdAt,
         size: { width: rect.width, height: rect.height },
         itemKind,
@@ -1714,7 +1777,7 @@ export function layoutHandlers<Context extends BoardConnection>({
     const { items, kept } = itemTilesOf(board, zone, inZone, placements, false, new Set([...ids, ...zone.handPlaced, ...own, ...adopted, ...noted, ...unlaid.keys]));
     const laid = new Set([...laidCrew.map((tile) => tile.id), ...unlaid.keys, ...own, ...noted, ...adopted, ...items.map((tile) => tile.id)]);
     const tiles = [...laidCrew, ...items];
-    const obstacles = inZone.filter((each) => !laid.has(each.key)).map(takenBy);
+    const obstacles = [...inZone.filter((each) => !laid.has(each.key)), ...deletedPlaces(board, zone.id)].map(takenBy);
     // The row round what the tiles keep clear of too.
     const row = arrangedRow(board, zone, inZone, crew, placements, false, zone.layoutRule !== 'lanes', obstacles);
     // Under its top row on one line, or, as an arrange lays it out, wrapped where the zone fitted to that would cover
@@ -1842,7 +1905,9 @@ export function layoutHandlers<Context extends BoardConnection>({
         for (const item of leadNotes) moving.add(`item:${item.id}`);
         // The agents a stage board holds are drawn on it, so they are in no one's way where they were.
         const staged = stagedIn(board, zone.id);
-        const keep = (excluding: ReadonlySet<string>) => inZone.filter((each) => !moving.has(each.key) && !excluding.has(each.key) && !staged.has(each.key)).map(takenBy);
+        const comingBack = deletedPlaces(board, zone.id);
+        const keep = (excluding: ReadonlySet<string>) =>
+          [...inZone.filter((each) => !moving.has(each.key) && !excluding.has(each.key) && !staged.has(each.key)), ...comingBack].map(takenBy);
         const standing = (id: string) => {
           const tile = tiles.find((each) => each.id === id)!;
           const agent = board.agents.find((each) => tileSizeKey('agent', each.sessionId) === id);
@@ -2057,11 +2122,7 @@ export function layoutHandlers<Context extends BoardConnection>({
       }
       return { zoneId: zone.id, width, height, moved, unmeasured, placed: placedReport(tiles, kept, row.items) };
     });
-    if (!quiet) return access.logged(me, 'arrange', entry, arrange);
-    return arrange().then(
-      (result) => (changedAny ? access.logged(me, 'arrange', entry, () => result) : result),
-      (error: unknown) => access.logged(me, 'arrange', entry, () => Promise.reject(error as Error)),
-    );
+    return quiet ? loggedIfChanged(me, entry, arrange, () => changedAny) : access.logged(me, 'arrange', entry, arrange);
   };
 
   /**
@@ -2137,7 +2198,8 @@ export function layoutHandlers<Context extends BoardConnection>({
       const goingKeys = new Set(going.map((item) => `item:${item.id}`));
       const staged = stagedIn(board, zone.id);
       const laidApart = new Set([...doneKeys, ...tailed.map((each) => each.key), ...(doneItem === undefined ? [] : [`item:${doneItem.id}`])]);
-      const fixed = inZone.filter((each) => !moving.has(each.key) && !goingKeys.has(each.key) && !staged.has(each.key) && !laidApart.has(each.key)).map(takenBy);
+      const inTheWay = inZone.filter((each) => !moving.has(each.key) && !goingKeys.has(each.key) && !staged.has(each.key) && !laidApart.has(each.key));
+      const fixed = [...inTheWay, ...deletedPlaces(board, zone.id)].map(takenBy);
       // A lead the user started stays where it is, and heads the column there: its crew go right of it.
       const heldLead = inZone.find((each) => held.has(each.key) && leads.has(each.key));
       const anchor = heldLead === undefined ? {} : { anchor: takenBy(heldLead) };
@@ -2189,10 +2251,10 @@ export function layoutHandlers<Context extends BoardConnection>({
       }
       await growTo(zone, laid.size);
       changedAny = moved.length > 0 || width !== zone.width || height !== zone.height;
-      // The places of the agents held where they are are kept, for when they are laid out by the rule again.
+      // The places of the agents held where they are are kept, for when they are laid out by the rule again; so are
+      // those of the ones an Undo may bring back.
       const heldKeys = new Set(
-        board.agents
-          .filter((each) => held.has(tileSizeKey('agent', each.sessionId)))
+        [...board.agents.filter((each) => held.has(tileSizeKey('agent', each.sessionId))), ...board.deleted.agents]
           .flatMap((each) => [tileSizeKey('agent', each.sessionId), ...(each.issue === null ? [] : [`issue:${each.issue.id}`])]),
       );
       const kept = Object.entries(places).filter(([key]) => heldKeys.has(key));
@@ -2216,11 +2278,7 @@ export function layoutHandlers<Context extends BoardConnection>({
       entry.detail = `${tiles.length} tile${tiles.length === 1 ? '' : 's'} in ${laid.bands.length} band${laid.bands.length === 1 ? '' : 's'}${reflow ? ', afresh' : ''}${how}`;
       return { zoneId: zone.id, width, height, moved, unmeasured: !measures.live(), placed: [] };
     });
-    if (!quiet) return access.logged(THE_RULE, 'arrange', entry, lay);
-    return lay().then(
-      (result) => (changedAny ? access.logged(THE_RULE, 'arrange', entry, () => result) : result),
-      (error: unknown) => access.logged(THE_RULE, 'arrange', entry, () => Promise.reject(error as Error)),
-    );
+    return quiet ? loggedIfChanged(THE_RULE, entry, lay, () => changedAny) : access.logged(THE_RULE, 'arrange', entry, lay);
   };
 
   /**
@@ -2304,7 +2362,7 @@ export function layoutHandlers<Context extends BoardConnection>({
         await call('view.set', { key: spineViewKey(id), value: { ...saved, keptOut: rest.length === 0 ? undefined : rest } });
       }
     }
-    const laid = await spineIn(id, true, gatherAll ? ', cleaned up' : ', moved to Done');
+    const laid = await spineIn(id, true, gatherAll ? ', tidied' : ', moved to Done');
     const after = (await call('zone.list', undefined)).find((each) => each.id === id) ?? zone;
     return { zone: after, moved: laid.moved.length, done: finished.length, undo };
   };
@@ -2417,7 +2475,10 @@ export function layoutHandlers<Context extends BoardConnection>({
           const pinned = new Set(board.agents.filter((agent) => agent.pinnedExpanded).map((agent) => tileSizeKey('agent', agent.sessionId)));
           const arranged = arrangeBoard({
             zones: board.zones,
-            tiles: placed.flatMap((each) => (each.kind === 'item' ? [] : [{ id: each.key, kind: each.kind, zoneId: each.zoneId, pinned: pinned.has(each.key), ...each.rect }])),
+            tiles: placed.flatMap((each) => (each.kind === 'item' ? [] : [{ id: each.key, kind: each.kind, zoneId: each.zoneId, pinned: pinned.has(each.key), ...each.rect }])).concat(
+              // A loose one that an Undo may bring back keeps its place; one in a zone goes with its zone.
+              deletedPlaces(board, null).map((each) => ({ id: each.key, kind: each.kind as 'agent' | 'shell', zoneId: null, pinned: true, ...each.rect })),
+            ),
             items: placed.flatMap((each) => (each.kind === 'item' ? [{ zoneId: each.zoneId, rotation: each.rotation, ...each.rect }] : [])),
           });
           const tiles = placed.filter((each) => arranged.tiles.has(each.key));
@@ -2466,7 +2527,9 @@ export function layoutHandlers<Context extends BoardConnection>({
           entry.on = { id: chat.sessionId, name: chat.name };
           // Only the tiles' places on the huddle's board: their tiles on the main board, and the items, stay put.
           const members = [chat, ...helpersOf(board.agents, chat.sessionId)];
-          const places = arrangeHuddleBoard(members, await call('item.list', { huddle }));
+          // The row of a helper that an Undo may bring back stays empty.
+          const rows = [...members, ...helpersOf(board.deleted.agents, chat.sessionId)].sort((a, b) => a.createdAt.localeCompare(b.createdAt));
+          const places = arrangeHuddleBoard(rows, await call('item.list', { huddle }));
           const moved: HuddleArrangeResult['moved'] = [];
           for (const member of members) {
             const at = places.get(member.sessionId)!;
@@ -2530,7 +2593,7 @@ export function layoutHandlers<Context extends BoardConnection>({
               ? { x: 0, y: 0 }
               : { x: own.x + own.width + ZONE_GAP, y: own.y };
         // As the Zone tool places one: clear of every zone (never inside one) and of the loose tiles.
-        const loose = placedOf(board).flatMap((each) => (each.zoneId === null ? [each.rect] : []));
+        const loose = [...placedOf(board).filter((each) => each.zoneId === null), ...deletedPlaces(board, null)].map((each) => each.rect);
         const at = freeZoneSpot(wanted, size, [...zoneRooms(board), ...loose]);
         const color = optionalStringParam(p, 'color');
         const zone = await call('zone.addUnbound', { name, ...at, ...size, ...(color === undefined ? {} : { color }), ...ownBoard(me, null) });
@@ -2570,7 +2633,8 @@ export function layoutHandlers<Context extends BoardConnection>({
         if (covered !== undefined) throw invalidParams(`${zone.name} would cover ${covered.name}: zones never overlap`);
         // Shrinking past its tiles moves only those its edge cuts through, as the board's resize does.
         const inZone = placedOf(board).filter((each) => each.zoneId === zone.id);
-        const tiles = inZone.filter((each) => each.kind !== 'item');
+        // One that an Undo may bring back is packed with them, so it comes back inside the zone.
+        const tiles = [...inZone.filter((each) => each.kind !== 'item'), ...deletedPlaces(board, zone.id)];
         const resized = (rect: Rect) => rect.width !== AGENT_TILE_SIZE.width || rect.height !== AGENT_TILE_SIZE.height;
         const packed = packTiles(
           layout,
@@ -2679,13 +2743,8 @@ export function layoutHandlers<Context extends BoardConnection>({
         const place = placeParams(p);
         // In the zone's (or huddle's board's) layout queue, with its arranges and joins: none of them can write over a
         // note added to a sticky.
-        const first = await readBoard();
-        const huddle = await huddleOfPlace(first, place, ownHuddleOf(me, first), connection);
-        const queued = huddle ?? zoneOfPlace(first, place, me.zoneId);
-        return arranging(queued ?? '', async () => {
-          const board = await boardAt(await readBoard(), huddle);
-          const zoneId = huddle === null ? zoneOfPlace(board, place, me.zoneId) : null;
-          const zone = checkDestination(me, board, zoneId);
+        return inPlace(me, place, connection, async (ground) => {
+          const { board, zoneId, zone } = ground;
           const signed = signs ? stamped(text, me.name) : text;
           // A sticky near a tile, with no side, goes in its cluster's slot: on its cluster's sticky, or before it.
           const nearAgent =
@@ -2716,7 +2775,7 @@ export function layoutHandlers<Context extends BoardConnection>({
             const here = placedOf(board)
               .filter((each) => each.zoneId === zone!.id && each.key !== `item:${clusterSticky.id}`)
               .map((each) => asDrawn(each, expanded));
-            const others = here.map(takenBy);
+            const others = [...here, ...deletedPlaces(board, zone!.id)].map(takenBy);
             const size = { width: rect.width, height: taller.height ?? rect.height };
             const padding = paddingOf(zone!);
             const region = { left: padding, top: padding, right: Infinity, bottom: Infinity };
@@ -2735,21 +2794,19 @@ export function layoutHandlers<Context extends BoardConnection>({
           const slotOf = nearAgent !== undefined && mayMove(me, board, nearAgent) ? nearAgent : undefined;
           const size =
             slotOf !== undefined ? AGENT_TILE_SIZE : agentNote ? agentNoteSize(text, undefined, undefined, lines) : asked === 'sticky' ? STICKY_SIZE : textSize(signed);
-          const spot = slotOf !== undefined ? { x: slotOf.rect.x, y: slotOf.rect.y } : spotFor(board, zone, size, place, null, true, measures);
-          const aside = zone === undefined || (place.at === undefined && place.near === undefined) ? [] : roomFor(me, board, zone, { ...spot, ...size }, null);
-          const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, true, null, aside);
-          if (zone !== undefined) checkGrowth(board, zone, grown!, 'put there,');
+          const slot = slotOf === undefined ? undefined : { x: slotOf.rect.x, y: slotOf.rect.y };
           const [kind, data] = agentNote
             ? (['agent-note', { ...agentNoteData(agentNoteAuthor(me.agent!), text, place.near?.kind === 'agent' ? { about: place.near.id } : {}), ...(lines === undefined ? {} : { lines }) }] as const)
             : asked === 'sticky'
               ? (['sticky', { text: signed, ...colors }] as const)
               : (['text', textItemData(signed, colors)] as const);
-          const item = await call('item.create', { kind, zoneId, huddle, ...spot, ...size, data: { ...data }, ...ownBoard(me, zoneId) });
-          markItem.run(me.agent?.sessionId ?? null, item.id);
-          for (const each of aside) await moveTo(each.placed, zoneId, each.spot);
-          if (grown !== undefined) await growTo(zone, grown);
+          const item = await putNew(me, ground, size, async (spot) => {
+            const made = await call('item.create', { kind, zoneId, huddle: ground.huddle, ...spot, ...size, data: { ...data }, ...ownBoard(me, zoneId) });
+            markItem.run(me.agent?.sessionId ?? null, made.id);
+            return made;
+          }, slot);
           entry.on = { id: item.id, name: `note ${quoted(text)}` };
-          entry.detail = `in ${boardName(first, huddle, zone)}`;
+          entry.detail = `in ${ground.name}`;
           return item;
         });
       });
@@ -2838,24 +2895,16 @@ export function layoutHandlers<Context extends BoardConnection>({
         if (shape === undefined) throw invalidParams('shape is required');
         const data = { ...newShapeData(shape), ...shapeDataParams(p, shape) };
         const place = placeParams(p);
-        const first = await readBoard();
-        const huddle = await huddleOfPlace(first, place, ownHuddleOf(me, first), connection);
-        const queued = huddle ?? zoneOfPlace(first, place, me.zoneId);
-        return arranging(queued ?? '', async () => {
-          const board = await boardAt(await readBoard(), huddle);
-          const zoneId = huddle === null ? zoneOfPlace(board, place, me.zoneId) : null;
-          const zone = checkDestination(me, board, zoneId);
+        return inPlace(me, place, connection, async (ground) => {
+          const { zoneId, huddle } = ground;
           const size = shapeSize(data);
-          const spot = spotFor(board, zone, size, place, null, true, measures);
-          const aside = zone === undefined || (place.at === undefined && place.near === undefined) ? [] : roomFor(me, board, zone, { ...spot, ...size }, null);
-          const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, true, null, aside);
-          if (zone !== undefined) checkGrowth(board, zone, grown!, 'put there,');
-          const item = await call('item.create', { kind: 'shape', zoneId, huddle, ...spot, ...size, data, ...ownBoard(me, zoneId) });
-          markItem.run(me.agent?.sessionId ?? null, item.id);
-          for (const each of aside) await moveTo(each.placed, zoneId, each.spot);
-          if (grown !== undefined) await growTo(zone, grown);
+          const item = await putNew(me, ground, size, async (spot) => {
+            const made = await call('item.create', { kind: 'shape', zoneId, huddle, ...spot, ...size, data, ...ownBoard(me, zoneId) });
+            markItem.run(me.agent?.sessionId ?? null, made.id);
+            return made;
+          });
           entry.on = { id: item.id, name: itemName(item) };
-          entry.detail = `in ${boardName(first, huddle, zone)}`;
+          entry.detail = `in ${ground.name}`;
           return item;
         });
       });
@@ -2876,55 +2925,45 @@ export function layoutHandlers<Context extends BoardConnection>({
         // Every shape checked as the board will store it before any is made, so none is left half drawn.
         for (const shape of drawn.shapes) checkedData('shape', shape.data as unknown as Record<string, unknown>);
         const place = placeParams(p);
-        const first = await readBoard();
-        const huddle = await huddleOfPlace(first, place, ownHuddleOf(me, first), connection);
-        const queued = huddle ?? zoneOfPlace(first, place, me.zoneId);
-        return arranging(queued ?? '', async () => {
-          const board = await boardAt(await readBoard(), huddle);
-          const zoneId = huddle === null ? zoneOfPlace(board, place, me.zoneId) : null;
-          const zone = checkDestination(me, board, zoneId);
-          // Placed as one block, as a note of its size would be.
-          const size = { width: drawn.width, height: drawn.height };
-          const spot = spotFor(board, zone, size, place, null, true, measures);
-          const aside = zone === undefined || (place.at === undefined && place.near === undefined) ? [] : roomFor(me, board, zone, { ...spot, ...size }, null);
-          const grown = zone === undefined ? undefined : grownWith(zone, { ...spot, ...size }, true, null, aside);
-          if (zone !== undefined) checkGrowth(board, zone, grown!, 'put there,');
+        return inPlace(me, place, connection, async (ground) => {
+          const { zoneId, huddle } = ground;
           const items = new Map<string, BoardItem>();
           const connectors: Connector[] = [];
-          try {
-            for (const shape of drawn.shapes) {
-              const item = await call('item.create', {
-                kind: 'shape',
-                zoneId,
-                huddle,
-                x: spot.x + shape.x,
-                y: spot.y + shape.y,
-                width: shape.width,
-                height: shape.height,
-                data: { ...shape.data },
-                ...ownBoard(me, zoneId),
-              });
-              markItem.run(me.agent?.sessionId ?? null, item.id);
-              items.set(shape.key, item);
+          // Placed as one block, as a note of its size would be.
+          await putNew(me, ground, { width: drawn.width, height: drawn.height }, async (spot) => {
+            try {
+              for (const shape of drawn.shapes) {
+                const item = await call('item.create', {
+                  kind: 'shape',
+                  zoneId,
+                  huddle,
+                  x: spot.x + shape.x,
+                  y: spot.y + shape.y,
+                  width: shape.width,
+                  height: shape.height,
+                  data: { ...shape.data },
+                  ...ownBoard(me, zoneId),
+                });
+                markItem.run(me.agent?.sessionId ?? null, item.id);
+                items.set(shape.key, item);
+              }
+              for (const { from, to, look } of drawn.links) {
+                const connector = await call('connector.create', {
+                  from: { type: 'item', id: items.get(from.key)!.id, side: from.side },
+                  to: { type: 'item', id: items.get(to.key)!.id, side: to.side },
+                  ...look,
+                });
+                markConnector.run(me.agent?.sessionId ?? null, connector.id);
+                connectors.push(connector);
+              }
+            } catch (error) {
+              // A diagram is drawn whole or not at all: what was made goes, its connectors with its shapes.
+              for (const item of items.values()) await call('item.delete', { id: item.id }).catch(() => undefined);
+              throw error;
             }
-            for (const { from, to, look } of drawn.links) {
-              const connector = await call('connector.create', {
-                from: { type: 'item', id: items.get(from.key)!.id, side: from.side },
-                to: { type: 'item', id: items.get(to.key)!.id, side: to.side },
-                ...look,
-              });
-              markConnector.run(me.agent?.sessionId ?? null, connector.id);
-              connectors.push(connector);
-            }
-          } catch (error) {
-            // A diagram is drawn whole or not at all: what was made goes, its connectors with its shapes.
-            for (const item of items.values()) await call('item.delete', { id: item.id }).catch(() => undefined);
-            throw error;
-          }
-          for (const each of aside) await moveTo(each.placed, zoneId, each.spot);
-          if (grown !== undefined) await growTo(zone, grown);
+          });
           entry.on = { id: [...items.values()][0]!.id, name: `a ${diagram.kind === 'class' ? 'class diagram' : 'flowchart'} of ${items.size} shape${items.size === 1 ? '' : 's'}` };
-          entry.detail = `in ${boardName(first, huddle, zone)}`;
+          entry.detail = `in ${ground.name}`;
           return { items: [...items.values()], connectors, skipped: diagram.skipped };
         });
       });
@@ -3073,7 +3112,7 @@ export function layoutHandlers<Context extends BoardConnection>({
       } else if (doneItem === undefined) {
         await call('item.create', { kind: DONE_LINE_KIND, zoneId: id, x: 0, y: 0, width: AGENT_TILE_SIZE.width, height: DONE_LINE_HEIGHT, data: { ...undo.doneLine } });
       } else await call('item.update', { id: doneItem.id, data: { ...undo.doneLine } });
-      await spineIn(id, false, ', Clean up undone');
+      await spineIn(id, false, ', Tidy undone');
       return (await call('zone.list', undefined)).find((each) => each.id === id) ?? zone;
     },
 

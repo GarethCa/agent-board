@@ -2,15 +2,14 @@ import { memo, useContext, useEffect, useRef, useState, type CSSProperties } fro
 import { useReactFlow, type NodeProps } from '@xyflow/react';
 import {
   MAX_TEXT_LENGTH,
-  TEXT_ALIGNS,
   TEXT_PRESET_FONT_SIZES,
   TEXT_SIZES,
   type TextData,
   type TextSize,
 } from '@agent-board/daemon/protocol';
-import { AlignCenter, AlignLeft, AlignRight, Bold, Italic, Trash2 } from 'lucide-react';
+import { Bold, Italic, Trash2 } from 'lucide-react';
 import { ItemResizer } from './ItemHandles';
-import { BarButton, BarGroup, BarRow, BarSeparator, CompactBarContext, FontSizeControl, ItemStyleBar, SlotSwatches } from './ItemStyleBar';
+import { AlignButtons, BarButton, BarGroup, BarRow, BarSeparator, CompactBarContext, FontSizeControl, ItemStyleBar, SlotSwatches } from './ItemStyleBar';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 import { clampTextHeight, resizedText, textItemSize } from './text-layout';
 import { clampFontSize, fixedColor, inSlot, textData, textMetrics } from './text-style';
@@ -28,7 +27,6 @@ const SIZE_SHORT: Record<TextSize, string> = {
   h2: 'H2',
   body: 'Body',
 };
-const ALIGN_ICONS = { left: <AlignLeft />, center: <AlignCenter />, right: <AlignRight /> } as const;
 
 /** The least width a text item can be resized to, px. */
 const MIN_WRAPPED_WIDTH = 40;
@@ -152,16 +150,7 @@ export const TextNode = memo(function TextNode({ id, data, selected, dragging, w
         <Italic />
       </BarButton>
       <BarSeparator />
-      {TEXT_ALIGNS.map((align) => (
-        <BarButton
-          key={align}
-          name={`Align ${align}`}
-          pressed={style.align === align}
-          onClick={() => restyle({ align })}
-        >
-          {ALIGN_ICONS[align]}
-        </BarButton>
-      ))}
+      <AlignButtons align={style.align} onPick={(align) => restyle({ align })} />
     </>
   );
   const colours = (

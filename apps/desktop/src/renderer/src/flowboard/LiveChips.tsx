@@ -4,7 +4,8 @@
 import { ViewportPortal } from '@xyflow/react';
 import { createContext, useEffect, useMemo, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode, type Ref } from 'react';
 import { Menu, Tooltip } from '../ui';
-import type { FlowBoardLayout, Rect } from './flow-board-layout';
+import type { Rect } from '../geometry';
+import type { FlowBoardLayout } from './flow-board-layout';
 import { lineKey } from './flow-board-paths';
 import { goingChip, itemsAtRest, type StepItems } from './flow-item-chip';
 import type { FlowLiveData, LiveBoard, ShownTravel } from './use-flow-live';

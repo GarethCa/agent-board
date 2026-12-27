@@ -1,11 +1,38 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { chipsToFold, foldedNext, watchTab } from './zone-tab-fold';
+import { chipsToFold, foldedNext, restOfTab, toolsRoom, watchTab } from './zone-tab-fold';
 
 const chips = [
   { key: 'tidy', width: 30 },
   { key: 'tracker', width: 60 },
   { key: 'shell', width: 50 },
 ];
+
+describe('restOfTab', () => {
+  // A name and New agent 100 wide with their gap, two tools of 50 and 60, and ⋯ of 20, with 7 between.
+  it('is the same with the tools shown and at rest, so no chip folds or unfolds on hover', () => {
+    const [atRest, shown] = [100, 100 + 57 + 67 + 27];
+    expect(restOfTab({ tab: atRest, shown: 0, cut: 0, unseen: [20], gap: 7 })).toBe(127);
+    expect(restOfTab({ tab: shown, shown: 57 + 67, cut: 0, unseen: [], gap: 7 })).toBe(127);
+  });
+
+  it('keeps room for ⋯ as the zone narrows: every chip folds before it would not fit', () => {
+    // Without ⋯ the tab and `shell` take 154, but with it 178: `shell` folds at 177 to leave ⋯ its place.
+    const rest = restOfTab({ tab: 100, shown: 0, cut: 0, unseen: [20], gap: 4 });
+    expect(chipsToFold(178, rest, chips, 4)).toEqual(new Set(['tidy', 'tracker']));
+    expect(chipsToFold(177, rest, chips, 4)).toEqual(new Set(['tidy', 'tracker', 'shell']));
+  });
+
+  it("counts a name cut short at its full width", () => {
+    expect(restOfTab({ tab: 100, shown: 0, cut: 30, unseen: [], gap: 7 })).toBe(130);
+  });
+});
+
+describe('toolsRoom', () => {
+  it('is what showing the tools adds to the tab: each and the gap before it', () => {
+    expect(toolsRoom([50.5, 60], 7)).toBe(124.5);
+    expect(toolsRoom([], 7)).toBe(0);
+  });
+});
 
 describe('chipsToFold', () => {
   it('folds nothing when everything fits', () => {

@@ -18,7 +18,7 @@ test("an agent's Schedule… puts a clock beside its tile, joined to it: the age
     // Its turn is over and Claude has said it's idle at its prompt.
     await expect(tile(page)).toHaveAttribute('data-state', 'waiting');
 
-    await tileAction(tile(page), 'Schedule', 'Settings');
+    await tileAction(tile(page), 'Schedule', 'Agent');
     const dialog = page.getByRole('dialog', { name: 'Clock' });
     await dialog.getByLabel(/^Cron/).fill('0 25 * * *');
     await expect(dialog.getByTestId('schedule-preview')).toContainText('hour');

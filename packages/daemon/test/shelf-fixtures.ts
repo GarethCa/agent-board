@@ -32,6 +32,7 @@ export function agent(sessionId: string, fields: Partial<Agent> = {}): Agent {
     permissions: [],
     commands: [],
     shells: [],
+    workflows: [],
     ask: null,
     removeAsk: null,
     plan: null,

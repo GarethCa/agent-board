@@ -83,6 +83,9 @@ const GRID_STEP = { u: AGENT_TILE_SIZE.width + CLUSTER_TILE_GAP, v: PERCH_ROOM +
 /** A cluster's place in line: what needs the user first, then Doing, Waiting and To do, then Done. */
 const clusterRank = (stack: ShelfStack) => (stack.needsYou ? 0 : stack.stage === 'doing' ? 1 : stack.stage === 'waiting' ? 2 : stack.stage === 'todo' ? 3 : 4);
 
+/** Whether it is one of Done's: finished, with nothing for the user. */
+const isDone = (cluster: ShelfStack) => cluster.stage === 'done' && !cluster.needsYou;
+
 /** `n` tiles in rows of `across`, left to right. */
 const rowsOf = (n: number, across: number): ClusterSlot[] => Array.from({ length: n }, (_, at) => ({ u: at % across, v: Math.floor(at / across) }));
 
@@ -299,7 +302,6 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
   const stacks = stacksOf(input).filter((stack) => stack.members.some((id) => !held.has(id)));
   const ended = endedOf(stacks, input.agents);
   stacks.sort((a, b) => clusterRank(a) - clusterRank(b) || shelfOrder(a.stage, ended)(a, b));
-  const isDone = (stack: ShelfStack) => stack.stage === 'done' && !stack.needsYou;
   const shaped = stacks.map((stack) => {
     // Done keeps nothing the user placed: it is laid out after the rest, in its own order. Only its drawn tiles take slots.
     const drawn = { ...stack, members: stack.members.filter((id) => !held.has(id)) };
@@ -314,17 +316,19 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
   const live = shaped.filter((each) => !isDone(each.stack));
   const done = shaped.filter((each) => isDone(each.stack));
   const boxes = new Map<string, Box>();
+  const fixed: Box[] = [];
+  // What the user placed by hand goes first, so one only kept steps aside for it, never the other way round. One that a
+  // block grown since now runs into steps to the nearest free place, a grid's to the nearest free cell.
+  const nearest = style === 'islands' ? nearestFree : nearestCell;
+  const kept = live.filter((each) => places.at[each.stack.key] !== undefined).sort(placedFirst(places));
+  for (const each of kept) {
+    const at = places.at[each.stack.key]!;
+    const box = { x: at.x, y: at.y, ...each.size };
+    const put = fitsAmong(box, fixed, gap, reach) ? box : nearest(each.size, fixed, gap, reach, at);
+    fixed.push(put);
+    boxes.set(each.stack.key, put);
+  }
   if (style === 'islands') {
-    const fixed: Box[] = [];
-    // What the user placed by hand goes first, so one only kept steps aside for it, never the other way round.
-    const kept = live.filter((each) => places.at[each.stack.key] !== undefined).sort(placedFirst(places));
-    for (const each of kept) {
-      const at = places.at[each.stack.key]!;
-      const box = { x: at.x, y: at.y, ...each.size };
-      const put = fitsAmong(box, fixed, gap, reach) ? box : nearestFree(each.size, fixed, gap, reach, at);
-      fixed.push(put);
-      boxes.set(each.stack.key, put);
-    }
     for (const each of live) {
       if (boxes.has(each.stack.key)) continue;
       const put = nearestFree(each.size, fixed, gap, reach, null);
@@ -332,16 +336,6 @@ export function layoutClusters(input: ClusterInput): ClusterLayout {
       boxes.set(each.stack.key, put);
     }
   } else {
-    const fixed: Box[] = [];
-    // Pins in a fixed order, a later one that a block grown since now runs into stepping to the nearest free cell.
-    const pinned = live.filter((each) => places.at[each.stack.key] !== undefined).sort(placedFirst(places));
-    for (const each of pinned) {
-      const at = places.at[each.stack.key]!;
-      const box = { x: at.x, y: at.y, ...each.size };
-      const put = fitsAmong(box, fixed, gap, reach) ? box : nearestCell(each.size, fixed, gap, reach, at);
-      fixed.push(put);
-      boxes.set(each.stack.key, put);
-    }
     const rest = live.filter((each) => !boxes.has(each.stack.key));
     packRows(
       rest.map((each) => each.size),
@@ -423,7 +417,7 @@ const LANDSCAPE = 5 / 2;
 export function clusterWidth(input: ClusterInput): number {
   const { padding } = zoneGrid(input.spacing).gaps;
   const row = layoutClusters({ ...input, width: Number.MAX_SAFE_INTEGER });
-  const live = row.clusters.filter((cluster) => cluster.stage !== 'done' || cluster.needsYou);
+  const live = row.clusters.filter((cluster) => !isDone(cluster));
   const kept = live.filter((cluster) => keepsPlace(input.places ?? NO_CLUSTER_PLACES, cluster.key));
   const room = live.reduce((sum, cluster) => sum + (cluster.width + row.gap) * (cluster.height + row.gap), 0);
   let width = Math.ceil(
@@ -440,7 +434,7 @@ export function clusterWidth(input: ClusterInput): number {
   // they fill a new zone's width or all fit in one row. Done's are left out, so showing it never changes the width.
   for (;;) {
     const laid = layoutClusters({ ...input, width });
-    const drawn = laid.clusters.filter((cluster) => cluster.placed && (cluster.stage !== 'done' || cluster.needsYou));
+    const drawn = laid.clusters.filter((cluster) => cluster.placed && !isDone(cluster));
     const right = Math.max(0, ...drawn.map((cluster) => cluster.x + cluster.width)) + padding;
     const top = Math.min(...drawn.map((cluster) => cluster.y));
     const next = drawn.find((cluster) => cluster.y > top);
@@ -457,7 +451,7 @@ const keepsPlace = (places: ClusterPlaces, key: string) => places.at[key] !== un
 const boxOf = (layout: ClusterLayout, cluster: ShelfCluster): Box => ({ x: cluster.x - layout.start.x, y: cluster.y - layout.start.y, width: cluster.width, height: cluster.height });
 
 /** The clusters the user can place: those drawn, Done's aside. */
-const placeable = (layout: ClusterLayout) => layout.clusters.filter((cluster) => cluster.placed && !(cluster.stage === 'done' && !cluster.needsYou));
+const placeable = (layout: ClusterLayout) => layout.clusters.filter((cluster) => cluster.placed && !isDone(cluster));
 
 /**
  * As islands: every cluster kept where it is drawn, `key` at `box` first. Only those it now comes too near step aside,

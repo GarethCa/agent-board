@@ -5,9 +5,8 @@ import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { runBoardCommand } from '../src/board-cli.ts';
 import type { BoardItem, DaemonEvent, ItemRemovedEvent, ItemUpdatedEvent } from '../src/protocol.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, cliAs } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 const NOTE = { kind: 'sticky' as const, width: 200, height: 160, data: { text: 'Ask about the API', color: '#ffd966' } };
@@ -37,15 +36,6 @@ async function tokenOf(setup: Setup, sessionId: string): Promise<string> {
 }
 
 const ids = (items: BoardItem[]) => items.map((item) => item.id);
-
-/** Runs `agent-board <args>` as the agent whose board token is `token`: what it printed and its exit code. */
-async function cli(setup: Setup, token: string, ...args: string[]) {
-  let out = '';
-  let err = '';
-  const env = { AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token };
-  const code = await runBoardCommand(args[0]!, args.slice(1), { out: (text) => (out += text), err: (text) => (err += text), env });
-  return { code, out, err };
-}
 
 describe("a huddle's board", () => {
   it('holds an item made on it, listed on its own level and left out of the main board', async () => {
@@ -161,19 +151,19 @@ describe("who reads a huddle's board", () => {
     // The commands find them by title or ref for the huddle's agents, and say where they are.
     const ref = `item:${queue.id}`;
     for (const { token } of [chat, helper]) {
-      const listed = await cli(setup, token, 'queue', 'ls');
+      const listed = await cliAs(setup.daemon, token, 'queue', 'ls');
       expect(listed.code).toBe(0);
       expect(listed.out).toMatch(/“Huddle jobs”.*\(on agent:\S+ chat's huddle board\)/);
       expect(listed.out).not.toContain('(loose)');
       for (const named of ['Huddle jobs', ref]) {
-        const read = await cli(setup, token, 'queue', 'read', named);
+        const read = await cliAs(setup.daemon, token, 'queue', 'read', named);
         expect(read.err).toBe('');
         expect(read.out).toContain('Write the migration');
       }
-      expect((await cli(setup, token, 'show', ref)).out).toMatch(/zone\s+\(on agent:\S+ chat's huddle board\)/);
+      expect((await cliAs(setup.daemon, token, 'show', ref)).out).toMatch(/zone\s+\(on agent:\S+ chat's huddle board\)/);
     }
     for (const named of ['Huddle jobs', ref]) {
-      const refused = await cli(setup, other.token, 'queue', 'read', named);
+      const refused = await cliAs(setup.daemon, other.token, 'queue', 'read', named);
       expect(refused.code).not.toBe(0);
       expect(refused.out).not.toContain('Write the migration');
     }

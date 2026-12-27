@@ -5,7 +5,7 @@ import { tabWindowTitle } from '../session/tabs';
 import { WINDOW_QUERY, windowTargetFrom, type ScreenPoint, type WindowTarget } from '../../../preload/api';
 import { VIEW_KEYS, viewSaver } from '../../../shared/view-saver';
 import { markSeen } from '../session/mark-seen';
-import { agentPill } from '../states';
+import { agentPill, stateLabel } from '../states';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { tokenNumber } from '../theme';
 import { HeldPromptsNotice } from '../inbox/Inbox';
@@ -379,12 +379,15 @@ export function SessionWindowsLayer({
       : kind === 'session'
         ? { kind, sessionId: id, agent: agents.find((agent) => agent.sessionId === id) }
         : undefined;
+  /** Its agent, if it is one's, and its live name, so a rename shows. */
+  const liveOf = (target: WindowTarget) => {
+    const subject = contentOf(target);
+    const agent = subject?.kind === 'session' ? subject.agent : undefined;
+    return { agent, name: agent?.name ?? (subject?.kind === 'shell' ? subject.shell?.name : undefined) ?? target.title };
+  };
   // A docked or popped-out session's pill: its name and state, to restore it, and a close for a docked one.
   const dockItem = (entry: SessionWindowEntry) => {
-    const subject = contentOf(entry);
-    const agent = subject?.kind === 'session' ? subject.agent : undefined;
-    // The live name, so a rename shows in the dock.
-    const name = agent?.name ?? (subject?.kind === 'shell' ? subject.shell?.name : undefined) ?? entry.title;
+    const { agent, name } = liveOf(entry);
     return (
       <span key={entry.id} className="session-dock-item" data-testid="dock-item" data-dock-id={entry.id} {...idAttributes(entry)} data-placement={entry.placement} data-attention={agent !== undefined && needsYouNow(agent, shows)}>
         <Button
@@ -430,9 +433,8 @@ export function SessionWindowsLayer({
     if (where === undefined) return undefined;
     const zone = where.zoneId === null ? undefined : zones.find((known) => known.id === where.zoneId);
     const side = (target: WindowTarget) => {
-      const subject = contentOf(target);
-      const agent = subject?.kind === 'session' ? subject.agent : undefined;
-      return { name: agent?.name ?? (subject?.kind === 'shell' ? subject.shell?.name : undefined) ?? target.title, state: agent?.state };
+      const { agent, name } = liveOf(target);
+      return { name, state: agent && stateLabel(agent) };
     };
     return {
       index: where.index,
@@ -440,11 +442,6 @@ export function SessionWindowsLayer({
       zone: zone && { name: zone.name, color: zone.color },
       previous: side(where.previous.target),
       next: side(where.next.target),
-      members: where.group.map((target) => {
-        const subject = contentOf(target);
-        const agent = subject?.kind === 'session' ? subject.agent : undefined;
-        return { id: target.id, ...side(target), agent, onShow: () => target.id !== from.id && step(from.id, target) };
-      }),
       onStep(direction) {
         const to = direction === 1 ? where.next : where.previous;
         step(from.id, to.target);
@@ -465,30 +462,35 @@ export function SessionWindowsLayer({
     // A tab window is no session's: it goes when its last tab does.
     for (const entry of windows) if (entry.kind !== 'tabs' && !known.has(entry.id) && (before === undefined || before.has(entry.id))) close(entry.id);
   }, [loaded, restored, agents, shells, windows, close]);
+  /** What the board's window takes, whether an agent's or not. */
+  const shared = shown &&
+    frame !== undefined && {
+      onClose: () => close(shown.id),
+      onMinimise: minimiseShown,
+      minimiseTip: goesToDock ? undefined : 'It keeps running. Find it in ⌘K or Window › Minimised',
+      pin: dock === 'pinned' ? { pinned: shown.pinned === true, onToggle: () => pin(shown.id, shown.pinned !== true) } : undefined,
+      nav,
+      frame: {
+        saved: frame,
+        onChange(next: SavedFrame) {
+          setFrame(next);
+          saveFrame({ ...next.frame, maximised: next.maximised });
+        },
+      },
+    };
   return (
     <>
-      {shown && content && frame !== undefined && (
+      {shown && content && shared && (
         <>
           <div className="session-window-scrim" aria-hidden />
           {shownAgent ? (
-            // An agent's is its view's: Pop out and Delete are in its ⋯.
+            // An agent's is its view's: Pop out, Minimise and Delete are in its ⋯.
             <AgentSessionWindow
               key={shown.id}
               agent={shownAgent}
               agents={agents}
               popped={[...poppedOut(windows)]}
-              onClose={() => close(shown.id)}
-              onMinimise={minimiseShown}
-              minimiseTip={goesToDock ? undefined : 'Minimise; it keeps running. Find it in ⌘K or Window › Minimised'}
-              pin={dock === 'pinned' ? { pinned: shown.pinned === true, onToggle: () => pin(shown.id, shown.pinned !== true) } : undefined}
-              nav={nav}
-              frame={{
-                saved: frame,
-                onChange(next) {
-                  setFrame(next);
-                  saveFrame({ ...next.frame, maximised: next.maximised });
-                },
-              }}
+              {...shared}
               notice={
                 <>
                   {notice}
@@ -502,20 +504,9 @@ export function SessionWindowsLayer({
             content={content}
             title={shown.title}
             placement="board"
-            onClose={() => close(shown.id)}
+            {...shared}
             onDelete={() => (content.kind === 'session' ? deleteAgent(content.sessionId) : content.kind === 'shell' ? deleteShell(content.shellId) : undefined)}
-            onMinimise={minimiseShown}
-            minimiseTip={goesToDock ? undefined : 'Minimise; it keeps running. Find it in ⌘K or Window › Minimised'}
-            pin={dock === 'pinned' ? { pinned: shown.pinned === true, onToggle: () => pin(shown.id, shown.pinned !== true) } : undefined}
             onPopOut={() => popOut(shown)}
-            nav={nav}
-            frame={{
-              saved: frame,
-              onChange(next) {
-                setFrame(next);
-                saveFrame({ ...next.frame, maximised: next.maximised });
-              },
-            }}
             notice={notice}
           />
           )}

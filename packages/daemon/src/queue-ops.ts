@@ -12,7 +12,7 @@ import {
   type QueueChange,
   type QueueData,
   type QueueJob,
-  type StepsWho,
+  type Who,
   isPutOff,
   isQueueWork,
   QUEUE_LATER,
@@ -20,7 +20,7 @@ import {
 import { jobParts, jobsFrom, rowNamed } from './queue-lines.ts';
 
 
-const whoText = (refs: BoardRefs, who: StepsWho) => {
+const whoText = (refs: BoardRefs, who: Who) => {
   if (who.kind === 'user') return 'the user';
   const ref = refs.board.agents.some((agent) => agent.sessionId === who.sessionId) ? refs.of('agent', who.sessionId) : `agent:${who.sessionId.slice(0, 8)}`;
   return `${ref} ${who.name}`;

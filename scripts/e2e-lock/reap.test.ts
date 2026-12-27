@@ -22,13 +22,8 @@ const listing = [
 describe('electronLeftovers', () => {
   const pids = (found: { pid: number }[]) => found.map((p) => p.pid);
 
-  it('finds only orphaned Electron processes from this worktree', () => {
+  it('finds only orphaned Electron processes from this worktree, not another, a sibling with the same prefix, or the installed app', () => {
     expect(pids(electronLeftovers(parsePs(listing), '/wt/a'))).toEqual([100, 101, 102]);
-  });
-
-  it('never matches another worktree, a sibling with the same prefix, or the installed app', () => {
-    const found = pids(electronLeftovers(parsePs(listing), '/wt/a'));
-    for (const other of [200, 201, 300, 301]) expect(found).not.toContain(other);
   });
 
   it('also finds live descendants of the run that just ended', () => {

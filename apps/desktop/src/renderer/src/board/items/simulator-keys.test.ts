@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import { hidUsage, phoneKey } from './simulator-keys';
 
-const MAC = { isMac: true, extended: true, simplified: false };
+const MAC = { isMac: true, extended: true };
 const press = (key: string, code: string, held: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey', boolean>> = {}) => ({ key, code, metaKey: false, ctrlKey: false, shiftKey: false, altKey: false, ...held });
 
 describe('a key’s HID usage, as a US keyboard has it', () => {

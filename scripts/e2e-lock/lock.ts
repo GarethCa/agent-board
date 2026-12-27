@@ -24,7 +24,7 @@ export interface LockOptions {
   /** What this holder is running, shown to the others, e.g. `e2e`. */
   step: string;
   worktree: string;
-  /** Give up after this long; default `AGENT_BOARD_E2E_LOCK_WAIT_MIN` minutes or 90. */
+  /** Give up after this long; default `AGENT_BOARD_E2E_LOCK_WAIT_MIN` minutes or 150. */
   maxWaitMs?: number;
   pollMs?: number;
   log?: (message: string) => void;
@@ -34,7 +34,8 @@ export interface Lock {
   release(): void;
 }
 
-const DEFAULT_MAX_WAIT_MIN = 90;
+// Longer than one holder may take: check:pr holds the lock over its visual, e2e and perf steps, at most 125 minutes (LIMIT_MIN in scripts/check-pr/main.ts).
+const DEFAULT_MAX_WAIT_MIN = 150;
 
 function lockFile(): string {
   return process.env.AGENT_BOARD_E2E_LOCK ?? join(homedir(), '.cache', 'agent-board-gate', 'e2e.lock');

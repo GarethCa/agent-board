@@ -16,15 +16,13 @@ export interface ChatControlsProps {
   onRuns(mode: RunsMode): void;
   /** In the Captain's panel, whose chat follows the app's colours and whose header has room for icons alone. */
   captain?: boolean;
-  /** Over the Simplified design's Timeline, which is drawn one way whatever the look. */
-  rail?: boolean;
 }
 
 /** What a window's header needs of the chat its body shows, to hold the chat's controls. */
-export type ChatHead = Pick<ChatControlsProps, 'sessionId' | 'widthPlace' | 'runs' | 'onRuns' | 'rail'>;
+export type ChatHead = Pick<ChatControlsProps, 'sessionId' | 'widthPlace' | 'runs' | 'onRuns'>;
 
 /** The chat's own controls, while the chat shows: Expand all, which turns to Collapse all once pressed, and View. */
-export function ChatControls({ sessionId, widthPlace, runs, runsShow, onRuns, captain, rail }: ChatControlsProps) {
+export function ChatControls({ sessionId, widthPlace, runs, runsShow, onRuns, captain }: ChatControlsProps) {
   const expanded = runs === 'expanded';
   return (
     <span className="chat-controls">
@@ -37,7 +35,7 @@ export function ChatControls({ sessionId, widthPlace, runs, runsShow, onRuns, ca
           onClick={() => onRuns(expanded ? 'collapsed' : 'expanded')}
         />
       </span>
-      <ChatViewButton sessionId={sessionId} widthPlace={widthPlace} captain={captain} rail={rail} />
+      <ChatViewButton sessionId={sessionId} widthPlace={widthPlace} captain={captain} />
     </span>
   );
 }

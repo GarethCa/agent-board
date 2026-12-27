@@ -6,76 +6,66 @@ import { expect } from '@playwright/test';
 
 test.use({ viewport: null });
 
-// The creation toolbar's add menus, open: Classic's More to add (Steps, Queue) and the Simplified design's Draw
-// (its tools, a separator, then the same two). Each at the usual width, and at the narrowest width where its toolbar
-// still shows every tool (narrower, Classic's drawing tools fold into Draw: the shots below).
-const DESIGNS = [
-  { design: 'classic' as const, opener: 'More to add', shot: 'add-menu-classic', narrow: 1270 },
-  { design: 'simplified' as const, opener: 'Draw', shot: 'add-menu-simplified', narrow: 1100 },
-];
-
-for (const { design, opener, shot, narrow } of DESIGNS) {
-  for (const { width, suffix } of [
-    { width: VIEWPORT.width, suffix: '' },
-    { width: narrow, suffix: '-narrow' },
-  ]) {
-    test(`the ${design} add menu open, ${width} px wide`, async () => {
-      needsBaselines(`${shot}${suffix}`);
-      const dataDir = tempDataDir();
-      const { app, window } = await launch(dataDir, { ...RENDER_ENV, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS, { design });
-      try {
-        await window.setViewportSize({ width, height: VIEWPORT.height });
-        await pinFonts(window);
-        await window.getByRole('toolbar', { name: 'Create' }).getByRole('button', { name: opener }).click();
-        await expect(window.getByRole('menuitem', { name: 'Queue' })).toBeVisible();
-        const restorePointer = await ignorePointer(window);
-        await settle(window);
-        await expect.soft(window).toHaveScreenshot(`${shot}${suffix}.png`, { ...SHOT, clip: { x: 0, y: 0, width, height: 300 } });
-        await restorePointer();
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+// The creation toolbar's More to add menu (Steps, Queue), open, at the usual width, and at the narrowest width where its
+// toolbar still shows every tool (narrower, its drawing tools fold into Draw: the shots below).
+for (const { width, suffix } of [
+  { width: VIEWPORT.width, suffix: '' },
+  { width: 1270, suffix: '-narrow' },
+]) {
+  test(`the add menu open, ${width} px wide`, async () => {
+    needsBaselines(`add-menu-classic${suffix}`);
+    const dataDir = tempDataDir();
+    const { app, window } = await launch(dataDir, { ...RENDER_ENV, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+    try {
+      await window.setViewportSize({ width, height: VIEWPORT.height });
+      await pinFonts(window);
+      await window.getByRole('toolbar', { name: 'Create' }).getByRole('button', { name: 'More to add' }).click();
+      await expect(window.getByRole('menuitem', { name: 'Queue' })).toBeVisible();
+      const restorePointer = await ignorePointer(window);
+      await settle(window);
+      await expect.soft(window).toHaveScreenshot(`add-menu-classic${suffix}.png`, { ...SHOT, clip: { x: 0, y: 0, width, height: 300 } });
+      await restorePointer();
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
 // A tool's tooltip, reached from the keyboard: the only place on the toolbar that shows the tool's key.
-for (const design of ['classic', 'simplified'] as const) {
-  for (const { theme, suffix } of THEMES) {
-    test(`a tool's tooltip names it and its key, ${design}, ${theme}`, async () => {
-      const shot = `tool-tooltip-${design}${suffix}`;
-      needsBaselines(shot);
-      const dataDir = tempDataDir();
-      const { app, window } = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS, { design });
-      try {
-        await window.setViewportSize(VIEWPORT);
-        await window.emulateMedia({ colorScheme: theme });
-        await pinFonts(window);
-        await ignorePointer(window);
-        const toolbar = window.getByRole('toolbar', { name: 'Create' });
-        await toolbar.getByRole('button', { name: 'Box select' }).focus();
-        await window.keyboard.press('Tab');
-        await expect(toolbar.getByRole('button', { name: 'Hand' })).toBeFocused();
-        await expect(window.getByRole('tooltip')).toContainText('Hand');
-        await settle(window);
-        await expect.soft(window).toHaveScreenshot(`${shot}.png`, { ...SHOT, clip: { x: 0, y: 0, width: VIEWPORT.width, height: 160 } });
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-      }
-    });
-  }
+for (const { theme, suffix } of THEMES) {
+  test(`a tool's tooltip names it and its key, ${theme}`, async () => {
+    const shot = `tool-tooltip-classic${suffix}`;
+    needsBaselines(shot);
+    const dataDir = tempDataDir();
+    const { app, window } = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+    try {
+      await window.setViewportSize(VIEWPORT);
+      await window.emulateMedia({ colorScheme: theme });
+      await pinFonts(window);
+      await ignorePointer(window);
+      const toolbar = window.getByRole('toolbar', { name: 'Create' });
+      await toolbar.getByRole('button', { name: 'Box select' }).focus();
+      await window.keyboard.press('Tab');
+      await expect(toolbar.getByRole('button', { name: 'Hand' })).toBeFocused();
+      await expect(window.getByRole('tooltip')).toContainText('Hand');
+      await settle(window);
+      await expect.soft(window).toHaveScreenshot(`${shot}.png`, { ...SHOT, clip: { x: 0, y: 0, width: VIEWPORT.width, height: 160 } });
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }
 
-// Narrower, Classic's toolbar can't keep clear of the islands either side: the board menu's island gives way first, then
+// Narrower, the toolbar can't keep clear of the islands either side: the board menu's island gives way first, then
 // the drawing tools fold into one Draw menu rather than the islands meeting, and then words give way: every tool is
 // still a click or a Tab away. At 1100 px, where the island's folds may leave the tools room, at 900 px with Draw open,
 // and at 640 px, the narrowest the window goes.
-test('the classic toolbar folded into Draw, 1100, 900 and 640 px wide', async () => {
+test('the toolbar folded into Draw, 1100, 900 and 640 px wide', async () => {
   needsBaselines('toolbar-classic-1100', 'toolbar-classic-900', 'toolbar-classic-640');
   const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, { ...RENDER_ENV, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS, { design: 'classic' });
+  const { app, window } = await launch(dataDir, { ...RENDER_ENV, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
   try {
     await pinFonts(window);
     const toolbar = window.getByRole('toolbar', { name: 'Create' });

@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useState } from 'react';
+import { useEffect, useState } from 'react';
 import type { UsageReading } from '@agent-board/daemon/protocol';
-import { Button, IslandSeparator, Popover, Tooltip } from '../ui';
+import { IslandSeparator, Tooltip } from '../ui';
 import { cx } from '../ui/cx';
-import { usageIslandText, usageMeters, usagePillLabel, type UsageMeter, type UsageMeterWindow } from './usage-view';
+import { usageMeters, usagePillLabel, type UsageMeter, type UsageMeterWindow } from './usage-view';
 
 /** How often the pill's "read N min ago" is worked out again. */
 const TICK_MS = 30_000;
@@ -67,90 +67,6 @@ export function UsagePill({ separated = false }: { separated?: boolean }) {
           ))}
         </button>
       </Tooltip>
-      {separated && <IslandSeparator />}
-    </>
-  );
-}
-
-/**
- * The usage as figures in the Simplified toolbar, before Needs you, when Settings › Usage turns it on: `5h 86% · wk 41%`,
- * a full window as `5h full · 14:00`, when it resets. Beside another harness's, only each one's fullest window shows.
- * A click opens the popover of bars with each window's % used, % left and refill time. Nothing shows before a reading,
- * as in the pill; a stale one is muted and the popover says so. `separated` draws the island's divider after it.
- */
-export function UsageIsland({ separated = false }: { separated?: boolean }) {
-  const meters = useUsageMeters();
-  const [open, setOpen] = useState(false);
-  if (meters.length === 0) return null;
-  const allStale = meters.every((meter) => meter.stale);
-  return (
-    <>
-      <Popover
-        open={open}
-        onOpenChange={setOpen}
-        aria-label="Allowance"
-        align="end"
-        className="usage-popover"
-        content={
-          <div className="usage-allowance" data-testid="usage-popover">
-            <span className="usage-allowance-title">Allowance</span>
-            {meters.map((meter) => (
-              <div key={meter.harness} className={cx('usage-allowance-harness', meter.stale && 'is-stale')}>
-                {meter.name !== undefined && <span className="usage-harness-name">{meter.name}</span>}
-                {meter.windows.map((each) => (
-                  <div key={each.short} className="usage-allowance-window">
-                    <span className="usage-allowance-head">
-                      <span>{each.name}</span>
-                      <span className="usage-allowance-refills">{each.refills}</span>
-                    </span>
-                    <UsageBar used={each.used} window={each.short} wide />
-                    <span className="usage-allowance-foot">
-                      <span>
-                        <b>{each.used}%</b> used
-                      </span>
-                      <span>{each.left}% left</span>
-                    </span>
-                  </div>
-                ))}
-                <p className="usage-allowance-fresh">{meter.fresh}</p>
-              </div>
-            ))}
-            <Button
-              size="sm"
-              variant="ghost"
-              className="usage-allowance-settings"
-              onClick={() => {
-                setOpen(false);
-                void window.agentBoard.setup.openSettings('usage.plan').catch(() => {});
-              }}
-            >
-              Usage settings…
-            </Button>
-          </div>
-        }
-      >
-        <Button
-          size="md"
-          variant="ghost"
-          className={cx('usage-island', allStale && 'is-stale')}
-          aria-label={`${meters.map((meter) => `${usageIslandText(meter)}${meters.length > 1 && meter.stale ? ' stale' : ''}`).join(', ')}, plan usage${allStale ? ', stale' : ''}`}
-          data-testid="usage-island"
-        >
-          {meters.map((meter) => (
-            <span key={meter.harness} className={cx('usage-island-harness', meter.stale && 'is-stale')}>
-              {meter.name !== undefined && <span className="usage-island-name">{meter.name} </span>}
-              {meter.windows.map((each, index) => (
-                <Fragment key={each.short}>
-                  {index > 0 && <span className="usage-island-dot"> · </span>}
-                  <span className={cx('usage-island-window', windowMarks(each))}>
-                    <em>{each.figure}</em> <UsageFigure window={each} />
-                  </span>
-                </Fragment>
-              ))}
-            </span>
-          ))}
-        </Button>
-      </Popover>
       {separated && <IslandSeparator />}
     </>
   );

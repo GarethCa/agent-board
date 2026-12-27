@@ -1,16 +1,16 @@
 import { useState } from 'react';
 import { Check, ChevronDown, CircleAlert, CircleCheck, Columns2, FileCode, GitMerge, GitPullRequest, Play, Send } from 'lucide-react';
 import type { Agent, ReviewRound } from '@agent-board/daemon/protocol';
-import { mergeBlocked, openFindings, parseReviewDoc, SEVERITIES, startBlocked, type ReviewFinding, type Severity } from '@agent-board/daemon/review-doc';
+import { mergeBlocked, openFindings, parseReviewDoc, SEVERITIES, startBlocked, type ReviewFinding } from '@agent-board/daemon/review-doc';
 import { MAX_REVIEW_CAP } from '@agent-board/daemon/protocol';
 import { renderMarkdown } from '../board/items/StickyNode';
 import { Button, ErrorText, Menu } from '../ui';
+import { COPY_WORDS, useCopy } from '../session/CopyText';
 import { requestTab } from '../session/tab-request';
 import { pullRequestSurfaceOf, reviewSurfaceOf } from '../session/tabs';
 import { useAction } from '../use-action';
 import { shortWhen } from '../when';
-
-const SEVERITY_LABELS: Record<Severity, string> = { blocker: 'Blocker', major: 'Major', minor: 'Minor' };
+import { SEVERITY_LABEL } from './blocks/review-words';
 
 /** What a round's rail entry says it came to. */
 function outcome(round: ReviewRound): { label: string; tone: 'approve' | 'changes' | 'pending' | 'failed' } {
@@ -127,10 +127,10 @@ function ReviewDoc({ round }: { round: ReviewRound }) {
           if (findings.length === 0) return null;
           const resolved = findings.length - open[severity];
           return (
-            <section key={severity} className="review-group" data-severity={severity} aria-label={SEVERITY_LABELS[severity]}>
+            <section key={severity} className="review-group" data-severity={severity} aria-label={SEVERITY_LABEL[severity]}>
               <div className="review-group-head">
                 <span className="review-group-count">{open[severity]}</span>
-                {SEVERITY_LABELS[severity]}
+                {SEVERITY_LABEL[severity]}
                 {resolved > 0 && <span className="review-group-resolved">{resolved} resolved</span>}
               </div>
               {findings.map((finding, index) => (
@@ -145,8 +145,8 @@ function ReviewDoc({ round }: { round: ReviewRound }) {
 }
 
 function Finding({ finding }: { finding: ReviewFinding }) {
-  const [copied, setCopied] = useState(false);
   const location = finding.location && `${finding.location.path}:${finding.location.line}`;
+  const { said, copy } = useCopy('', () => location ?? '');
   return (
     <div className="review-finding" data-resolved={finding.resolved} data-testid="review-finding">
       <span className="review-finding-title">{finding.title}</span>
@@ -155,13 +155,8 @@ function Finding({ finding }: { finding: ReviewFinding }) {
         <button
           type="button"
           className="review-location"
-          title={copied ? 'Copied' : `Copy ${location}`}
-          onClick={() =>
-            void navigator.clipboard.writeText(location).then(() => {
-              setCopied(true);
-              setTimeout(() => setCopied(false), 1500);
-            })
-          }
+          title={said === 'idle' ? `Copy ${location}` : COPY_WORDS[said]}
+          onClick={copy}
         >
           <FileCode aria-hidden />
           {location}

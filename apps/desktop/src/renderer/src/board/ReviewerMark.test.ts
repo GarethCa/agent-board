@@ -5,7 +5,7 @@ import { ReviewerMark } from './ReviewerMark';
 
 const render = (reviewOf: string | null, implementer?: { name: string }, name = 'Fix login redirect') => renderToStaticMarkup(createElement(ReviewerMark, { agent: { reviewOf, name }, implementer }));
 
-describe("a reviewer's mark after its state word on a Simplified or glance tile", () => {
+describe("a reviewer's mark after its state word on a Porthole or Shelf tile", () => {
   it('is drawn for a reviewer, whatever its state, as an icon with an accessible label', () => {
     const html = render('builder-1');
     expect(html).toContain('data-testid="tile-reviewer-mark"');

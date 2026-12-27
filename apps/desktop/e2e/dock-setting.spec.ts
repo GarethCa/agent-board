@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
-import { launch, sessionWindow, SHELL_ENV, windowKey } from './agent-helpers.ts';
+import { launch, minimiseWindow, sessionWindow, SHELL_ENV, windowKey } from './agent-helpers.ts';
 import { openSettings } from './settings-helpers.ts';
-import { classicOnly, newShell, removeDataDir, tempDataDir, test } from './launch.ts';
+import { newShell, removeDataDir, tempDataDir, test } from './launch.ts';
 
 // Settings › Board › Opening tiles › Dock: Show everything (the default), Only what I pin, or Off. Whatever the dock leaves out is
 // still found in ⌘K's Windows group.
@@ -15,7 +15,7 @@ async function minimisedShell(page: Page): Promise<string> {
   await newShell(page);
   await expect(sessionWindow(page)).toHaveAttribute('data-state', 'attached');
   const id = (await sessionWindow(page).getAttribute('data-shell-id'))!;
-  await page.getByRole('button', { name: 'Minimise session window' }).click();
+  await minimiseWindow(page);
   await expect(sessionWindow(page)).toBeHidden();
   return id;
 }
@@ -27,8 +27,6 @@ async function windowRows(page: Page) {
   await expect(spotlight(page).locator('.spotlight-group').first()).toHaveText('Windows');
   return spotlight(page).getByTestId('spotlight-row').filter({ hasText: 'Minimised' });
 }
-
-test.beforeEach(() => classicOnly());
 
 test('Show everything keeps every minimised window in the dock, with no pin to be seen, and ⌘K adds no Windows group', async () => {
   const dataDir = tempDataDir();
@@ -54,13 +52,14 @@ test('Off hides the dock; a minimised window is found in ⌘K and restored from 
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, SHELL_ENV, [], { dock: 'off' });
   try {
-    // Minimising with no dock says where the window went: the button's tooltip, and a toast, once.
+    // Minimising with no dock says where the window went: its row's hint, and a toast, once.
     await newShell(window);
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-    await window.getByRole('button', { name: 'Minimise session window' }).hover();
-    await expect(window.getByRole('tooltip')).toContainText('Find it in ⌘K or Window › Minimised');
+    await sessionWindow(window).getByRole('button', { name: 'More', exact: true }).click();
+    await expect(window.getByRole('menuitem', { name: /^Minimise/ })).toContainText('Find it in ⌘K or Window › Minimised');
+    await window.keyboard.press('Escape');
     const id = (await sessionWindow(window).getAttribute('data-shell-id'))!;
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await expect(sessionWindow(window)).toBeHidden();
     await expect(window.getByText('Minimised: ⌘K or Window › Minimised brings it back')).toBeVisible();
     await expect(window.getByTestId('session-dock')).toHaveCount(0);
@@ -91,7 +90,7 @@ test('Only what I pin keeps pinned windows in the dock and lists the others in �
     const kept = (await sessionWindow(window).getAttribute('data-shell-id'))!;
     await window.getByRole('button', { name: 'Pin to the dock' }).click();
     await expect(window.getByRole('button', { name: 'Unpin from the dock' })).toHaveAttribute('aria-pressed', 'true');
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await expect(dockItems(window)).toHaveCount(1);
     await expect(dockItems(window)).toHaveAttribute('data-shell-id', kept);
 
@@ -100,7 +99,7 @@ test('Only what I pin keeps pinned windows in the dock and lists the others in �
     await expect(rows).toHaveCount(1);
     await window.keyboard.press('Enter');
     await expect(sessionWindow(window)).toHaveAttribute('data-shell-id', plain);
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
 
     // Unpinned from the dock, a window leaves it.
     await dockItems(window).getByRole('button', { name: /^Unpin / }).click();
@@ -126,7 +125,7 @@ test('a pinned window keeps its pin when it is switched to: step to it, minimise
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
     const pinned = (await sessionWindow(window).getAttribute('data-shell-id'))!;
     await window.getByRole('button', { name: 'Pin to the dock' }).click();
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await expect(dockItems(window)).toHaveCount(1);
     await minimisedShell(window);
     await newShell(window);
@@ -138,7 +137,7 @@ test('a pinned window keeps its pin when it is switched to: step to it, minimise
     }
     await expect(sessionWindow(window)).toHaveAttribute('data-shell-id', pinned);
     await expect(window.getByRole('button', { name: 'Unpin from the dock' })).toHaveAttribute('aria-pressed', 'true');
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await expect(dockItems(window).and(window.locator(`[data-shell-id="${pinned}"]`))).toHaveCount(1);
   } finally {
     await app.close();

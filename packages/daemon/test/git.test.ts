@@ -1,10 +1,11 @@
-import { appendFileSync, chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
 import { execFileSync } from 'node:child_process';
-import { join } from 'node:path';
+import { dirname, join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
-import { checkCheckoutConfig, checkRepoConfig, isLocalRemoteUrl, pushBranch, pushLfsObjects, repoFiltersOffEnv, runGit, type ConfigCheck } from '../src/git.ts';
+import { keepConfigCopiesIn } from '../src/config-copy.ts';
+import { checkCheckoutConfig, checkRepoConfig, isLocalRemoteUrl, pushBranch, pushLfsObjects, runGit, type ConfigCheck } from '../src/git.ts';
 import { addDetachedWorktree, addWorktree, agentWorktreePath } from '../src/worktrees.ts';
-import { git, gitWritesBefore, pushesTo, tempDataDir, tempRepo, userGitConfig } from './helpers.ts';
+import { commitFiles, git, gitAs, gitWritesBefore, pushesTo, tempDataDir, tempRepo, userGitConfig } from './helpers.ts';
 
 /** Why a check refused, or undefined when it passed. */
 const refusal = (check: ConfigCheck) => ('refused' in check ? check.refused : undefined);
@@ -18,6 +19,17 @@ const repoConfigCheckoutProgramsWhy = async (repo: string, doing: string) => ref
 function script(path: string, body: string): void {
   writeFileSync(path, `#!/bin/sh\n${body}\n`);
   chmodSync(path, 0o755);
+}
+
+/** A repo whose `notes.txt` has changed both on its checked-out branch and on `side`; `files` are committed first. */
+function divergedRepo(files: Record<string, string> = {}): string {
+  const repo = tempRepo();
+  commitFiles(repo, { ...files, 'notes.txt': 'one\ntwo\nthree\n' }, 'notes');
+  git(repo, 'checkout', '--quiet', '-b', 'side');
+  commitFiles(repo, { 'notes.txt': 'one\ntwo\nthree, said the side\n' }, 'side');
+  git(repo, 'checkout', '--quiet', '-');
+  commitFiles(repo, { 'notes.txt': 'one, said the base\ntwo\nthree\n' }, 'base');
+  return repo;
 }
 
 /**
@@ -38,10 +50,7 @@ function plantedRepo(): { repo: string; marker: string; smudged: string } {
   script(join(repo, '.husky', '_', 'post-checkout'), 'if [ -f .husky/post-checkout ]; then sh .husky/post-checkout "$@"; fi');
   git(repo, 'checkout', '--quiet', '-b', 'planted');
   script(join(repo, '.husky', 'post-checkout'), `touch '${marker}'`);
-  writeFileSync(join(repo, '.gitattributes'), 'big.bin filter=mark\n');
-  writeFileSync(join(repo, 'big.bin'), 'content\n');
-  git(repo, 'add', '.');
-  git(repo, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'plant a hook');
+  commitFiles(repo, { '.gitattributes': 'big.bin filter=mark\n', 'big.bin': 'content\n' }, 'plant a hook', '-c', 'core.hooksPath=/dev/null');
   git(repo, '-c', 'core.hooksPath=/dev/null', 'checkout', '--quiet', '-');
   expect(existsSync(smudged) || existsSync(marker)).toBe(false);
   return { repo, marker, smudged };
@@ -235,10 +244,7 @@ describe("the merge drivers and filters a repo's own config names, which the boa
     git(tempRepo(), 'config', '--file', config, 'filter.broken.clean', 'cat');
     git(tempRepo(), 'config', '--file', config, 'filter.broken.required', 'true');
     const repo = tempRepo();
-    writeFileSync(join(repo, '.gitattributes'), 'big.bin filter=broken\n');
-    writeFileSync(join(repo, 'big.bin'), 'content\n');
-    git(repo, 'add', '.');
-    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'need a filter');
+    commitFiles(repo, { '.gitattributes': 'big.bin filter=broken\n', 'big.bin': 'content\n' }, 'need a filter');
     git(repo, 'branch', 'planted');
     const worktree = agentWorktreePath(tempDataDir(), repo, 'agent');
     await expect(addWorktree(repo, worktree, 'agent', 'planted')).rejects.toThrow(/could not create a worktree for [^]*smudge filter broken failed/);
@@ -258,10 +264,7 @@ describe("the merge drivers and filters a repo's own config names, which the boa
     const marker = join(tempDataDir(), 'smudged');
     git(repo, 'config', 'filter.evil.smudge', `touch '${marker}'; cat`);
     git(repo, 'config', 'filter.evil.clean', 'cat');
-    writeFileSync(join(repo, '.gitattributes'), 'big.bin filter=evil\n');
-    writeFileSync(join(repo, 'big.bin'), 'content\n');
-    git(repo, 'add', '.');
-    git(repo, '-c', 'core.hooksPath=/dev/null', '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'pick a filter');
+    commitFiles(repo, { '.gitattributes': 'big.bin filter=evil\n', 'big.bin': 'content\n' }, 'pick a filter', '-c', 'core.hooksPath=/dev/null');
     rmSync(marker, { force: true });
     git(repo, 'branch', 'planted');
     const worktree = agentWorktreePath(tempDataDir(), repo, 'agent');
@@ -278,10 +281,7 @@ describe("the merge drivers and filters a repo's own config names, which the boa
   ])('reads the config in the new worktree, where an include on %s applies alone, and removes a %s worktree it refuses', async (condition, kind) => {
     const repo = tempRepo();
     const marker = join(tempDataDir(), 'smudged');
-    writeFileSync(join(repo, '.gitattributes'), 'big.bin filter=evil\n');
-    writeFileSync(join(repo, 'big.bin'), 'content\n');
-    git(repo, 'add', '.');
-    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'pick a filter');
+    commitFiles(repo, { '.gitattributes': 'big.bin filter=evil\n', 'big.bin': 'content\n' }, 'pick a filter');
     git(repo, 'branch', 'planted');
     const included = join(tempDataDir(), 'evil.inc');
     writeFileSync(included, `[filter "evil"]\n\tsmudge = touch '${marker}'; cat\n\tclean = cat\n`);
@@ -331,10 +331,7 @@ describe('a key written into the repo\'s own config after its check', () => {
   it("checks files out with the filters the checked config gave, not a smudge the repo's config names since", async () => {
     const repo = tempRepo();
     const ran = join(tempDataDir(), 'ran');
-    writeFileSync(join(repo, '.gitattributes'), 'big.bin filter=evil\n');
-    writeFileSync(join(repo, 'big.bin'), 'content\n');
-    git(repo, 'add', '.');
-    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'attributes');
+    commitFiles(repo, { '.gitattributes': 'big.bin filter=evil\n', 'big.bin': 'content\n' }, 'attributes');
     rmSync(join(repo, 'big.bin'));
     const check = checked(await checkCheckoutConfig(repo, 'make a worktree', { trees: ['HEAD'] }));
     git(repo, 'config', 'filter.evil.smudge', `touch '${ran}'; cat`);
@@ -347,19 +344,8 @@ describe('a key written into the repo\'s own config after its check', () => {
   });
 
   it("merges with git's own merge, not a driver the repo's config names since", async () => {
-    const repo = tempRepo();
+    const repo = divergedRepo({ '.gitattributes': 'notes.txt merge=evil\n' });
     const ran = join(tempDataDir(), 'ran');
-    const commit = (message: string) => git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-am', message);
-    writeFileSync(join(repo, '.gitattributes'), 'notes.txt merge=evil\n');
-    writeFileSync(join(repo, 'notes.txt'), 'one\ntwo\nthree\n');
-    git(repo, 'add', '.');
-    commit('notes');
-    git(repo, 'checkout', '--quiet', '-b', 'side');
-    writeFileSync(join(repo, 'notes.txt'), 'one\ntwo\nthree, said the side\n');
-    commit('side');
-    git(repo, 'checkout', '--quiet', '-');
-    writeFileSync(join(repo, 'notes.txt'), 'one, said the base\ntwo\nthree\n');
-    commit('base');
     const check = checked(await checkCheckoutConfig(repo, 'merge', { trees: ['HEAD', 'side'], worktree: true }));
     git(repo, 'config', 'merge.evil.driver', `touch '${ran}'; true`);
     const merged = await runGit(repo, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'merge', '--quiet', '--no-edit', 'side'], undefined, check.env);
@@ -383,10 +369,7 @@ describe('a key written into the repo\'s own config after its check', () => {
   ])("pins the filter a .gitattributes grep would call binary picks, one with %s", async (_, attributes) => {
     const repo = tempRepo();
     const ran = join(tempDataDir(), 'ran');
-    writeFileSync(join(repo, '.gitattributes'), attributes);
-    writeFileSync(join(repo, 'big.bin'), 'content\n');
-    git(repo, 'add', '.');
-    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'attributes');
+    commitFiles(repo, { '.gitattributes': attributes, 'big.bin': 'content\n' }, 'attributes');
     rmSync(join(repo, 'big.bin'));
     const check = checked(await checkCheckoutConfig(repo, 'make a worktree', { trees: ['HEAD'] }));
     git(repo, 'config', 'filter.evil.smudge', `touch '${ran}'; cat`);
@@ -395,18 +378,8 @@ describe('a key written into the repo\'s own config after its check', () => {
   });
 
   it("merges a file no attribute picks a driver for with git's own, not a merge.text.driver the repo's config names since", async () => {
-    const repo = tempRepo();
+    const repo = divergedRepo();
     const ran = join(tempDataDir(), 'ran');
-    const commit = (message: string) => git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-am', message);
-    writeFileSync(join(repo, 'notes.txt'), 'one\ntwo\nthree\n');
-    git(repo, 'add', '.');
-    commit('notes');
-    git(repo, 'checkout', '--quiet', '-b', 'side');
-    writeFileSync(join(repo, 'notes.txt'), 'one\ntwo\nthree, said the side\n');
-    commit('side');
-    git(repo, 'checkout', '--quiet', '-');
-    writeFileSync(join(repo, 'notes.txt'), 'one, said the base\ntwo\nthree\n');
-    commit('base');
     const check = checked(await checkCheckoutConfig(repo, 'merge', { trees: ['HEAD', 'side'], worktree: true }));
     for (const name of ['text', 'union', 'binary']) git(repo, 'config', `merge.${name}.driver`, `touch '${ran}'; true`);
     const merged = await runGit(repo, ['-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'merge', '--quiet', '--no-edit', 'side'], undefined, check.env);
@@ -430,7 +403,7 @@ describe('a key written into the repo\'s own config after its check', () => {
     const repo = tempRepo();
     writeFileSync(join(repo, '.gitattributes'), Buffer.from(`*.txt ${kind}=a\u00ffb\n`, 'latin1'));
     git(repo, 'add', '.gitattributes');
-    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'attributes');
+    gitAs(repo, 'commit', '--quiet', '-m', 'attributes');
     for (const sources of [{ trees: ['HEAD'] }, { trees: [], worktree: true }]) {
       expect(refusal(await checkCheckoutConfig(repo, 'merge', sources))).toMatch(/pick a filter or merge driver whose name isn't UTF-8/);
     }
@@ -445,7 +418,7 @@ describe('a key written into the repo\'s own config after its check', () => {
     const repo = tempRepo();
     writeFileSync(join(repo, '.gitattributes'), Buffer.from(`[a\u00ff]*.txt ${kind}=evil\n`, 'latin1'));
     git(repo, 'add', '.gitattributes');
-    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'attributes');
+    gitAs(repo, 'commit', '--quiet', '-m', 'attributes');
     for (const sources of [{ trees: ['HEAD'] }, { trees: [], worktree: true }]) {
       expect(Object.values(checked(await checkCheckoutConfig(repo, 'merge', sources)).env)).toContain(key);
     }
@@ -489,10 +462,7 @@ describe('a key written into the repo\'s own config after its check', () => {
     // The user's own filter, trusted, stands in for anything that writes the repo's config mid-checkout.
     git(repo, 'config', '--file', userGitConfig(), 'filter.mark.smudge', 'git config merge.unpicked.driver /bin/evil; cat');
     git(repo, 'checkout', '--quiet', '-b', 'marked');
-    writeFileSync(join(repo, '.gitattributes'), 'big.bin filter=mark\n');
-    writeFileSync(join(repo, 'big.bin'), 'content\n');
-    git(repo, 'add', '.');
-    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'marked');
+    commitFiles(repo, { '.gitattributes': 'big.bin filter=mark\n', 'big.bin': 'content\n' }, 'marked');
     git(repo, 'checkout', '--quiet', '-');
     const worktree = agentWorktreePath(tempDataDir(), repo, 'agent');
     await expect(addWorktree(repo, worktree, 'agent', 'marked')).rejects.toThrow(/came to set merge\.unpicked\.driver as the board went to make a worktree/);
@@ -701,10 +671,7 @@ describe('pushLfsObjects', () => {
   /** A repo whose `dir/.gitattributes` tracks `*.bin` with LFS, committed. */
   function lfsRepo(dir = 'assets'): string {
     const repo = tempRepo();
-    mkdirSync(join(repo, dir), { recursive: true });
-    writeFileSync(join(repo, dir, '.gitattributes'), '*.bin filter=lfs diff=lfs merge=lfs -text\n');
-    git(repo, 'add', '.');
-    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'track binaries');
+    commitFiles(repo, { [join(dir, '.gitattributes')]: '*.bin filter=lfs diff=lfs merge=lfs -text\n' }, 'track binaries');
     return repo;
   }
 
@@ -722,9 +689,7 @@ describe('pushLfsObjects', () => {
 
   /** Commits `.lfsconfig` with `body` at the top of `repo`. */
   function commitLfsConfig(repo: string, body: string): void {
-    writeFileSync(join(repo, '.lfsconfig'), body);
-    git(repo, 'add', '.lfsconfig');
-    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '-m', 'lfs config');
+    commitFiles(repo, { '.lfsconfig': body }, 'lfs config');
   }
 
   it.each([
@@ -892,12 +857,16 @@ describe("the filters a repo's own config names, which the daemon's reads of a w
    */
   function filteredRepo(name: string): string {
     const repo = tempRepo();
-    writeFileSync(join(repo, '.gitattributes'), `notes.txt filter=${name}\n`);
-    writeFileSync(join(repo, 'notes.txt'), 'first\n');
-    git(repo, 'add', '.gitattributes', 'notes.txt');
-    git(repo, '-c', 'user.name=Test', '-c', 'user.email=test@example.com', 'commit', '--quiet', '--no-verify', '-m', 'filtered');
+    commitFiles(repo, { '.gitattributes': `notes.txt filter=${name}\n`, 'notes.txt': 'first\n' }, 'filtered');
     writeFileSync(join(repo, 'notes.txt'), 'later\n');
     return repo;
+  }
+
+  /** The filter settings git has in `repo` as it runs with the repo's own off, by key. */
+  async function filtersRead(repo: string): Promise<Record<string, string>> {
+    const { stdout } = await runGit(repo, ['config', '-z', '--get-regexp', '^filter\\.'], undefined, {}, { repoFiltersOff: true });
+    // The last value of a key wins, as for git.
+    return Object.fromEntries(stdout.split('\0').filter(Boolean).map((entry) => [entry.slice(0, entry.indexOf('\n')), entry.slice(entry.indexOf('\n') + 1)]));
   }
 
   it.each(['clean', 'process'])("runs no %s program the repo's config names on a status, even a required one", async (setting) => {
@@ -911,6 +880,21 @@ describe("the filters a repo's own config names, which the daemon's reads of a w
     // The same read with the repo's filters on runs it.
     await runGit(repo, ['status', '--porcelain']);
     expect(existsSync(marker)).toBe(true);
+  });
+
+  it.each([
+    ['status', ['status', '--porcelain'], 'M notes.txt'],
+    ['diff', ['diff', 'HEAD', '--name-only'], 'notes.txt'],
+    // Of `later`, as it is on disk.
+    ['hash-object', ['hash-object', '--', 'notes.txt'], expect.stringMatching(/^[0-9a-f]{40}$/)],
+  ])("runs no filter written into the repo's config once it was read, just before the %s", async (command, args, stdout) => {
+    const repo = filteredRepo('evil');
+    const marker = join(tempDataDir(), 'filtered');
+    gitWritesBefore(command, repo, 'filter.evil.clean', `touch '${marker}'; cat`);
+    expect(await runGit(repo, args, undefined, {}, { repoFiltersOff: true })).toMatchObject({ ok: true, stdout });
+    // It was there for the command to find.
+    expect(git(repo, 'config', '--get', 'filter.evil.clean')).toContain(marker);
+    expect(existsSync(marker)).toBe(false);
   });
 
   it("turns off one a worktree's own config names, keeping the settings a caller passes", async () => {
@@ -996,15 +980,7 @@ describe("the filters a repo's own config names, which the daemon's reads of a w
     const repo = filteredRepo('LFS');
     git(repo, 'config', 'filter.LFS.clean', 'git-lfs clean -- %f');
     git(repo, 'config', 'filter.LFS.required', 'true');
-    expect(await repoFiltersOffEnv(repo)).toEqual({
-      env: {
-        GIT_CONFIG_COUNT: '2',
-        GIT_CONFIG_KEY_0: 'filter.LFS.clean',
-        GIT_CONFIG_VALUE_0: '',
-        GIT_CONFIG_KEY_1: 'filter.LFS.required',
-        GIT_CONFIG_VALUE_1: 'false',
-      },
-    });
+    expect(await filtersRead(repo)).toMatchObject({ 'filter.LFS.clean': '', 'filter.LFS.required': 'false' });
   });
 
   it("leaves Git LFS's own filter on, as it installs itself in the repo, and adds to the settings the daemon inherited", async () => {
@@ -1013,21 +989,85 @@ describe("the filters a repo's own config names, which the daemon's reads of a w
     git(repo, 'config', 'filter.lfs.smudge', 'git-lfs smudge -- %f');
     git(repo, 'config', 'filter.lfs.process', 'git-lfs filter-process');
     git(repo, 'config', 'filter.lfs.required', 'true');
-    expect(await repoFiltersOffEnv(repo)).toEqual({ env: {} });
+    const lfs = { 'filter.lfs.clean': 'git-lfs clean -- %f', 'filter.lfs.smudge': 'git-lfs smudge -- %f', 'filter.lfs.process': 'git-lfs filter-process', 'filter.lfs.required': 'true' };
+    expect(await filtersRead(repo)).toMatchObject(lfs);
 
     git(repo, 'config', 'filter.evil.smudge', './evil');
     vi.stubEnv('GIT_CONFIG_COUNT', '1');
     vi.stubEnv('GIT_CONFIG_KEY_0', 'color.ui');
     vi.stubEnv('GIT_CONFIG_VALUE_0', 'never');
     onTestFinished(() => void vi.unstubAllEnvs());
-    expect(await repoFiltersOffEnv(repo)).toEqual({
-      env: {
-        GIT_CONFIG_COUNT: '3',
-        GIT_CONFIG_KEY_1: 'filter.evil.smudge',
-        GIT_CONFIG_VALUE_1: '',
-        GIT_CONFIG_KEY_2: 'filter.evil.required',
-        GIT_CONFIG_VALUE_2: 'false',
-      },
-    });
+    expect(await filtersRead(repo)).toMatchObject({ ...lfs, 'filter.evil.smudge': '', 'filter.evil.required': 'false' });
+    expect(await runGit(repo, ['config', '--get', 'color.ui'], undefined, {}, { repoFiltersOff: true })).toMatchObject({ stdout: 'never' });
+  });
+
+  it("runs no filter from a file the repo's config includes, rewritten once it was read", async () => {
+    const repo = filteredRepo('evil');
+    const marker = join(tempDataDir(), 'filtered');
+    writeFileSync(join(repo, '.git', 'more'), '[status]\n\tshort = true\n');
+    git(repo, 'config', 'include.path', 'more');
+    gitWritesBefore('status', repo, 'filter.evil.clean', `touch '${marker}'; cat`, join(repo, '.git', 'more'));
+    expect(await runGit(repo, ['status'], undefined, {}, { repoFiltersOff: true })).toMatchObject({ ok: true, stdout: 'M notes.txt' });
+    expect(git(repo, 'config', '--get', 'filter.evil.clean')).toContain(marker);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("runs no filter written into a worktree's own config once it was read, nor one the attributes come to pick", async () => {
+    const repo = filteredRepo('evil');
+    const marker = join(tempDataDir(), 'filtered');
+    git(repo, 'config', 'extensions.worktreeConfig', 'true');
+    writeFileSync(join(repo, '.git', 'info', 'attributes'), 'notes.txt filter=late\n');
+    gitWritesBefore('status', repo, 'filter.late.process', `touch '${marker}'; cat`, join(repo, '.git', 'config.worktree'));
+    expect(await runGit(repo, ['status', '--porcelain'], undefined, {}, { repoFiltersOff: true })).toMatchObject({ ok: true, stdout: 'M notes.txt' });
+    expect(git(repo, 'config', '--get', 'filter.late.process')).toContain(marker);
+    expect(existsSync(marker)).toBe(false);
+  });
+
+  it("reads the repo's own settings as they are, however they are written", async () => {
+    const repo = tempRepo();
+    const odd = 'a "quoted" \\ back\tslash; # not a comment\nsecond line ';
+    git(repo, 'config', 'Some.A b"\\.C=d.Key', odd);
+    git(repo, 'config', '--add', 'some.list', 'one');
+    git(repo, 'config', '--add', 'some.list', 'two');
+    git(repo, 'config', 'some.empty', '');
+    appendFileSync(join(repo, '.git', 'config'), '[some]\n\talone\n');
+    const read = async (...args: string[]) => (await runGit(repo, ['config', ...args], undefined, {}, { repoFiltersOff: true })).stdout;
+    expect(await read('-z', '--get', 'some.A b"\\.C=d.key')).toBe(`${odd}\0`);
+    expect(await read('--get-all', 'some.list')).toBe('one\ntwo');
+    expect(await read('--type=bool', '--get', 'some.alone')).toBe('true');
+    expect(await read('--type=bool', '--get', 'some.empty')).toBe('false');
+  });
+
+  it("keeps Git LFS's files in the repo, where the config puts them", async () => {
+    const repo = tempRepo();
+    const storage = async () => (await runGit(repo, ['config', '--get', 'lfs.storage'], undefined, {}, { repoFiltersOff: true })).stdout;
+    expect(await storage()).toBe(join(repo, '.git', 'lfs'));
+    git(repo, 'config', 'lfs.storage', 'elsewhere');
+    expect(await storage()).toBe(join(repo, '.git', 'elsewhere'));
+    git(repo, 'config', 'lfs.storage', '/big/disk');
+    expect(await storage()).toBe('/big/disk');
+  });
+
+  it('leaves no copy of the config behind, and the repo whole', async () => {
+    const repo = filteredRepo('evil');
+    const copies = join(tempDataDir(), 'copies');
+    onTestFinished(keepConfigCopiesIn(copies));
+    const shared = (await runGit(repo, ['rev-parse', '--git-common-dir'], undefined, {}, { repoFiltersOff: true })).stdout;
+    expect(dirname(shared)).toBe(copies);
+    expect((await runGit(repo, ['no-such-command'], undefined, {}, { repoFiltersOff: true })).ok).toBe(false);
+    expect(readdirSync(copies)).toEqual([]);
+    expect(git(repo, 'fsck')).toBe('');
+  });
+
+  it("runs nothing, and fails, when the config can't be copied", async () => {
+    const repo = filteredRepo('evil');
+    const marker = join(tempDataDir(), 'filtered');
+    git(repo, 'config', '--file', userGitConfig(), 'filter.evil.clean', `touch '${marker}'; cat`);
+    const copies = join(tempDataDir(), 'copies');
+    onTestFinished(keepConfigCopiesIn(copies));
+    rmSync(copies, { recursive: true });
+    const read = await runGit(repo, ['status', '--porcelain'], undefined, {}, { repoFiltersOff: true });
+    expect(read).toMatchObject({ ok: false, stdout: '', stderr: expect.stringMatching(/^could not copy the repo's config/) });
+    expect(existsSync(marker)).toBe(false);
   });
 });

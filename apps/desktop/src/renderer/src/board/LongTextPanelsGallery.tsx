@@ -7,24 +7,10 @@ import { Inbox } from '../inbox/Inbox';
 import { FixedNow } from '../inbox/use-now';
 import { ZoneJump } from '../chrome/ZoneJump';
 import { ForYou } from '../master/MasterPanel';
-import { SinceYouLooked } from '../master/SinceYouLooked';
 import { longAgent } from './LongTextGallery';
 import { EMOJI, LONG_PATH, LONG_SENTENCE, LONG_URL, NO_SPACES, OTHER_SCRIPTS } from './long-text';
 
 const AT = '2026-01-01T09:00:00.000Z';
-/** When the agents below finished and the Captain last said what comes next: after the user's last look. */
-const LATER = '2026-01-01T09:05:00.000Z';
-/** The user's last look at the Needs-you list, kept where the app keeps it: before the agents finished. */
-const LOOKED = Date.parse('2026-01-01T08:00:00.000Z');
-/** Keeps the user's last look where the app keeps it, before the digest first reads it: on this page only. */
-function seedLastLook() {
-  try {
-    localStorage.setItem('agent-board.pane-last-looked', String(LOOKED));
-  } catch {
-    // Where storage is blocked, the look is now and the digest is not drawn.
-  }
-  return true;
-}
 const NOW = new Date('2026-01-01T09:10:00.000Z');
 const noop = () => {};
 
@@ -161,10 +147,9 @@ const INBOX: Agent[] = [
   }),
 ];
 
-/** The Captain, with long text in what it says comes next, and agents that finished with long summaries since the last look. */
-const CAPTAIN: Agent = { ...longAgent('captain', NO_SPACES), master: true, endedAt: null, status: { summary: LONG_URL, progress: null, updatedAt: LATER, setBy: null } };
-const finished = (key: string, summary: string): Agent => ({ ...longAgent(key, NO_SPACES), state: 'idle', workFinishedAt: LATER, status: { summary, progress: null, updatedAt: LATER, setBy: null } });
-const MASTER_AGENTS: Agent[] = [CAPTAIN, ...INBOX, ...[NO_SPACES, LONG_PATH, OTHER_SCRIPTS, EMOJI, LONG_SENTENCE, LONG_URL].map((summary, at) => finished(`done-${at}`, summary))];
+/** The Captain, with long text in what it says comes next. */
+const CAPTAIN: Agent = { ...longAgent('captain', NO_SPACES), master: true, endedAt: null, status: { summary: LONG_URL, progress: null, updatedAt: AT, setBy: null } };
+const MASTER_AGENTS: Agent[] = [CAPTAIN, ...INBOX];
 /** The Captain's digest: a note beside its tile. */
 const DIGEST: BoardItem[] = [
   {
@@ -200,14 +185,14 @@ const ACTIONS: ShelfActions = {
 const NO_RECORDS: RecordDeletes = { fading: new Set(), remove: noop, restore: noop };
 
 /** An agent's sidebar open on `shelf`, in a box of its width, as tall as all it shows. */
-function Sidebar({ agent, shelf, width = 316 }: { agent: Agent; shelf?: ShelfId; width?: number }) {
+function Sidebar({ agent, shelf: opensOn = 'page', width = 316 }: { agent: Agent; shelf?: ShelfId; width?: number }) {
+  const [shelf, setShelf] = useState<ShelfId>(opensOn);
   return (
     <div className="long-text-box long-text-panel" style={{ width }} data-testid="long-text-box">
       <AgentShelves
         agent={agent}
         agents={[agent]}
         shows="explicit"
-        technical
         folder={LONG_PATH}
         home={undefined}
         gate={null}
@@ -217,7 +202,8 @@ function Sidebar({ agent, shelf, width = 316 }: { agent: Agent; shelf?: ShelfId;
         width={width}
         collapsed={false}
         onCollapsed={noop}
-        initialShelf={shelf}
+        shelf={shelf}
+        onShelf={setShelf}
       />
     </div>
   );
@@ -235,11 +221,9 @@ function MasterForYou() {
 
 /**
  * The panels with long text in every field they show: an agent's sidebar (its page, Now, Made and Setup), the needs-you
- * inbox, the Captain's For you list and Simplified's "since you last looked", and the zone bar. Nothing in them may run past its box. The app shows it at `#gallery-long-text-panels`.
+ * inbox, the Captain's For you list, and the zone bar. Nothing in them may run past its box. The app shows it at `#gallery-long-text-panels`.
  */
 export function LongTextPanelsGallery() {
-  // Before its children first render, so the digest reads this look; never at import, which every window does.
-  useState(seedLastLook);
   return (
     // Every age and countdown in it from `NOW`, not the clock, so it looks the same on any day.
     <FixedNow.Provider value={NOW.getTime()}>
@@ -257,9 +241,6 @@ export function LongTextPanelsGallery() {
           </div>
           <div className="long-text-box long-text-panel" style={{ width: 380 }} data-testid="long-text-box">
             <MasterForYou />
-          </div>
-          <div className="long-text-box long-text-panel" style={{ width: 380 }} data-testid="long-text-box">
-            <SinceYouLooked agents={MASTER_AGENTS} onOpenAgent={noop} />
           </div>
         </div>
         <div className="long-text-gallery-row">

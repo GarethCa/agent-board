@@ -158,13 +158,10 @@ describe('one line per tool call', () => {
     expect(line('Bash', {}).label).toBe('Bash');
   });
 
-  test('a shell call says the last line it printed', () => {
-    const ran: ToolCall = { kind: 'call', id: 'x', name: 'Bash', input: { command: 'npm test' }, at: '2026-10-10T10:00:00.000Z', result: { output: '12 passed', isError: false, at: '2026-10-10T10:00:04.150Z' } };
-    expect(toolLine(ran).outcome).toEqual({ text: '12 passed', tone: 'muted' });
-  });
-
-  test('spans of time read as the chat shows them', () => {
-    expect([4_150, 12_400, 252_000, 3_900_000].map((ms) => duration(ms))).toEqual(['4.1s', '12s', '4m 12s', '1h 5m']);
+  test("names a workflow's call by the workflow, once its launch says which, never by its script", () => {
+    const call = { kind: 'call', id: 'w', name: 'Workflow', input: { script: 'export const meta = {}' } } as const;
+    expect(toolLine({ ...call, result: { output: 'Launched', isError: false, workflow: 'review-checkout' } })).toMatchObject({ label: 'Workflow', detail: 'review-checkout' });
+    expect(toolLine(call).detail ?? '').not.toContain('export const');
   });
 
   test('a span still going ticks in tenths under a minute, and the same span ended reads as the chat shows it', () => {
@@ -179,6 +176,7 @@ describe('one line per tool call', () => {
       [59_999, '59.9s', '59s'],
       [60_000, '1m 0s', '1m 0s'],
       [65_400, '1m 5s', '1m 5s'],
+      [252_000, '4m 12s', '4m 12s'],
       [3_900_000, '1h 5m', '1h 5m'],
     ];
     for (const [ms, live, ended] of rows) {

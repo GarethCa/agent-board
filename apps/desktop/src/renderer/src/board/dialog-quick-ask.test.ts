@@ -1,11 +1,10 @@
 // Claude's own question dialog and plan approval as the board draws them: the quick ask in its dialog mode,
-// Needs you's rows, the tile's chip and the Simplified pane's card, rendered from data alone.
+// Needs you's rows and the tile's chip, rendered from data alone.
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Agent, PermissionPrompt, PromptQuestion } from '@agent-board/daemon/protocol';
 import { PermissionRow } from '../inbox/PermissionRow';
-import { PaneDecisions } from '../session/PaneDecision';
 import { HybridTile } from './HybridTile';
 import { QuickAsk, takesAllWords, type QuickAskActions } from './QuickAsk';
 import { dialogAsk, type DialogPrompt } from './quick-ask';
@@ -149,7 +148,7 @@ describe("Claude's plan approval (P1)", () => {
   });
 });
 
-describe('on the tile and in the Simplified pane', () => {
+describe('on the tile', () => {
   it('opens Claude’s dialog from the chip on its tile', () => {
     const one = agent([prompt()]);
     const html = renderToStaticMarkup(createElement(HybridTile, { id: 't1', tile: { label: one.name, harness: one.harness, agent: one } } as never));
@@ -161,22 +160,5 @@ describe('on the tile and in the Simplified pane', () => {
     const one = agent([prompt({ dialog: null })]);
     const html = renderToStaticMarkup(createElement(HybridTile, { id: 't1', tile: { label: one.name, harness: one.harness, agent: one } } as never));
     expect(html).not.toContain('data-testid="ask-chip"');
-  });
-
-  it('draws the dialog and the plan above the composer, never Allow and Deny', () => {
-    const dialog = renderToStaticMarkup(createElement(PaneDecisions, { agent: agent([prompt()]) }));
-    expect(dialog).toContain('data-kind="dialog"');
-    expect(dialog).not.toContain('Allow');
-    const plan = renderToStaticMarkup(createElement(PaneDecisions, { agent: agent([planPrompt()]) }));
-    expect(plan).toContain('data-kind="claude-plan"');
-    expect(plan).toContain('Yes, and use auto mode');
-  });
-
-  it('keeps a plan sent from the board above the composer till Claude takes it, and says so if Claude kept its dialog open', () => {
-    const sent = renderToStaticMarkup(createElement(PaneDecisions, { agent: agent([planPrompt({ heldUntil: null, planSent: { sentAt: AT, keptOpen: false } })]) }));
-    expect(sent).toContain('data-kind="claude-plan"');
-    expect(sent).toContain('data-testid="plan-sent"');
-    const kept = renderToStaticMarkup(createElement(PaneDecisions, { agent: agent([planPrompt({ heldUntil: null, planSent: { sentAt: AT, keptOpen: true } })]) }));
-    expect(kept).toContain('data-testid="plan-kept-open"');
   });
 });

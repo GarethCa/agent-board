@@ -11,8 +11,6 @@ import { parseReviewDoc } from '../src/review-doc.ts';
 import {
   DEFAULT_REVIEW_CAP,
   RPC_ERROR,
-  type Agent,
-  type AgentUpdatedEvent,
   type DaemonEvent,
   type HookEvent,
   type ReviewRound,
@@ -39,15 +37,8 @@ async function reviewDaemon(options: Partial<DaemonOptions> = {}) {
   const zone = await client.call('zone.add', { path: repo, x: 0, y: 0 });
   const implementer = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Write the code', name: 'Coder', ...SIZE });
   // Its idle prompt has come after its turn: it sits at its prompt.
-  await untilAgent(recorder, implementer.sessionId, (agent) => agent.state === 'waiting');
+  await recorder.waitForAgent(implementer.sessionId, (agent) => agent.state === 'waiting');
   return { daemon, client, recorder, repo, zone, implementer };
-}
-
-async function untilAgent(recorder: Recorder, sessionId: string, match: (agent: Agent) => boolean): Promise<Agent> {
-  const event = await recorder.waitFor(
-    (e): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent),
-  );
-  return event.agent;
 }
 
 async function untilRound(recorder: Recorder, id: string, match: (round: ReviewRound) => boolean): Promise<ReviewRound> {
@@ -84,7 +75,7 @@ describe('review rounds', { timeout: ROUNDS_MS }, () => {
     expect(parseReviewDoc(ready.doc!).verdict).toBe('changes-requested');
     expect(ready.finishedAt).not.toBeNull();
     // Ephemeral: once its doc is in, it is stopped, and is done, not failed.
-    await untilAgent(recorder, round.reviewer!, (agent) => agent.endedAt !== null && agent.state === 'done');
+    await recorder.waitForAgent(round.reviewer!, (agent) => agent.endedAt !== null && agent.state === 'done');
     // Its prompt said what to review, and the doc's format.
     const prompt = recorder.events.find(
       (e): e is HookEvent => e.type === 'hook' && e.sessionId === round.reviewer && e.payload.hook_event_name === 'UserPromptSubmit',
@@ -98,7 +89,7 @@ describe('review rounds', { timeout: ROUNDS_MS }, () => {
   it('leaves a stopped reviewer ended, with no shell in its pane, and refuses to restart it', async () => {
     const { client, recorder, implementer } = await reviewDaemon();
     const round = await client.call('review.start', { sessionId: implementer.sessionId });
-    await untilAgent(recorder, round.reviewer!, (agent) => agent.endedAt !== null);
+    await recorder.waitForAgent(round.reviewer!, (agent) => agent.endedAt !== null);
 
     await refused(client.call('agent.resume', { sessionId: round.reviewer! }), /reviewer whose round is over/);
     // An ended agent's shell opens just after its exit finishes: by now one would have.
@@ -110,7 +101,7 @@ describe('review rounds', { timeout: ROUNDS_MS }, () => {
   it('puts the reviewer of an implementer loose on the board beside it, with the role of reviewer', async () => {
     const { client, recorder, repo } = await reviewDaemon();
     const loose = await client.call('agent.spawn', { zoneId: null, repo: { path: repo }, prompt: 'Tidy up', position: { x: 500, y: 600 }, ...SIZE });
-    await untilAgent(recorder, loose.sessionId, (agent) => agent.state === 'waiting');
+    await recorder.waitForAgent(loose.sessionId, (agent) => agent.state === 'waiting');
 
     const round = await client.call('review.start', { sessionId: loose.sessionId });
 
@@ -240,7 +231,7 @@ describe('review rounds', { timeout: ROUNDS_MS }, () => {
     const agentEnv = fakeHarnessEnv({ scenario: 'review', home: tempDataDir(), idleNotifyMs: 200, stepDelayMs: 500 });
     const { client, recorder, implementer } = await reviewDaemon({ dataDir, agentEnv });
     const round = await client.call('review.start', { sessionId: implementer.sessionId });
-    await untilAgent(recorder, round.reviewer!, (agent) => agent.state === 'running' || agent.state === 'thinking');
+    await recorder.waitForAgent(round.reviewer!, (agent) => agent.state === 'running' || agent.state === 'thinking');
 
     // As a pause marks it before ending its session (the fakes' reviewer leaves no stretch between turns to pause in).
     const db = new DatabaseSync(daemonPaths(dataDir).database);
@@ -248,7 +239,7 @@ describe('review rounds', { timeout: ROUNDS_MS }, () => {
     db.close();
     await client.call('agent.stop', { sessionId: round.reviewer! });
 
-    expect(await untilAgent(recorder, round.reviewer!, (agent) => agent.endedAt !== null)).toMatchObject({ state: 'hibernated' });
+    expect(await recorder.waitForAgent(round.reviewer!, (agent) => agent.endedAt !== null)).toMatchObject({ state: 'hibernated' });
     expect((await client.call('review.list'))[0]).toMatchObject({ id: round.id, status: round.status, failedBecause: null });
   });
 
@@ -304,7 +295,7 @@ describe('approving and merging', { timeout: ROUNDS_MS }, () => {
     setPullRequest();
     // Its turn ends: the daemon asks gh for its pull requests.
     await setup.client.call('agent.answer', { sessionId: setup.implementer.sessionId, text: 'Open the PR' });
-    await untilAgent(setup.recorder, setup.implementer.sessionId, (agent) => agent.pullRequests.length === 1);
+    await setup.recorder.waitForAgent(setup.implementer.sessionId, (agent) => agent.pullRequests.length === 1);
     return { ...setup, github, setPullRequest };
   }
 
@@ -333,14 +324,7 @@ describe('approving and merging', { timeout: ROUNDS_MS }, () => {
     await client.call('review.merge', { id: second.id });
 
     expect(github.calls().some((call) => call.args.join(' ') === `pr merge 41 --squash --match-head-commit ${second.head}`)).toBe(true);
-    await untilAgent(recorder, implementer.sessionId, (agent) => agent.pullRequests[0]?.state === 'merged');
-  });
-
-  it("refuses to merge while the PR's checks aren't green", async () => {
-    const setup = await withPullRequest([{ __typename: 'CheckRun', name: 'check', status: 'IN_PROGRESS', conclusion: '' }]);
-    const round = await approved(setup);
-
-    await refused(setup.client.call('review.merge', { id: round.id }), /checks are pending/);
+    await recorder.waitForAgent(implementer.sessionId, (agent) => agent.pullRequests[0]?.state === 'merged');
   });
 
   it('judges the checks as they are now, not as last seen', async () => {

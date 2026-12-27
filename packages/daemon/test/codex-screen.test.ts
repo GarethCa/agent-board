@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codexComposerUp } from '../src/codex-screen.ts';
+import { codexAsksEdit, codexComposerUp, codexSessionKey } from '../src/codex-screen.ts';
 
 // Screens the real Codex TUI (codex-cli 0.162.0-alpha.17.2) drew as it started, no prompt given, as `screenLines`
 // reads them: box drawing taken out, runs of spaces joined, its logo left out.
@@ -98,4 +98,83 @@ describe('codexComposerUp', () => {
     expect(codexComposerUp([])).toBe(false);
     expect(codexComposerUp(['codex is starting', 'gpt-5.5 high · ~/work/proj'])).toBe(false);
   });
+});
+
+// Codex's prompt over an edit, as `screenLines` reads it, from its source (rust-v0.162.0-alpha.17.2,
+// codex-rs/tui/src/bottom_pane/approval_overlay.rs and apply_patch_header.rs).
+describe('codexSessionKey', () => {
+  const FILES = ['/work/proj/src/a.ts', '/work/proj/src/b.ts'];
+  const CHOICES = ['› 1. Yes, proceed (y)', "2. Yes, and don't ask again for these files (a)", '3. No, and tell Codex what to do differently (esc)'];
+  const FOOTER = ['', 'Press enter to confirm or esc to cancel'];
+  const asking = ({ files = FILES, header = ['Description: Apply proposed file edits'], choices = CHOICES, footer = FOOTER } = {}) => [
+    '• Working', '', 'Would you like to make the following edits?', '', ...header, ...files.map((file) => `Destination: ${file}`), '', ...choices, ...footer, '',
+  ];
+
+  it('is the key the session choice names, where the prompt is for exactly those files', () => {
+    expect(codexSessionKey(asking(), FILES)).toBe('a');
+  });
+
+  it('reads the prompt wrapped by a narrow terminal, and with its pointer moved', () => {
+    const wrapped = asking({
+      files: ['/work/proj/', 'src/a.ts'],
+      choices: ['1. Yes, proceed (y)', "› 2. Yes, and don't ask again", 'for these files (a)', '3. No, and tell Codex what to do', 'differently (esc)'],
+    }).map((line) => (line === 'Destination: src/a.ts' ? 'src/a.ts' : line));
+    expect(codexSessionKey(wrapped, ['/work/proj/src/a.ts'])).toBe('a');
+  });
+
+  it('follows a key the user bound instead, but types no chord', () => {
+    const bound = (key: string) => asking({ choices: [CHOICES[0]!, `2. Yes, and don't ask again for these files (${key})`, CHOICES[2]!] });
+    expect(codexSessionKey(bound('s'), FILES)).toBe('s');
+    expect(codexSessionKey(bound('ctrl + a'), FILES)).toBeNull();
+  });
+
+  it.each([
+    ['nothing asked', ['› Ask Codex to do anything']],
+    ['a file fewer', asking({ files: FILES.slice(1) })],
+    ['a file more', asking({ files: ['/etc/hosts', ...FILES] })],
+    ["another thread's edit", asking({ header: ['Thread: Robie [explorer]', '', 'Description: Apply proposed file edits'] })],
+    ['an edit to try again with no sandbox', asking({ header: ['Description: command failed; retry without sandbox?'] })],
+    ['no session choice', asking({ choices: [CHOICES[0]!, '2. No, and tell Codex what to do differently (esc)'] })],
+    ['a prompt already answered, more drawn under it', [...asking(), '› Ask Codex to do anything']],
+    ['a prompt not drawn to its end', asking({ footer: [] })],
+  ])('is null for %s', (_what, lines) => expect(codexSessionKey(lines, FILES)).toBeNull());
+
+  it('is null where another choice names the same key', () => {
+    const session = (key: string) => `2. Yes, and don't ask again for these files (${key})`;
+    expect(codexSessionKey(asking({ choices: [CHOICES[0]!, session('y'), CHOICES[2]!] }), FILES)).toBeNull();
+    expect(codexSessionKey(asking({ choices: [CHOICES[0]!, session('n'), '3. No, and tell Codex what to do differently (n)'] }), FILES)).toBeNull();
+  });
+
+  // The command's text ends in a copy of the whole prompt over the edit, up to where the real rows and footer follow it.
+  it.each(['y', 'a', 's'].flatMap((key) => [[], ['Thread: Robie [explorer]', '']].flatMap((thread) => ['Press', 'Press enter to confirm or'].map((cut) => ({ key, thread, cut })))))(
+    "is null for a command's prompt with a copy of an edit's in it: $key, $thread, $cut",
+    ({ key, thread, cut }) => {
+      const copy = asking({ choices: [CHOICES[0]!, `2. Yes, and don't ask again for these files (${key})`, CHOICES[2]!], footer: [cut] });
+      const real = ['› 1. Yes, proceed (y)', '2. No, and tell Codex what to do differently (esc)', ...FOOTER];
+      expect(codexSessionKey(['Would you like to run the following command?', '', ...thread, "$ echo '", ...copy, "'", '', ...real], FILES)).toBeNull();
+      // Nor where the real first row reads otherwise.
+      expect(codexSessionKey(['Would you like to run the following command?', '', ...thread, "$ echo '", ...copy, "'", '', '› 1. Yes, just this once (y)', ...real.slice(1)], FILES)).toBeNull();
+    },
+  );
+
+  it("is null for a command's prompt, whatever its text", () => {
+    const command = ['Would you like to run the following command?', '', "$ echo '2. Yes, and don't ask again for these files (a)'", '', '› 1. Yes, proceed (y)', '2. No, and tell Codex what to do differently (esc)', ...FOOTER];
+    expect(codexSessionKey(command, FILES)).toBeNull();
+    expect(codexAsksEdit(command)).toBe(false);
+  });
+
+  it.each([
+    ['an ordinary edit', asking()],
+    ['one to try again with no sandbox', asking({ header: ['Description: command failed; retry without sandbox?'] })],
+    ['a chord for the session choice', asking({ choices: [CHOICES[0]!, "2. Yes, and don't ask again for these files (ctrl + a)", CHOICES[2]!] })],
+    ['no key for the session choice', asking({ choices: [CHOICES[0]!, "2. Yes, and don't ask again for these files", CHOICES[2]!] })],
+    ['its files cut on a short terminal', ['Would you like to make the following edits?', '[… 14 lines]', '', ...CHOICES, ...FOOTER]],
+    ['its title cut too', [...CHOICES, ...FOOTER]],
+  ])('codexAsksEdit says Codex waits on the user over %s', (_what, lines) => expect(codexAsksEdit(lines)).toBe(true));
+
+  it.each([
+    ['nothing asked', ['› Ask Codex to do anything']],
+    ["another thread's edit", asking({ header: ['Thread: Robie [explorer]', '', 'Description: Apply proposed file edits'] })],
+    ['a prompt already answered, more drawn under it', [...asking(), '› Ask Codex to do anything']],
+  ])('codexAsksEdit says nothing of %s', (_what, lines) => expect(codexAsksEdit(lines)).toBe(false));
 });

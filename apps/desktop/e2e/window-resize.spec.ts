@@ -1,22 +1,13 @@
 import { expect, type Page } from '@playwright/test';
-import { launch, screen, SHELL_ENV, sessionWindow } from './agent-helpers.ts';
+import { launch, liveSessions, screen, SHELL_ENV, sessionWindow } from './agent-helpers.ts';
 import { test, newShell, removeDataDir, tempDataDir } from './launch.ts';
 import { fillWideScreen } from './settings-helpers.ts';
+import { dragBy } from './board-helpers.ts';
 
 const size = async (page: Page) => (await sessionWindow(page).boundingBox())!;
 const savedFrame = (page: Page) => page.evaluate(() => window.agentBoard.view.get('windowFrame'));
-const liveSessions = (page: Page) => page.evaluate(() => window.agentBoard.sessions.list());
 
-async function dragCorner(page: Page, corner: 'se' | 'nw', dx: number, dy: number): Promise<void> {
-  const box = (await sessionWindow(page).locator(`[data-edge="${corner}"]`).boundingBox())!;
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x + dx / 2, y + dy / 2, { steps: 4 });
-  await page.mouse.move(x + dx, y + dy, { steps: 4 });
-  await page.mouse.up();
-}
+const dragCorner = (page: Page, corner: 'se' | 'nw', dx: number, dy: number) => dragBy(page, sessionWindow(page).locator(`[data-edge="${corner}"]`), dx, dy);
 
 test('the session window resizes from a corner and refits its terminal, maximises and restores, and keeps its size across a restart', async () => {
   const dataDir = tempDataDir();
@@ -111,7 +102,7 @@ for (const viewport of [{ width: 1280, height: 800 }, { width: 2560, height: 144
       await expect
         .poll(async () => Math.round((((await savedFrame(window)) as { width: number } | null)?.width ?? 0) * (await inBoard(window)).board.width))
         .toBe(Math.round(resized.width));
-      await window.getByRole('button', { name: 'Close session window' }).click();
+      await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
       await expect(sessionWindow(window)).toHaveCount(0);
       await window.getByTestId('shell-tile').first().dblclick();
       await expect(sessionWindow(window)).toHaveAttribute('data-maximised', 'false');

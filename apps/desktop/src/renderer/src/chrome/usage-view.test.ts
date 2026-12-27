@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { HarnessUsage, UsageReading } from '@agent-board/daemon/protocol';
-import { usageIslandText, usageMeters, usagePillLabel } from './usage-view';
+import { usageMeters, usagePillLabel } from './usage-view';
 
 const NOW = Date.parse('2026-10-28T10:00:00Z');
 const when = (iso: string) => iso.slice(11, 16);
@@ -28,8 +28,8 @@ describe('the usage pill', () => {
     expect(meter()).toEqual({
       harness: 'claude',
       windows: [
-        { short: '5h', label: '5-hour window', name: '5-hour', figure: '5h', used: 72, left: 28, resets: 'resets 14:00', refills: 'refills 14:00', fullUntil: '', hot: false, full: false, lesser: false, hottest: false },
-        { short: '7d', label: '7-day window', name: 'Weekly', figure: 'wk', used: 41, left: 59, resets: '', refills: '', fullUntil: '', hot: false, full: false, lesser: true, hottest: false },
+        { short: '5h', label: '5-hour window', name: '5-hour', used: 72, left: 28, resets: 'resets 14:00', fullUntil: '', hot: false, full: false, lesser: false, hottest: false },
+        { short: '7d', label: '7-day window', name: 'Weekly', used: 41, left: 59, resets: '', fullUntil: '', hot: false, full: false, lesser: true, hottest: false },
       ],
       stale: false,
       hot: false,
@@ -50,26 +50,25 @@ describe('the usage pill', () => {
   it('says a full window is full and when it resets, in place of its percentage', () => {
     const full = { windows: [{ ...FIVE, usedPercent: 100, remainingPercent: 0 }, WEEK] };
     expect(meter(full)).toMatchObject({ full: true, windows: [{ full: true, fullUntil: '14:00' }, { full: false, fullUntil: '' }] });
-    expect(usageIslandText(meter(full))).toBe('5h full, resets 14:00 · wk 41%');
     expect(usagePillLabel([meter(full)])).toBe('Plan usage: 5-hour window full, resets 14:00, 7-day window 41%');
-    expect(usageIslandText(meter({ windows: [{ ...WEEK, usedPercent: 100 }] }))).toBe('wk full');
+    expect(usagePillLabel([meter({ windows: [{ ...WEEK, usedPercent: 100 }] })])).toBe('Plan usage: 7-day window full');
   });
 
   it('stays full until it resets however old the reading, as agents at their limit send no newer one', () => {
     const full = meter({ windows: [{ ...FIVE, usedPercent: 100 }, WEEK], readAt: '2026-10-28T09:40:00.000Z', stale: true });
     expect(full).toMatchObject({ stale: true, hot: true, full: true, windows: [{ full: true, hot: true, hottest: true }, { full: false, hot: false }] });
-    expect(usageIslandText(full)).toBe('5h full, resets 14:00 · wk 41%');
+    expect(usagePillLabel([full])).toBe('Plan usage: 5-hour window full, resets 14:00, 7-day window 41%, stale');
   });
 
   it('is not full by a stale reading once its reset has passed, or with none given, or just short of it', () => {
-    expect(usageIslandText(meter({ windows: [{ ...FIVE, usedPercent: 100, resetsAt: '2026-10-28T10:00:00.000Z' }], stale: true }))).toBe('5h 100%');
-    expect(usageIslandText(meter({ windows: [{ ...WEEK, usedPercent: 100 }], stale: true }))).toBe('wk 100%');
-    expect(usageIslandText(meter({ windows: [{ ...FIVE, usedPercent: 99.2 }] }))).toBe('5h 99%');
+    expect(usagePillLabel([meter({ windows: [{ ...FIVE, usedPercent: 100, resetsAt: '2026-10-28T10:00:00.000Z' }], stale: true })])).toBe('Plan usage: 5-hour window 100%, stale');
+    expect(usagePillLabel([meter({ windows: [{ ...WEEK, usedPercent: 100 }], stale: true })])).toBe('Plan usage: 7-day window 100%, stale');
+    expect(usagePillLabel([meter({ windows: [{ ...FIVE, usedPercent: 99.2 }] })])).toBe('Plan usage: 5-hour window 99%');
   });
 
   it('gives the later reset of two full windows, as both have to', () => {
     const week = { ...WEEK, usedPercent: 100, resetsAt: '2026-10-30T09:00:00.000Z' };
-    expect(usageIslandText(meter({ windows: [{ ...FIVE, usedPercent: 100 }, week] }))).toBe('5h full · wk full, resets 09:00');
+    expect(usagePillLabel([meter({ windows: [{ ...FIVE, usedPercent: 100 }, week] })])).toBe('Plan usage: 5-hour window full, 7-day window full, resets 09:00');
   });
 
   it('goes stale by the clock too, before the daemon says so', () => {
@@ -100,9 +99,7 @@ describe('when a window resets', () => {
     )[0]!.windows[0]!;
 
   it('is a date when it is over a week off, as a weekday alone would read as this week', () => {
-    const { resets: pill, refills } = resets(new Date(2026, 10, 19, 14, 0), 43_200);
-    expect(pill).toMatch(/^resets 19 Nov /);
-    expect(refills).toMatch(/^refills 19 Nov /);
+    expect(resets(new Date(2026, 10, 19, 14, 0), 43_200).resets).toMatch(/^resets 19 Nov /);
   });
 
   it('is a weekday within the week', () => {
@@ -114,9 +111,8 @@ describe('the usage of Claude and Codex together', () => {
   it('is a meter each, by name, with its own windows and age', () => {
     expect(meters(claude(), codex())).toMatchObject([
       { name: 'Claude', windows: [{ short: '5h' }, { short: '7d' }], fresh: 'Read 1 min ago' },
-      { name: 'Codex', windows: [{ short: '30d', label: '30-day window', name: '30-day', figure: '30d', used: 1, left: 99, refills: 'refills 16:00' }], fresh: 'Read 4 min ago' },
+      { name: 'Codex', windows: [{ short: '30d', label: '30-day window', name: '30-day', used: 1, left: 99 }], fresh: 'Read 4 min ago' },
     ]);
-    expect(meters(claude(), codex()).map(usageIslandText)).toEqual(['Claude 5h 72% · wk 41%', 'Codex 30d 1%']);
   });
 
   it('has one go stale without the other, and says whose agent updates it', () => {
@@ -137,21 +133,6 @@ describe('the usage of Claude and Codex together', () => {
 
   it('names neither when only one has a reading', () => {
     expect(meters(codex())[0]).not.toHaveProperty('name');
-    expect(usageIslandText(meters(codex())[0]!)).toBe('30d 1%');
     expect(usagePillLabel(meters(claude()))).toBe('Plan usage: 5-hour window 72%, 7-day window 41%');
-  });
-});
-
-describe('the usage island', () => {
-  it('reads as figures: each window by its short name and use, joined by a dot', () => {
-    expect(usageIslandText(meter())).toBe('5h 72% · wk 41%');
-    expect(usageIslandText(meter({ windows: [WEEK] }))).toBe('wk 41%');
-    expect(usageIslandText(meter({ windows: [{ ...FIVE, usedPercent: 86.4 }] }))).toBe('5h 86%');
-  });
-
-  it('words a refill time for the popover, and says nothing when the reading has none', () => {
-    const [five, seven] = meter().windows;
-    expect(five!.refills).toBe('refills 14:00');
-    expect(seven!.refills).toBe('');
   });
 });

@@ -1,7 +1,7 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { errorMessage } from '../../../shared/errors';
-import { ContextMenu, MENU_FOCUS_RETURN_MS, useToast } from '../ui';
-import { AgentContextMenu, type TileMenuBoard } from './agent-tile-menu';
+import { ContextMenu, MENU_FOCUS_RETURN_MS } from '../ui';
+import { AgentContextMenu } from './agent-tile-menu';
+import type { TileMenuBoard } from './tile-menu-board';
 import { endOfNode } from './connectors/endpoints';
 import { boardEntries, selectionEntries, type ContextActions } from './editing/context-menu';
 import type { useEditing } from './editing/use-editing';
@@ -32,6 +32,16 @@ interface BoardMenuOptions {
   selectOnly(nodeIds: ReadonlySet<string>): void;
   /** The node `nodeId` on the board as it is now. */
   nodeOf(nodeId: string): BoardNode | undefined;
+  /** Starts a new agent centred at `at`, a point on the screen, or asks for it in the New agent dialog. */
+  addAgent(at: { x: number; y: number }): void;
+  /** Starts a shell centred at `at`, a point on the screen. */
+  addShell(at: { x: number; y: number }): void;
+  /** Adds a sticky note centred at `at`, a point on the screen. */
+  addNote(at: { x: number; y: number }): void;
+  /** Opens Add zone for a zone centred at `at`, a point on the screen. */
+  addZone(at: { x: number; y: number }): void;
+  /** Pastes what is on the clipboard at `at`, a point on the screen. */
+  pasteHere(at: { x: number; y: number }): void;
   /** Puts a new clock at `at`, on the screen, and opens its editor. */
   addClock(at: { x: number; y: number }): void;
   /** Puts a new steps card of the user's at `at`, on the screen, ready to type its steps into. */
@@ -96,6 +106,11 @@ export function useBoardMenu({
   arrangeBoard,
   selectOnly,
   nodeOf,
+  addAgent,
+  addShell,
+  addNote,
+  addZone,
+  pasteHere,
   addClock,
   addSteps,
   addQueue,
@@ -111,9 +126,14 @@ export function useBoardMenu({
   moveToDone,
   moveToBoard,
 }: BoardMenuOptions) {
-  const toasts = useToast();
   /** The context menu open, where it was asked for and on what: the selection, one agent's tile, or empty board. */
   const [contextMenu, setContextMenu] = useState<{ at: { x: number; y: number }; on: 'selection' | 'board' } | { at: { x: number; y: number }; on: 'agent'; nodeId: string }>();
+
+  /** Does `make` where the menu was opened, once it has handed the focus back. */
+  const whereOpened = (make: (at: { x: number; y: number }) => void) => () => {
+    const at = contextMenu?.at;
+    if (at !== undefined) setTimeout(() => make(at), MENU_FOCUS_RETURN_MS);
+  };
 
   const [only, second] = editing.selection().nodes;
   const pinned = only === undefined || second !== undefined ? undefined : leadPinned(only.id);
@@ -142,35 +162,24 @@ export function useBoardMenu({
     toggleGrid,
     tidyLoose,
     arrangeBoard,
-    // Where the menu was opened, once it has handed the focus back.
-    addClock: () => {
-      const at = contextMenu?.at;
-      if (at !== undefined) setTimeout(() => addClock(at), MENU_FOCUS_RETURN_MS);
-    },
-    addSteps: () => {
-      const at = contextMenu?.at;
-      if (at !== undefined) setTimeout(() => addSteps(at), MENU_FOCUS_RETURN_MS);
-    },
-    addQueue: () => {
-      const at = contextMenu?.at;
-      if (at !== undefined) setTimeout(() => addQueue(at), MENU_FOCUS_RETURN_MS);
-    },
+    addAgent: whereOpened(addAgent),
+    addShell: whereOpened(addShell),
+    addNote: whereOpened(addNote),
+    addZone: whereOpened(addZone),
+    pasteHere: whereOpened(pasteHere),
+    addClock: whereOpened(addClock),
+    addSteps: whereOpened(addSteps),
+    addQueue: whereOpened(addQueue),
     addWhiteboard: () => {
       const at = contextMenu?.at;
       if (at !== undefined) addWhiteboard(at);
     },
-    addTodo: () => {
-      const at = contextMenu?.at;
-      if (at !== undefined) setTimeout(() => addTodo(at), MENU_FOCUS_RETURN_MS);
-    },
+    addTodo: whereOpened(addTodo),
     startCrew: (prefab) => {
       const at = contextMenu?.at;
       if (at !== undefined) setTimeout(() => startCrew(prefab, at), MENU_FOCUS_RETURN_MS);
     },
-    crewLibrary: () => {
-      const at = contextMenu?.at;
-      if (at !== undefined) setTimeout(() => crewLibrary(at), MENU_FOCUS_RETURN_MS);
-    },
+    crewLibrary: whereOpened(crewLibrary),
   };
 
   // A tile's own menu acts on that tile alone, whether or not it is selected.
@@ -185,6 +194,10 @@ export function useBoardMenu({
       return node !== undefined && endOfNode(node, 'right') !== undefined;
     },
     onBoard: (sessionId) => nodeOf(tileNodeId('agent', sessionId)) !== undefined,
+    linksOf: (sessionId) => {
+      const node = nodeOf(tileNodeId('agent', sessionId));
+      return node !== undefined && isSessionTile(node) ? node.data : {};
+    },
     connectFrom,
     leadPinned,
     setLeadPinned,
@@ -192,11 +205,6 @@ export function useBoardMenu({
     followRule,
     movableToDone,
     moveToDone,
-    copy: (text, what) =>
-      void navigator.clipboard.writeText(text).then(
-        () => toasts.show({ tone: 'info', message: `${what} copied` }),
-        (error: unknown) => toasts.show({ tone: 'error', message: `Could not copy it: ${errorMessage(error)}` }),
-      ),
   };
   // One object for the board's life, calling the latest of each, so the context round every tile never changes.
   const tileBoardRef = useRef(tileBoardNow);
@@ -207,6 +215,7 @@ export function useBoardMenu({
       restack: (nodeId, how) => tileBoardRef.current.restack(nodeId, how),
       joinable: (nodeId) => tileBoardRef.current.joinable(nodeId),
       onBoard: (sessionId) => tileBoardRef.current.onBoard(sessionId),
+      linksOf: (sessionId) => tileBoardRef.current.linksOf(sessionId),
       connectFrom: (nodeId) => tileBoardRef.current.connectFrom(nodeId),
       leadPinned: (nodeId) => tileBoardRef.current.leadPinned(nodeId),
       setLeadPinned: (nodeId, pinned) => tileBoardRef.current.setLeadPinned(nodeId, pinned),
@@ -214,7 +223,6 @@ export function useBoardMenu({
       followRule: (nodeId) => tileBoardRef.current.followRule(nodeId),
       movableToDone: (nodeId) => tileBoardRef.current.movableToDone(nodeId),
       moveToDone: (nodeId) => tileBoardRef.current.moveToDone(nodeId),
-      copy: (text, what) => tileBoardRef.current.copy(text, what),
     }),
     [],
   );

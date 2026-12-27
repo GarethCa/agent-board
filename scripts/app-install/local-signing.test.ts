@@ -87,14 +87,13 @@ describe('signApp', () => {
       return undefined;
     });
     expect(signApp('/built/agent-board.app', (m) => logs.push(m), exec)).toBe('local');
+    // No hardened runtime: node-pty and the agents' CLIs run as they did under the ad hoc signature.
     expect(calls).toEqual([
       'security find-identity -p codesigning',
       `codesign --force --deep --sign ${HASH_A} /built/agent-board.app`,
       'codesign --verify --deep --strict /built/agent-board.app',
       'codesign -d -r- /built/agent-board.app',
     ]);
-    // No hardened runtime: node-pty and the agents' CLIs run as they did under the ad hoc signature.
-    expect(calls.join('\n')).not.toContain('runtime');
     expect(logs).toEqual([`signed with "${LOCAL_SIGNING_NAME}": ${requirement}`]);
   });
 

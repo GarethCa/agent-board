@@ -1,14 +1,12 @@
 import { createContext, useContext, useRef, type MouseEvent, type ReactNode } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { Columns2, FileCheck, GitCommitVertical, GitPullRequest, MessageSquare, Plus, SquareTerminal, UnfoldHorizontal } from 'lucide-react';
-import { keyText } from '../../keys/registry';
+import { Columns2, FileCheck, GitPullRequest, MessageSquare, Plus, SquareTerminal, UnfoldHorizontal } from 'lucide-react';
 import type { PaneRow } from '../../session/SessionBody';
 import { useSessionView, type SessionView } from '../../session/session-view';
-import { backToTerminal } from '../../session/terminal-toggle';
-import { useAddEntries, type TabAdds } from '../../session/TabStrip';
-import { useSimplified } from '../../design';
+import { NewTabMenu, NewTabTooltip, NOTHING_TO_ADD } from '../../session/NewTabMenu';
+import { SplitMenu } from '../../session/split-menu';
 import { AgentStatus, IssueChip, WindowHead } from '../../session/WindowHead';
-import { IconButton, Kbd, Menu, Segmented, type MenuEntry, type SegmentedOption } from '../../ui';
+import { IconButton, Segmented, type SegmentedOption } from '../../ui';
 import { whiteboardOfTab, type PopUpView } from '../agent-popup';
 import { setPopupFill, usePopupFill } from '../popup-fill';
 import { POPUP_CAP } from '../popup-size';
@@ -16,16 +14,12 @@ import type { PopupSplit } from '../popup-split';
 import type { BesideChoice } from '../menu-model';
 import type { AgentViewTile } from './AgentView';
 import type { WhiteboardAdds } from '../../whiteboard/whiteboards';
-import { viewIcon } from './view-icon';
 
 const CHAT: SegmentedOption<SessionView> = { id: 'chat', label: 'Chat', icon: <MessageSquare /> };
-const TIMELINE: SegmentedOption<SessionView> = { id: 'timeline', label: 'Timeline', icon: <GitCommitVertical /> };
 const TERMINAL: SegmentedOption<SessionView> = { id: 'terminal', label: 'Terminal', icon: <SquareTerminal /> };
 
-/** The header switch's views, the chat first: the Simplified design has the Timeline, the chat drawn as its rail, too. */
-export function switchViews(simplified: boolean): SegmentedOption<SessionView>[] {
-  return simplified ? [CHAT, TIMELINE, TERMINAL] : [CHAT, TERMINAL];
-}
+/** The header switch's views, the chat first. */
+export const SWITCH_VIEWS: SegmentedOption<SessionView>[] = [CHAT, TERMINAL];
 
 const REVIEW: SegmentedOption<'review' | 'pr'>[] = [
   { id: 'review', label: 'Review', icon: <FileCheck /> },
@@ -40,16 +34,14 @@ export interface SwitchReview {
 
 /**
  * The header's one Chat | Terminal switch, for every agent in the pop-up (a shell ignores it), kept for the pop-up the
- * next time it opens, `opensOn` until one is picked. Dimmed while a view or a shell tab is on, which it doesn't change.
+ * next time it opens. Dimmed while a view or a shell tab is on, which it doesn't change.
  * While the agent shown has a review page it has Review and PR too, the page's tab and its pull request's. `nonePressed`
  * leaves every button up: the panes of a split body show nothing it can name. `leave` brings the agent's own tab forward,
  * for a click on Chat or Terminal from its review page or pull request, or with no button pressed.
  */
-export function PopupViewSwitch({ viewKey, agentOn, opensOn = 'terminal', review, nonePressed = false, leave }: { viewKey: string; agentOn: boolean; nonePressed?: boolean; opensOn?: SessionView; review?: SwitchReview | undefined; leave(): void }) {
-  const [view, pick] = useSessionView(viewKey, opensOn);
-  const simplified = useSimplified();
+export function PopupViewSwitch({ viewKey, agentOn, review, nonePressed = false, leave }: { viewKey: string; agentOn: boolean; nonePressed?: boolean; review?: SwitchReview | undefined; leave(): void }) {
+  const [view, pick] = useSessionView(viewKey);
   const at = useRef<HTMLSpanElement>(null);
-  const kept = simplified || view !== 'timeline' ? view : 'chat';
   const applies = agentOn || review?.on !== undefined;
   const onPick = (next: SessionView | 'review' | 'pr') => {
     if (next === 'review' || next === 'pr') return review?.show(next);
@@ -58,12 +50,12 @@ export function PopupViewSwitch({ viewKey, agentOn, opensOn = 'terminal', review
     if (hidden) leave();
     pick(next);
     // Picked here, back from the chat: the terminal, shown on the next frame, takes the keyboard it lost hidden.
-    if (backToTerminal(view, next) || (next === 'terminal' && hidden)) requestAnimationFrame(() => focusShownTerminal(at.current));
+    if (next === 'terminal' && (view === 'chat' || hidden)) requestAnimationFrame(() => focusShownTerminal(at.current));
   };
   return (
     <span ref={at} className="agent-popup-switch-group">
       <span className="agent-popup-switch" data-testid="agent-popup-switch" data-dimmed={!applies || undefined} data-review={review !== undefined || undefined} title={applies ? 'Every agent in this pop-up' : 'Applies when an agent tab is on'}>
-        <Segmented<SessionView | 'review' | 'pr'> aria-label="View of every agent in this pop-up" value={nonePressed ? undefined : (review?.on ?? kept)} onChange={onPick} options={review === undefined ? switchViews(simplified) : [...switchViews(simplified), ...REVIEW]} />
+        <Segmented<SessionView | 'review' | 'pr'> aria-label="View of every agent in this pop-up" value={nonePressed ? undefined : (review?.on ?? view)} onChange={onPick} options={review === undefined ? SWITCH_VIEWS : [...SWITCH_VIEWS, ...REVIEW]} />
       </span>
       <FillButton />
     </span>
@@ -106,28 +98,24 @@ function FillButton() {
   );
 }
 
-/** Open beside…, as a menu's row: each agent it can open beside the one shown. */
-const besideMenu = (beside: readonly BesideChoice[]): MenuEntry => ({ label: 'Open beside…', icon: <Columns2 />, detail: 'split', entries: beside.map(({ label, onSelect }) => ({ label, onSelect })) });
-
 /**
- * The header's split button: pressed while split, ending it; else the agents to open beside the one shown, or nothing
- * where there are none.
+ * The header's split button: pressed while split, ending it; else a session window's split menu, a new shell or
+ * another agent beside the one shown, or nothing where there is neither. An expanded tile (`inTile`) has no new shell beside.
  */
-export function SplitButton({ split, beside, onEnd }: { split: PopupSplit | undefined; beside: readonly BesideChoice[]; onEnd(): void }) {
+export function SplitButton({ split, paneRow, inTile, beside, onEnd }: { split: PopupSplit | undefined; paneRow: Pick<PaneRow, 'adds' | 'split'> | undefined; inTile: boolean; beside: readonly BesideChoice[]; onEnd(): void }) {
   if (split !== undefined)
     return <IconButton className="agent-popup-split" data-testid="agent-popup-split" icon={<Columns2 />} size="sm" aria-label="End the split" aria-pressed tooltip="End the split, back to one agent" onClick={onEnd} />;
-  if (beside.length === 0) return null;
+  const newShell = !inTile && paneRow?.adds().shell !== undefined ? paneRow.split : undefined;
   return (
-    <Menu align="end" entries={[{ heading: 'Open beside' }, ...beside.map(({ label, onSelect }) => ({ label, onSelect }))]}>
-      <IconButton className="agent-popup-split" data-testid="agent-popup-split" icon={<Columns2 />} size="sm" aria-label="Open beside…" aria-pressed={false} tooltip="Split: another agent beside this one" />
-    </Menu>
+    <SplitMenu newShell={newShell} sessions={beside.map(({ id, label, onSelect }) => ({ key: id, label, open: onSelect }))}>
+      <IconButton className="agent-popup-split" data-testid="agent-popup-split" icon={<Columns2 />} size="sm" aria-label="Split" aria-pressed={false} tooltip="Split: a new shell or another session beside this one" />
+    </SplitMenu>
   );
 }
 
 /**
- * A pop-up's + (its tooltip says ⌘T): what Today's strip's + offered for the agent's pane (shells here or at a
- * folder, web pages, scripts, other sessions, pull requests, the to-do list), then the views, then a huddle's whiteboards, then Open beside….
- * Nothing while it has neither a pane nor a view to offer.
+ * A pop-up's +: the new tab menu for the agent's pane, with the views, a huddle's whiteboards and the agents to open
+ * beside the one shown. Nothing while it has neither a pane nor a view to offer.
  */
 export function PopupPlus({
   paneRow,
@@ -145,45 +133,21 @@ export function PopupPlus({
   beside: readonly BesideChoice[];
   onSelect(key: string): void;
 }) {
-  const pane = useAddEntries(paneRow?.adds() ?? NOTHING_TO_ADD, { split: false });
   // Its whiteboards are in the row already.
   const offered = views.filter((view) => whiteboardOfTab(view.key) === undefined);
-  const viewRows: MenuEntry[] = [
-    ...(offered.length === 0 ? [] : [{ heading: 'Views' }]),
-    ...offered.map((view) => ({ label: view.label, icon: viewIcon(view.key), hint: open.includes(view.key) ? 'open' : undefined, onSelect: () => onSelect(view.key) })),
-    ...(whiteboards === undefined ? [] : [...(offered.length > 0 ? ['separator' as const] : []), ...whiteboards.entries]),
-  ];
-  const before: MenuEntry[] = [...(paneRow === undefined ? [] : [{ heading: 'New tab' }, ...pane.entries, ...(viewRows.length > 0 ? ['separator' as const] : [])]), ...viewRows];
-  const entries: MenuEntry[] = [...before, ...(beside.length === 0 ? [] : [...(before.length > 0 ? ['separator' as const] : []), besideMenu(beside)])];
-  if (entries.length === 0) return null;
+  if (paneRow === undefined && offered.length === 0 && whiteboards === undefined && beside.length === 0) return null;
+  const offers = () => ({
+    ...(paneRow?.adds() ?? NOTHING_TO_ADD),
+    views: offered.map(({ key, label }) => ({ key, label, isOpen: open.includes(key), open: () => onSelect(key) })),
+    whiteboards,
+    beside: beside.map(({ id, label, onSelect: show }) => ({ key: id, label, open: show })),
+  });
   return (
-    <Menu
-      align="end"
-      entries={entries}
-      open={pane.menuOpen}
-      onOpenChange={pane.onOpenChange}
-      // This comes a moment after the menu has gone: what was picked may be open by then, with the keys its own.
-      onCloseFocus={(event) => document.activeElement !== document.body && event.preventDefault()}
-    >
-      <IconButton
-        className="agent-popup-plus"
-        data-testid="agent-popup-plus"
-        icon={<Plus />}
-        size="xs"
-        variant="ghost"
-        aria-label="New tab"
-        tooltip={
-          <>
-            New tab: a shell, a page, a view, or one beside<Kbd>{keyText('window.newTab')}</Kbd>
-          </>
-        }
-      />
-    </Menu>
+    <NewTabMenu align="end" offers={offers}>
+      <IconButton className="agent-popup-plus" data-testid="agent-popup-plus" icon={<Plus />} size="xs" variant="ghost" aria-label="New tab" tooltip={<NewTabTooltip />} />
+    </NewTabMenu>
   );
 }
-
-/** A + before the body has drawn its panes: no shells to offer yet. */
-const NOTHING_TO_ADD: TabAdds = { here: '', onNewShell: () => {}, onNewShellAt: () => {}, onRunScript: () => {}, scripts: () => Promise.resolve({ runner: 'npm', scripts: [] }), sessions: [], named: false, shells: false, onSplit: () => {} };
 
 /**
  * The header: the agent's mark, name and status, a huddle's issue id (`issue`) and its other facts (`facts`) after them,

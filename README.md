@@ -37,7 +37,7 @@
   <img src="docs/assets/screenshots/board.png" alt="A board called Launch week with three zones, web-app, api-service and docs-site: agents working, idle, asking a question and asking for permission, subagent robots perched on their tiles, a hand-off line, a queue of jobs, sticky notes and a shape" width="880">
 </p>
 
-**Answer agents without hunting for their terminals.** The **Needs you** pill counts agents that are waiting or want permission. Answer a question, or allow or deny a command, from its popover.
+**Answer agents without hunting for their terminals.** The **Needs you** pill counts agents that are waiting or want permission. Answer a question, or allow or deny a command, from its popover. When you're away from the screen, it can notify you through ntfy, Slack, Discord or a webhook.
 
 **Zones for your repos, a worktree for every agent.** A zone is a git repo, a folder, a GitHub repo it clones for you, or a Linear team. Each agent gets its own branch and worktree.
 
@@ -50,7 +50,7 @@
   </picture>
 </p>
 
-**Terminal or chat, whichever you like to read.** Open a tile for its live terminal, or a chat view in one of six looks. Shells, the pull request and your dev server open as tabs beside it.
+**Terminal or chat, whichever you like to read.** Open a tile for its live terminal, or a chat view in one of six looks. The chat also shows the shells and workflows the agent has running. Shells, the pull request and your dev server open as tabs beside it, and ⌘⇧T reopens one you closed.
 
 <p align="center">
   <img src="docs/assets/screenshots/chat-view.png" alt="A chat in the Folded look: each turn's steps are one row, the last one opened to show the files read, the edit and the tests run" width="760">
@@ -141,9 +141,9 @@ Flags such as `--no-launch` and `--install-dir` are in [docs/install.md](docs/in
 ## Privacy and data
 
 - **No keys, no tokens of its own.** It starts your own `claude` and `codex` through your login shell, with their own logins, settings and models. It never sees an Anthropic or OpenAI key, and there is no proxy between you and the CLIs.
-- **No terminal scraping.** Each session reports its state through the CLIs' own hooks, to a daemon on your machine. Nothing leaves your machine except what your CLIs and `gh` already send.
+- **No terminal scraping.** Each session reports its state through the CLIs' own hooks, to a daemon on your machine. Nothing leaves your machine except what your CLIs and `gh` already send, and what goes to services you connect yourself, such as Linear or a notification channel.
 - **Nothing approved for you.** Permission prompts wait for you. An edge condition's command only starts after you approve that exact command.
-- **Where things live.** Your data is in `~/Library/Application Support/agent-board` (`~/.config/agent-board` on Linux), and each agent's worktree is under `~/.agent-board/worktrees/`. Linear keys are kept in the macOS Keychain (on Linux, your desktop's keyring).
+- **Where things live.** Your data is in `~/Library/Application Support/agent-board` (`~/.config/agent-board` on Linux), and each agent's worktree is under `~/.agent-board/worktrees/`. Linear keys and notification channels' secrets are kept in the macOS Keychain (on Linux, your desktop's keyring).
 
 ## More
 

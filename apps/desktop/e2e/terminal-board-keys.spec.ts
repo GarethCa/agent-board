@@ -24,7 +24,7 @@ test("N, K and Q typed into a focused terminal reach it and add nothing to the b
     await expect(window.getByTestId('queue-card')).toHaveCount(0);
 
     // Control: with the board focused, each of the three adds an item, so the checks above could fail.
-    await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     const pane = (await window.locator('.react-flow__pane').boundingBox())!;
     await window.mouse.click(pane.x + 400, pane.y + 300);
     for (const [index, key] of ['n', 'k', 'q'].entries()) {
@@ -70,7 +70,7 @@ test.describe('⌘D', () => {
       await expect(notes).toHaveCount(1);
 
       // Control: with the board focused, ⌘D does duplicate the note.
-      await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+      await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
       await notes.first().click({ position: { x: 4, y: 4 } });
       await window.keyboard.press('Meta+d');
       await expect(notes).toHaveCount(2);

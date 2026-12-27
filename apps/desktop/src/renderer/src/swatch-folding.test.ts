@@ -3,16 +3,16 @@ import { join } from 'node:path';
 import postcss from 'postcss';
 import { describe, expect, it } from 'vitest';
 import { COLOR_SLOTS, FILL_SLOTS } from '@agent-board/daemon/protocol';
-import { covers, foldAlike, foldColors, foldFills, foldLines, type ReadToken } from './board-colors';
+import { covers, foldAlike, foldColors, foldFills, foldLines } from './board-colors';
 import { THEMES } from '../../shared/themes';
 
 const here = import.meta.dirname;
 
-/** Each `:root` block of a stylesheet, by its `data-theme` (`light` for the bare `:root`), with its declarations. */
+/** Each `:root` block of a stylesheet, by its `data-theme` (`light` for the bare `:root`, `dark scheme` for what every dark theme inherits), with its declarations. */
 function blocks(file: string): Map<string, Map<string, string>> {
   const found = new Map<string, Map<string, string>>();
   postcss.parse(readFileSync(join(here, file), 'utf8')).walkRules((rule) => {
-    const theme = /^:root(?:\[data-theme='([^']+)'\])?$/.exec(rule.selector)?.[1] ?? (rule.selector === ':root' ? 'light' : undefined);
+    const theme = /^:root(?:\[data-theme='([^']+)'\])?$/.exec(rule.selector)?.[1] ?? { ':root': 'light', ":root[data-scheme='dark']": 'dark scheme' }[rule.selector];
     if (theme === undefined) return;
     const declarations = found.get(theme) ?? new Map<string, string>();
     rule.walkDecls((decl) => {
@@ -26,9 +26,10 @@ function blocks(file: string): Map<string, Map<string, string>> {
 const sheets = [blocks('tokens.css'), blocks('theme-packs.css')];
 const light = sheets[0]!.get('light')!;
 
-/** What a theme resolves `name` to: its own value, or the light theme's. */
+/** What a theme resolves `name` to: its own value, what every dark theme inherits if it is one, or the light theme's. */
 const resolver = (id: string) => {
-  const own = sheets.map((sheet) => sheet.get(id)).filter((block) => block !== undefined);
+  const dark = THEMES.find((theme) => theme.id === id)?.scheme === 'dark';
+  const own = [...sheets.map((sheet) => sheet.get(id)), dark ? sheets[0]!.get('dark scheme') : undefined].filter((block) => block !== undefined);
   return (name: string) => {
     const value = [...own.map((block) => block.get(name)), light.get(name)].find((found) => found !== undefined);
     if (value === undefined) throw new Error(`${id} has no ${name}`);
@@ -111,39 +112,4 @@ describe('the number of swatches in the colour rows', () => {
   it('shows each light-theme colour on its own', () => {
     expect(rowOf('light')).toHaveLength(12);
   });
-});
-
-describe('the Simplified design', () => {
-  /** The tokens a Simplified design block sets: `blocks` reads theme blocks alone, so it never sees these. */
-  const simplifiedSets = (selector: string) => {
-    const names = new Set<string>();
-    for (const file of ['tokens.css', 'theme-packs.css']) {
-      postcss.parse(readFileSync(join(here, file), 'utf8')).walkRules((rule) => {
-        if (rule.selector === selector) rule.walkDecls((decl) => void names.add(decl.prop));
-      });
-    }
-    return names;
-  };
-
-  it.each([
-    ":root[data-design='simplified']",
-    ":root[data-design='simplified'][data-theme='dark']",
-    ...THEMES.filter(({ family }) => family !== undefined).map(({ id }) => `:root[data-design='simplified'][data-theme='${id}']`),
-  ])(
-    '%s sets none of the tokens the colour rows read, so they fold as in the theme it is drawn over',
-    (selector) => {
-      const set = simplifiedSets(selector);
-      expect(set.size).toBeGreaterThan(0);
-      const read = new Set<string>();
-      const recording: ReadToken = (name) => {
-        read.add(name);
-        return resolver('light')(name);
-      };
-      foldColors(recording);
-      foldLines(recording);
-      foldFills(recording);
-      expect(read.size).toBeGreaterThan(0);
-      expect([...read].filter((name) => set.has(name))).toEqual([]);
-    },
-  );
 });

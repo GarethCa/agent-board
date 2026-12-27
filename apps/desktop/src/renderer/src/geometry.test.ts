@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { centreOf, clamp, contains, overlaps, rotatedBounds } from './geometry';
+import { centreOf, contains, overlaps, rotatedBounds } from './geometry';
 
 describe('overlaps', () => {
   const a = { x: 0, y: 0, width: 10, height: 10 };
@@ -39,14 +39,6 @@ describe('contains', () => {
 describe('centreOf', () => {
   it('is the middle of the rect', () => {
     expect(centreOf({ x: 10, y: 20, width: 30, height: 40 })).toEqual({ x: 25, y: 40 });
-  });
-});
-
-describe('clamp', () => {
-  it('keeps a value within its bounds', () => {
-    expect(clamp(5, 0, 10)).toBe(5);
-    expect(clamp(-1, 0, 10)).toBe(0);
-    expect(clamp(11, 0, 10)).toBe(10);
   });
 });
 

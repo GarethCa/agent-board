@@ -2,6 +2,7 @@
 // Harness-agnostic: Claude and Codex both read `hookSpecificOutput.decision.behavior` from the hook's reply.
 import { randomUUID } from 'node:crypto';
 import { isDeepStrictEqual } from 'node:util';
+import { codexPatch, type CodexPatch } from './codex-patch.ts';
 import {
   DIALOG_TAKE_MS,
   PLAN_TOOL,
@@ -101,8 +102,42 @@ export interface PermissionHolds {
    * now, as it does when the hold lapses; the prompt stays listed. Returns false if it is not held (any more).
    */
   release(sessionId: string, requestId: string): boolean;
+  /**
+   * The Codex edit the session's prompt `requestId` asks for, where allowing it for the session is a choice only Codex's
+   * own prompt takes: its hook's reply has none. Undefined for any other prompt, which `decide` answers, and while a
+   * subagent is at work (`subagentAtWork`).
+   */
+  editAsked(sessionId: string, requestId: string): CodexPatch | undefined;
+  /** The session choice was picked in Codex's own prompt for `requestId`: settles it, and keeps its files as granted. */
+  granted(sessionId: string, requestId: string): void;
+  /**
+   * Whether a Codex edit is one Codex was told not to ask about again (`granted`). It runs its hook before it looks at
+   * that, so the request comes all the same: it is kept unlisted, its id returned, and its hook is to be answered with
+   * nothing at once, so Codex applies its own grant. Undefined, with nothing kept, for any other request.
+   */
+  passOn(sessionId: string, payload: Record<string, unknown>): string | undefined;
+  /** Whether a request passed on (`passOn`) has still neither run nor been listed. */
+  passedOn(sessionId: string, requestId: string): boolean;
+  /** Codex asks in its terminal about a request passed on, after all: lists it, for the terminal to answer. */
+  list(sessionId: string, requestId: string): void;
   /** Forgets the session's prompts, releasing their hooks with no decision. */
   drop(sessionId: string): void;
+  /**
+   * Notes from any hook of the session, stale ones too, which subagents are at work: each from the first hook that
+   * carries its `agent_id` to its `SubagentStop`. Not read from the tile's list of subagents, which forgets a finished
+   * one, though Codex can give it more work with no second `SubagentStart`.
+   */
+  noteSubagent(sessionId: string, payload: Record<string, unknown>): void;
+  /**
+   * Whether the session has a subagent at work, waiting on a permission included. A Codex edit's session choice is
+   * withheld meanwhile: with the subagent's thread open in the terminal, its prompt over the same files looks just like
+   * the agent's.
+   */
+  subagentAtWork(sessionId: string): boolean;
+  /** Codex began another conversation: forgets what it was told not to ask about again in the one before. */
+  forgetGranted(sessionId: string): void;
+  /** The session's process ended: drops its prompts, and forgets what Codex was told not to ask about again. */
+  ended(sessionId: string): void;
   /** Releases every held hook and stops telling anyone about changes. */
   close(): void;
 }
@@ -111,6 +146,10 @@ interface Held {
   prompt: PermissionPrompt;
   /** What the harness suggested allowing with this request, to be granted for the session. */
   suggestions: object[];
+  /** The Codex edit it asks for, where its session choice is offered. */
+  edit?: CodexPatch;
+  /** Passed on to Codex, which was told not to ask about it again: not listed. */
+  unlisted?: true;
   /** Answers the hook; gone once it has been answered. */
   reply: ((reply: HookReply) => void) | undefined;
   /** Once its answers are sent, or its plan answered: says Claude kept its dialog open if it hasn't moved on by then. */
@@ -301,6 +340,10 @@ function suggestionsOf(payload: Record<string, unknown>): object[] {
 export function createPermissionHolds(options: PermissionHoldsOptions): PermissionHolds {
   /** Per session, its prompts oldest first. */
   const sessions = new Map<string, Held[]>();
+  /** Per session, the files Codex was told not to ask about again. */
+  const grantedFiles = new Map<string, Set<string>>();
+  /** Per session, the ids of its subagents at work. */
+  const atWork = new Map<string, Set<string>>();
   let closed = false;
 
   /** Answers the held hook, once; the prompt stays until the caller removes it. */
@@ -325,6 +368,12 @@ export function createPermissionHolds(options: PermissionHoldsOptions): Permissi
     return settled.length > 0;
   };
 
+  /** `entry`'s prompt as clients see it: its session choice out while a Codex edit's can't be picked for sure. */
+  const shown = (sessionId: string, { edit, prompt }: Held): PermissionPrompt =>
+    edit !== undefined && atWork.has(sessionId) ? { ...prompt, sessionGrant: null } : prompt;
+
+  const find = (sessionId: string, requestId: string) => sessions.get(sessionId)?.find((held) => held.prompt.id === requestId);
+
   /** The session's question prompt `requestId` while its answers can still be changed and sent. */
   const openDialog = (sessionId: string, requestId: string) => {
     const entry = sessions.get(sessionId)?.find((held) => held.prompt.id === requestId);
@@ -345,8 +394,11 @@ export function createPermissionHolds(options: PermissionHoldsOptions): Permissi
         // could be read. A subagent's terminal waits on its hook, and an unreadable question only its terminal can answer.
         const dialog = questions !== null && asksInTerminal && answerable(payload, questions) ? { answers: questions.map(() => null), sentAt: null, keptOpen: false } : null;
         const suggestions = questions === null ? suggestionsOf(payload) : [];
+        // Only the agent's own edit: a subagent's is asked about under its own thread, which the board doesn't answer.
+        const edit = untilAnswered && subagent === null ? codexPatch(payload) : null;
         const entry: Held = {
           suggestions,
+          ...(edit === null ? {} : { edit }),
           prompt: {
             id: randomUUID(),
             toolName: typeof payload.tool_name === 'string' ? payload.tool_name : 'tool',
@@ -359,7 +411,7 @@ export function createPermissionHolds(options: PermissionHoldsOptions): Permissi
             heldUntil: new Date(now + holdMs).toISOString(),
             asksInTerminal,
             ...(untilAnswered ? { untilAnswered: true as const } : {}),
-            sessionGrant: payload.tool_name === PLAN_TOOL ? planGrant(suggestions) : sessionGrantOf(suggestions),
+            sessionGrant: edit !== null ? edit.grant : payload.tool_name === PLAN_TOOL ? planGrant(suggestions) : sessionGrantOf(suggestions),
             questions,
             dialog,
             plan: planOf(payload),
@@ -390,13 +442,13 @@ export function createPermissionHolds(options: PermissionHoldsOptions): Permissi
       });
     },
 
-    prompts: (sessionId) => (sessions.get(sessionId) ?? []).map((entry) => entry.prompt),
+    prompts: (sessionId) => (sessions.get(sessionId) ?? []).filter((entry) => entry.unlisted !== true).map((entry) => shown(sessionId, entry)),
 
     decide(sessionId, requestId, decision) {
       const entry = sessions.get(sessionId)?.find((held) => held.prompt.id === requestId);
       if (entry?.reply === undefined || entry.prompt.questions !== null) return false;
       // Allowing for the session needs what the harness suggested; without it the request stays held.
-      if (decision.behavior === 'allow' && decision.scope === 'session' && entry.prompt.sessionGrant === null) return false;
+      if (decision.behavior === 'allow' && decision.scope === 'session' && (entry.prompt.sessionGrant === null || entry.edit !== undefined)) return false;
       if (entry.prompt.toolName !== PLAN_TOOL) {
         answer(entry, permissionReply(decision, entry.suggestions));
         settle(sessionId, (held) => held === entry);
@@ -473,7 +525,66 @@ export function createPermissionHolds(options: PermissionHoldsOptions): Permissi
       return settled;
     },
 
+    editAsked: (sessionId, requestId) => (atWork.has(sessionId) ? undefined : find(sessionId, requestId)?.edit),
+
+    granted(sessionId, requestId) {
+      const files = find(sessionId, requestId)?.edit?.files ?? [];
+      grantedFiles.set(sessionId, new Set([...(grantedFiles.get(sessionId) ?? []), ...files]));
+      settle(sessionId, (held) => held.prompt.id === requestId);
+    },
+
+    passOn(sessionId, payload) {
+      const known = grantedFiles.get(sessionId);
+      const edit = known === undefined || subagentOf(payload) !== null ? null : codexPatch(payload);
+      if (edit === null || !edit.files.every((file) => known!.has(file))) return undefined;
+      const prompt: PermissionPrompt = {
+        id: randomUUID(),
+        toolName: 'apply_patch',
+        toolInput: payload.tool_input,
+        subagent: null,
+        requestedAt: new Date().toISOString(),
+        heldUntil: null,
+        asksInTerminal: false,
+        untilAnswered: true,
+        sessionGrant: edit.grant,
+        questions: null,
+        dialog: null,
+        plan: null,
+      };
+      sessions.set(sessionId, [...(sessions.get(sessionId) ?? []), { suggestions: [], edit, unlisted: true, prompt, reply: undefined }]);
+      return prompt.id;
+    },
+
+    passedOn: (sessionId, requestId) => find(sessionId, requestId)?.unlisted === true,
+
+    list(sessionId, requestId) {
+      delete find(sessionId, requestId)?.unlisted;
+    },
+
     drop: (sessionId) => void settle(sessionId, () => true),
+
+    noteSubagent(sessionId, payload) {
+      const id = subagentOf(payload);
+      if (id === null) return;
+      const ids = new Set(atWork.get(sessionId));
+      if (payload.hook_event_name === 'SubagentStop') ids.delete(id);
+      else ids.add(id);
+      const before = atWork.has(sessionId);
+      if (ids.size === 0) atWork.delete(sessionId);
+      else atWork.set(sessionId, ids);
+      // The session choice of an edit listed comes or goes with it.
+      if (before !== atWork.has(sessionId) && sessions.get(sessionId)?.some((held) => held.edit !== undefined)) options.onChange(sessionId);
+    },
+
+    subagentAtWork: (sessionId) => atWork.has(sessionId),
+
+    forgetGranted: (sessionId) => void grantedFiles.delete(sessionId),
+
+    ended(sessionId) {
+      settle(sessionId, () => true);
+      grantedFiles.delete(sessionId);
+      atWork.delete(sessionId);
+    },
 
     close() {
       closed = true;

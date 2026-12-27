@@ -1,23 +1,9 @@
 import { expect, type Page } from '@playwright/test';
-import { launch, SHELL_ENV, sessionWindow } from './agent-helpers.ts';
+import { launch, liveSessions, minimiseWindow, sessionWindow, SHELL_ENV, shrinkWindow } from './agent-helpers.ts';
 import { test, placeWithTool, removeDataDir, tempDataDir } from './launch.ts';
 
 const dockItem = (page: Page) => page.getByTestId('dock-item');
 const shellTiles = (page: Page) => page.getByTestId('shell-tile');
-const liveSessions = (page: Page) => page.evaluate(() => window.agentBoard.sessions.list());
-
-/** Restores the window and drags its bottom-right corner in, leaving the board's right and bottom showing. */
-async function shrinkWindow(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'Restore session window' }).click();
-  const box = (await sessionWindow(page).locator('[data-edge="se"]').boundingBox())!;
-  const x = box.x + box.width / 2;
-  const y = box.y + box.height / 2;
-  await page.mouse.move(x, y);
-  await page.mouse.down();
-  await page.mouse.move(x - 150, y - 150, { steps: 6 });
-  await page.mouse.move(x - 300, y - 300, { steps: 6 });
-  await page.mouse.up();
-}
 
 test('a click on the board outside a session window minimises it, selecting what was clicked; its own menus and dialogs do not', async () => {
   const dataDir = tempDataDir();
@@ -27,7 +13,7 @@ test('a click on the board outside a session window minimises it, selecting what
     const board = await window.evaluate(() => ({ width: innerWidth, height: innerHeight }));
     await placeWithTool(window, 'New shell', { x: board.width - 160, y: 200 });
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await placeWithTool(window, 'New shell', { x: board.width - 160, y: board.height - 200 });
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
     const shown = (await sessionWindow(window).getAttribute('data-shell-id'))!;

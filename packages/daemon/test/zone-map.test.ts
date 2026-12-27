@@ -46,6 +46,14 @@ const ref = (key: string) => key.replace(/^(\w+):(.{0,10}).*$/, '$1:$2');
 
 const MAX_SPARE = 2;
 
+const LAYOUTS = ['rows', 'columns', 'cards', 'wrap', 'masonry', 'treemap'] as const;
+
+/** The last line of the map's table. */
+const lintLine = (map: ZoneMap) => laneTable(map, 'zone:z', ref).split('\n').at(-1)!;
+
+/** Each lane's label and note, as the parts a map is built with. */
+const partsOf = (map: ZoneMap) => new Map(map.lanes.flatMap((lane) => [[`${lane.key}#label`, lane.labelItem!] as const, [`${lane.key}#note`, lane.note!] as const]));
+
 describe('a zone map', () => {
   it('after an arrange, has a lane per issue, its tiles by slot and its note, and nothing amiss', () => {
     const map = arrangedZone(crew);
@@ -64,7 +72,7 @@ describe('a zone map', () => {
     const map = arrangedZone(crew);
     const sticky: ZoneMapThing = { key: 'item:mine', itemKind: 'sticky', name: 'mine', state: null, x: 900, y: 20, width: 200, height: 136 };
     const things = [...map.things, sticky];
-    const parts = new Map(map.lanes.flatMap((lane) => [[`${lane.key}#label`, lane.labelItem!] as const, [`${lane.key}#note`, lane.note!] as const]));
+    const parts = partsOf(map);
     expect(buildZoneMap({ lanes: lanesOf(crew, []), things, parts, arrange: DEFAULT_ARRANGE_SETTINGS }).top).toEqual(['agent:lead', 'shell:gate', 'item:mine']);
   });
 
@@ -83,7 +91,7 @@ describe('a zone map', () => {
   it('finds a tile nudged down off its row in every layout and grouping, the lead and shells too', () => {
     const tiles = [...crew, agent('review-b', { role: 'reviewer', reviewOf: 'agent:impl-b', createdAt: '9' })];
     for (const by of ['issue', 'role', 'state'] as const) {
-      for (const layout of ['rows', 'columns', 'cards', 'wrap', 'masonry', 'treemap'] as const) {
+      for (const layout of LAYOUTS) {
         expect(arrangedZone(tiles, undefined, layout, [], undefined, by).offGrid, `${by} ${layout}`).toEqual([]);
         // Masonry and a treemap place a lane by the window's and the zone's shape as they were: its tiles go unlinted.
         const packs = layout === 'masonry' || layout === 'treemap';
@@ -153,9 +161,9 @@ describe('a zone map', () => {
       { from: 'agent:impl-c', to: 'agent:review-c' },
       { from: 'agent:review-c', to: 'agent:impl-c' },
     ];
-    for (const layout of ['rows', 'columns', 'cards', 'wrap', 'masonry', 'treemap'] as const) {
+    for (const layout of LAYOUTS) {
       const map = arrangedZone(mixed, undefined, layout, links);
-      expect(laneTable(map, 'zone:z', ref).split('\n').at(-1), layout).toMatch(/^lint {2}ok · /);
+      expect(lintLine(map), layout).toMatch(/^lint {2}ok · /);
       expect(laneTable(map, 'zone:z', ref), layout).toContain(`next lane → ${{ rows: 'row', columns: 'column', cards: 'card', wrap: 'lane', masonry: 'lane', treemap: 'lane' }[layout]} 4`);
     }
   });
@@ -173,9 +181,9 @@ describe('a zone map', () => {
       { from: `agent:impl-${lane}`, to: `agent:review-${lane}` },
       { from: `agent:review-${lane}`, to: `agent:impl-${lane}` },
     ]);
-    for (const layout of ['rows', 'columns', 'cards', 'wrap', 'masonry', 'treemap'] as const) {
+    for (const layout of LAYOUTS) {
       const map = arrangedZone(tiles, undefined, layout, links, new Map([['issue:ACME-11', 140]]));
-      expect(laneTable(map, 'zone:z', ref).split('\n').at(-1), layout).toMatch(/^lint {2}ok · /);
+      expect(lintLine(map), layout).toMatch(/^lint {2}ok · /);
     }
   });
 
@@ -184,10 +192,10 @@ describe('a zone map', () => {
       ['issue:ACME-9', agentNoteSize(Array.from({ length: 10 }, (_, index) => `- step ${index + 1}`).join('\n'), 256, 0).height],
       ['issue:ACME-12', 400],
     ]);
-    for (const layout of ['rows', 'columns', 'cards', 'wrap', 'masonry', 'treemap'] as const) {
+    for (const layout of LAYOUTS) {
       const map = arrangedZone(crew, undefined, layout, [], tall);
       expect(map.things.find((thing) => thing.key === 'item:issue:ACME-12-note')!.height, layout).toBe(400);
-      expect(laneTable(map, 'zone:z', ref).split('\n').at(-1), layout).toMatch(/^lint {2}ok · /);
+      expect(lintLine(map), layout).toMatch(/^lint {2}ok · /);
     }
   });
 
@@ -206,7 +214,7 @@ describe('a zone map', () => {
     const { slots } = map.lanes.find((lane) => lane.key === 'issue:ACME-9')!;
     expect(rowsOf([...slots.implementer, ...slots.reviewer])).toBe(3);
     expect([map.overlaps, map.offGrid, map.widestGap, map.laneGap, map.labelGap]).toEqual([[], [], 0, 0, 0]);
-    expect(laneTable(map, 'zone:z', ref).split('\n').at(-1)).toMatch(/^lint {2}ok · /);
+    expect(lintLine(map)).toMatch(/^lint {2}ok · /);
     // By role, wrap lays out as rows, and the next lane is a row.
     expect(laneTable(arrangedZone(tiles, undefined, 'wrap', links, undefined, 'role'), 'zone:z', ref)).toContain('next lane → row 3');
     // A lane dragged down, away from the one above it, is that many rows apart.
@@ -238,7 +246,7 @@ describe('a zone map', () => {
       if (layout === 'masonry') expect(new Set(map.lanes.map((lane) => map.things.find((thing) => thing.key === lane.labelItem)!.x)).size, at).toBeGreaterThan(1);
       expect([map.overlaps, map.offGrid, map.widestGap, map.laneGap, map.labelGap], at).toEqual([[], [], 0, 0, 0]);
       // No empty band across it wider than a lint names: masonry's free column between its columns of lanes is one.
-      expect(laneTable(map, 'zone:z', ref).split('\n').at(-1), at).toMatch(/^lint {2}ok · /);
+      expect(lintLine(map), at).toMatch(/^lint {2}ok · /);
     }
   });
 
@@ -269,7 +277,7 @@ describe('a zone map', () => {
   it('counts the space from the top row to the first lane, in rows and in columns', () => {
     for (const layout of ['rows', 'columns'] as const) {
       expect(lanesDown(layout).laneGap, layout).toBe(5);
-      expect(laneTable(lanesDown(layout), 'zone:z', ref).split('\n').at(-1), layout).toBe(
+      expect(lintLine(lanesDown(layout)), layout).toBe(
         'lint  check · no overlaps · widest gap 0 slots · 0 off-grid · 5 slots between lanes',
       );
       expect(arrangedZone(crew, undefined, layout).laneGap, layout).toBe(0);
@@ -277,7 +285,7 @@ describe('a zone map', () => {
     // The user's loose items are no top row: a sticky far above the lanes changes nothing.
     const map = arrangedZone(crew);
     const sticky: ZoneMapThing = { key: 'item:mine', itemKind: 'sticky', name: 'mine', state: null, x: 900, y: 20, width: 200, height: 136 };
-    const parts = new Map(map.lanes.flatMap((lane) => [[`${lane.key}#label`, lane.labelItem!] as const, [`${lane.key}#note`, lane.note!] as const]));
+    const parts = partsOf(map);
     expect(buildZoneMap({ lanes: lanesOf(crew, []), things: [...map.things, sticky], parts, arrange: DEFAULT_ARRANGE_SETTINGS }).laneGap).toBe(0);
   });
 
@@ -296,17 +304,16 @@ describe('a zone map', () => {
   });
 
   it('says on the lint line when lanes lie far apart, a label is far from its lane, or the zone is far bigger than its contents', () => {
-    const last = (map: ZoneMap) => laneTable(map, 'zone:z', ref).split('\n').at(-1);
     const apart = arrangedZone(crew, (thing) => (thing.key.includes('ACME-12') || thing.key === 'agent:impl-b' ? { ...thing, y: thing.y + 4 * ROW_STEP } : thing));
-    expect(last(apart)).toBe('lint  check · no overlaps · widest gap 0 slots · 0 off-grid · 4 slots between lanes');
+    expect(lintLine(apart)).toBe('lint  check · no overlaps · widest gap 0 slots · 0 off-grid · 4 slots between lanes');
     // Beside a gap the widest gap already names, the label's is not said again.
     const stray = arrangedZone(crew, (thing) => (thing.key === 'item:issue:ACME-9-label' ? { ...thing, x: thing.x - 4 * GRID_COLUMN } : thing));
-    expect(last(stray)).toBe('lint  check · no overlaps · widest gap 4 slots · 0 off-grid · 1 stranded (item:issue:ACME)');
+    expect(lintLine(stray)).toBe('lint  check · no overlaps · widest gap 4 slots · 0 off-grid · 1 stranded (item:issue:ACME)');
     const past = arrangedZone(crew, (thing) => (thing.key === 'item:issue:ACME-9-label' ? { ...thing, x: thing.x + 5 * GRID_COLUMN } : thing));
-    expect(last(past)).toMatch(/^lint {2}check · .* · label \d slots from its tiles$/);
+    expect(lintLine(past)).toMatch(/^lint {2}check · .* · label \d slots from its tiles$/);
     const roomy = { ...arrangedZone(crew), width: 4000, height: 3000 };
-    expect(last(roomy)).toMatch(/^lint {2}check · .* · zone \d+ columns and \d+ rows bigger than its contents$/);
-    expect(last(arrangedZone(crew))).toMatch(/^lint {2}ok · /);
+    expect(lintLine(roomy)).toMatch(/^lint {2}check · .* · zone \d+ columns and \d+ rows bigger than its contents$/);
+    expect(lintLine(arrangedZone(crew))).toMatch(/^lint {2}ok · /);
   });
 
   it('measures a zone against what an arrange fits it to, not by the padding round its contents', () => {
@@ -316,16 +323,16 @@ describe('a zone map', () => {
     expect(spareSlots({ width: 4000, height: 3000, things: [lead] }).columns).toBeGreaterThan(MAX_SPARE);
     expect(spareSlots({ width: 100, height: 100, things: [] })).toEqual({ columns: 0, rows: 0 });
     const fresh = { ...arrangedZone([agent('lead', { lead: true })]), width: 720, height: 480 };
-    expect(laneTable(fresh, 'zone:z', ref).split('\n').at(-1)).toMatch(/^lint {2}ok · /);
+    expect(lintLine(fresh)).toMatch(/^lint {2}ok · /);
     const alone = { ...arrangedZone([agent('lead', { lead: true })]) };
-    expect(laneTable(alone, 'zone:z', ref).split('\n').at(-1)).toMatch(/^lint {2}ok · /);
+    expect(lintLine(alone)).toMatch(/^lint {2}ok · /);
   });
 
   it('calls a zone mostly empty when a wide band across it holds nothing, whatever lies at its far edges', () => {
     const lint = (things: ZoneMapThing[], width: number, height: number) => {
       const tiles = [agent('lead', { lead: true })];
       const map: ZoneMap = { zoneId: 'z', name: 'web', width, height, arrange: DEFAULT_ARRANGE_SETTINGS, spacing: 'normal', unmeasured: false, things, placed: [], ...buildZoneMap({ lanes: lanesOf(tiles, []), things, parts: new Map(), arrange: DEFAULT_ARRANGE_SETTINGS }) };
-      return laneTable(map, 'zone:z', ref).split('\n').at(-1)!;
+      return lintLine(map);
     };
     const thing = (key: string, itemKind: string | null, x: number, y: number, width: number, height: number): ZoneMapThing => ({ key, itemKind, name: key, state: null, x, y, width, height });
     // Two clocks, a note and a diagram on the left, and the orchestrator expanded at the far right: its corner fills the
@@ -347,17 +354,16 @@ describe('a zone map', () => {
   });
 
   it('says an empty band beside a gap already named only when that gap runs the other way', () => {
-    const last = (map: ZoneMap) => laneTable(map, 'zone:z', ref).split('\n').at(-1)!;
     // The last lane four rows down: those empty rows are the gap between lanes, said once.
     const apart = arrangedZone(crew, (thing) => (thing.key.includes('ACME-12') || thing.key === 'agent:impl-b' ? { ...thing, y: thing.y + 4 * ROW_STEP } : thing));
-    expect(last(apart)).not.toContain('mostly empty');
+    expect(lintLine(apart)).not.toContain('mostly empty');
     // And three empty columns before a card past the lanes, across them: a band of its own.
     const right = Math.max(...apart.things.map((thing) => thing.x + thing.width));
     const things = [...apart.things, { key: 'item:far', itemKind: 'sticky', name: 'far', state: null, x: right + 16 + 3 * GRID_COLUMN, y: 44, width: 200, height: 200 }];
-    const parts = new Map(apart.lanes.flatMap((lane) => [[`${lane.key}#label`, lane.labelItem!] as const, [`${lane.key}#note`, lane.note!] as const]));
+    const parts = partsOf(apart);
     const map: ZoneMap = { ...apart, things, ...buildZoneMap({ lanes: lanesOf(crew, []), things, parts, arrange: DEFAULT_ARRANGE_SETTINGS }) };
     expect(map.laneGap).toBe(4);
-    expect(last(map)).toMatch(/· zone mostly empty: 3 empty columns across it$/);
+    expect(lintLine(map)).toMatch(/· zone mostly empty: 3 empty columns across it$/);
   });
 
   it('reads as a lane table: a line per lane, a cell per slot, then where the next lane goes and the lint', () => {
@@ -379,7 +385,7 @@ describe('a zone map', () => {
 
   it.each(ARRANGE_SPACINGS)('finds nothing amiss in a zone arranged at %s spacing, its own gaps no gaps', (spacing) => {
     const map = arrangedZone(crew, undefined, 'rows', [], undefined, 'issue', spacing);
-    expect(laneTable(map, 'zone:z', ref).split('\n').at(-1)).toBe('lint  ok · no overlaps · widest gap 0 slots · 0 off-grid');
+    expect(lintLine(map)).toBe('lint  ok · no overlaps · widest gap 0 slots · 0 off-grid');
     expect(laneTable(map, 'zone:z', ref).split('\n')[0]).toContain(`· ${spacing} spacing ·`);
   });
 
@@ -388,7 +394,7 @@ describe('a zone map', () => {
     const roomy = arrangedZone(crew, undefined, 'rows', [], undefined, 'issue', 'roomy');
     const lower = new Set(['agent:impl-b', 'item:issue:ACME-12-label', 'item:issue:ACME-12-note']);
     const things = roomy.things.map((thing) => (lower.has(thing.key) ? { ...thing, y: thing.y + 458 } : thing));
-    const parts = new Map(roomy.lanes.flatMap((lane) => [[`${lane.key}#label`, lane.labelItem!] as const, [`${lane.key}#note`, lane.note!] as const]));
+    const parts = partsOf(roomy);
     const gapAt = (spacing: ArrangeSpacing) => buildZoneMap({ lanes: lanesOf(crew, []), things, parts, arrange: DEFAULT_ARRANGE_SETTINGS, spacing }).laneGap;
     // Read at its own spacing it is two slots apart, not flagged; read at normal, three, flagged.
     expect(gapAt('roomy')).toBe(2);
@@ -410,7 +416,7 @@ describe('a zone map', () => {
     const far = 12 * GRID_COLUMN;
     const column = arrangedZone(crew, (thing) => (thing.key.startsWith('item:') ? { ...thing, x: far } : thing));
     expect(column.stranded.sort()).toEqual(['item:issue:ACME-12-label', 'item:issue:ACME-12-note', 'item:issue:ACME-9-label', 'item:issue:ACME-9-note']);
-    expect(laneTable(column, 'zone:z', ref).split('\n').at(-1)).toMatch(/^lint {2}check · .* · 4 stranded \(item:issue:ACME, /);
+    expect(lintLine(column)).toMatch(/^lint {2}check · .* · 4 stranded \(item:issue:ACME, /);
     // A label only a slot or two from its lane is far, not stranded: the label gap says so.
     const near = arrangedZone(crew, (thing) => (thing.key === 'item:issue:ACME-9-label' ? { ...thing, x: thing.x - 2 * GRID_COLUMN } : thing));
     expect(near.stranded).toEqual([]);
@@ -431,7 +437,7 @@ describe('a zone map', () => {
 
   it('says what is amiss on its lint line', () => {
     const piled = arrangedZone(crew, (thing) => (thing.key === 'shell:gate' ? { ...thing, x: 30, y: 50 } : thing));
-    expect(laneTable(piled, 'zone:z', ref).split('\n').at(-1)).toBe('lint  check · 1 overlapping (agent:lead / shell:gate) · widest gap 0 slots · 1 off-grid (shell:gate)');
+    expect(lintLine(piled)).toBe('lint  check · 1 overlapping (agent:lead / shell:gate) · widest gap 0 slots · 1 off-grid (shell:gate)');
   });
 
   it('draws as a box picture, marking an overlap with #, with a legend of its keys', () => {

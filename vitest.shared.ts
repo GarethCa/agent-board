@@ -21,9 +21,10 @@ export const GUARDS = {
 /**
  * Tests that run real processes: a daemon, git, the fake harnesses and a hook forwarder per hook. Alone one takes up
  * to about 1.5 s, but with the suite and other checks loading the machine it can take several times that, so
- * the 5 s a unit test gets is not enough.
+ * the 5 s a unit test gets is not enough. Nor is the 1 s an `expect.poll` gets by default: many wait for a process to
+ * start.
  */
-export const PROCESS_TEST_TIMEOUT_MS = 20_000;
+export const PROCESS_TEST_LIMITS = { testTimeout: 20_000, expect: { poll: { timeout: 10_000 } } };
 
 /**
  * A package's own config, for `pnpm exec vitest` started in its folder: Vitest doesn't look above its folder for a
@@ -39,7 +40,7 @@ export function packageConfig(): ViteUserConfig {
         { extends: true, test: {
           name: 'processes',
           include: ['test/**/*.test.ts'],
-          testTimeout: PROCESS_TEST_TIMEOUT_MS,
+          ...PROCESS_TEST_LIMITS,
           ...workerSettings(counts, 'processes'),
         },
       },

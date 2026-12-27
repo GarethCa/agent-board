@@ -1,17 +1,13 @@
 import { describe, expect, it, vi } from 'vitest';
-import { leastZoneSize, zoneGrid } from '@agent-board/daemon/board-layout';
-import { MIN_ZONE_SIZE, type Zone } from '@agent-board/daemon/protocol';
+import type { Zone } from '@agent-board/daemon/protocol';
 import { resizedTo, savedOnRelease, zoneResizeMin } from './zone-resize-min';
 
 const zone = { spacing: 'normal' } as Zone;
 
 describe('zoneResizeMin', () => {
   it('goes no smaller than rows of its tiles, nor than it is now if they need more', () => {
-    const rows = leastZoneSize(3, { width: 900, height: 600 }, zoneGrid('normal'));
-    expect(zoneResizeMin({ zone, tileCount: 3 }, { width: 900, height: 600 })).toEqual({
-      width: Math.max(MIN_ZONE_SIZE.width, Math.min(rows.width, 900)),
-      height: Math.max(MIN_ZONE_SIZE.height, Math.min(rows.height, 600)),
-    });
+    // Three tiles in one column is the narrowest, and in one row of this width the shortest.
+    expect(zoneResizeMin({ zone, tileCount: 3 }, { width: 900, height: 600 })).toEqual({ width: 296, height: 216 });
   });
 
   it('goes no smaller than how far this resize can go, or what its shelves fit', () => {

@@ -5,6 +5,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import { isDeepStrictEqual } from 'node:util';
 import type { Rect } from './board-layout.ts';
+import { transaction } from './db-transaction.ts';
 import { BOARD_EXTENT } from './drawing-params.ts';
 import { isObject } from './json.ts';
 import { CLIENT_ID, invalidParams, stringParam } from './params.ts';
@@ -30,9 +31,10 @@ import {
   type WhiteboardWho,
 } from './protocol.ts';
 import { RpcMethodError } from './rpc.ts';
-import { conflict, connectorsOn, difference, endsOf, isContent, isReal, itemName, keyOf, PAIRED, pictureGone, same, shortId, snapshotOf, touched, whoName, WHOLE, type Data, type Draft, type Edit, type Items } from './whiteboard-edits.ts';
+import { conflict, connectorsOn, difference, endsOf, isContent, isReal, itemName, keyOf, PAIRED, pictureGone, same, shortId, snapshotOf, touched, WHOLE, type Data, type Draft, type Edit, type Items } from './whiteboard-edits.ts';
 import { checkedItem, checkItem, geometryParams, itemKindParam, whiteboardTitle, type ItemSources } from './whiteboard-items.ts';
 import { allUndone, takeBack, type HistoryOf } from './whiteboard-undo.ts';
+import { whoName } from './who.ts';
 
 /** The most a whiteboard's history holds, its edits' contents in bytes: past it, the oldest changes lose theirs. */
 const MAX_HISTORY_BYTES = 32 * 1024 * 1024;
@@ -159,8 +161,13 @@ const JUST_MADE_MS = 60_000;
 
 /** `imageSize` is how many bytes an image's file has. */
 export function createWhiteboardStore(db: DatabaseSync, imageSize: (ref: ImageRef) => number, now: () => Date = () => new Date()) {
+  // Its items are counted as they are drawn: without a Mermaid block turned into shapes, or a line to it.
   const COLUMNS = `w.*, (SELECT i.id FROM board_items i WHERE i.kind = 'whiteboard' AND json_extract(i.data, '$.whiteboardId') = w.id) AS item_id,
-    (SELECT count(*) FROM whiteboard_items i WHERE i.whiteboard_id = w.id) AS items`;
+    (SELECT count(*) FROM whiteboard_items i WHERE i.whiteboard_id = w.id AND NOT EXISTS (
+      SELECT 1 FROM whiteboard_items b
+      WHERE b.id IN (i.id, CASE i.kind WHEN 'connector' THEN json_extract(i.data, '$.from.id') END, CASE i.kind WHEN 'connector' THEN json_extract(i.data, '$.to.id') END)
+        AND b.kind = 'mermaid' AND EXISTS (SELECT 1 FROM whiteboard_items s WHERE s.whiteboard_id = b.whiteboard_id AND s.parent = b.id AND s.kind = 'shape')
+    )) AS items`;
   const EDITS = `SELECT e.change, e.item_id, e.before, e.after, c.by, c.at, c.undoes FROM whiteboard_edits e
     JOIN whiteboard_changes c ON c.whiteboard_id = e.whiteboard_id AND c.change = e.change`;
   const sql = {
@@ -202,18 +209,6 @@ export function createWhiteboardStore(db: DatabaseSync, imageSize: (ref: ImageRe
     letGo: db.prepare('DELETE FROM whiteboard_edits WHERE whiteboard_id = ? AND change <= ?'),
     emptied: db.prepare('UPDATE whiteboard_changes SET bytes = 0 WHERE whiteboard_id = ? AND change <= ?'),
     trimmed: db.prepare('UPDATE whiteboards SET trimmed = ? WHERE id = ?'),
-  };
-
-  const transaction = <T>(run: () => T): T => {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const result = run();
-      db.exec('COMMIT');
-      return result;
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
   };
 
   const rowOf = (id: string): WhiteboardRow => {
@@ -535,7 +530,7 @@ export function createWhiteboardStore(db: DatabaseSync, imageSize: (ref: ImageRe
     /** Applies `ops` as one change by `by`, who last read change `seen`. */
     change(id: string, by: WhiteboardWho, seen: number | undefined, ops: unknown, sources: Sources): Applied {
       if (!Array.isArray(ops) || ops.length === 0 || ops.length > MAX_WHITEBOARD_OPS) throw invalidParams(`ops must be 1 to ${MAX_WHITEBOARD_OPS} steps`);
-      return transaction(() => {
+      return transaction(db, () => {
         const board = rowOf(id);
         if (seen !== undefined && seen > board.change) throw invalidParams(`seen is ${seen}, but the last change to “${board.title}” is ${board.change}`);
         if (seen !== undefined && seen < board.trimmed) throw conflict(`“${board.title}” has changed too much since change ${seen}: read it again`);
@@ -730,7 +725,7 @@ export function createWhiteboardStore(db: DatabaseSync, imageSize: (ref: ImageRe
 
     /** Undoes change `number` as one by `by`, leaving alone what was changed since. */
     undo(id: string, by: WhiteboardWho, number: number, sources: Sources): Applied {
-      return transaction(() => {
+      return transaction(db, () => {
         const board = rowOf(id);
         const row = sql.change.get(id, number) as ChangeRow | undefined;
         if (row === undefined) throw invalidParams(`“${board.title}” has no change ${number}: its history lists them`);

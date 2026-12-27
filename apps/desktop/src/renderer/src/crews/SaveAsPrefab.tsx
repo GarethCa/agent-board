@@ -3,13 +3,11 @@ import { Users } from 'lucide-react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
 import { AnchoredPopover, Button, ErrorText, Input, type Measured } from '../ui';
-import { PrefabIcon } from './icons';
+import { PICKED_ICONS, PrefabIcon, prefabIconLabel } from './icons';
 import { agentPrefab, agentRole } from './prefab-board';
-import { PREFAB_ICONS, type PrefabBoardStart } from './PrefabBoard';
+import type { PrefabBoardStart } from './PrefabBoard';
 import { MAX_PREFAB_NAME } from './prefab-flow';
 import { refreshPrefabs } from './prefab-store';
-
-const ICON_NAMES: Record<string, string> = { bug: 'Bug', ticket: 'Ticket', crew: 'Crew', palette: 'Palette', review: 'Review', rocket: 'Rocket' };
 
 /** The id of the one member a prefab saved from a tile has, which its board opens on selected. */
 const MEMBER = 'agent';
@@ -102,8 +100,8 @@ export function SaveAsPrefab({ agent, onClose, onSaved }: SaveAsPrefabProps) {
           />
         </label>
         <span className="prefab-icon-row" role="radiogroup" aria-label="Icon">
-          {PREFAB_ICONS.map((each) => (
-            <button key={each} type="button" role="radio" aria-checked={each === icon} aria-label={ICON_NAMES[each]} title={ICON_NAMES[each]} onClick={() => setIcon(each)}>
+          {PICKED_ICONS.map((each) => (
+            <button key={each} type="button" role="radio" aria-checked={each === icon} aria-label={prefabIconLabel(each)} title={prefabIconLabel(each)} onClick={() => setIcon(each)}>
               <PrefabIcon icon={each} />
             </button>
           ))}

@@ -11,7 +11,7 @@ export type Incoming =
 const IMAGE_TYPE = /^image\/(png|jpeg|gif|webp)$/;
 
 /** Whether `file` is an image the board takes by its type. The daemon checks the bytes. */
-const isBoardImage = (file: { type: string }): boolean => IMAGE_TYPE.test(file.type);
+export const isBoardImage = (file: { type: string }): boolean => IMAGE_TYPE.test(file.type);
 
 /** The first problem with adding `file` as an image, in words for a toast, or undefined. */
 export function imageProblem(file: { type: string; size: number }): string | undefined {

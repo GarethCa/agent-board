@@ -13,6 +13,12 @@ import type { StageBoardView } from '../stage-boards';
 
 export const ITEM_NODE_PREFIX = 'item:';
 
+/** The selector of the element React Flow draws node `id` in. */
+export const nodeSelector = (id: string) => `.react-flow__node[data-id="${CSS.escape(id)}"]`;
+
+/** The element React Flow draws node `id` in, if it is on the page. */
+export const nodeElement = (id: string) => document.querySelector<HTMLElement>(nodeSelector(id));
+
 /** The node type that draws an item of a kind this app doesn't know (a newer app's) as a placeholder. */
 export const UNKNOWN_ITEM_NODE_TYPE = `${ITEM_NODE_PREFIX}unknown-kind` as const;
 
@@ -190,13 +196,15 @@ export const ItemActionsContext = createContext<ItemActions>({
  * cleared unless it was set. A steps card's answers, ticks, steps and Send are the daemon's, changed only through its
  * steps methods, so an undo puts back its fold alone, never a copy of what it said before; a to-do list's lines are the
  * daemon's the same way, and an undo puts back its fold alone. A crew card's is its crew's
- * own, written by the daemon: an undo names the crew and puts back its `tiles` alone.
+ * own, written by the daemon: an undo names the crew and puts back its `tiles` alone. A queue's always says
+ * whether it is folded: one never folded has nothing saved of it, and may have been folded since, its size with it.
  */
 export function restoredData(item: BoardItem): Record<string, unknown> {
   if (item.kind === 'shape') return completeShapeData(item.data);
   if (item.kind === 'agent-note') return { userSized: false, ...item.data };
   if (item.kind === 'steps') return { collapsed: item.data.collapsed === true };
   if (item.kind === 'todo') return { folded: item.data.folded === true };
+  if (item.kind === 'queue') return { ...item.data, folded: item.data.folded === true };
   if (item.kind === 'crew') return { crewId: item.data.crewId, tiles: item.data.tiles === true };
   return item.data;
 }

@@ -174,6 +174,9 @@ async function askDaemon() {
   return { dataDir, scratchDir, client, recorder, repo, zone, shapes, incoming, ask, answer, created };
 }
 
+/** A plain ask: each test adds where its parts go. */
+const REVIEW_ASK = { question: 'Review', readRepo: false, suggest: false, diagram: DIAGRAM, objects: OBJECTS, origin: { x: 0, y: 0 }, anchor: 'n3', cols: 120, rows: 40 };
+
 describe('asking about a selection', () => {
   it('starts an agent with the picture and the diagram, and puts its first answer beside the selection, joined by an arrow', async () => {
     const { dataDir, scratchDir, client, recorder, zone, shapes, incoming, ask, answer, created } = await askDaemon();
@@ -244,21 +247,7 @@ describe('asking about a selection', () => {
     const client = await connectTestClient(daemon);
     const outside = join(tempDataDir(), 'shot.png');
     writeFileSync(outside, PNG);
-    const params = {
-      question: 'Review',
-      zoneId: null,
-      readRepo: false,
-      suggest: false,
-      diagram: DIAGRAM,
-      objects: OBJECTS,
-      origin: { x: 0, y: 0 },
-      picturePath: outside,
-      anchor: 'n3',
-      note: { zoneId: null, x: 600, y: 0 },
-      tile: { zoneId: null, x: 600, y: 260 },
-      cols: 120,
-      rows: 40,
-    };
+    const params = { ...REVIEW_ASK, zoneId: null, picturePath: outside, note: { zoneId: null, x: 600, y: 0 }, tile: { zoneId: null, x: 600, y: 260 } };
     await expect(client.call('selection.ask', params)).rejects.toThrow(/images\/incoming/);
     expect(await client.call('agent.list')).toEqual([]);
   });
@@ -298,21 +287,7 @@ describe('createSelectionAsks', () => {
       }) as never,
       log: () => {},
     });
-    const params = {
-      question: 'Review',
-      zoneId: 'z1',
-      readRepo: false,
-      suggest: false,
-      diagram: DIAGRAM,
-      objects: OBJECTS,
-      origin: { x: 0, y: 0 },
-      picturePath: incoming,
-      anchor: 'n3',
-      note: { zoneId: 'z1', x: 660, y: 100 },
-      tile: { zoneId: 'z1', x: 660, y: 600 },
-      cols: 120,
-      rows: 40,
-    };
+    const params = { ...REVIEW_ASK, zoneId: 'z1', picturePath: incoming, note: { zoneId: 'z1', x: 660, y: 100 }, tile: { zoneId: 'z1', x: 660, y: 600 } };
     return { asks, calls, ask: () => asks.handlers()['selection.ask'](params, undefined) };
   }
 

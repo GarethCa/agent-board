@@ -89,6 +89,8 @@ export interface MenuBarWhere {
   arrows: boolean;
   /** The focus is in a session window, or this window is one. */
   session: boolean;
+  /** A session window here has a closed tab that can be reopened. */
+  closedTab: boolean;
   /** A session window is shown on the board in this window, wherever the focus is: ⌘W closes it. */
   sessionWindow: boolean;
   /** A flow board is shown over the board, with its own Select, Hand and Delete. */
@@ -117,13 +119,14 @@ const ON_FLOW_BOARD = new Set(['move.select', 'move.hand']);
 export function keyAvailable(entry: KeyBinding, where: MenuBarWhere): boolean {
   if (where.handles !== undefined && !windowHandles(where.handles, entry)) return false;
   if (entry.id === 'window.closeTab') return where.session || where.sessionWindow;
+  if (entry.id === 'window.reopenTab') return where.session && where.closedTab;
   if (entry.section === 'window') return where.session;
   // Off, the Edit menu's items are the text's own undo and redo, not greyed (main/app-menu.ts).
   if (entry.id === 'edit.undo' || entry.id === 'edit.redo') return where.history && !where.typing;
   if (entry.id === 'edit.swapDirection') return where.board && where.arrows && !where.session;
   if (where.flowBoard && ON_FLOW_BOARD.has(entry.id)) return true;
   if (where.flowPicked && entry.id === 'edit.delete') return !where.session;
-  // Not while a session window has focus, where ⌘D and ⌘[ ⌘] are its own (Split Beside, Previous and Next).
+  // Not while a session window has focus, where ⌘D is its own (Split Beside).
   if (ON_SELECTION.has(entry.id)) return where.board && where.selection && !where.session;
   if (entry.scope === 'board' || entry.scope === 'tile') return where.board;
   return true;
@@ -132,11 +135,11 @@ export function keyAvailable(entry: KeyBinding, where: MenuBarWhere): boolean {
 /**
  * How a binding shows in the menu bar: its first chord on this platform, and whether it is on and can run `where` (with
  * no `where`, whether the registry alone has it on). A key that is off (behind Extended shortcuts) whose action the
- * window can run without it (`runnable`, such as Arrange the Board) is still picked from the menu, with no accelerator.
+ * window can run without it (`runnable`, such as Tidy the Board) is still picked from the menu, with no accelerator.
  */
-export function menuBarKey(entry: KeyBinding, isMac: boolean, extended: boolean, simplified: boolean, where?: MenuBarWhere, runnable = false): MenuBarKey {
+export function menuBarKey(entry: KeyBinding, isMac: boolean, extended: boolean, where?: MenuBarWhere, runnable = false): MenuBarKey {
   const chord = chordsOf(entry, isMac)[0];
-  const active = isActive(entry, extended, simplified);
+  const active = isActive(entry, extended);
   const accelerator = chord === undefined || !active ? undefined : acceleratorOf(chord, isMac);
   return {
     ...(accelerator === undefined ? {} : { accelerator }),
@@ -146,8 +149,8 @@ export function menuBarKey(entry: KeyBinding, isMac: boolean, extended: boolean,
 }
 
 /** Every binding as the menu bar shows it, by its id. */
-export function menuBarKeys(isMac: boolean, extended: boolean, simplified: boolean, where?: MenuBarWhere, runnable: ReadonlySet<string> = new Set()): Record<string, MenuBarKey> {
-  return Object.fromEntries(KEYS.map((entry) => [entry.id, menuBarKey(entry, isMac, extended, simplified, where, runnable.has(entry.id))]));
+export function menuBarKeys(isMac: boolean, extended: boolean, where?: MenuBarWhere, runnable: ReadonlySet<string> = new Set()): Record<string, MenuBarKey> {
+  return Object.fromEntries(KEYS.map((entry) => [entry.id, menuBarKey(entry, isMac, extended, where, runnable.has(entry.id))]));
 }
 
 // How a key written only by its symbol is pressed.
@@ -174,7 +177,7 @@ export function pressOf(entry: KeyBinding, isMac: boolean): KeyboardEventInit {
 
 /**
  * A model menu as rows main can draw, each with its path (`menuIds`). A swatch row is a submenu of its swatches, the
- * one picked checked; a slider has no native form, so it is left to the ⋯ menu.
+ * one picked checked; a row's second action with an id is a row after it; a slider has no native form, so it is left to the ⋯ menu.
  */
 export function menuBarRows(entries: readonly ModelEntry[]): MenuBarRow[] {
   const rows = (list: readonly ModelEntry[], prefix: string): MenuBarRow[] =>
@@ -197,6 +200,7 @@ export function menuBarRows(entries: readonly ModelEntry[]): MenuBarRow[] {
           ...(entry.checked === undefined ? {} : { checked: entry.checked }),
           ...(entry.danger === true ? { danger: true } : {}),
         },
+        ...(entry.aside?.id === undefined ? [] : [{ id: `${id}/${entry.aside.id}`, label: entry.aside.label, enabled: true }]),
       ];
     });
   return rows(entries, '');
@@ -214,6 +218,10 @@ export function runRow(entries: readonly ModelEntry[], path: string): boolean {
       return true;
     }
     if ('entries' in entry) return rest.length > 0 && entry.disabled !== true && runRow(entry.entries, rest.join('/'));
+    if ('aside' in entry && entry.aside?.id !== undefined && entry.aside.id === rest.join('/')) {
+      entry.aside.onSelect();
+      return true;
+    }
     if ('min' in entry || rest.length > 0 || entry.disabled === true) return false;
     entry.onSelect();
     return true;

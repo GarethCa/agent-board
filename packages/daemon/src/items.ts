@@ -103,6 +103,10 @@ function checkBoolean(owner: string, data: Record<string, unknown>, key: string)
   if (typeof data[key] !== 'boolean') throw invalidParams(`${owner}'s ${key} must be true or false`);
 }
 
+/** Whether `value` names an agent as a card holds one. Its `role` is left to the kinds that check it. */
+const isAgent = (value: unknown): value is Record<string, unknown> =>
+  isObject(value) && typeof value.sessionId === 'string' && typeof value.name === 'string' && isOneOf(HARNESSES, value.harness);
+
 /**
  * Each kind's check of an item's whole `data`, as it would be stored: throws `invalidParams` saying what is wrong. A
  * new kind adds its own here. Keys a kind doesn't know are kept, within the size cap.
@@ -124,14 +128,8 @@ const KIND_DATA: Record<BoardItemKind, (data: Record<string, unknown>) => void> 
   'agent-note': (data) => {
     if (typeof data.text !== 'string') throw invalidParams("an agent note's text must be a string");
     if (data.text.length > MAX_STICKY_TEXT) throw invalidParams(`an agent note's text is over ${MAX_STICKY_TEXT} characters`);
-    const agent = data.agent as Record<string, unknown> | undefined;
-    const known =
-      isObject(agent) &&
-      typeof agent.sessionId === 'string' &&
-      typeof agent.name === 'string' &&
-      isOneOf(HARNESSES, agent.harness) &&
-      (agent.role === null || typeof agent.role === 'string');
-    if (!known) throw invalidParams("an agent note's agent must be { sessionId, name, harness, role }");
+    const { agent } = data;
+    if (!isAgent(agent) || (agent.role !== null && typeof agent.role !== 'string')) throw invalidParams("an agent note's agent must be { sessionId, name, harness, role }");
     if (typeof data.writtenAt !== 'string') throw invalidParams("an agent note's writtenAt must be a time");
     checkBoolean('an agent note', data, 'editedByUser');
     if (data.asked !== undefined) checkText('an agent note', data, 'asked');
@@ -158,10 +156,7 @@ const KIND_DATA: Record<BoardItemKind, (data: Record<string, unknown>) => void> 
   },
   document: (data) => {
     if (typeof data.documentId !== 'string') throw invalidParams("a document card's documentId must be a string");
-    const agent = data.agent as Record<string, unknown> | undefined;
-    if (!isObject(agent) || typeof agent.sessionId !== 'string' || typeof agent.name !== 'string' || !isOneOf(HARNESSES, agent.harness)) {
-      throw invalidParams("a document card's agent must be { sessionId, name, harness, role }");
-    }
+    if (!isAgent(data.agent)) throw invalidParams("a document card's agent must be { sessionId, name, harness, role }");
     checkText('a document card', data, 'title');
     checkOneOf('a document card', data, 'format', PLAN_FORMATS);
     checkBoolean('a document card', data, 'collapsed');
@@ -199,10 +194,7 @@ const KIND_DATA: Record<BoardItemKind, (data: Record<string, unknown>) => void> 
     checkBoolean('a crew card', data, 'tiles');
   },
   plan: (data) => {
-    const agent = data.agent as Record<string, unknown> | undefined;
-    if (!isObject(agent) || typeof agent.sessionId !== 'string' || typeof agent.name !== 'string' || !isOneOf(HARNESSES, agent.harness)) {
-      throw invalidParams("a plan card's agent must be { sessionId, name, harness, role }");
-    }
+    if (!isAgent(data.agent)) throw invalidParams("a plan card's agent must be { sessionId, name, harness, role }");
     checkText('a plan card', data, 'title');
   },
   image: (data) => {

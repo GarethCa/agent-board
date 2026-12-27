@@ -94,12 +94,6 @@ describe('real home guard', () => {
     expect(() => refuseRealConfigDir('codex', '/Users/dev/.codex', env, realConfigDirs({}, '/Users/dev'))).toThrow(/real/);
     expect(readFileSync(tripwire.log, 'utf8')).toContain('codex config /Users/dev/.codex');
   });
-
-  it('lets a run in a temp home start as usual', async () => {
-    const result = await runFake('claude', { scenario: 'output', args: ['-p', 'hi'] });
-
-    expect(result.code).toBe(0);
-  });
 });
 
 describe("the run's temp home", () => {

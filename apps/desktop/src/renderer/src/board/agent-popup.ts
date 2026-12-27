@@ -178,6 +178,14 @@ const VIEW_KEYS_ALL: readonly string[] = Object.keys(VIEW_KEY);
 export const isViewKey = (key: string | undefined): key is PopUpView['key'] => key !== undefined && (VIEW_KEYS_ALL.includes(key) || whiteboardOfTab(key) !== undefined);
 
 /**
+ * Goes off the view that is on, which covers every pane, back to the agent under it; with no view on, the row stays as it
+ * is. With `opener`, the agent a tab was opened in, only while that agent is still the one under the view.
+ */
+export function leaveView(row: { view: string | undefined; shown: Pick<Agent, 'sessionId'>; pick(key: string): void }, opener = row.shown.sessionId): void {
+  if (row.view !== undefined && row.shown.sessionId === opener) row.pick(row.shown.sessionId);
+}
+
+/**
  * What a pop-up shows for the tab `tab` names: a view while its tab is open (`open`); else the agent `popUpTabShown`
  * gives for it, or, for a view no longer open (a review dismissed elsewhere), for `under`, the agent shown under it.
  */

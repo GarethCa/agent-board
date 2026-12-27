@@ -7,9 +7,9 @@ import type { AgentHost } from './agents.ts';
 import type { BoardConnection } from './board.ts';
 import type { DocumentHost } from './documents.ts';
 import type { ActivityEntry, OrchestratorAccess } from './orchestrator-types.ts';
-import { invalidParams, paramsObject, stringParam } from './params.ts';
-import { BOARD_ERROR, type AgentNoteAuthor, type BoardItem, type DaemonMethods, type DaemonCall } from './protocol.ts';
-import { RpcMethodError, type RpcHandlers } from './rpc.ts';
+import { invalidParams, outOfScope, paramsObject, stringParam } from './params.ts';
+import type { AgentNoteAuthor, BoardItem, DaemonMethods, DaemonCall } from './protocol.ts';
+import type { RpcHandlers } from './rpc.ts';
 import { cutText } from './text-words.ts';
 
 type ItemOwnerMethods = Pick<DaemonMethods, 'orchestrator.passItem'>;
@@ -37,8 +37,6 @@ export interface ItemOwners {
    */
   sweep(): Promise<void>;
 }
-
-const outOfScope = (message: string) => new RpcMethodError(BOARD_ERROR.outOfScope, message);
 
 const quoted = (text: string) => `“${cutText(text, 40)}”`;
 

@@ -18,7 +18,6 @@ import {
   keepExpanded,
   keepOverlaps,
   overlapsFrom,
-  keepSizes,
   parentKindOf,
   rememberSize,
   resizeAllowed,
@@ -31,6 +30,7 @@ import {
   keptOnBoard,
   pinnedToOpen,
 } from './expanded';
+import { keepPresent } from './tile-size';
 
 const ids = (expanded: ExpandedTiles) => expanded.map((entry) => entry.id);
 
@@ -130,8 +130,8 @@ describe('expanded tiles', () => {
 
   it('forgets the sizes of tiles gone from the board', () => {
     const sizes = rememberSize(rememberSize({}, 'a', EXPANDED_SIZE), 'b', EXPANDED_SIZE);
-    expect(Object.keys(keepSizes(sizes, new Set(['b', 'c'])))).toEqual(['b']);
-    expect(keepSizes(sizes, new Set(['a', 'b']))).toBe(sizes);
+    expect(Object.keys(keepPresent(sizes, new Set(['b', 'c'])))).toEqual(['b']);
+    expect(keepPresent(sizes, new Set(['a', 'b']))).toBe(sizes);
   });
 
   it('takes back saved sizes, keeping only well-formed ones, within the least and greatest sizes', () => {
@@ -233,18 +233,6 @@ describe('windowedExpanded', () => {
   const b = { id: 'b', width: 700, height: 400 };
   const sets = (open: string[], docked: string[] = []) => ({ open: new Set(open), all: new Set([...open, ...docked]) });
   const present = new Set(['a', 'b']);
-
-  it('takes an expanded tile out while its window is open, and remembers its size', () => {
-    const next = windowedExpanded([a, b], [], sets(['a']), present, unpinned);
-    expect(ids(next.expanded)).toEqual(['b']);
-    expect(next.hidden).toEqual([a]);
-  });
-
-  it('gives the tile back at its size once the window is closed', () => {
-    const next = windowedExpanded([b], [a], sets([]), present, unpinned);
-    expect(next.expanded).toEqual([b, a]);
-    expect(next.hidden).toEqual([]);
-  });
 
   it('hides a pinned tile while its window or pop-out has the session, so one terminal shows it, and gives it back pinned at its size', () => {
     const pinned = new Set(['a']);

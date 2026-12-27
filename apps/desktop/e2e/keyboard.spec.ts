@@ -56,7 +56,7 @@ test('? opens the cheat sheet for where it is pressed, ⌘/ from a terminal, and
     await window.keyboard.press(windowKey('/'));
     await expect(sheet(window)).toBeHidden();
     await expect(sessionWindow(window)).toBeVisible();
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
 
     // The setting off: the new keys are gone, ? and ⌘/ open nothing, and the sheet (from its button) leaves them out.
@@ -147,7 +147,7 @@ test('⌘J leaves the terminal for the header, ↵ goes back, Esc there and ⌘E
     await window.keyboard.press('Escape');
     await expect(sessionWindow(window)).toBeHidden();
     await expect.poll(() => onAgentTile(window)).toBe(true);
-    // ⌘Esc does it from the terminal.
+    // ⌘Esc from the terminal goes back to the tile, as × does: nothing is left in the dock.
     await window.getByTestId('dock-item').getByRole('button').first().click();
     await expect(sessionWindow(window)).toBeVisible();
     await sessionWindow(window).locator('.xterm').click();
@@ -155,8 +155,9 @@ test('⌘J leaves the terminal for the header, ↵ goes back, Esc there and ⌘E
     await window.keyboard.press(windowKey('Escape'));
     await expect(sessionWindow(window)).toBeHidden();
     await expect.poll(() => onAgentTile(window)).toBe(true);
-    await window.getByTestId('dock-item').getByRole('button').first().click();
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await expect(window.getByTestId('dock-item')).toHaveCount(0);
+    await tile(window).dblclick({ position: { x: 40, y: 70 } });
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
 
     // An expanded tile: ⌘J to its header, Esc collapses it, the focus on its tile.

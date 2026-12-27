@@ -32,6 +32,18 @@ export const TRAFFIC_LIGHTS: Record<ChromeFor, { x: number; y: number }> = {
   overview: { x: 14, y: 12 },
 };
 
+/** Half the lights' height. */
+const HALF_LIGHTS = 7;
+
+/**
+ * Where the lights sit with the page drawn at `zoom` (the Interface size setting): they stay the size macOS draws them,
+ * centred on the same midline, which has moved down with the page. Its safe zone has grown with it, so still holds them.
+ */
+export function trafficLightsAt(kind: ChromeFor, zoom: number): { x: number; y: number } {
+  const { x, y } = TRAFFIC_LIGHTS[kind];
+  return { x: Math.round(x * zoom), y: Math.round((y + HALF_LIGHTS) * zoom) - HALF_LIGHTS };
+}
+
 /** The three lights' box, a little over what they draw (52 by 14), from their position. */
 const LIGHTS_SIZE = { width: 56, height: 16 };
 

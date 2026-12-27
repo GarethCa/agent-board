@@ -9,6 +9,7 @@ import {
   selectSurface,
   singlePane,
   surfaceKey,
+  changeWebTab,
   updateSurface,
   windowPanes,
   type Surface,
@@ -60,10 +61,6 @@ describe('window layout', () => {
     expect(surfaceKey({ kind: 'web', id: 'w1', url: 'https://example.com/' })).toBe(surfaceKey(web));
     // A repo's name in any case is the same pull request.
     expect(surfaceKey({ kind: 'pr', repo: 'Acme/App', number: 41 })).toBe(surfaceKey(pr41));
-  });
-
-  it("starts as one pane holding today's strip, its first tab showing", () => {
-    expect(strips(singlePane([own, shell('x'), shell('y')]))).toEqual([['main', ['own', 'shell:x', 'shell:y'], 'own']]);
   });
 
   describe('reconcile', () => {
@@ -242,6 +239,17 @@ describe('window layout', () => {
       expect(updateSurface(one, web)).toBe(one);
       expect(updateSurface(one, { kind: 'web', id: 'other', url: 'https://example.com/' })).toBe(one);
     });
+
+    it('changes a web tab’s page and its own name each by itself, a blank name taking the name off', () => {
+      const layout = singlePane([own, { kind: 'web', id: 'w1', url: 'http://localhost:5173/', private: true }]);
+      const webOf = (changed: WindowLayout) => windowPanes(changed)[0]!.tabs[1];
+      const named = changeWebTab(layout, 'w1', { name: ' Docs ' });
+      expect(webOf(named)).toEqual({ kind: 'web', id: 'w1', url: 'http://localhost:5173/', private: true, name: 'Docs' });
+      const moved = changeWebTab(named, 'w1', { url: 'http://localhost:5173/about' });
+      expect(webOf(moved)).toEqual({ kind: 'web', id: 'w1', url: 'http://localhost:5173/about', private: true, name: 'Docs' });
+      expect(webOf(changeWebTab(moved, 'w1', { name: '' }))).toEqual({ kind: 'web', id: 'w1', url: 'http://localhost:5173/about', private: true });
+      expect(changeWebTab(layout, 'gone', { name: 'Docs' })).toBe(layout);
+    });
   });
 
   describe('parse', () => {
@@ -256,6 +264,17 @@ describe('window layout', () => {
       expect(parseWindowLayout(JSON.parse(JSON.stringify(layout)))).toEqual(layout);
       const marked = { type: 'pane', id: 'main', tabs: [{ kind: 'own' }, { kind: 'web', id: 'w9', url: '', private: 'yes' }], active: 'own' };
       expect(windowPanes(parseWindowLayout(marked))[0]!.tabs[1]).toEqual({ kind: 'web', id: 'w9', url: '' });
+    });
+
+    it("keeps a web tab's own name, trimmed, and reads one with a blank name or no text as unnamed", () => {
+      const named: Surface = { kind: 'web', id: 'w1', url: 'http://localhost:5173/', name: 'Docs' };
+      const layout = singlePane([own, named]);
+      expect(parseWindowLayout(JSON.parse(JSON.stringify(layout)))).toEqual(layout);
+      const read = (name: unknown) => windowPanes(parseWindowLayout({ type: 'pane', id: 'main', tabs: [{ kind: 'own' }, { ...named, private: true, name }], active: 'own' }))[0]!.tabs[1];
+      expect(read('  Docs ')).toEqual({ ...named, private: true });
+      expect(read('   ')).toEqual({ kind: 'web', id: 'w1', url: 'http://localhost:5173/', private: true });
+      expect(read(7)).toEqual({ kind: 'web', id: 'w1', url: 'http://localhost:5173/', private: true });
+      expect(read('x'.repeat(61))).toMatchObject({ name: 'x'.repeat(60) });
     });
 
     it.each([

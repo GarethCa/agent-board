@@ -2,24 +2,18 @@
 // in its words, each mapped to the decision its held hook takes. Its other choices (clear the context first, bypass
 // permissions) can't go through the hook, so they stay in its terminal.
 import type { PermissionDecision } from '@agent-board/daemon/protocol';
+import { planLine, planTitle } from '@agent-board/daemon/request-words';
+
+export { planTitle };
 
 /** How many lines of the plan show under its title before Read the plan. */
 const PLAN_GLIMPSE_LINES = 3;
-
-const plainLine = (line: string) => line.replace(/^#+\s*/, '').trim();
-
-/** The plan's title: its first heading, else its first line; '' for an empty plan. */
-export function planTitle(plan: string): string {
-  const lines = plan.split('\n').filter((line) => line.trim() !== '');
-  const heading = lines.find((line) => /^#+\s/.test(line.trim()));
-  return plainLine(heading ?? lines[0] ?? '');
-}
 
 /** The plan's first `PLAN_GLIMPSE_LINES` lines after its title, as Markdown, with "…" where there is more. */
 export function planGlimpse(plan: string): string {
   const lines = plan.split('\n').filter((line) => line.trim() !== '');
   const title = planTitle(plan);
-  const at = lines.findIndex((line) => plainLine(line) === title);
+  const at = lines.findIndex((line) => planLine(line) === title);
   const rest = lines.slice(at + 1);
   const shown = rest.slice(0, PLAN_GLIMPSE_LINES);
   return rest.length > PLAN_GLIMPSE_LINES ? `${shown.join('\n')}…` : shown.join('\n');

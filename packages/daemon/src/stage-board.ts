@@ -6,14 +6,13 @@
 // those stays out, where the user put it, until it is dragged in. Only where things are drawn: no tile's saved place is
 // read or written for it. Pure and deterministic, so the same board always draws the same way, whatever order it is
 // listed in.
-import { lanesOf, LANE_SLOTS, type ArrangeLink } from './board-arrange.ts';
-import { AGENT_TILE_SIZE, isClosed, PERCH_ROOM, tileSizeKey, zoneGrid, type Point, type Size } from './board-layout.ts';
+import type { ArrangeLink } from './board-arrange.ts';
+import { AGENT_TILE_SIZE, isClosed, PERCH_ROOM, zoneGrid, type Point, type Size } from './board-layout.ts';
 import { isOrchestratorRole, startedByHand, type Agent, type ArrangeSpacing, type NeedsYouShows } from './protocol.ts';
 import { CARRYING_ON_STATES } from './human-status.ts';
-import { cardHeight, CARD_GAP, DONE_FOLD_HEIGHT, needsUser, SHELF_STAGES, stageOf, type ShelfStage } from './shelf-layout.ts';
+import { cardHeight, CARD_GAP, DONE_FOLD_HEIGHT, needsUser, SHELF_STAGES, stageOf, type ShelfStage, byStart, prOpen, workOf } from './shelf-layout.ts';
 import { SPINE_GAPS } from './spine-layout.ts';
 import { heldByHuddle } from './huddles.ts';
-import { workTilesOf } from './work-units.ts';
 
 /** The item kind a stage board is. */
 export const STAGE_BOARD_KIND = 'stages';
@@ -72,7 +71,6 @@ export function stageBoardDataProblem(data: Readonly<Record<string, unknown>>): 
   return null;
 }
 
-/** Whether `agent` leads its zone, as the Spine rule reads it: an orchestrator or the Master, kept out of every ticket. */
 /** Whether `agent` leads others (an orchestrator, or the master): it never goes on a stage board. */
 export const leads = (agent: Agent): boolean => isOrchestratorRole(agent.roleName) || agent.master;
 
@@ -113,8 +111,6 @@ export function stageBoardDrop(agent: Agent, data: StageBoardData, drop: 'on' | 
   const same = (a: readonly string[], b: readonly string[]) => a.length === b.length && a.every((each, at) => each === b[at]);
   return same(next.joined, data.joined) && same(next.left, data.left) ? undefined : next;
 }
-
-const prOpen = (agent: Agent): boolean => agent.pullRequests.some((pr) => pr.state === 'open' || pr.state === 'draft');
 
 /**
  * The stage a ticket of `agents` is on (`reviewers` its reviewers' session ids). As the shelves have it (`stageOf`), but
@@ -222,39 +218,19 @@ export interface StageBoardLayout {
   members: string[];
 }
 
-/** Earliest first; a ticket with no start time last. */
-const byStart = (a: StageTicket, b: StageTicket) => (a.startedAt === b.startedAt ? (a.key < b.key ? -1 : 1) : a.startedAt === '' ? 1 : b.startedAt === '' ? -1 : a.startedAt < b.startedAt ? -1 : 1);
 /** A stage's order: what needs the user first, then by when the work started. */
 const stageOrder = (a: StageTicket, b: StageTicket) => (a.needsYou === b.needsYou ? byStart(a, b) : a.needsYou ? -1 : 1);
 
 /** The tickets of the agents `members` names, unplaced, a lane each, as an arrange lanes them. */
 function ticketsOf(input: StageBoardInput, members: readonly string[]): { ticket: StageTicket; tiles: string[] }[] {
   const here = input.agents.filter((agent) => members.includes(agent.sessionId));
-  const byKey = new Map(here.map((agent) => [tileSizeKey('agent', agent.sessionId), agent]));
-  const { lanes } = lanesOf(workTilesOf(input.agents, here, undefined, {}), input.links);
-  return lanes.map((lane) => {
-    const tiles = LANE_SLOTS.flatMap((slot) => lane.slots[slot]);
-    const agents = tiles.map((tile) => byKey.get(tile.id)!);
-    const reviewers = new Set([...lane.slots.reviewer, ...lane.slots['follow-up']].map((tile) => byKey.get(tile.id)!.sessionId));
-    const issued = tiles.find((tile) => tile.issueTitle);
+  return workOf(input, here).map(({ slots, tiles, agents, work }) => {
+    const byTile = new Map(tiles.map((tile, at) => [tile.id, agents[at]!]));
+    const reviewers = new Set([...slots.reviewer, ...slots['follow-up']].map((tile) => byTile.get(tile.id)!.sessionId));
     const stage = ticketStage(agents, reviewers, input.shows);
     return {
       tiles: tiles.map((tile) => tile.id),
-      ticket: {
-        key: lane.key,
-        ticket: lane.key.startsWith('issue:') ? lane.key.slice('issue:'.length) : null,
-        title: issued?.issueTitle ?? agents[0]!.name,
-        stage,
-        needsYou: agents.some((agent) => !isClosed(agent) && needsUser(agent, input.shows)),
-        members: agents.map((agent) => agent.sessionId),
-        startedAt: agents.map((agent) => agent.createdAt).reduce((first, at) => (first === '' || at < first ? at : first), ''),
-        live: stage === 'doing',
-        folded: false,
-        x: 0,
-        y: 0,
-        width: 0,
-        height: 0,
-      },
+      ticket: { ...work, stage, live: stage === 'doing', folded: false, x: 0, y: 0, width: 0, height: 0 },
     };
   });
 }

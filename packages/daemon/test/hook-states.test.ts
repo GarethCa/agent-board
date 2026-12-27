@@ -518,6 +518,29 @@ describe('hook states', () => {
     expect(asks(true)).toEqual({ asksInTerminal: false, untilAnswered: undefined, heldMs: 60_000 });
   });
 
+  it('leaves an edit of files granted for the session to Codex: not held, not listed, and the agent as it was', () => {
+    const { hook, row: now, unseen } = setup(row('c', { state: 'running', harness: 'codex' }));
+    const edit = {
+      hook_event_name: 'PermissionRequest',
+      tool_name: 'apply_patch',
+      cwd: '/repo',
+      tool_input: { command: '*** Begin Patch\n*** Update File: a.ts\n@@\n-1\n+2\n*** End Patch' },
+    };
+    expect(hook(edit)).toBeInstanceOf(Promise);
+    const [prompt] = holds!.prompts('c');
+    expect(now().state).toBe('needs-permission');
+    holds!.release('c', prompt!.id);
+    holds!.granted('c', prompt!.id);
+    hook({ ...edit, hook_event_name: 'PostToolUse' });
+    expect(now().state).toBe('thinking');
+
+    unseen.length = 0;
+    expect(hook(edit)).toBeUndefined();
+    expect(holds!.prompts('c')).toEqual([]);
+    expect(now().state).toBe('thinking');
+    expect(unseen).toEqual([]);
+  });
+
   it("lets Claude's own request go at once, unflagged, when only a person may allow it: no suggestions came with it", () => {
     // Claude's own check (a removal it can't rule out) wants a person: it sends no suggestions and ignores a hook's allow.
     const { hook, unseen, saved, logged, row: now } = setup(row('a', { state: 'running' }));
@@ -572,10 +595,87 @@ describe('hook states', () => {
     expect(saved).toHaveLength(2);
   });
 
-  it('starts an agent with no task idle for its first message', () => {
-    const { hook, row: now } = setup(row('a', { description: '' }));
-    hook({ hook_event_name: 'SessionStart' });
-    expect(now().state).toBe('idle');
+  describe('interrupted, on a Claude that names the prompt its hooks are of', () => {
+    const work = (promptId: string | undefined, fields: Record<string, unknown> = {}) => ({
+      hook_event_name: 'PostToolUse',
+      tool_name: 'Bash',
+      prompt_id: promptId,
+      ...fields,
+    });
+
+    /** An agent interrupted in the turn of prompt `first`. */
+    function interrupted() {
+      const at = setup(row('a'));
+      at.hook({ hook_event_name: 'UserPromptSubmit', prompt: 'go', prompt_id: 'first' });
+      at.states.interrupted('a');
+      at.saved.length = 0;
+      return at;
+    }
+
+    it('takes up a turn that starts with no prompt, and still ignores what lands late of the one interrupted', () => {
+      const { states, hook, saved, row: now } = interrupted();
+      expect(states.isStale('a', work('first'))).toBe(true);
+      hook(work('first'));
+      expect(saved).toEqual([]);
+      expect(states.endedOnNoMessage('a')).toBe(true);
+
+      expect(states.isStale('a', work('report'))).toBe(false);
+      hook(work('report', { hook_event_name: 'PreToolUse' }));
+      expect(now().state).toBe('running');
+      expect(states.endedOnNoMessage('a')).toBe(false);
+
+      saved.length = 0;
+      hook(work('first'));
+      expect(saved).toEqual([]);
+      hook(work('report'));
+      expect(now().state).toBe('thinking');
+    });
+
+    it('ignores what lands late of both turns once the second is interrupted too, until a third', () => {
+      const { states, hook, saved, row: now } = interrupted();
+      hook(work('report'));
+      states.interrupted('a');
+      saved.length = 0;
+      hook(work('report'));
+      hook(work('first'));
+      expect(saved).toEqual([]);
+      expect(states.endedOnNoMessage('a')).toBe(true);
+      hook(work('next report', { hook_event_name: 'PreToolUse' }));
+      expect(now().state).toBe('running');
+    });
+
+    it('ignores a hook late from a turn before the one interrupted', () => {
+      const { states, hook, saved } = interrupted();
+      hook({ hook_event_name: 'UserPromptSubmit', prompt: 'again', prompt_id: 'second' });
+      states.interrupted('a');
+      saved.length = 0;
+      hook(work('first'));
+      expect(saved).toEqual([]);
+    });
+
+    it('keeps the final message of a turn that starts with no prompt and only answers', () => {
+      const { states, hook } = interrupted();
+      hook({ hook_event_name: 'Stop', prompt_id: 'first' });
+      expect(states.endedOnNoMessage('a')).toBe(true);
+      hook({ hook_event_name: 'Stop', prompt_id: 'report', last_assistant_message: 'It passed.' });
+      expect(states.endedOnNoMessage('a')).toBe(false);
+    });
+
+    it("takes no word of a new turn from a subagent's hook before one of the agent's own", () => {
+      const { hook, saved, row: now } = interrupted();
+      hook(work('report', { agent_id: 'sub' }));
+      expect(saved).toEqual([]);
+      hook(work('report', { hook_event_name: 'PreToolUse' }));
+      expect(now().state).toBe('running');
+    });
+
+    it('ignores every hook of work until the next prompt when it had seen no prompt at all', () => {
+      const { states, hook, saved } = setup(row('a'));
+      states.interrupted('a');
+      hook(work('unknown'));
+      hook(work(undefined));
+      expect(saved).toEqual([]);
+    });
   });
 
   it('holds a run back while you type at its prompt, until you submit', () => {

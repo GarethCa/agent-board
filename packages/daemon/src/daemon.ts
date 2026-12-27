@@ -4,6 +4,7 @@ import { createServer, type Socket } from 'node:net';
 import { homedir, tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
+import { zoneCorner } from './board-layout.ts';
 import { logLine } from './log-line.ts';
 import {
   cloneRepo,
@@ -15,6 +16,7 @@ import {
   mergePullRequest,
   pullRequestOfUrl,
   pullRequestWatchFacts,
+  viewPullRequest,
   type CredentialStore,
   type PullRequest,
   pullRequestHead,
@@ -24,7 +26,7 @@ import { agentHandlers, createAgentHost } from './agents.ts';
 import { systemClock, type Clock } from './clock.ts';
 import { createEventRing, type RingEntry } from './event-ring.ts';
 import { externalHookFiles, externalHooksHandlers } from './external-hooks.ts';
-import { createExternalSessionHost, externalHandlers, type ExternalSessionHost } from './external-sessions.ts';
+import { createExternalSessionHost, externalHandlers } from './external-sessions.ts';
 import { externalResumeHandlers } from './resume-external.ts';
 import { removeExternalHookFile, writeCliShim, writeExternalHookFile, writeHookShim, type CliLauncher } from './hook-forwarder.ts';
 import { defaultHookShimPath, isScratchBuild } from './live-home.ts';
@@ -43,6 +45,7 @@ import { connectorHandlers, connectorReader } from './connectors.ts';
 import { commandPlan } from './flow-approvals.ts';
 import { createConditionChecker, createShellRunner } from './flow-conditions.ts';
 import { createFlowEdgeHost } from './flow-edges.ts';
+import { programName } from './foreground.ts';
 import { gateActionHandlers } from './gate-actions.ts';
 import { gatedOwner, mergeGateBlocked } from './gate-rules.ts';
 import { createGateHost } from './gates.ts';
@@ -55,6 +58,11 @@ import { createStepsHost } from './steps.ts';
 import { createQueueHost, type QueueHost } from './queues.ts';
 import { createCrewFlags } from './crew-flags.ts';
 import { createEventSubscriptions, type LandedReview } from './event-subscriptions.ts';
+import { CONFIG_COPIES_DIR, keepConfigCopiesIn } from './config-copy.ts';
+import type { HeldPullRequests } from './notices/merges.ts';
+import { createNotices } from './notices/notices.ts';
+import { createPost, type PostOptions } from './notices/post.ts';
+import { createChannelSecrets } from './notices/secrets.ts';
 import { runGit } from './git.ts';
 import { itemAnnouncer, itemHandlers, itemsLeavingZone } from './items.ts';
 import { reply as replyHttp, startHookIngress, type HookIngress } from './hook-ingress.ts';
@@ -71,6 +79,7 @@ import { NOTHING_AFTER_RESTART, resumeAfterRestart } from './resume-after-restar
 import { daemonPaths, listenOnSocket, prepareDataDir, prepareSocketDir } from './paths.ts';
 import { makePrivateFile, tightenDataDir } from './private-files.ts';
 import {
+  AGENT_ERROR,
   SIMULATOR_STILLS_FOLDER,
   type SimulatorsUpdatedEvent,
   effortOn,
@@ -95,6 +104,7 @@ import {
   type DocumentSummary,
   type Harness,
   type SessionInfo,
+  type ShellOwner,
   type TrackerProvider,
   type ZoneTracker,
 } from './protocol.ts';
@@ -112,8 +122,9 @@ import { createCrewCards, type CrewCards } from './crew-cards.ts';
 import { gitCrewBranches, openCrewPullRequest } from './crew-branches.ts';
 import { editedFiles, gitSharedWorktree } from './crew-worktree.ts';
 import { createCrewLoop } from './crew-loop.ts';
-import { createAgentCloser, UnsavedWorkError } from './agent-close.ts';
-import { createPrefabDrafts } from './prefab-drafts.ts';
+import { createAgentCloser, UnsavedWorkError, type CloseHow } from './agent-close.ts';
+import { createDeleteHolds, type DeleteHolds } from './delete-holds.ts';
+import { createPrefabDrafts, type PrefabDraftOptions } from './prefab-drafts.ts';
 import { createIntakeClockSources } from './intake-clock-source.ts';
 import { createIntakeDrafts, createIntakeDryRunner } from './intake-drafts.ts';
 import { createIntakeEngine } from './intake-engine.ts';
@@ -129,13 +140,14 @@ import { createWorktreeCleaner, DEFAULT_WORKTREE_CLEANUP_MS } from './worktree-c
 import { createIntakeWebhooks } from './intake-webhook.ts';
 import { createPrefabLibrary } from './prefab-library.ts';
 import { createRoleTemplates } from './role-templates.ts';
+import { createRowCards } from './row-cards.ts';
 import { createReviewHost } from './reviews.ts';
 import { keepReviewedCommit, reviewPageHandlers } from './review-page.ts';
 import { createKeptReviewHost } from './kept-reviews.ts';
 import { createReviewPresses, pressSender } from './review-presses.ts';
 import { createSelectionAsks } from './selection-asks.ts';
 import { createBoardMaster } from './master.ts';
-import { handleRpcLine, type RpcHandlers } from './rpc.ts';
+import { handleRpcLine, RpcMethodError, type RpcHandlers } from './rpc.ts';
 import { leftInBackground } from './background-commands.ts';
 import { createSimulatorTabs } from './simulator-tabs.ts';
 import { createSimulatorTiles, type SimulatorTiles } from './simulator-tiles.ts';
@@ -151,6 +163,7 @@ import { keepingPlace } from './start-place.ts';
 import { createAccounts } from './accounts.ts';
 import { createUsageHost } from './usage.ts';
 import { countedWeek, createUsagePacing, flowHarnesses } from './usage-pacing.ts';
+import { paneIds } from './pane-layout.ts';
 import { createShellHost } from './shells.ts';
 import { followSystemTimeZone } from './time-zone.ts';
 import { markTurnsCutOff } from './agent-lifecycle.ts';
@@ -237,6 +250,8 @@ export interface DaemonOptions {
   measureWaitMs?: number;
   /** How often agents at their prompt are looked at for commands left running in the background: 5 s by default. */
   backgroundPollMs?: number;
+  /** How often the transcript of an agent with a workflow running is read for its end; tests shorten it. */
+  workflowPollMs?: number;
   /** How long a step of an agent's start may wait on another process: `START_STEP_TIMEOUT_MS` by default. */
   startStepTimeoutMs?: number;
   /** How long an agent's session gets to say it is up before its first prompt is offered by hand: a minute by default. */
@@ -300,6 +315,11 @@ export interface DaemonOptions {
    * nothing in them reaches the network.
    */
   linkFetch?: FetchLike;
+  /**
+   * How notification channels reach their servers. Only for tests, which give a fake network or let a server of their own
+   * on this machine through (`allowThisMac`): nothing in them reaches the network. The daemon as it runs sets none of it.
+   */
+  noticePost?: PostOptions;
   /** How long a stored image is spared by the sweep of unused ones: `DEFAULT_SWEEP_GRACE_MS` by default. */
   imageSweepGraceMs?: number;
   /** Where simulators come from: Xcode's own `xcrun` and serve-sim by default. Tests give fakes. */
@@ -366,7 +386,7 @@ const DEFAULT_FLOW_RECHECK_MS = 60_000;
  * The connection the daemon calls its own methods on (the layout commands'): no client's, so it presents no board
  * token, hears nothing and is never backed up.
  */
-const DAEMON_ITSELF: SessionSubscriber & BoardConnection = { send: () => {}, backlog: () => 0, whenDrained: (callback) => callback() };
+const DAEMON_ITSELF: SessionSubscriber & BoardConnection = { daemonItself: true, send: () => {}, backlog: () => 0, whenDrained: (callback) => callback() };
 
 /**
  * Starts the daemon (ADR-0002) on `dataDir`: takes the data dir's lock, opens and migrates the database, starts the
@@ -376,6 +396,7 @@ const DAEMON_ITSELF: SessionSubscriber & BoardConnection = { send: () => {}, bac
  */
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const log = options.log ?? ((message: string) => console.log(logLine(message)));
+  const clock = options.clock ?? systemClock;
   const idleTimeoutMs = options.idleTimeoutMs ?? DEFAULT_IDLE_TIMEOUT_MS;
   const idleCheckIntervalMs = options.idleCheckIntervalMs ?? Math.min(1_000, idleTimeoutMs);
   const dataDirGraceMs = options.dataDirGraceMs ?? DEFAULT_DATA_DIR_GRACE_MS;
@@ -389,25 +410,21 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const releaseLock = await acquireDaemonLock(paths.lock, paths.socket);
   // Once the data dir is this daemon's, and before it opens a database there.
   tightenDataDir(paths.dataDir, log);
+  let stopKeepingCopies: (() => void) | undefined;
   let db: DatabaseSync | undefined;
   let ingress: HookIngress | undefined;
-  let external: ExternalSessionHost | undefined;
   try {
+    stopKeepingCopies = keepConfigCopiesIn(join(paths.dataDir, CONFIG_COPIES_DIR));
     const opened = openDatabase(paths.database, paths.dataDir, log);
     db = opened.db;
+    const noticePost = options.noticePost ?? (overrides.noticesToThisMac ? { allowThisMac: true } : undefined);
     const credentials = options.credentials ?? createKeychainStore({ keychain: overrides.keychain });
+    /** The keychain, or where this system has none, files in a folder of the data dir that only the user can open. */
+    const keychainOrFiles = (folder: string) =>
+      options.credentials ??
+      createLaunchSettingsStore({ keychain: credentials, availability: keychainAvailability({ keychain: overrides.keychain }), dir: join(options.dataDir, folder) });
     // Before any agent launches: each launch reads its launch settings from what this read of the keychain kept.
-    const launchSettings = createLaunchSettingsKeeper({
-      db,
-      credentials:
-        options.credentials ??
-        createLaunchSettingsStore({
-          keychain: credentials,
-          availability: keychainAvailability({ keychain: overrides.keychain }),
-          dir: join(options.dataDir, 'launch-settings-values'),
-        }),
-      log,
-    });
+    const launchSettings = createLaunchSettingsKeeper({ db, credentials: keychainOrFiles('launch-settings-values'), log });
     await launchSettings.open();
     const liveSessions = db.prepare('SELECT count(*) AS n FROM sessions WHERE ended_at IS NULL');
     const sessionForToken = db.prepare('SELECT id FROM sessions WHERE hook_token_sha256 = ? AND ended_at IS NULL');
@@ -429,22 +446,29 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     /**
      * Whether `client` hears `event`. An item's change or removal of a scoped kind reaches it only if its `item.list` would
      * list the item; a removal whose item isn't known, or one sent before the rule is set, reaches only a
-     * connection that speaks for no agent.
+     * connection that speaks for no agent. The user's notifications reach only such a connection too.
      */
     const hears = (client: Socket, connection: BoardConnection, event: DaemonEvent, about: BoardItem | undefined): boolean => {
       if (client.destroyed) return false;
       if (event.type !== 'session.exited' && streamOnly.has(client)) return false;
-      if (event.type !== 'item.updated' && event.type !== 'item.removed') return true;
       if (connection.boardSession === undefined) return true;
+      // An agent is refused `notices.get`, so it isn't told what that would say either.
+      if (event.type === 'notices.updated') return false;
+      if (event.type !== 'item.updated' && event.type !== 'item.removed') return true;
       const item = event.type === 'item.updated' ? event.item : about;
       if (item !== undefined && !SCOPED_KINDS.has(item.kind)) return true;
       return item !== undefined && late.visibleItems !== undefined && late.visibleItems([item], connection).length > 0;
     };
-    const broadcast = (event: DaemonEvent, about?: BoardItem) => {
+    /** Tells the clients and the devices of `event`, and nothing in the daemon. */
+    const tellClients = (event: DaemonEvent, about?: BoardItem) => {
       const entry = events.append(event);
       for (const [client, connection] of clients) if (hears(client, connection, event, about)) client.write(entry.line);
-      // Before the listeners, which may broadcast in their turn: devices hear the events in the order they are numbered.
       toDevices.send?.(entry);
+    };
+    const broadcast = (event: DaemonEvent, about?: BoardItem) => {
+      // A deleted tile still held behind its Undo is off the board to every client, but not gone to the daemon.
+      if (late.holds?.heard(event) !== false) tellClients(event, about);
+      // After the devices too, as a listener may broadcast in its turn: they hear the events in the order they are numbered.
       for (const listener of listeners) listener(event);
     };
 
@@ -501,6 +525,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       onExit: (session) => {
         agents.onExit(session);
         intakeLimits.turnGone(session.id);
+        usage.forget(session.id);
         const keepsWork = session.stoppedByRestart || (agents.get(session.id)?.hibernated ?? null) !== null;
         // After the agent reads as ended, so what it is told of a plan it left waits for it to be resumed. One coming
         // back keeps a plan it left waiting for the user.
@@ -519,6 +544,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const late: {
       /** Whether a board is hidden by a delete that can still be undone. */
       boardHidden?: (boardId: string) => boolean;
+      /** The deleted agents and shells that can still be put back. */
+      holds?: DeleteHolds;
       queueHost?: QueueHost;
       crewCards?: CrewCards;
       /** The simulator tiles, told of each shell command an agent ran. */
@@ -539,9 +566,14 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       visibleItems?: (list: BoardItem[], connection: BoardConnection) => BoardItem[];
       /** An intake flow's webhook sources, which answer the hook listener's `/in/` requests. */
       intakeWebhook?: (address: string, request: IncomingMessage, response: ServerResponse) => void;
-      /** The daemon's own calls, made once its handlers are. */
-      call?: DaemonCall;
+      /** The daemon's methods. */
+      handlers?: RpcHandlers<DaemonMethods, SessionSubscriber & BoardConnection>;
     } = {};
+    /** The daemon's own calls, refused until its methods are made. */
+    const call: DaemonCall = async (method, params) => {
+      if (late.handlers === undefined) throw new Error('the daemon is still starting');
+      return late.handlers[method](params as never, DAEMON_ITSELF) as never;
+    };
     // Late-bound: the agent host is made after, with the shells' `deleteOwned`.
     const shells = createShellHost({ db, sessions, homeDir, shell, agentDeleting: (agentId) => agents.isDeleting(agentId), broadcast, log });
     const isAgentSession = db.prepare('SELECT 1 FROM agents WHERE session_id = ?1 OR harness_session_id = ?1 UNION SELECT 1 FROM agent_conversations WHERE harness_session_id = ?1');
@@ -552,12 +584,12 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       broadcast,
       log,
     });
-    external = externalSessions;
     const externalToken = newToken();
     ingress = await startHookIngress({
       sessionForToken: (hash) => (sessionForToken.get(hash) as { id: string } | undefined)?.id,
       onHook: (sessionId, event, payload, signal) => {
         broadcast({ type: 'hook', sessionId, event, payload });
+        usage.heard(sessionId, event);
         // The turn has ended: the agent may just have opened a pull request.
         if (payload.hook_event_name === 'Stop') void pullRequests.refresh(sessionId);
         // A huddle's agent pushed, or opened a pull request: its watches look at once, not at their next check.
@@ -587,7 +619,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         return reply;
       },
       // `usage` is created below, before any agent's status line can post.
-      onStatusLine: (_sessionId, payload) => usage.record(payload),
+      onStatusLine: (sessionId, payload) => usage.record(sessionId, payload),
       externalTokenSha256: hashToken(externalToken),
       onExternalHook: (harness, payload) => {
         externalSessions.onHook(harness, payload).catch((error: Error) => log(`external hook failed: ${error.message}`));
@@ -640,6 +672,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     };
     /** Hears pull requests read, for the crew events: set once the orchestrators are made, below. */
     const crew: { hearsPullRequests?: OrchestratorHost['onPullRequestsRead'] } = {};
+    const merges: { hear?: (sessionId: string, read: HeldPullRequests) => void; roundRead?: () => void } = {};
     // `agents` is created just below; the watcher's first round runs from a timer, once it exists.
     const pullRequests = watchPullRequests({
       // Not agents whose worktree is gone (cleaned up, or removed by hand): gh can't be asked there. Nor one resumed outside git, or
@@ -671,25 +704,31 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       },
       // Its rounds start once the orchestrators' crew events hear its reads (below): a first read must reach them.
       startLater: true,
-      onRead: (sessionId, own, first) => {
+      onRead: (sessionId, own, first, trusted) => {
         crew.hearsPullRequests?.(sessionId, own, first);
+        merges.hear?.(sessionId, { own, trusted });
         void keptReviews.pullRequestsRead(sessionId);
       },
+      onRound: () => merges.roundRead?.(),
       log,
     });
-    // A clock's and a queue's new agents, one at a time in a zone; `call` is made below, before a clock first fires.
+    // A clock's and a queue's new agents, one at a time in a zone.
     // One placement at a time in each zone, a new agent's and a clock's alike, so neither lands on the other.
     const placementTurn = placementTurns();
-    const placeNewAgent = newAgentPlacer((method, params) => call(method, params), placementTurn);
-    const clockTemplates = createClockTemplateHost({ db, clock: options.clock ?? systemClock, broadcast });
+    const placeNewAgent = newAgentPlacer(call, placementTurn);
+    const clockTemplates = createClockTemplateHost({ db, clock, broadcast });
+    const rowCards = createRowCards({ call, on: () => settings.get().foldRowCards, log });
+    /** Closes an agent as `agent.delete` without force does: its or its helpers' unsaved work refuses it before any goes. */
+    const closeUnlessUnsaved = (sessionId: string, why: string) => closer.closeAgent(sessionId, { why, unsaved: 'refuse' }).then(() => {});
     // `agents` and `handlers` are made below; a clock first fires from a timer, once they exist.
     const clocks = createClockHost({
       db,
       // In the agent's zone's top row; beside its tile when it is loose, or a rule lays its zone out.
       placeBeside: (sessionId, size, sides, gap) => topRowSpotFor(call, sessionId, size, () => spotBesideAgent(call, sessionId, size, sides, gap)),
+      starting: rowCards.starting,
       placeIn: async (zoneId, size) => (await topRowSpotIn(call, zoneId, size)) ?? freeSpotIn(call, zoneId, size),
       placementTurn,
-      clock: options.clock ?? systemClock,
+      clock,
       agents: {
         get: (sessionId) => agents.get(sessionId),
         list: () => agents.list(),
@@ -705,10 +744,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         clearFlag: (sessionId) => agents.clearFlag(sessionId),
         pause: (...args) => agents.pause(...args),
       },
-      call: async (method, params) => handlers[method](params as never, DAEMON_ITSELF) as never,
+      call,
       placeAgent: (zoneId, start) => placeNewAgent(zoneId, start),
-      // As `agent.delete` without force: the agent's or its helpers' unsaved work refuses it before any goes.
-      close: (sessionId, why) => closer.closeAgent(sessionId, { why, unsaved: 'refuse' }).then(() => {}),
+      close: closeUnlessUnsaved,
       broadcast,
       log,
       templates: clockTemplates,
@@ -723,8 +761,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       if (now.heldPayloads === 'path' && was.heldPayloads !== 'path') flowEdges.dropCopies();
       if (now.searchChats !== was.searchChats) chatSearch.setEnabled(now.searchChats);
       if (now.cleanUpWorktrees && !was.cleanUpWorktrees) void worktreeCleaner.sweep();
+      if (now.foldRowCards && !was.foldRowCards) void rowCards.foldOpen();
       broadcast({ type: 'settings.updated', settings: now });
       usagePacing.changed();
+      notices.settingsChanged(now, was);
     }, options.agentEnv ?? process.env);
     // Where `claude` and `codex` are, as absolute paths: what agents launch and onboarding checks. Looked for now, in the
     // background: a start or a Restart waits for it only if it is still running (and finds nothing yet).
@@ -778,12 +818,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     // Intake flows (ADR-0029): rules, the built-in functions and quick agents (one read-only Claude call an item)
     // decide; limit steps let only so many items through at a time, an hour or a day; a huddle or queue outcome starts
     // work through the daemon's own calls, held by the crews' usage hold.
-    const intakeClock = options.clock ?? systemClock;
-    const intakeStore = createIntakeStore(db, intakeClock, (boardId) => late.boardHidden?.(boardId) ?? false);
+    const intakeStore = createIntakeStore(db, clock, (boardId) => late.boardHidden?.(boardId) ?? false);
     // Shared with the dry runs of a test-fire and a proposed change's replay, which decide as the flow would.
     const intakeDeciders = createIntakeDeciders({
       history: intakeStore,
-      now: () => intakeClock.now(),
+      now: () => clock.now(),
       quickAgent: {
         claudePath: async () => harnessPaths.path('claude') ?? (await harnessPaths.refresh('claude')),
         env: () => harnessPaths.launchEnv(harnessEnv),
@@ -792,30 +831,27 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     });
     const intakeDrafts = createIntakeDrafts(db);
     // Runs an item through a flow with nothing done, for a test-fire or a change's replay.
-    const intakeDry = createIntakeDryRunner(intakeDeciders, intakeClock);
+    const intakeDry = createIntakeDryRunner(intakeDeciders, clock);
     // A flow board's flows live: lines' counts, where items are, stuck steps; once read, only their changes are told.
     const intakeLive = createIntakeLive({
       store: intakeStore,
-      clock: intakeClock,
+      clock,
       broadcast: (event) => broadcast(event),
       failingSources: (flowId, atLeast) => intakePolls.failing(flowId, atLeast),
       log,
     });
     listeners.push((event) => intakeLive.event(event));
     // Past a usage level the user set, queues, flows and review rounds start no new work until the window resets.
-    const usagePacing = createUsagePacing({ levels: () => settings.get().usagePacing, reading: () => usage.reading(), clock: options.clock ?? systemClock });
+    const usagePacing = createUsagePacing({ levels: () => settings.get().usagePacing, reading: () => usage.reading(), clock });
     listeners.push((event) => event.type === 'usage.updated' && usagePacing.changed());
     const intake = createIntakeEngine({
       store: intakeStore,
-      clock: intakeClock,
+      clock,
       deciders: intakeDeciders,
       outcomes: createIntakeOutcomes({
-        call: (method, params) => {
-          if (late.call === undefined) return Promise.reject(new Error('the daemon is still starting'));
-          return late.call(method, params);
-        },
+        call,
         store: intakeStore,
-        now: () => intakeClock.now(),
+        now: () => clock.now(),
         usage: () => {
           const used = weeklyUsed();
           return used === null ? null : { used, hold: settings.get().crewUsageHold };
@@ -834,7 +870,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       db,
       store: intakeStore,
       credentials,
-      clock: intakeClock,
+      clock,
       port: () => hookPort,
       put: intake.put,
       dry: intakeDry,
@@ -842,21 +878,21 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     });
     // A pull request is read once a minute however many watches read it: a flow's sources and a huddle's watches alike.
     const pullRequestFacts = createPullRequestFacts({
-      clock: options.clock ?? systemClock,
+      clock,
       read: (ref) => pullRequestWatchFacts(ref, { gh }),
       login: () => ghLogin({ gh }),
       // A daemon told to look more often than each minute must see what is new when it does.
       maxAgeMs: options.pullRequestPollMs,
     });
     // A flow's clock sources: each puts an item in at its times, one missed while the daemon was stopped at the next start.
-    const intakeClockSources = createIntakeClockSources({ db, store: intakeStore, clock: intakeClock, put: intake.put, log });
+    const intakeClockSources = createIntakeClockSources({ db, store: intakeStore, clock, put: intake.put, log });
     listeners.push((event) => intakeClockSources.onEvent(event));
     // A flow's GitHub, Linear and pull request sources: each asks for what's new every minute, from a cursor kept in the database.
     const intakePolls = createIntakePolls({
       db,
       store: intakeStore,
       credentials,
-      clock: intakeClock,
+      clock,
       put: intake.put,
       github: { gh },
       linear: { apiUrl: overrides.linearApiUrl },
@@ -926,12 +962,14 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const agents = createAgentHost({
       db,
       wakeHeld: (sessionId, key) => clocks.wakeHeld(sessionId, key),
-      clock: options.clock ?? systemClock,
+      deleteHeld: (sessionId) => late.holds?.holds(sessionId) === true,
+      clock,
       roleTemplates,
       sessions,
       worktreesDir: options.worktreesDir ?? defaultWorktreesDir(),
       reviewsDir: join(options.dataDir, 'reviews'),
       launchSettingsDir: join(options.dataDir, 'launch-settings'),
+      configCheckoutsDir: join(options.dataDir, 'config-checkouts'),
       launchSettings,
       groupsDir,
       scratchDir: options.scratchDir ?? (process.env.AGENT_BOARD_SCRATCH_DIR || join(homedir(), '.agent-board', 'scratch')),
@@ -957,6 +995,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       permissionHoldMs: options.permissionHoldMs ?? DEFAULT_PERMISSION_HOLD_MS,
       dialogTakeMs: options.dialogTakeMs,
       backgroundPollMs: options.backgroundPollMs,
+      workflowPollMs: options.workflowPollMs,
       startStepTimeoutMs: options.startStepTimeoutMs,
       startLimitMs: options.startLimitMs ?? overrides.startLimitMs,
       submitConfirmMs: options.submitConfirmMs ?? overrides.submitConfirmMs,
@@ -1043,7 +1082,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     // A huddle's watches read its pull request with the user's own gh login, and only read: never approve or merge.
     const huddleWatches = createHuddleWatchHost({
       db,
-      clock: options.clock ?? systemClock,
+      clock,
       pullRequestOf: (chatId) => huddlePullRequest([chatId, ...helpersOf(agents.list(), chatId).map((helper) => helper.sessionId)]),
       read: pullRequestFacts.get,
       viewer: pullRequestFacts.viewer,
@@ -1101,7 +1140,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         return !usagePacing.holds({ boardId, harnesses, key: `review rounds ${sessionId}`, again: () => void keptReviews.pullRequestsRead(sessionId) });
       },
       startReviewer: (implementer, sessionId, asked) =>
-        late.call!(
+        call(
           'orchestrator.spawn',
           startingAs(
             {
@@ -1137,7 +1176,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       broadcast,
     });
     /** The week's usage in percent, or null when none counts: the crews' hold, intake's and the review rounds' read the same. */
-    const weeklyUsed = () => countedWeek(usage.reading(), (options.clock ?? systemClock).now());
+    const weeklyUsed = () => countedWeek(usage.reading(), clock.now());
     /** Whether the week's usage holds review rounds, as it does crews, with or without a usage level set (`usagePacing`). */
     const roundHeldForUsage = () => (weeklyUsed() ?? 0) >= settings.get().crewUsageHold;
     const sources: ZoneSources = createZoneSources({
@@ -1167,7 +1206,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         const zone = zoneTable.list().find((each) => each.id === zoneId);
         return zone?.repoRoot ?? zone?.defaultRepo ?? null;
       },
-      call: async (method, params) => handlers[method](params as never, DAEMON_ITSELF) as never,
+      call,
       log,
     });
     // The Captain (ADR-0019): started only from the app, in a folder of its own.
@@ -1212,19 +1251,43 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       worktreesDir: options.worktreesDir ?? defaultWorktreesDir(),
       keptDir: join(options.dataDir, 'cleaned-worktrees'),
       enabled: () => settings.get().cleanUpWorktrees,
-      clock: options.clock ?? systemClock,
+      clock,
       intervalMs: options.worktreeCleanupMs ?? DEFAULT_WORKTREE_CLEANUP_MS,
       log,
     });
+    const shellRuns = (shellId: string) => {
+      const shell = shells.list().find((each) => each.id === shellId);
+      return shell !== undefined && paneIds(shell.layout).some((id) => id !== shell.owner?.id && !shell.endedPanes.includes(id));
+    };
+    const holds = createDeleteHolds({
+      clock,
+      tellClients,
+      announceAgent: (sessionId) => agents.announce(sessionId),
+      announceShell: (shellId) => shells.announce(shellId),
+      agentRuns: (sessionId) => agents.get(sessionId)?.endedAt === null,
+      shellRuns,
+      log,
+    });
+    late.holds = holds;
     // Every close and delete: a huddle's chat after its helpers, every agent after its reviewers, unsaved work judged one way.
-    const closer = createAgentCloser({ agents, reviews, log });
+    const closer = createAgentCloser({ agents, reviews, takes: holds.takes, log });
+    const tabsOf = (kind: ShellOwner['kind'], id: string) => shells.list().filter((shell) => shell.owner?.kind === kind && shell.owner.id === id);
+    /** The agents as other agents see them: one held behind an Undo is not on the board. */
+    const agentsShown: typeof agents = {
+      ...agents,
+      get: (sessionId) => (holds.holds(sessionId) ? undefined : agents.get(sessionId)),
+      list: () => agents.list().filter((agent) => !holds.holds(agent.sessionId)),
+    };
+    const heldOn = <Tile extends { boardId: string }>(tiles: Tile[], boardId: string, idOf: (tile: Tile) => string) =>
+      tiles.filter((tile) => tile.boardId === boardId && holds.holds(idOf(tile))).length;
+    const shellsShown = () => shells.list().filter((shell) => !holds.holds(shell.id));
     const orchestrators = createOrchestratorHost({
       db,
       sessions,
-      agents,
+      agents: agentsShown,
       huddleWatches,
       huddleChats,
-      shells,
+      shells: { ...shells, list: shellsShown },
       zones: () => zoneTable.list(),
       flowEdges,
       // As `agent.delete` without force; its reviewers' unsaved work refuses it too when `forceReviewers` is false.
@@ -1283,7 +1346,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         return url;
       },
       dir: join(paths.dataDir, 'crews'),
-      clock: options.clock ?? systemClock,
+      clock,
       changed: (crewId) => late.crewCards?.changed(crewId),
       // Made after the crews: the queue host starts agents the crews hear of.
       queues: {
@@ -1329,9 +1392,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       },
       deliveryOf,
       boardPaused: (boardId) => boards.list().some((board) => board.id === boardId && board.pausedAt !== null),
-      usageHeld: () => (weeklyUsed() ?? 0) >= settings.get().crewUsageHold,
+      usageHeld: roundHeldForUsage,
       pullRequestsRead: (sessionId) => pullRequests.read(sessionId),
-      clock: options.clock ?? systemClock,
+      clock,
       log,
     });
     late.eventsHeldOver = () => eventSubscriptions.retry();
@@ -1363,7 +1426,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         }
       },
       seed: agents.list(),
-      clock: options.clock ?? systemClock,
+      clock,
       log,
     });
     late.heardFinished = (by, heard) => crewFlags.heardFinished(by, heard);
@@ -1393,12 +1456,18 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       void pullRequests.refresh(sessionId);
     });
     const orchestratorHandlers = orchestrators.handlers<SessionSubscriber & BoardConnection>();
+    /** How the board's own starts (a crew's, a drafter's) go through the orchestrator's methods. */
+    const asOrchestrator: Pick<PrefabDraftOptions<SessionSubscriber & BoardConnection>, 'spawn' | 'send' | 'close'> = {
+      spawn: async (params, connection) => orchestratorHandlers['orchestrator.spawn'](keepingPlace(params) as never, connection),
+      send: async (params, connection) => orchestratorHandlers['orchestrator.send'](params as never, connection),
+      close: async (params, connection) => orchestratorHandlers['orchestrator.close'](params as never, connection),
+    };
     // Steps cards: answers sent, and to-dos waited on, are typed at the agent's prompt as a document's edit is.
     const steps = createStepsHost({
       sessions,
       agents,
       shells,
-      call: (method, params) => call(method, params),
+      call,
       place: (sessionId, size) => spotBesideAgent(call, sessionId, size),
       tell: (sessionId, text) => documents.tell(sessionId, text),
       answerAsk: (sessionId, askId, cardId, answers) => asks.sendFromCard(sessionId, askId, cardId, answers),
@@ -1413,11 +1482,11 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       shells,
       db,
       log,
-      call: (method, params) => call(method, params),
+      call,
       placeAgent: (zoneId, start) => placeNewAgent(zoneId, start),
-      // As `agent.delete` without force: the agent's or its helpers' unsaved work refuses it before any goes.
-      close: (sessionId, why) => closer.closeAgent(sessionId, { why, unsaved: 'refuse' }).then(() => {}),
+      close: closeUnlessUnsaved,
       place: (sessionId, size) => topRowSpotFor(call, sessionId, size, () => spotBesideAgent(call, sessionId, size)),
+      starting: rowCards.starting,
       placementTurn,
       jobChanged: (job, removed) => intakeLimits.jobChanged(job, removed),
       heldForUsage: (work) => usagePacing.holds(work),
@@ -1431,7 +1500,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       shells,
       db,
       log,
-      call: (method, params) => call(method, params),
+      call,
       place: (sessionId, size) => spotBesideAgent(call, sessionId, size),
       card: (crewId) => crews.card(crewId),
       crews: () => crews.list(),
@@ -1440,7 +1509,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const simulatorTabs = createSimulatorTabs({
       db,
       log,
-      call: (method, params) => call(method, params),
+      call,
       agent: (sessionId) => agents.get(sessionId),
       shownBy: (id) => simulatorTiles.shownBy(id),
       drove: (udid, driver) => simulators.drove(udid, driver),
@@ -1456,7 +1525,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       placementTurn,
       agent: (sessionId) => agents.get(sessionId),
       on: () => settings.get().placeSimulatorTiles,
-      clock: options.clock ?? systemClock,
+      clock,
       udids: () => simulators.udids(),
     });
     late.simulatorTiles = simulatorTiles;
@@ -1467,7 +1536,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       db,
       images,
       sweeper,
-      call: (method, params) => call(method, params),
+      call,
       place: (sessionId, size) => spotBesideAgent(call, sessionId, size),
       freeSpot: (zoneId, size) => freeSpotIn(call, zoneId, size),
       placementTurn,
@@ -1479,8 +1548,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       sessions,
       agents,
       shells,
-      call: (method, params) => call(method, params),
+      call,
       place: (sessionId, size) => topRowSpotFor(call, sessionId, size, () => spotBesideAgent(call, sessionId, size, ['below'])),
+      starting: rowCards.starting,
       placementTurn,
     });
     late.visibleItems = (list, connection) => todos.visible(crewCards.visible(queueHost.visible(steps.visible(list, connection), connection), connection), connection);
@@ -1510,7 +1580,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const itemOwners = createItemOwners({
       db,
       access: orchestrators.access,
-      call: async (method, params) => handlers[method](params as never, DAEMON_ITSELF) as never,
+      call,
       agents,
       documents,
       log,
@@ -1543,6 +1613,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         late.eventsHeldOver?.();
       },
       pausePreview: (boardId) => boardPause.preview(boardId),
+      held: (boardId) => ({ agents: heldOn(agents.list(), boardId, (agent) => agent.sessionId), shells: heldOn(shells.list(), boardId, (shell) => shell.id) }),
+      removeHeld: (boardId) => holds.finish((id) => (agents.get(id) ?? shells.list().find((shell) => shell.id === id))?.boardId === boardId),
       // The same removals the user's own make, its items let go of first.
       removeZone: (id) => call('zone.remove', { id }),
       removeItem: (id) => call('item.delete', { id }),
@@ -1574,12 +1646,49 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         }
       },
     });
+    // What the user is told of, on each channel they chose. Made once the agents are as the last daemon left them.
+    const notices = createNotices({
+      db,
+      agents: () => agents.list(),
+      agent: (sessionId) => agents.get(sessionId),
+      boards: () => boards.list(),
+      boardShown: () => boards.shown()?.id,
+      settings: () => settings.get(),
+      stall: (sessionId) => agents.stall(sessionId),
+      flows: intakeStore,
+      pullRequests: (sessionId) => ({ own: pullRequests.get(sessionId), trusted: pullRequests.trusted(sessionId) }),
+      viewPullRequest: (ref) => viewPullRequest(ref, { gh }),
+      setSwitches: (switches) => void settings.handlers()['settings.set'](switches, undefined),
+      broadcast,
+      secrets: createChannelSecrets({ credentials: keychainOrFiles('notice-secrets'), log }),
+      post: createPost(noticePost),
+      allowThisMac: noticePost?.allowThisMac,
+      clock,
+      log,
+    });
+    listeners.push((event) => notices.heard(event));
+    merges.hear = notices.pullRequestsRead;
+    merges.roundRead = notices.pullRequestRoundRead;
     const heardSimulators = (event: SimulatorsUpdatedEvent) => {
       simulatorTabs.listed(event.simulators);
       broadcast(event);
     };
     const simulators = createSimulators({ ...(options.simulators ?? overrides.simulators), stillsFolder: join(paths.dataDir, SIMULATOR_STILLS_FOLDER), broadcast: heardSimulators, log });
     const shellHandlers = shells.handlers<SessionSubscriber>();
+    const boardCalls = boards.handlers<SessionSubscriber>();
+    const dissolve = zoneDissolveHandlers<SessionSubscriber>({
+      db,
+      zones: zoneTable,
+      agents,
+      shells,
+      externals: externalSessions,
+      broadcast,
+      removeZone: (id) => leavingZone(id, () => zoneTable.remove(id)),
+      held: holds.holds,
+      removeHeld: (path) => holds.finish((id) => agents.get(id)?.repoRoot === path),
+      removeClone: removeManagedClone,
+      linkedWorktrees,
+    });
     const handlers: RpcHandlers<DaemonMethods, SessionSubscriber & BoardConnection> = {
       'daemon.afterRestart': () => afterRestart,
       'daemon.health': (): DaemonHealth => ({
@@ -1622,17 +1731,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         externalSessions.placeUnsorted();
         return result;
       },
-      ...zoneDissolveHandlers<SessionSubscriber>({
-        db,
-        zones: zoneTable,
-        agents,
-        shells,
-        externals: externalSessions,
-        broadcast,
-        removeZone: (id) => leavingZone(id, () => zoneTable.remove(id)),
-        removeClone: removeManagedClone,
-        linkedWorktrees,
-      }),
+      ...dissolve,
       ...sources.handlers<SessionSubscriber>(),
       ...connectorHandlers(db, broadcast),
       ...flowEdges.handlers<SessionSubscriber>(),
@@ -1669,16 +1768,22 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         return deleted;
       },
       ...viewStateHandlers<SessionSubscriber>(db),
-      ...boards.handlers<SessionSubscriber>(),
+      ...boardCalls,
       ...settings.handlers<SessionSubscriber>(),
+      ...notices.handlers<SessionSubscriber>(),
       ...worktreeCleaner.handlers<SessionSubscriber>(),
-      'chats.search': (params) => chatSearch.search(params.query),
+      'chats.search': async (params) => {
+        const { sessions: found } = await chatSearch.search(params.query);
+        return { sessions: found.filter((session) => !holds.holds(session.sessionId)) };
+      },
       'chats.clearIndex': async () => {
         await chatSearch.clearIndex();
         return { ok: true as const };
       },
       ...roleTemplates.handlers<SessionSubscriber>(),
       ...agentHandlers(agents),
+      // One held behind an Undo is still there for the daemon's own code, which puts no new tile in its place.
+      'agent.list': (_, context) => (context === DAEMON_ITSELF ? agents.list() : agentsShown.list()),
       ...huddleWatchHandlers<SessionSubscriber>(huddleWatches, (sessionId) => agents.get(sessionId)),
       ...huddleChatHandlers<SessionSubscriber>(huddleChats),
       ...boardHandlers<SessionSubscriber & BoardConnection>({
@@ -1703,7 +1808,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       ...layoutHandlers<SessionSubscriber & BoardConnection>({
         db,
         access: orchestrators.access,
-        call: async (method, params) => handlers[method](params as never, DAEMON_ITSELF) as never,
+        // What an agent maps, moves and arranges is the board as it sees it, with no held tile on it.
+        call: async (method, params) =>
+          (method === 'agent.list' ? agentsShown.list() : method === 'shell.list' ? shellsShown() : await call(method, params)) as never,
+        deleted: () => ({ agents: agents.list().filter((agent) => holds.holds(agent.sessionId)), shells: shells.list().filter((shell) => holds.holds(shell.id)) }),
         spawn: async (params, connection) => orchestratorHandlers['orchestrator.spawn'](params as never, connection as SessionSubscriber & BoardConnection),
         close: async (params, connection) => orchestratorHandlers['orchestrator.close'](params as never, connection as SessionSubscriber & BoardConnection),
         capture: captures.request,
@@ -1719,7 +1827,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       ...itemDeleteHandlers<SessionSubscriber & BoardConnection>({
         db,
         access: orchestrators.access,
-        call: async (method, params) => handlers[method](params as never, DAEMON_ITSELF) as never,
+        call,
         removeAsks,
         visible: (list, connection) => late.visibleItems!(list, connection),
       }),
@@ -1730,7 +1838,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       ...prefabs.handlers<SessionSubscriber & BoardConnection>({
         access: orchestrators.access,
         harnessModels,
-        spawn: async (params, connection) => orchestratorHandlers['orchestrator.spawn'](keepingPlace(params) as never, connection),
+        spawn: asOrchestrator.spawn,
         startCrew: (prefab, builder, startedBy, prompt, from) => crews.start(prefab, builder, startedBy, prompt, from)?.id ?? null,
         crewQueue: (queueId, zoneId) => queueHost.crewQueue(queueId, zoneId),
       }),
@@ -1741,9 +1849,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         agents,
         shells,
         broadcast,
-        spawn: async (params, connection) => orchestratorHandlers['orchestrator.spawn'](keepingPlace(params) as never, connection),
-        send: async (params, connection) => orchestratorHandlers['orchestrator.send'](params as never, connection),
-        close: async (params, connection) => orchestratorHandlers['orchestrator.close'](params as never, connection),
+        ...asOrchestrator,
       }),
       ...asks.handlers<SessionSubscriber & BoardConnection>({ sessions, agents, shells }),
       ...intakeHandlers<SessionSubscriber & BoardConnection>({ store: intakeStore, runner: intake, broadcast: (event) => broadcast(event) }),
@@ -1758,11 +1864,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         store: intakeStore,
         runner: intake,
         dry: intakeDry,
-        clock: intakeClock,
+        clock,
         broadcast: (event) => broadcast(event),
-        spawn: async (params, connection) => orchestratorHandlers['orchestrator.spawn'](keepingPlace(params) as never, connection),
-        send: async (params, connection) => orchestratorHandlers['orchestrator.send'](params as never, connection),
-        close: async (params, connection) => orchestratorHandlers['orchestrator.close'](params as never, connection),
+        ...asOrchestrator,
         makeFlowBoard: async (name) => call('boards.create', { name, kind: 'flow' }),
         drafterModel: () => settings.get().flowDrafterModel,
       }),
@@ -1787,14 +1891,55 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         const sessionId = stringParam(p, 'sessionId');
         const force = optionalBooleanParam(p, 'force') === true;
         const keepWorktree = optionalBooleanParam(p, 'keepWorktree') === true;
-        await whiteboards.lettingGo(sessionId, optionalStringsParam(p, 'dropWhiteboards') ?? [], () =>
-          closer.closeAgent(sessionId, {
-            why: "the app's agent.delete",
-            unsaved: force ? 'lose' : 'refuse',
-            ...(keepWorktree ? { keep: { worktree: true, branch: true } } : {}),
-            helpers: force || keepWorktree ? 'as-agent' : 'refuse',
-          }),
-        );
+        const dropWhiteboards = optionalStringsParam(p, 'dropWhiteboards') ?? [];
+        const how: CloseHow = {
+          why: "the app's agent.delete",
+          unsaved: force ? 'lose' : 'refuse',
+          ...(keepWorktree ? { keep: { worktree: true, branch: true } } : {}),
+          helpers: force || keepWorktree ? 'as-agent' : 'refuse',
+        };
+        const remove = () => whiteboards.lettingGo(sessionId, dropWhiteboards, () => closer.closeAgent(sessionId, how));
+        if (optionalBooleanParam(p, 'undoable') === true && agents.get(sessionId)?.ownsWorktree === false) {
+          const going = await closer.check(sessionId, how);
+          // A command in the shell an ended agent's pane dropped into would run on, out of sight, while it is held.
+          const running = await Promise.all(
+            going.map(async ({ sessionId: id, name }) => {
+              const shell = agents.get(id)?.shellSessionId ?? null;
+              const foreground = shell === null ? null : await sessions.foregroundNow(shell);
+              return foreground?.busy === true ? [`${name}'s terminal is running ${programName(foreground)}`] : [];
+            }),
+          );
+          // Asked twice at once, the first to look holds it.
+          const held = holds.undoOf(sessionId);
+          if (held !== undefined) return { undo: held };
+          // Nothing has been hidden or ended yet: the user is asked, and a delete without `undoable` then ends it.
+          const commands = running.flat();
+          if (commands.length > 0) throw new RpcMethodError(AGENT_ERROR.shellBusy, commands.join(', and '));
+          const agent = agents.get(sessionId);
+          const tabs = going.flatMap((each) => tabsOf('agent', each.sessionId));
+          const runs = going.some((each) => agents.get(each.sessionId)?.endedAt === null) || tabs.some((tab) => shellRuns(tab.id));
+          if (agent !== undefined && !runs) {
+            return { undo: holds.hold({ id: sessionId, name: agent.name }, { agents: going, shells: tabs }, async () => agents.get(sessionId) !== undefined && (await remove())) };
+          }
+        }
+        await remove();
+        return null;
+      },
+      'shell.list': (_, context) => (context === DAEMON_ITSELF ? shells.list() : shellsShown()),
+      'shell.delete': async (params, context) => {
+        const p = paramsObject(params);
+        const { shellId, undoable } = { shellId: stringParam(p, 'shellId'), undoable: optionalBooleanParam(p, 'undoable') === true };
+        const remove = async () => shellHandlers['shell.delete']({ shellId }, context);
+        const shell = undoable ? shells.list().find((each) => each.id === shellId && each.owner === null) : undefined;
+        if (shell === undefined) return remove();
+        const held = holds.undoOf(shellId);
+        if (held !== undefined) return { undo: held };
+        const tiles = [shell, ...tabsOf('shell', shellId)];
+        if (tiles.some((tile) => shellRuns(tile.id))) return remove();
+        return { undo: holds.hold({ id: shellId, name: shell.name }, { agents: [], shells: tiles }, async () => shells.list().some((each) => each.id === shellId) && (await remove())) };
+      },
+      'tile.undoDelete': (params) => {
+        holds.undo(stringParam(paramsObject(params), 'undo'));
         return null;
       },
       ...reviews.handlers<SessionSubscriber>(),
@@ -1878,11 +2023,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
 
     // A tile the user puts down in a zone with a rule leaves the rule, placed by hand; the daemon's own moves never do.
     Object.assign(handlers, markingHandMoves(handlers, zoneTable));
-    const call: DaemonCall = async (method, params) => handlers[method](params as never, DAEMON_ITSELF) as never;
-    late.call = call;
+    late.handlers = handlers;
     late.boardHidden = boards.hidden;
     // A zone with a layout rule is laid out by it again whenever what it holds changes.
-    const zoneRules = createZoneRules({ call, zones: zoneTable, clock: options.clock ?? systemClock, log });
+    const zoneRules = createZoneRules({ call, zones: zoneTable, clock, log });
     listeners.push((event) => zoneRules.onEvent(event));
     // A zone's flows go with it, by cascade: the engine lets go of their steps, which may be paying for a model.
     // A deleted flow's webhook sources let go of their secrets in the keychain.
@@ -1924,42 +2068,36 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     /** The plan cards on the board of the agent `sessionId`'s plans. */
     const planCards = async (sessionId: string) =>
       (await call('item.list', { allBoards: true })).filter((item) => item.kind === 'plan' && (item.data as unknown as PlanCardData).agent.sessionId === sessionId);
-    // A document shown on the board is a card beside its agent's tile, joined to it; one card for each document, the
-    // check and the making one step for each document, so two shows at once make one card.
+    // One card of its kind for each `id`, beside its agent's tile: the check and the making are one step for each, so
+    // two shows at once make one card.
     const addingCards = new Set<string>();
-    async function addDocumentCard(document: DocumentSummary): Promise<void> {
-      if (addingCards.has(document.id)) return;
-      addingCards.add(document.id);
+    async function addCardOnce(kind: 'document' | 'plan', id: string, sessionId: string, size: { width: number; height: number }, shown: () => Promise<BoardItem[]>, dataOf: (agent: Agent) => DocumentCardData | PlanCardData | null): Promise<void> {
+      const key = `${kind}:${id}`;
+      if (addingCards.has(key)) return;
+      addingCards.add(key);
       try {
-        if ((await documentCards((data) => data.documentId === document.id)).length > 0) return;
-        const agent = agents.get(document.sessionId);
-        if (agent === undefined) return;
-        const size = DOCUMENT_CARD_SIZE;
-        const spot = (await spotBesideAgent(call, agent.sessionId, size)) ?? { zoneId: agent.zoneId, x: 0, y: 0, boardId: agent.boardId };
-        const data: DocumentCardData = { documentId: document.id, agent: agentNoteAuthor(agent), title: document.title, format: document.format, collapsed: false };
-        await call('item.create', { kind: 'document', ...spot, ...size, data: { ...data } });
+        if ((await shown()).length > 0) return;
+        const agent = agents.get(sessionId);
+        const data = agent === undefined ? null : dataOf(agent);
+        if (agent === undefined || data === null) return;
+        const spot = (await spotBesideAgent(call, sessionId, size)) ?? zoneCorner(agent);
+        await call('item.create', { kind, ...spot, ...size, data: { ...data } });
       } finally {
-        addingCards.delete(document.id);
+        addingCards.delete(key);
       }
     }
+    // A document shown on the board is a card beside its agent's tile, joined to it; one card for each document.
+    async function addDocumentCard({ id, sessionId, title, format }: DocumentSummary): Promise<void> {
+      const shown = () => documentCards((data) => data.documentId === id);
+      await addCardOnce('document', id, sessionId, DOCUMENT_CARD_SIZE, shown, (agent) => ({ documentId: id, agent: agentNoteAuthor(agent), title, format, collapsed: false }));
+    }
     // A plan shown on the board is one card for the agent, beside its tile, showing its latest plan: a later version
-    // updates it in place. Made one at a time for each agent, as a document's is.
-    const addingPlanCards = new Set<string>();
+    // updates it in place.
     async function addPlanCard(sessionId: string): Promise<void> {
-      if (addingPlanCards.has(sessionId)) return;
-      addingPlanCards.add(sessionId);
-      try {
-        if ((await planCards(sessionId)).length > 0) return;
-        const agent = agents.get(sessionId);
+      await addCardOnce('plan', sessionId, sessionId, PLAN_CARD_SIZE, () => planCards(sessionId), (agent) => {
         const plan = asks.latestPlan(sessionId);
-        if (agent === undefined || plan === null) return;
-        const size = PLAN_CARD_SIZE;
-        const spot = (await spotBesideAgent(call, sessionId, size)) ?? { zoneId: agent.zoneId, x: 0, y: 0, boardId: agent.boardId };
-        const data: PlanCardData = { agent: agentNoteAuthor(agent), title: plan.title };
-        await call('item.create', { kind: 'plan', ...spot, ...size, data: { ...data } });
-      } finally {
-        addingPlanCards.delete(sessionId);
-      }
+        return plan === null ? null : { agent: agentNoteAuthor(agent), title: plan.title };
+      });
     }
     // An agent's document and plan cards go with it, as its documents and plans do.
     async function removeDocumentCards(sessionId: string): Promise<void> {
@@ -2035,31 +2173,32 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     let resolveClosed!: (exit: DaemonExit) => void;
     const closed = new Promise<DaemonExit>((resolve) => (resolveClosed = resolve));
     let shuttingDown: Promise<void> | undefined;
+    const atMost5s = (work: Promise<unknown>) => Promise.race([work, new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
     const shutdown = (reason: DaemonExit['reason']): Promise<void> =>
       (shuttingDown ??= (async () => {
         log(`shutting down (${reason})`);
         clearInterval(idleTimer);
         restartPassStopping = true;
-        // A board deleted with an Undo still to run out goes now, before the clients do, so it is not back at the next start.
-        await Promise.race([boards.close(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
+        // What was deleted with an Undo still to run out goes now, before the clients do, so it is not back at the next start.
+        await atMost5s(holds.finish().then(() => boards.close()));
         // The start's pass resumes nothing more, and the one it is resuming is up before the sessions are killed, so
         // none is left running past them. Bounded: a resume that hangs doesn't hold the daemon up.
-        await Promise.race([afterRestart, new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
+        await atMost5s(afterRestart);
         // External hooks go back to doing nothing, without even starting the app.
         removeExternalHookFile(externalHookFile, externalToken);
-        externalSessions.stop();
         orchestrators.close();
         // Its agents stop as the daemon does, which no crew should take for news.
         crews.close();
         crewFlags.close();
         eventSubscriptions.close();
+        notices.close();
         crewCards.close();
         simulatorTiles.close();
         pullRequests.stop();
         keptReviews.close();
         huddleWatches.stop();
         // A removal under way finishes, within bounds, so its tile is marked as cleaned up.
-        await Promise.race([worktreeCleaner.stop(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
+        await atMost5s(worktreeCleaner.stop());
         flowEdges.stop();
         zoneRules.stop();
         conditionShell.stop();
@@ -2068,16 +2207,16 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         clocks.close();
         intakeClockSources.stop();
         // A poll under way puts nothing more once stopped; it is waited for (bounded, as gh may hang) before the flows stop.
-        await Promise.race([intakePolls.stop(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
+        await atMost5s(intakePolls.stop());
         // An item in the middle of a step goes on from there at the next start. Bounded, as an outcome may hang.
-        await Promise.race([intake.stop(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
+        await atMost5s(intake.stop());
         // After the flows: a step they take as they stop reads nothing once the database is closed.
         intakeLive.stop();
         usage.close();
         usagePacing.stop();
         // The stream host is a child of the daemon's: stopped by its PID, not left to find its stdin closed. Bounded,
         // as a child stuck in a native call may not exit even on SIGKILL; its stdin closing ends it once it can.
-        await Promise.race([simulators.stop(), new Promise((resolve) => setTimeout(resolve, 5000).unref())]);
+        await atMost5s(simulators.stop());
         stopFollowingTimeZone();
         // A clone the daemon can't see through is cancelled, and its zone and folder go with it.
         await sources.close();
@@ -2095,6 +2234,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         agents.close();
         chatIndex.close();
         db!.close();
+        stopKeepingCopies?.();
         releaseLock();
         resolveClosed({ reason });
       })());
@@ -2107,7 +2247,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       missingSince = isMissing(paths.dataDir) ? (missingSince ?? Date.now()) : undefined;
       if (missingSince !== undefined && Date.now() - missingSince >= dataDirGraceMs) {
         void shutdown('data-dir-removed');
-      } else if (clients.size > 0 || countLiveSessions() > 0 || schedules.hasEnabled() || intakeClockSources.hasPlanned() || sources.busy()) {
+      } else if (clients.size > 0 || countLiveSessions() > 0 || schedules.hasEnabled() || intakeClockSources.hasPlanned() || sources.busy() || notices.busy()) {
         idleSince = undefined;
       } else if (idleSince === undefined) {
         idleSince = Date.now();
@@ -2121,9 +2261,9 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     const startedWith = { sessions: countLiveSessions(), waiting: agents.list().filter((agent) => waitsForYou(agent, settings.get().needsYouShows)).length };
     return { socketPath: paths.socket, hookPort, closed, startedWith, methods: Object.keys(handlers).sort(), stop: () => shutdown('stopped') };
   } catch (error) {
-    external?.stop();
     await ingress?.close();
     db?.close();
+    stopKeepingCopies?.();
     releaseLock();
     throw error;
   }

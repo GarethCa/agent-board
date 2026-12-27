@@ -1,12 +1,11 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
 import { drag, nodeRect, settledBox } from './board-helpers.ts';
-import { agents, launch, sessionWindow, setClickOpens, spawnAgent, tile, tileAction, windowKey } from './agent-helpers.ts';
+import { agents, expandedTile, launch, sessionWindow, setClickOpens, spawnAgent, tile, tileAction, windowKey } from './agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { clickClosing } from './windows.ts';
 
-const expandedTile = (page: Page) => page.getByTestId('expanded-tile');
 /** The board node the expanded tile is drawn in. */
 const expandedNode = (page: Page) => page.locator('.react-flow__node').filter({ has: expandedTile(page) });
 
@@ -43,9 +42,26 @@ const menuCommandW = (app: ElectronApplication, click = false) =>
     return item?.label ?? 'none';
   }, click);
 
+/** Starts the agents 'Pick a database' and 'Tidy the docs' in a zone on `repo`, pins the first's tile expanded, and returns where it stands. */
+async function pinBesideAnother(app: ElectronApplication, window: Page, repo: string) {
+  await setClickOpens(window, 'Expand in place');
+  await pickFolderNext(app, repo);
+  await browseForZone(window);
+  await expect(window.getByTestId('zone')).toHaveCount(1);
+  await spawnAgent(window, 'monorepo', 'Pick a database');
+  await spawnAgent(window, 'monorepo', 'Tidy the docs');
+  const pinnedTile = tile(window).filter({ hasText: 'Pick a database' });
+  await expect(pinnedTile).toHaveAttribute('data-state', 'waiting');
+  await tileAction(pinnedTile, 'Keep open', 'Board');
+  await expect(expandedTile(window)).toHaveAttribute('data-pinned', 'true');
+  await window.getByRole('button', { name: 'Fit View' }).click();
+  await settledBox(expandedNode(window));
+  return nodeRect(expandedNode(window));
+}
+
 // An agent pinned expanded stays open where it is, at its size, through everything that would fold or move it,
-// a restart too; only Unpin, then Collapse, folds it.
-test('an agent pinned expanded stays open at its place and size through Esc, a drag, Arrange, its session window and a restart; Unpin, then Collapse, folds it', async () => {
+// a restart too; only Unpin, then ×, folds it.
+test('an agent pinned expanded stays open at its place and size through Esc, a drag, Arrange and a restart; Unpin, then ×, folds it', async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   let { app, window } = await launch(dataDir, env);
@@ -58,14 +74,14 @@ test('an agent pinned expanded stays open at its place and size through Esc, a d
     await expect(tile(window)).toHaveAttribute('data-state', 'waiting');
 
     // Pinned from its compact tile's ⋯, it expands at once, and the daemon keeps the pin.
-    await tileAction(tile(window), 'Keep open', 'Arrange');
+    await tileAction(tile(window), 'Keep open', 'Board');
     await expect(expandedTile(window)).toHaveAttribute('data-pinned', 'true');
     await expect.poll(async () => (await agents(window))[0]!.pinnedExpanded).toBe(true);
-    // Its header has its pin, shown on, where Collapse was: Unpin. Its window buttons work as on any tile.
+    // Its header has its pin, shown on, where × was: Unpin. Its window buttons work as on any tile.
     const head = () => expandedTile(window).locator('.expanded-tile-head');
     await expect(head().getByRole('button', { name: 'Unpin' })).toBeVisible();
     await expect(head().getByRole('button', { name: 'Keep open' })).toHaveCount(0);
-    await expect(head().getByRole('button', { name: 'Collapse', exact: true })).toHaveCount(0);
+    await expect(head().getByRole('button', { name: 'Back to its tile' })).toHaveCount(0);
     await expect(head().getByRole('button', { name: 'Maximise' })).toBeEnabled();
     await expect(head().getByRole('button', { name: 'Pop out' })).toBeEnabled();
     // No resize handles: it keeps its size.
@@ -83,32 +99,11 @@ test('an agent pinned expanded stays open at its place and size through Esc, a d
     await drag(window, { x: fill.x + fill.width / 2, y: fill.y + fill.height / 2 }, { x: fill.x + fill.width / 2 + 160, y: fill.y + 120 }, { steps: 8 });
     expect(await nodeRect(expandedNode(window))).toEqual(at);
 
-    // Arrange the board goes round it.
+    // Tidy the board goes round it.
     await window.locator('.react-flow__pane').click({ button: 'right', position: { x: 20, y: 700 } });
-    await window.getByRole('menuitem', { name: 'Arrange the board' }).click();
+    await window.getByRole('menuitem', { name: 'Tidy the board' }).click();
     await expect(expandedTile(window)).toHaveCount(1);
     await expect.poll(() => nodeRect(expandedNode(window))).toEqual(at);
-
-    // Maximise opens its session window, which has the session; closed with its –, the tile is back, pinned, where it was.
-    await head().getByRole('button', { name: 'Maximise' }).click();
-    await expect(sessionWindow(window)).toHaveCount(1);
-    await expect(expandedTile(window)).toHaveCount(0);
-    await expect.poll(async () => (await agents(window))[0]!.pinnedExpanded).toBe(true);
-    await sessionWindow(window).locator('.session-window-head').getByTestId('back-to-tile').click();
-    await expect(sessionWindow(window)).toHaveCount(0);
-    await expect(expandedTile(window)).toHaveAttribute('data-pinned', 'true');
-    await expect.poll(() => nodeRect(expandedNode(window))).toEqual(at);
-
-    // Under the pop-up's setting, ⤢ opens its pop-up instead; back from it, the tile is pinned where it was.
-    await setClickOpens(window, 'Pop-up');
-    await head().getByRole('button', { name: 'Open the pop-up' }).click();
-    await expect(window.getByTestId('agent-popup')).toBeVisible();
-    await expect(expandedTile(window)).toHaveCount(0);
-    await window.getByTestId('agent-popup').getByRole('button', { name: 'Back to its tile' }).click();
-    await expect(window.getByTestId('agent-popup')).toHaveCount(0);
-    await expect(expandedTile(window)).toHaveAttribute('data-pinned', 'true');
-    await expect.poll(() => nodeRect(expandedNode(window))).toEqual(at);
-    await setClickOpens(window, 'Expand in place');
 
     // After a restart it is expanded again, at the same place and size.
     await app.close();
@@ -116,11 +111,11 @@ test('an agent pinned expanded stays open at its place and size through Esc, a d
     await expect(expandedTile(window)).toHaveAttribute('data-pinned', 'true');
     await expect.poll(() => nodeRect(expandedNode(window))).toEqual(at);
 
-    // Unpin, then Collapse, folds it.
+    // Unpin, then ×, folds it.
     await head().getByRole('button', { name: 'Unpin' }).click();
     await expect.poll(async () => (await agents(window))[0]!.pinnedExpanded).toBe(false);
     await expect(head().getByRole('button', { name: 'Maximise' })).toBeEnabled();
-    await head().getByRole('button', { name: 'Collapse', exact: true }).click();
+    await head().getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expandedTile(window)).toHaveCount(0);
     await expect(tile(window)).toHaveCount(1);
   } finally {
@@ -139,19 +134,7 @@ test('a pinned tile is back at its place and size however its full screen is lef
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
   try {
-    await setClickOpens(window, 'Expand in place');
-    await pickFolderNext(app, repo);
-    await browseForZone(window);
-    await expect(window.getByTestId('zone')).toHaveCount(1);
-    await spawnAgent(window, 'monorepo', 'Pick a database');
-    await spawnAgent(window, 'monorepo', 'Tidy the docs');
-    const pinnedTile = tile(window).filter({ hasText: 'Pick a database' });
-    await expect(pinnedTile).toHaveAttribute('data-state', 'waiting');
-    await tileAction(pinnedTile, 'Keep open', 'Arrange');
-    await expect(expandedTile(window)).toHaveAttribute('data-pinned', 'true');
-    await window.getByRole('button', { name: 'Fit View' }).click();
-    await settledBox(expandedNode(window));
-    const at = await nodeRect(expandedNode(window));
+    const at = await pinBesideAnother(app, window, repo);
     const head = () => expandedTile(window).locator('.expanded-tile-head');
     const shown = () => sessionWindow(window).filter({ hasText: 'Pick a database' });
 
@@ -183,9 +166,9 @@ test('a pinned tile is back at its place and size however its full screen is lef
     await expect(shown()).toHaveCount(0);
     await isBack();
 
-    // Its close button, and its – back to the tile.
+    // Its × back to the tile, by its name and by its place in the header.
     await goIn();
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await isBack();
     await goIn();
     await sessionWindow(window).locator('.session-window-head').getByTestId('back-to-tile').click();
@@ -203,7 +186,7 @@ test('a pinned tile is back at its place and size however its full screen is lef
     await window.keyboard.press(windowKey('Enter'));
     await expect(sessionWindow(window).getByRole('heading')).toHaveText('Tidy the docs');
     await isBack();
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
 
     // Popped out, then closed; popped out, back to the board, then left with a click on the board.
@@ -220,13 +203,21 @@ test('a pinned tile is back at its place and size however its full screen is lef
     await clickBoard();
     await isBack();
 
-    // Its pop-up, left with Esc from its header (its terminal, where the focus starts, keeps Esc for the agent).
+    // Under the pop-up's setting, ⤢ opens its pop-up instead: left with Esc from its header (its terminal, where the
+    // focus starts, keeps Esc for the agent), and with its × back to the tile.
     await setClickOpens(window, 'Pop-up');
-    await head().getByRole('button', { name: 'Open the pop-up' }).click();
-    await expect(window.getByTestId('agent-popup')).toBeVisible();
-    await expect(expandedTile(window)).toHaveCount(0);
+    const openPopup = async () => {
+      await head().getByRole('button', { name: 'Open the pop-up' }).click();
+      await expect(window.getByTestId('agent-popup')).toBeVisible();
+      await expect(expandedTile(window)).toHaveCount(0);
+    };
+    await openPopup();
     await window.getByTestId('agent-popup').locator('.session-window-head-fill').first().click();
     await window.keyboard.press('Escape');
+    await expect(window.getByTestId('agent-popup')).toHaveCount(0);
+    await isBack();
+    await openPopup();
+    await window.getByTestId('agent-popup').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(window.getByTestId('agent-popup')).toHaveCount(0);
     await isBack();
     // Still pinned in the daemon, the other agent left compact.
@@ -247,20 +238,9 @@ test('⌘K to a pinned agent from another agent\'s full screen or pop-up, then a
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
   try {
-    await setClickOpens(window, 'Expand in place');
-    await pickFolderNext(app, repo);
-    await browseForZone(window);
-    await expect(window.getByTestId('zone')).toHaveCount(1);
-    await spawnAgent(window, 'monorepo', 'Pick a database');
-    await spawnAgent(window, 'monorepo', 'Tidy the docs');
-    const pinnedTile = tile(window).filter({ hasText: 'Pick a database' });
-    await expect(pinnedTile).toHaveAttribute('data-state', 'waiting');
-    await tileAction(pinnedTile, 'Keep open', 'Arrange');
-    await expect(expandedTile(window)).toHaveAttribute('data-pinned', 'true');
-    await window.getByRole('button', { name: 'Fit View' }).click();
-    await settledBox(expandedNode(window));
-    const at = await nodeRect(expandedNode(window));
+    const at = await pinBesideAnother(app, window, repo);
     const pinnedId = (await agents(window)).find((agent) => agent.pinnedExpanded)!.sessionId;
+    const pinnedTile = tile(window).filter({ hasText: 'Pick a database' });
     const otherTile = tile(window).filter({ hasText: 'Tidy the docs' });
     const popup = () => window.getByTestId('agent-popup');
     const popupOf = (name: string) => window.getByRole('dialog', { name: `${name}, pop-up` });

@@ -12,7 +12,7 @@ test('Delete zone asks, ⌘Z brings the group back as it was with its tiles in i
     const [made] = await zones(page);
     await page.evaluate((id) => window.agentBoard.zones.setLook(id, { fillOpacity: 12 }), made!.id);
     await zoneNamed(page, 'G1').getByRole('button', { name: 'New shell in zone' }).click();
-    await page.getByRole('button', { name: 'Close session window' }).click();
+    await page.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     const shell = page.getByTestId('shell-tile');
     await expect(shell).toHaveCount(1);
     const [before] = await zones(page);
@@ -85,7 +85,7 @@ test('an empty group asks too, and ⌘Z brings it back', async () => {
   }
 });
 
-test('undoing a delete brings back an agent tile, the default repo and the connectors on the group; a group with only a connector asks too', async () => {
+test('undoing a delete brings back an agent tile, the default repo and the connectors on the group', async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window: page } = await launch(dataDir, env);

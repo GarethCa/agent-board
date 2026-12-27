@@ -80,7 +80,7 @@ export function tileStepAction(state: Extract<BoardState, { type: 'tile' }>, mar
 }
 
 /**
- * How a Clean up of `zone` goes: on Spine, the daemon gathers its notes, folds its finished tickets into the Done line
+ * How a tidy of `zone` goes: on Spine, the daemon gathers its notes, folds its finished tickets into the Done line
  * and lays its bands out afresh (`cleanUp`); on Free with no rule, the board tidies it into rows itself (`rows`); in
  * clusters, what the user placed in them is let go, for them to be laid out afresh (`clusters`); otherwise nothing, as
  * its shelves or rule lay it out.
@@ -92,14 +92,14 @@ export function zoneTidy(zone: Pick<Zone, 'layoutMode' | 'layoutRule'>): { kind:
   return zone.layoutRule === 'off' ? { kind: 'rows' } : undefined;
 }
 
-/** What the toast says once a Clean up is done: "Cleaned up Crew · 3 moved · 1 to Done". */
-export const cleanUpMessage = (zoneName: string, moved: number, done: number): string => `Cleaned up ${zoneName} · ${moved} moved · ${done} to Done`;
+/** What the toast says once a zone is tidied: "Tidied Crew · 3 moved · 1 to Done". */
+export const cleanUpMessage = (zoneName: string, moved: number, done: number): string => `Tidied ${zoneName} · ${moved} moved · ${done} to Done`;
 
 /** What the toast says after a ticket is moved to a zone's Done line by hand. */
 export const movedToDoneMessage = (zoneName: string): string => `Moved to ${zoneName}'s Done line`;
 
 /**
- * The patch that marks an item the user dragged as placed by hand, which an arrange (and a Spine zone's Clean up) then
+ * The patch that marks an item the user dragged as placed by hand, which an arrange (and a Spine zone's tidy) then
  * leaves where it is; nothing for one marked already, or of a kind an arrange never places.
  */
 export const placedByHandPatch = (item: BoardItem): { data: { placedByHand: true } } | Record<string, never> =>

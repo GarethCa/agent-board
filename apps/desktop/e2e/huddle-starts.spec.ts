@@ -1,22 +1,11 @@
-import { expect, type Page } from '@playwright/test';
-import { launch, SHELL_ENV, TURN_MS } from './agent-helpers.ts';
+import { expect } from '@playwright/test';
+import { agents, launch, SHELL_ENV, TURN_MS } from './agent-helpers.ts';
 import { removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
+import { addRepoZone } from './huddle-helpers.ts';
 
 // What a huddle starts goes inside it: its chat's starts, by the agent tool and by `agent-board new`, are its
 // helpers, on its own board, not tiles on the main board.
-
-/** Adds `repo` as a zone on the main board. */
-const addZone = (window: Page, repo: string) =>
-  window.evaluate(async (path) => {
-    const result = await globalThis.window.agentBoard.zones.addFolder(path, { x: 0, y: 0, width: 1600, height: 900, color: '#4c6ef5' });
-    if (result.status !== 'added') throw new Error(result.message);
-    return result.zone;
-  }, repo);
-
-/** Each agent's name, whether it is a huddle's chat, and the huddle it is a helper of. */
-const agents = (window: Page) =>
-  window.evaluate(async () => (await globalThis.window.agentBoard.agents.list()).map(({ sessionId, name, huddleChat, huddle }) => ({ sessionId, name, huddleChat, huddle })));
 
 test("an agent a huddle's chat starts, by the agent tool or the CLI, is its helper and shows on the huddle's own board", async () => {
   test.setTimeout(120_000);
@@ -24,7 +13,7 @@ test("an agent a huddle's chat starts, by the agent tool or the CLI, is its help
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, { ...env, ...SHELL_ENV });
   try {
-    const zone = await addZone(window, repo);
+    const zone = await addRepoZone(window, repo);
     // A huddle whose chat starts `worker one` with the agent tool and `worker two` with `agent-board new`.
     const chat = await window.evaluate(async (zoneId) => {
       const result = await globalThis.window.agentBoard.agents.spawn({ zoneId, prompt: 'Lead two: Fix the flaky test', huddleChat: true, cols: 100, rows: 30 });

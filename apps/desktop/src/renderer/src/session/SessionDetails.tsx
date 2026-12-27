@@ -13,9 +13,9 @@ import { sessionControls, type Control, type ControlId } from './controls';
 import { useDetailsWidth } from './DetailsHandle';
 import { CONTROL_ICONS, PANE_ICONS, SectionIcon, type SectionId } from './details-icons';
 import { paneLabel } from '../board/rename';
-import { tildify } from '@agent-board/daemon/text-words';
+import { plural, tildify } from '@agent-board/daemon/text-words';
 import { useLiveFolder } from './live-folder';
-import { panesLabel } from './panes';
+import { useHomeDir } from './use-home-dir';
 
 export interface SessionDetailsProps {
   /** The session the controls act on; none while a shell tile is still being listed. */
@@ -92,7 +92,6 @@ export function SessionDetails(props: SessionDetailsProps) {
           ))}
         {external && (
           <>
-            {fact('status', 'Status file')}
             {fact('worktree', 'Folder')}
             {fact('subagents', subagentsLabel(external))}
           </>
@@ -149,15 +148,6 @@ export function SessionDetails(props: SessionDetailsProps) {
   );
 }
 
-/** The home folder, for writing paths with `~`; undefined until the daemon says. */
-export function useHomeDir(): string | undefined {
-  const [home, setHome] = useState<string>();
-  useEffect(() => {
-    window.agentBoard.daemonHealth().then((health) => setHome(health.homeDir), () => {});
-  }, []);
-  return home;
-}
-
 /** The focused pane's folder now, following `cd` and the focus. Copyable, and opens in the file manager. */
 function LiveFolder({
   sessionId,
@@ -204,7 +194,7 @@ function LiveFolder({
   );
 }
 
-/** An external session's details: what its hooks and status file told the board. */
+/** An external session's details: what its hooks told the board. */
 function ExternalSections({
   session,
   sectionProps,
@@ -212,22 +202,8 @@ function ExternalSections({
   session: ExternalSession;
   sectionProps(id: SectionId): { open?: boolean; onOpenChange?(open: boolean): void };
 }) {
-  const { status } = session;
   return (
     <>
-      <Section label="Status file" icon={<SectionIcon id="status" />} meta={status?.state ?? 'None'} {...sectionProps('status')}>
-        {status === null ? (
-          <Hint>Its worktree has no status file from this session.</Hint>
-        ) : (
-          <>
-            <p className="details-message" data-testid="details-status">
-              {status.summary}
-            </p>
-            {status.handover && <p className="details-mono details-soft">handover {status.handover}</p>}
-            {status.reviewDoc && <p className="details-mono details-soft">review {status.reviewDoc}</p>}
-          </>
-        )}
-      </Section>
       <Section label="First prompt">{session.description ? <p className="details-message">{session.description}</p> : <Hint>Not seen yet.</Hint>}</Section>
       <Section label="Folder" icon={<SectionIcon id="worktree" />} {...sectionProps('worktree')}>
         {session.branch !== null && <p className="details-mono details-branch">{session.branch}</p>}
@@ -272,7 +248,7 @@ function ControlButton({ control, busy, onClick }: { control: Control; busy: boo
   );
 }
 
-const paneCount = (layout: Shell['layout'] | undefined) => panesLabel(layout === undefined ? 1 : paneIds(layout).length);
+const paneCount = (layout: Shell['layout'] | undefined) => plural(layout === undefined ? 1 : paneIds(layout).length, 'pane');
 
 function subagentsLabel(session: Pick<ExternalSession, 'subagents'>): string {
   return session.subagents.length === 0 ? 'Subagents: none' : `Subagents: ${session.subagents.length}`;

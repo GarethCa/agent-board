@@ -173,7 +173,7 @@ export function QueueHandOnGallery() {
         <div style={card} data-testid="queue-gallery-idle">
           <QueueCardView title="web jobs" scope="Zone · web" zoneName="web" audience="agents" jobs={WAITING} onAdd={noop} onOpen={noop} onDrain={noop} />
         </div>
-        {/* Room above the tile for what stands on it (a Character, under the Simplified design), as the board gives it. */}
+        {/* Room above the tile for what stands on it, as the board gives it. */}
         <div className="listcard-gallery-tile" data-testid="queue-gallery-ticket">
           <div style={AGENT_TILE_SIZE}>
             <TakenJobsContext value={HELD}>

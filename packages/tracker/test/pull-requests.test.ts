@@ -19,6 +19,13 @@ const pr = (fields: Partial<FakeGitHubPullRequest> & Pick<FakeGitHubPullRequest,
   ...fields,
 });
 
+/** A fake GitHub holding `pullRequests`, gone with the test. */
+const fakeWith = (pullRequests: FakeGitHubPullRequest[]) => {
+  const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests });
+  onTestFinished(github.dispose);
+  return github;
+};
+
 describe('checksState', () => {
   it('is none without checks, and passing when every check passed or was skipped', () => {
     expect(checksState([])).toBe('none');
@@ -52,12 +59,6 @@ function repoWithRemotes(remotes: Record<string, string>): string {
 
 describe('listPullRequests', () => {
   const branch = 'gh-34-fix-the-login-redirect';
-  const fakeWith = (pullRequests: FakeGitHubPullRequest[]) => {
-    const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests });
-    onTestFinished(github.dispose);
-    return github;
-  };
-
   it("lists the branch's pull requests in the given repo, with their state and checks", async () => {
     const github = fakeWith([
       pr({ number: 41, isDraft: true, statusCheckRollup: [checkRun('IN_PROGRESS')] }),
@@ -125,8 +126,7 @@ describe('findOwnOpenPullRequest', () => {
   const branch = 'gh-34-fix-the-login-redirect';
   const pushed = 'a'.repeat(40);
   const find = (pullRequests: FakeGitHubPullRequest[]) => {
-    const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests });
-    onTestFinished(github.dispose);
+    const github = fakeWith(pullRequests);
     return findOwnOpenPullRequest(branch, pushed, { gh: github.gh, cwd: repoWithRemotes({}), repo: 'acme/app' });
   };
 
@@ -150,12 +150,6 @@ describe('findOwnOpenPullRequest', () => {
 });
 
 describe('listOpenPullRequests', () => {
-  const fakeWith = (pullRequests: FakeGitHubPullRequest[]) => {
-    const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests });
-    onTestFinished(github.dispose);
-    return github;
-  };
-
   it('lists the open pull requests of the repo gh infers, anyone’s, marking those whose review is asked of the viewer', async () => {
     const github = fakeWith([
       pr({ number: 44, author: 'hubot', headRefName: 'fix-login', reviewRequests: [{ login: 'octocat' }] }),
@@ -181,11 +175,6 @@ describe('listOpenPullRequests', () => {
 
 describe('findPushedPullRequests', () => {
   const sha = 'c'.repeat(40);
-  const fakeWith = (pullRequests: FakeGitHubPullRequest[]) => {
-    const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests });
-    onTestFinished(github.dispose);
-    return github;
-  };
   const numbers = (found: { number: number }[]) => found.map((p) => p.number);
   const asked = (github: ReturnType<typeof fakeWith>) => github.calls().map((call) => call.args.slice(4, 6).join(' '));
 
@@ -241,8 +230,7 @@ describe('findPushedPullRequests', () => {
 
 describe('mergePullRequest', () => {
   it('squash-merges the pull request in the given repo', async () => {
-    const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [pr({ number: 41 })] });
-    onTestFinished(github.dispose);
+    const github = fakeWith([pr({ number: 41 })]);
     const cwd = repoWithRemotes({});
 
     await mergePullRequest(41, { gh: github.gh, cwd, repo: 'acme/app' });
@@ -253,8 +241,7 @@ describe('mergePullRequest', () => {
   });
 
   it('only merges while the head is the given commit', async () => {
-    const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [pr({ number: 41, headRefOid: 'b'.repeat(40) })] });
-    onTestFinished(github.dispose);
+    const github = fakeWith([pr({ number: 41, headRefOid: 'b'.repeat(40) })]);
     const cwd = repoWithRemotes({});
 
     await expect(mergePullRequest(41, { gh: github.gh, cwd, repo: 'acme/app', headCommit: 'a'.repeat(40) })).rejects.toMatchObject({
@@ -268,8 +255,7 @@ describe('mergePullRequest', () => {
   });
 
   it("fails as gh does for a pull request that isn't open", async () => {
-    const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [pr({ number: 41, state: 'MERGED' })] });
-    onTestFinished(github.dispose);
+    const github = fakeWith([pr({ number: 41, state: 'MERGED' })]);
 
     await expect(mergePullRequest(41, { gh: github.gh, cwd: repoWithRemotes({}), repo: 'acme/app' })).rejects.toMatchObject({
       message: expect.stringContaining('was already merged'),
@@ -279,8 +265,7 @@ describe('mergePullRequest', () => {
 
 describe('viewPullRequest', () => {
   it('reads one pull request by its repo and number, and takes one GitHub has no such of as none', async () => {
-    const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [pr({ number: 12, state: 'MERGED' })] });
-    onTestFinished(github.dispose);
+    const github = fakeWith([pr({ number: 12, state: 'MERGED' })]);
     expect(await viewPullRequest({ repo: 'Acme/App', number: 12 }, { gh: github.gh })).toMatchObject({ number: 12, state: 'merged', url: 'https://github.com/acme/app/pull/12' });
     expect(await viewPullRequest({ repo: 'acme/app', number: 13 }, { gh: github.gh })).toBeUndefined();
     expect(await viewPullRequest({ repo: 'acme/nothing', number: 1 }, { gh: github.gh })).toBeUndefined();

@@ -1,7 +1,9 @@
 import { isObject } from './json.ts';
-import type { ChatEntry, Harness, ShellEnd } from './protocol.ts';
+import type { ChatEntry, Harness, ShellEnd, WorkflowEnd } from './protocol.ts';
 import { onlyPasted, readSender } from './sender-marker.ts';
 import type { ShellOutputFile } from './shell-output.ts';
+import { plannedPhases, workflowLaunch, WORKFLOW_TOOL } from './workflow-launch.ts';
+import type { WorkflowRunFolder } from './workflow-run.ts';
 
 /**
  * Versioned adapters from each harness's transcript to chat entries (ADR-0004). Both formats are internal to
@@ -39,6 +41,8 @@ export interface TranscriptParser {
   readonly notice: string | undefined;
   /** Where each shell a call left running writes its output, by the call's id, as Claude's result says: not checked. */
   readonly shellOutputs: ReadonlyMap<string, ShellOutputFile>;
+  /** The run each call that launched a workflow started, by the call's id. */
+  readonly workflows: ReadonlyMap<string, WorkflowRunFolder>;
 }
 
 export interface TranscriptParserOptions {
@@ -66,12 +70,12 @@ const CLAUDE_HIDDEN_USER_TEXT = /^<(command-name|command-message|command-args|lo
 /** A background task's report, which Claude gives the model as a prompt of its own. */
 const CLAUDE_TASK_NOTIFICATION = /^<task-notification>/;
 
-/** How each status of a background task's report says its shell ended. */
-const CLAUDE_SHELL_OUTCOMES = new Map<string, ShellEnd['outcome']>([
+/** How each status of a background task's report says its shell, or its workflow, ended. */
+const CLAUDE_TASK_OUTCOMES = new Map<string, ShellEnd['outcome']>([
   ['completed', 'finished'],
   ['failed', 'failed'],
   ['killed', 'stopped'],
-  // By a restart: the shell didn't outlive the session it ran in.
+  // By a restart: it didn't outlive the session it ran in.
   ['stopped', 'stopped'],
 ]);
 
@@ -140,9 +144,12 @@ export function createTranscriptParser(harness: Harness, options: TranscriptPars
   /** Whether a line it read counts toward a newer major's window: one the chat is made of, not bookkeeping. */
   const ofWindow = harness === 'claude' ? claudeOfConversation : (entry: Json) => entry.type === 'response_item';
   const shellOutputs = new Map<string, ShellOutputFile>();
-  const adapter = harness === 'claude' ? claudeAdapter(checkVersion, options.subagent === true, shellOutputs) : codexAdapter(checkVersion);
+  const workflows = new Map<string, WorkflowRunFolder>();
+  const adapter =
+    harness === 'claude' ? claudeAdapter(checkVersion, options.subagent === true, claudeTasks(shellOutputs, workflows)) : codexAdapter(checkVersion);
   return {
     shellOutputs,
+    workflows,
     push(line) {
       if (failed !== undefined || line.trim() === '') return [];
       let entry: unknown;
@@ -203,21 +210,20 @@ function claudeOfConversation(entry: Json): boolean {
   return entry.type === 'user' || entry.type === 'assistant' || entry.type === 'system';
 }
 
-function claudeAdapter(checkVersion: VersionCheck, subagent: boolean, outputs: Map<string, ShellOutputFile>): (entry: Json) => LineResult {
-  const shells = claudeShells(outputs);
+function claudeAdapter(checkVersion: VersionCheck, subagent: boolean, tasks: ClaudeTasks): (entry: Json) => LineResult {
   return (entry) => {
     if (typeof entry.type !== 'string') return { unsupported: UNRECOGNISED };
     const refused = typeof entry.version === 'string' ? checkVersion(entry.version) : undefined;
     if (refused !== undefined) return { unsupported: refused };
-    if (entry.type === 'attachment') return entry.isSidechain === true && !subagent ? [] : claudeQueued(entry.attachment, shells);
+    if (entry.type === 'attachment') return entry.isSidechain === true && !subagent ? [] : claudeQueued(entry.attachment, tasks);
     if (entry.type === 'system') return entry.isSidechain === true && !subagent ? [] : claudeSystem(entry);
     if (entry.type !== 'user' && entry.type !== 'assistant') return [];
     if (typeof entry.version !== 'string') return { unsupported: 'a message entry has no Claude Code version' };
     if (!isObject(entry.message)) return { unsupported: 'a message entry has no message object' };
     if (entry.isSidechain === true && !subagent) return [];
     const { content } = entry.message;
-    if (entry.type === 'assistant') return claudeAssistant(content);
-    return entry.isMeta === true || entry.isCompactSummary === true ? [] : claudeUser(entry, content, shells);
+    if (entry.type === 'assistant') return claudeAssistant(content, tasks);
+    return entry.isMeta === true || entry.isCompactSummary === true ? [] : claudeUser(entry, content, tasks);
   };
 }
 
@@ -228,44 +234,109 @@ function claudeSystem(entry: Json): ChatEntry[] {
   return [];
 }
 
-/** The shells the conversation's calls left running, by Claude's id for each, and which a report has told the end of. */
-interface ClaudeShells {
+/** What the conversation's calls left running, shells and workflows, by Claude's id for each, and which a report has told the end of. */
+interface ClaudeTasks {
+  /** The agent called a tool: a workflow's script says the phases it plans. */
+  called(toolUseId: string, name: string, input: unknown): void;
   /** A call's result says it left a shell running, and `outputPath`, when it says so, where that writes its output. */
-  left(taskId: string, toolUseId: string, outputPath: string | undefined): void;
-  /** The entries of a background task's report: one for each shell it says ended, else one that says nothing of any. */
+  leftShell(taskId: string, toolUseId: string, outputPath: string | undefined): void;
+  /** A call's result says it launched a workflow. */
+  launched(taskId: string, toolUseId: string, runId: string): void;
+  /** The entries of a background task's report: one for each shell or workflow it says ended, else one that says nothing of any. */
   reported(text: string): ChatEntry[];
 }
 
 /**
- * Claude reports on subagents and monitors with the same tag, so a report says how a shell ended only when its call left
- * one running. After a restart one report can list several, by their tasks alone. The same report can come twice (queued,
- * then taken): the first for a call says it.
+ * Claude reports on subagents and monitors with the same tag, so a report says how a shell or a workflow ended only when
+ * its call left one running. After a restart one report can list several, by their tasks alone. The same report can come
+ * twice (queued, then taken): the first for a call says it.
  */
-function claudeShells(outputs: Map<string, ShellOutputFile>): ClaudeShells {
+function claudeTasks(outputs: Map<string, ShellOutputFile>, workflows: Map<string, WorkflowRunFolder>): ClaudeTasks {
   const calls = new Map<string, string>();
   const ended = new Set<string>();
+  const planned = new Map<string, string[]>();
   return {
-    left(taskId, toolUseId, outputPath) {
+    called(toolUseId, name, input) {
+      if (name === WORKFLOW_TOOL) planned.set(toolUseId, plannedPhases(input));
+    },
+    leftShell(taskId, toolUseId, outputPath) {
       calls.set(taskId, toolUseId);
       if (outputPath !== undefined) outputs.set(toolUseId, { taskId, path: outputPath });
     },
+    launched(taskId, toolUseId, runId) {
+      calls.set(taskId, toolUseId);
+      workflows.set(toolUseId, { runId, planned: planned.get(toolUseId) ?? [] });
+    },
     reported(text) {
-      // What comes after the summary is a task's own words (a subagent's result, a monitor's event), tags and all.
-      const at = text.indexOf('<summary>');
-      const head = at < 0 ? text : text.slice(0, at);
-      const outcome = CLAUDE_SHELL_OUTCOMES.get(/<status>([^<]*)<\/status>/.exec(head)?.[1] ?? '');
-      const tasks = [...head.matchAll(/<task-id>([^<]*)<\/task-id>/g)].map((match) => match[1]!);
-      const toolUseIds = tasks.flatMap((taskId) => calls.get(taskId) ?? []).filter((id) => !ended.has(id));
-      if (outcome === undefined || toolUseIds.length === 0) return [{ kind: 'notified' }];
-      const summary = at < 0 ? '' : text.slice(at + '<summary>'.length).split('</summary>', 1)[0]!.trim();
-      const [, completed, failed] = CLAUDE_EXIT_CODE.exec(summary) ?? [];
-      const exitCode = completed ?? failed;
-      return toolUseIds.map((toolUseId) => {
+      const report = claudeTaskReport(text);
+      const outcome = CLAUDE_TASK_OUTCOMES.get(report.status ?? '');
+      const entries = report.taskIds.flatMap((taskId): ChatEntry[] => {
+        const toolUseId = calls.get(taskId);
+        if (toolUseId === undefined || ended.has(toolUseId) || report.status === undefined) return [];
+        const isWorkflow = workflows.has(toolUseId);
+        // A workflow's outcome in words not known here is still its end; a shell's says nothing.
+        if (outcome === undefined && !isWorkflow) return [];
         ended.add(toolUseId);
-        return { kind: 'notified', shell: { toolUseId, outcome, ...(exitCode === undefined ? {} : { exitCode: Number(exitCode) }) } };
+        if (isWorkflow) return [{ kind: 'notified', workflow: { toolUseId, outcome: outcome ?? 'ended', ...claudeWorkflowUsage(text) } }];
+        const [, completed, failed] = CLAUDE_EXIT_CODE.exec(report.summary) ?? [];
+        const exitCode = completed ?? failed;
+        return [{ kind: 'notified', shell: { toolUseId, outcome: outcome!, ...(exitCode === undefined ? {} : { exitCode: Number(exitCode) }) } }];
       });
+      return entries.length === 0 ? [{ kind: 'notified' }] : entries;
     },
   };
+}
+
+/** What a background task's report says before any task's own words. */
+interface ClaudeTaskReport {
+  taskIds: string[];
+  status: string | undefined;
+  summary: string;
+}
+
+function claudeTaskReport(text: string): ClaudeTaskReport {
+  // What comes after the summary is a task's own words (a subagent's result, a monitor's event), tags and all.
+  const at = text.indexOf('<summary>');
+  const head = at < 0 ? text : text.slice(0, at);
+  return {
+    taskIds: [...head.matchAll(/<task-id>([^<]*)<\/task-id>/g)].map((match) => match[1]!),
+    status: /<status>([^<]*)<\/status>/.exec(head)?.[1],
+    summary: at < 0 ? '' : text.slice(at + '<summary>'.length).split('</summary>', 1)[0]!.trim(),
+  };
+}
+
+/** What a workflow's report counts, from the block that closes it: one before that is its agents' own words. */
+function claudeWorkflowUsage(text: string): Pick<WorkflowEnd, 'agents' | 'failed' | 'tokens' | 'ms'> {
+  const block = /^<usage>([^]*)<\/usage>\s*<\/task-notification>\s*$/.exec(text.slice(Math.max(0, text.lastIndexOf('<usage>'))))?.[1] ?? '';
+  const count = (tag: string) => new RegExp(`<${tag}>(\\d{1,15})</${tag}>`).exec(block)?.[1];
+  const counts = { agents: count('agent_count'), failed: count('agents_error'), tokens: count('subagent_tokens'), ms: count('duration_ms') };
+  return Object.fromEntries(Object.entries(counts).flatMap(([key, value]) => (value === undefined ? [] : [[key, Number(value)]])));
+}
+
+/**
+ * The background tasks a line of a Claude transcript says ended, by Claude's ids: a report with a status, where Claude
+ * queues it, as each task ends, or gives it to the model.
+ */
+export function claudeEndedTasks(line: string): string[] {
+  if (!line.includes('<task-notification>')) return [];
+  let entry: unknown;
+  try {
+    entry = JSON.parse(line);
+  } catch {
+    return [];
+  }
+  const text = isObject(entry) && entry.isSidechain !== true ? claudeReportText(entry) : undefined;
+  if (typeof text !== 'string' || !CLAUDE_TASK_NOTIFICATION.test(text)) return [];
+  const { taskIds, status } = claudeTaskReport(text);
+  return status === undefined ? [] : taskIds;
+}
+
+/** The text of an entry that can be a background task's report. */
+function claudeReportText(entry: Json): unknown {
+  if (entry.type === 'queue-operation') return entry.operation === 'enqueue' ? entry.content : undefined;
+  if (entry.type === 'user') return isObject(entry.message) ? entry.message.content : undefined;
+  if (entry.type !== 'attachment' || !isObject(entry.attachment)) return undefined;
+  return entry.attachment.type === 'queued_command' && entry.attachment.commandMode === 'task-notification' ? entry.attachment.prompt : undefined;
 }
 
 /** Where a call's result says the shell it left running writes its output: in a field, or before 2.1.334 only in its text. */
@@ -278,17 +349,19 @@ function claudeOutputPath(result: Json, text: string, taskId: string): string | 
   return end < 0 ? undefined : after!.slice(0, end + file.length);
 }
 
-function claudeUser(entry: Json, content: unknown, shells: ClaudeShells): ChatEntry[] {
-  if (typeof content === 'string') return userText(content, shells);
+function claudeUser(entry: Json, content: unknown, tasks: ClaudeTasks): ChatEntry[] {
+  if (typeof content === 'string') return userText(content, tasks);
   if (!Array.isArray(content)) return [];
   return content.flatMap((block): ChatEntry[] => {
     if (!isObject(block)) return [];
-    if (block.type === 'text' && typeof block.text === 'string') return userText(block.text, shells);
+    if (block.type === 'text' && typeof block.text === 'string') return userText(block.text, tasks);
     if (block.type !== 'tool_result' || typeof block.tool_use_id !== 'string') return [];
     const result = isObject(entry.toolUseResult) ? entry.toolUseResult : {};
     const { agentId, backgroundTaskId: taskId } = result;
     const text = blockText(block.content);
-    if (typeof taskId === 'string') shells.left(taskId, block.tool_use_id, claudeOutputPath(result, text, taskId));
+    const workflow = workflowLaunch(result);
+    if (workflow !== undefined) tasks.launched(workflow.taskId, block.tool_use_id, workflow.runId);
+    if (typeof taskId === 'string') tasks.leftShell(taskId, block.tool_use_id, claudeOutputPath(result, text, taskId));
     return [
       {
         kind: 'tool-result',
@@ -297,6 +370,7 @@ function claudeUser(entry: Json, content: unknown, shells: ClaudeShells): ChatEn
         isError: block.is_error === true,
         ...(typeof agentId === 'string' ? { agentId } : {}),
         ...(typeof taskId === 'string' ? { background: { taskId } } : {}),
+        ...(workflow === undefined ? {} : { workflow: { taskId: workflow.taskId, name: workflow.name } }),
       },
     ];
   });
@@ -308,11 +382,11 @@ function claudeUser(entry: Json, content: unknown, shells: ClaudeShells): ChatEn
  * subagent's report (`isMeta`) is Claude's bookkeeping, as a `user` entry marked so is, and a background task's
  * notification (`task-notification`) is `notified`, as its text is. Any other attachment is bookkeeping.
  */
-function claudeQueued(attachment: unknown, shells: ClaudeShells): ChatEntry[] {
+function claudeQueued(attachment: unknown, tasks: ClaudeTasks): ChatEntry[] {
   if (!isObject(attachment) || attachment.type !== 'queued_command' || attachment.isMeta === true) return [];
   if (typeof attachment.prompt !== 'string') return [];
-  if (attachment.commandMode === 'task-notification') return shells.reported(attachment.prompt);
-  return (attachment.commandMode ?? 'prompt') === 'prompt' ? userText(attachment.prompt, shells) : [];
+  if (attachment.commandMode === 'task-notification') return tasks.reported(attachment.prompt);
+  return (attachment.commandMode ?? 'prompt') === 'prompt' ? userText(attachment.prompt, tasks) : [];
 }
 
 /**
@@ -320,20 +394,21 @@ function claudeQueued(attachment: unknown, shells: ClaudeShells): ChatEntry[] {
  * A message that is nothing but one block of pasted text, as Claude wraps a long one, is that text: blocks with the user's
  * words beside them are the chat's to fold.
  */
-function userText(text: string, shells: ClaudeShells): ChatEntry[] {
+function userText(text: string, tasks: ClaudeTasks): ChatEntry[] {
   const interrupted = CLAUDE_INTERRUPTED.exec(text.trim());
   if (interrupted) return [{ kind: 'notice', text: 'Interrupted', ...(interrupted[1] === undefined ? {} : { forToolUse: true as const }) }];
-  if (CLAUDE_TASK_NOTIFICATION.test(text.trimStart())) return shells.reported(text);
+  if (CLAUDE_TASK_NOTIFICATION.test(text.trimStart())) return tasks.reported(text);
   if (CLAUDE_HIDDEN_USER_TEXT.test(text.trimStart()) || text.trim() === '') return [];
   return [{ kind: 'user', text: onlyPasted(text) ?? text }];
 }
 
-function claudeAssistant(content: unknown): ChatEntry[] {
+function claudeAssistant(content: unknown, tasks: ClaudeTasks): ChatEntry[] {
   if (!Array.isArray(content)) return [];
   return content.flatMap((block): ChatEntry[] => {
     if (!isObject(block)) return [];
     if (block.type === 'text' && typeof block.text === 'string' && block.text.trim() !== '') return [{ kind: 'assistant', text: block.text }];
     if (block.type === 'tool_use' && typeof block.id === 'string' && typeof block.name === 'string') {
+      tasks.called(block.id, block.name, block.input);
       return [{ kind: 'tool-call', id: block.id, name: block.name, input: clipInput(block.input) }];
     }
     // Claude writes most thinking with its text left out (and redacted thinking with none at all).

@@ -1,7 +1,7 @@
 // A flow board's flows and the items waiting at Your approval, read from the daemon and kept current by its intake events.
 import { useEffect, useState } from 'react';
 import type { IntakeFlow, IntakeItemSummary, IntakeLoose, IntakeUpdatedEvent } from '@agent-board/daemon/protocol';
-import { ipcErrorMessage } from '../../../shared/errors';
+import { errorMessage, ipcErrorMessage } from '../../../shared/errors';
 
 /** A flow saved, paused, moved or deleted (`flow` null): an `intake.updated` that tells a flow, not its live state. */
 export type FlowChange = Extract<IntakeUpdatedEvent, { flow: IntakeFlow | null }>;
@@ -126,7 +126,7 @@ export class FlowBoardReader {
     this.ports.read(this.boardId).then(
       (read) => this.done({ ...this.early!.reduce((each, event) => withIntakeEvent(each, this.boardId, event), read), problem: null }),
       // A board read before keeps what it shows.
-      (error: unknown) => this.done(this.data.flows === null ? { flows: [], held: new Map(), problem: error instanceof Error ? error.message : String(error) } : this.data),
+      (error: unknown) => this.done(this.data.flows === null ? { flows: [], held: new Map(), problem: errorMessage(error) } : this.data),
     );
   }
 

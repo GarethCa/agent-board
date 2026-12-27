@@ -3,7 +3,7 @@
 // and when. A line is named by its place in the caller's own list, as `remind ls --mine` numbers it.
 import { plural } from './text-words.ts';
 import { agentToken, BoardError, BoardRefs, faceOf, itemPlace, readCards, type BoardSession, type BoardView, type Hint } from './board-ops.ts';
-import { TODO_LANES, type BoardItem, type StepsWho, type TodoData, type TodoLine } from './protocol.ts';
+import { TODO_LANES, type BoardItem, type Who, type TodoData, type TodoLine } from './protocol.ts';
 
 /** A time as the user's clock shows it: `14:06` today, `2026-11-10 14:06` before. */
 export function clockText(at: string, now = new Date()): string {
@@ -14,7 +14,7 @@ export function clockText(at: string, now = new Date()): string {
   return sameDay ? time : `${when.getFullYear()}-${pad(when.getMonth() + 1)}-${pad(when.getDate())} ${time}`;
 }
 
-function whoText(refs: BoardRefs, who: StepsWho, me: string | undefined): string {
+function whoText(refs: BoardRefs, who: Who, me: string | undefined): string {
   if (who.kind === 'user') return 'you';
   if (who.sessionId === me) return 'this agent';
   const ref = refs.board.agents.some((agent) => agent.sessionId === who.sessionId) ? `${refs.of('agent', who.sessionId)} ` : '';
@@ -37,7 +37,7 @@ function laneText(line: TodoLine): string {
 }
 
 /** A line: its place, its tick, its text, its lane past To do, who ticked it and when, and who wrote it when not the list's owner. */
-function lineText(refs: BoardRefs, owner: StepsWho, line: TodoLine, place: number, me: string | undefined): string {
+function lineText(refs: BoardRefs, owner: Who, line: TodoLine, place: number, me: string | undefined): string {
   const by = owner.kind === line.by.kind && (owner.kind === 'user' || (line.by.kind === 'agent' && owner.sessionId === line.by.sessionId)) ? '' : `  (written by ${whoText(refs, line.by, me)})`;
   const done = line.done === null ? '' : ` · ${whoText(refs, line.done.by, me)}, ${clockText(line.done.at)}`;
   return `  ${place}. [${line.done === null ? ' ' : 'x'}] ${line.text}${laneText(line)}${done}${by}`;

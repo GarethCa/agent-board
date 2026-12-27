@@ -67,6 +67,12 @@ const rankOf = (tab: RowTab): number => (whiteboardOfTab(tab.key) === undefined 
 /** The row with nothing dragged: the views, then the agents, then a huddle's whiteboards, then its simulators, then the shells, each as listed. */
 const plainOrder = <T extends RowTab>(tabs: readonly T[]): T[] => [...tabs].sort((a, b) => rankOf(a) - rankOf(b));
 
+/** Puts `from[index]` into `into` after the nearest one before it in `from` that is there, else first. */
+function insertInOrder<T>(into: T[], from: readonly T[], index: number): void {
+  const before = from.slice(0, index).findLast((each) => into.includes(each));
+  into.splice(before === undefined ? 0 : into.indexOf(before) + 1, 0, from[index]!);
+}
+
 /**
  * The row as it shows: in the order its tabs were dragged into (`kept`, by key), else the view, then the agents, then
  * the simulators, then the shells. A kept key whose tab has gone is passed over; a tab the kept order doesn't name goes after the tab before
@@ -82,8 +88,7 @@ export function rowOrder<T extends RowTab>(tabs: readonly T[], kept: readonly st
   });
   plain.forEach((tab, index) => {
     if (row.includes(tab)) return;
-    const before = plain.slice(0, index).findLast((each) => row.includes(each));
-    row.splice(before === undefined ? 0 : row.indexOf(before) + 1, 0, tab);
+    insertInOrder(row, plain, index);
   });
   return row;
 }
@@ -184,8 +189,7 @@ export function keptBeside(before: readonly string[] | undefined, next: readonly
   if (before === undefined) return order;
   before.forEach((key, index) => {
     if (!keys.includes(key) || order.includes(key)) return;
-    const after = before.slice(0, index).findLast((each) => order.includes(each));
-    order.splice(after === undefined ? 0 : order.indexOf(after) + 1, 0, key);
+    insertInOrder(order, before, index);
   });
   return order;
 }

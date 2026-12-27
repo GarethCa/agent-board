@@ -1,9 +1,10 @@
 // The handles of a picked thing, drawn over everything on the board. Each thing is its own stack, so a handle drawn
 // inside one is covered by whatever is stacked above it. These are drawn in a layer over all of them instead, and the
 // thing keeps its place in the stack.
-import { createContext, useContext, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
+import { createContext, useContext, useRef, type ComponentProps, type CSSProperties, type ReactNode } from 'react';
 import { NodeResizer, useNodeId, useStore, type ReactFlowState } from '@xyflow/react';
 import type { Rect } from '../../geometry';
+import { useTabPressesThrough } from '../zone-tab-presses';
 import { CanvasLayer } from './CanvasLayer';
 
 /** The angle the item round this is drawn at, as it is turned too: its handles are drawn at it. */
@@ -32,10 +33,14 @@ export function ItemHandles({ children }: { children: ReactNode }) {
   const id = useNodeId()!;
   const angle = useContext(ItemAngleContext);
   const box = useStore((state) => handlesBox(state, id), sameBox);
+  // They may cross a zone's tab, whose buttons keep their presses.
+  const ref = useRef<HTMLDivElement>(null);
+  useTabPressesThrough(ref);
   if (box === undefined) return null;
   return (
     <CanvasLayer>
       <div
+        ref={ref}
         className="item-handles nopan"
         data-node={id}
         data-kind={box.kind}
@@ -57,3 +62,6 @@ export function ItemResizer({ isVisible = true, ...resizer }: ComponentProps<typ
     </ItemHandles>
   );
 }
+
+/** `ItemResizer` in a sticky note's colour, as most items' is. */
+export const StickyResizer = (resizer: Omit<ComponentProps<typeof ItemResizer>, 'color'>) => <ItemResizer color="var(--sticky-resizer)" {...resizer} />;

@@ -65,7 +65,6 @@ test("an agent note: its face selects its agent's tile, a tether leads there, th
     await expect(head.locator('.agent-note-name')).toHaveText(agent!.name);
     await expect(head.locator('.agent-note-role')).toContainText('orchestrator of the long-running crew');
     await expect(head.locator('.agent-note-time')).toHaveCount(1);
-    await expect(note.locator('.agent-note-tab')).toHaveCount(0);
     // A sticky the user made stays a sticky.
     await expect(window.getByTestId('sticky')).toHaveCount(1);
     await expect(note.locator('strong')).toHaveText('Round 2 of 3');

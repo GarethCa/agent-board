@@ -14,7 +14,6 @@ describe('session window controls', () => {
     const controls = sessionControls({ agent: agent('running'), live: true });
 
     expect(controls.map((control) => control.id)).toEqual<ControlId[]>(['interrupt', 'pause', 'stop']);
-    expect(controls.some((control) => /not built yet/i.test(control.hint))).toBe(false);
   });
 
   it.each<AgentState>(['running', 'thinking', 'needs-permission'])('interrupts and stops an agent that is %s', (state) => {
@@ -42,7 +41,7 @@ describe('session window controls', () => {
     const controls = sessionControls({ agent: agent('hibernated', '2026-10-10T00:00:00Z'), live: false });
     expect(controls.map((control) => control.id)).toEqual<ControlId[]>(['interrupt', 'wake', 'stop']);
     expect(enabled(controls)).toEqual(['wake', 'stop']);
-    expect(controls.at(-1)!.hint).toMatch(/no longer paused/);
+    expect(controls.at(-1)!.hint).toMatch(/^Doesn't wake it/);
   });
 
   it('interrupts an agent waiting mid-call on a question it asked through the board', () => {
@@ -54,6 +53,12 @@ describe('session window controls', () => {
     expect(enabled(sessionControls({ agent: agent('done', '2026-10-10T00:00:00Z'), live: true }))).toEqual([]);
     expect(enabled(sessionControls({ agent: agent('running'), live: false }))).toEqual([]);
     expect(enabled(sessionControls({ live: false }))).toEqual([]);
+  });
+
+  it("names an agent's by what they end, and a shell's plainly", () => {
+    const labels = (controls: ReturnType<typeof sessionControls>) => controls.map((control) => control.label);
+    expect(labels(sessionControls({ agent: agent('running'), live: true }))).toEqual(['Stop this turn', 'Pause', 'End session']);
+    expect(labels(sessionControls({ live: true }))).toEqual(['Interrupt', 'Stop']);
   });
 
   it('interrupts and stops a live shell whatever it is doing', () => {

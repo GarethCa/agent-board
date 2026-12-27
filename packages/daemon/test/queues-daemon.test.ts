@@ -3,13 +3,26 @@ import { DatabaseSync } from 'node:sqlite';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
-import { runBoardCommand } from '../src/board-cli.ts';
+import type { DaemonClient } from '../src/client.ts';
 import { daemonPaths } from '../src/paths.ts';
 import { BOARD_ERROR, type Agent, type AgentUpdatedEvent, type BoardItem, type DaemonEvent, type QueueData, QUEUE_LATER } from '../src/protocol.ts';
 import { overlaps } from '../src/board-layout.ts';
-import { connectTestClient, insertFakeSession, onCheckout, recordEvents, startTestDaemon, tempDataDir, tempRepo, TEST_CLI_LAUNCHER, tileOf } from './helpers.ts';
+import { connectTestClient, insertFakeSession, onCheckout, recordEvents, startTestDaemon, tempDataDir, tempRepo, TEST_CLI_LAUNCHER, tileOf, runCli } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
+
+/** A queue tile in the zone `zoneId`, or on the open board: an empty one for agents called Backlog, but as given. */
+function queueCard(client: DaemonClient, zoneId: string | null, { y = zoneId ? 80 : 0, data = {} }: { y?: number; data?: Partial<QueueData> } = {}) {
+  return client.call('item.create', {
+    kind: 'queue',
+    zoneId,
+    x: zoneId ? 40 : 0,
+    y,
+    width: 340,
+    height: 244,
+    data: { title: 'Backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0, ...data },
+  });
+}
 
 /** A daemon whose agents run the fake `ask-plan` scenario: `Queue: <title>` puts one up, `Print your board identity` only prints the agent's token. */
 async function boardDaemon() {
@@ -42,14 +55,6 @@ async function boardDaemon() {
   return { daemon, dataDir, client, recorder, zone, start, cardOf };
 }
 
-/** Runs `agent-board <command> <args>` with `env`: what it printed and its exit code. */
-async function cli(env: NodeJS.ProcessEnv, command: string, ...args: string[]) {
-  let out = '';
-  let err = '';
-  const code = await runBoardCommand(command, args, { out: (text) => (out += text), err: (text) => (err += text), env });
-  return { code, out, err };
-}
-
 describe('queues', () => {
   it('queues jobs and notes that agents take, drop back with a count, and finish', async () => {
     const { client, start, cardOf } = await boardDaemon();
@@ -57,10 +62,10 @@ describe('queues', () => {
     const card = await cardOf('queue', lead.agent);
     expect(card.data).toMatchObject({ title: 'Backlog', audience: 'agents', count: 0 });
 
-    const added = await cli(lead.env, 'queue', 'add', 'Backlog', '--', '- Fix the login -> https://example.test/1', 'Write the docs');
+    const added = await runCli(['queue', 'add', 'Backlog', '--', '- Fix the login -> https://example.test/1', 'Write the docs'], lead.env);
     expect(added.out).toContain('Queued 2 tasks on “Backlog”');
-    await cli(lead.env, 'queue', 'add', 'Backlog', '--kind', 'note', 'Ask before touching billing');
-    await cli(lead.env, 'queue', 'add', 'Backlog', '--front', 'Hotfix first');
+    await runCli(['queue', 'add', 'Backlog', '--kind', 'note', 'Ask before touching billing'], lead.env);
+    await runCli(['queue', 'add', 'Backlog', '--front', 'Hotfix first'], lead.env);
 
     const impl = await start('Queue: Mine', undefined, 'Impl');
     const take = (job?: string) => impl.connection.call('board.changeQueue', { token: impl.token, id: card.id, change: { action: 'take', ...(job === undefined ? {} : { job }) } });
@@ -70,23 +75,23 @@ describe('queues', () => {
     // Another agent can't take, finish or drop it while it is held.
     const ref = first!.id.slice(0, 6);
     await expect(lead.connection.call('board.changeQueue', { token: lead.token, id: card.id, change: { action: 'take', job: ref } })).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope });
-    expect((await cli(lead.env, 'queue', 'done', 'Backlog', ref)).err).toContain('Impl has job');
+    expect((await runCli(['queue', 'done', 'Backlog', ref], lead.env)).err).toContain('Impl has job');
 
     // Dropped, it goes back to the front, counted.
-    expect((await cli(impl.env, 'queue', 'drop', 'Backlog', ref)).out).toContain('back at the front');
+    expect((await runCli(['queue', 'drop', 'Backlog', ref], impl.env)).out).toContain('back at the front');
     const { job: again } = await take();
     expect(again).toMatchObject({ id: first!.id, drops: 1 });
     // Done, it says what is left and what comes next, notes aside.
-    expect((await cli(impl.env, 'queue', 'done', 'Backlog', ref)).out).toContain('2 jobs waiting; next: “Fix the login”');
+    expect((await runCli(['queue', 'done', 'Backlog', ref], impl.env)).out).toContain('2 jobs waiting; next: “Fix the login”');
 
     const { job: next } = await take();
     expect(next).toMatchObject({ text: 'Fix the login', link: 'https://example.test/1' });
-    const read = await cli(impl.env, 'queue', 'read', 'Backlog');
+    const read = await runCli(['queue', 'read', 'Backlog'], impl.env);
     expect(read.out).toContain('“Backlog”  3 open');
     expect(read.out).toContain('taken by');
     expect(read.out).toContain('info  to read, not to take');
     expect(read.out).toContain('1 job done: `agent-board queue read item:');
-    expect((await cli(impl.env, 'queue', 'read', 'Backlog', '--done')).out).toContain('dropped once');
+    expect((await runCli(['queue', 'read', 'Backlog', '--done'], impl.env)).out).toContain('dropped once');
 
     // A note is never taken.
     const note = (await client.call('queue.read', { id: card.id })).jobs.find((job) => job.kind === 'info')!;
@@ -102,31 +107,31 @@ describe('queues', () => {
     // An agent reorders them: last, before another, then back to the top.
     const queued = async () => (await client.call('queue.read', { id: card.id })).jobs.filter((job) => job.state === 'queued').map((job) => job.text);
     const moving = next!.id.slice(0, 8);
-    expect((await cli(lead.env, 'queue', 'move', 'Backlog', moving, 'last')).out).toContain('to the end of “Backlog”');
+    expect((await runCli(['queue', 'move', 'Backlog', moving, 'last'], lead.env)).out).toContain('to the end of “Backlog”');
     expect((await queued()).at(-1)).toBe('Fix the login');
     const front = (await client.call('queue.read', { id: card.id })).jobs.find((job) => job.state === 'queued')!;
-    expect((await cli(lead.env, 'queue', 'move', 'Backlog', moving, 'top')).out).toContain('to the top of');
+    expect((await runCli(['queue', 'move', 'Backlog', moving, 'top'], lead.env)).out).toContain('to the top of');
     expect((await queued())[0]).toBe('Fix the login');
-    await cli(lead.env, 'queue', 'move', 'Backlog', front.id.slice(0, 8), moving);
+    await runCli(['queue', 'move', 'Backlog', front.id.slice(0, 8), moving], lead.env);
     expect((await queued()).slice(0, 2)).toEqual([front.text, 'Fix the login']);
-    expect((await cli(lead.env, 'queue', 'move', 'Backlog', moving)).err).toContain('give the queue, the job, and where');
+    expect((await runCli(['queue', 'move', 'Backlog', moving], lead.env)).err).toContain('give the queue, the job, and where');
   });
 
   it('counts down the waiting jobs to none, and says how to make a queue when there is none to read', async () => {
     const { client, start } = await boardDaemon();
     const lead = await start('Queue: Backlog', undefined, 'Lead');
-    await cli(lead.env, 'queue', 'add', 'Backlog', 'First job');
-    await cli(lead.env, 'queue', 'add', 'Backlog', 'Last job');
+    await runCli(['queue', 'add', 'Backlog', 'First job'], lead.env);
+    await runCli(['queue', 'add', 'Backlog', 'Last job'], lead.env);
     const doneNext = async () => {
-      const job = (await cli(lead.env, 'queue', 'take', 'Backlog')).out.match(/You have job #?(\w+)/)![1]!;
-      return (await cli(lead.env, 'queue', 'done', 'Backlog', job)).out;
+      const job = (await runCli(['queue', 'take', 'Backlog'], lead.env)).out.match(/You have job #?(\w+)/)![1]!;
+      return (await runCli(['queue', 'done', 'Backlog', job], lead.env)).out;
     };
     expect(await doneNext()).toMatch(/1 job waiting; next: “Last job” \(#\w{8}\)\./);
     expect(await doneNext()).toContain('No job waiting.');
 
     const billing = await client.call('zone.add', { path: tempRepo('billing'), x: 4000, y: 0, name: 'billing' });
     const impl = await start('Print your board identity', billing.id, 'Impl');
-    expect((await cli(impl.env, 'queue', 'ls')).out).toMatch(/^No queues you can read on this board\. `agent-board queue new "<title>"` puts one in your zone's top row/);
+    expect((await runCli(['queue', 'ls'], impl.env)).out).toMatch(/^No queues you can read on this board\. `agent-board queue new "<title>"` puts one in your zone's top row/);
     // Over the MCP, the same answers name the tool and its argument.
     const mcp = new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, ...impl.env } }, tempDataDir());
     expect((await mcp.callTool('queue_read', {})).text).toMatch(/^No queues you can read on this board\. `queue_new` with `title` puts one in your zone's top row/);
@@ -137,7 +142,7 @@ describe('queues', () => {
     const { client, recorder, start, cardOf } = await boardDaemon();
     const lead = await start('Queue: Backlog', undefined, 'Lead');
     const card = await cardOf('queue', lead.agent);
-    await cli(lead.env, 'queue', 'add', 'Backlog', '--', 'One', 'Two');
+    await runCli(['queue', 'add', 'Backlog', '--', 'One', 'Two'], lead.env);
     const impl = await start('Print your board identity', undefined, 'Impl');
     const take = () => impl.connection.call('board.changeQueue', { token: impl.token, id: card.id, change: { action: 'take' } });
     const jobOf = async (id: string) => (await client.call('queue.read', { id: card.id })).jobs.find((job) => job.id === id)!;
@@ -177,15 +182,7 @@ describe('queues', () => {
     const dataDir = tempDataDir();
     const first = await startTestDaemon({ dataDir });
     const client = await connectTestClient(first);
-    const card = await client.call('item.create', {
-      kind: 'queue',
-      zoneId: null,
-      x: 0,
-      y: 0,
-      width: 300,
-      height: 160,
-      data: { title: 'Backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 },
-    });
+    const card = await queueCard(client, null);
     const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Orphaned' } });
     await first.stop();
     // Taken by an agent the board no longer has: deleted while the daemon was away.
@@ -204,11 +201,11 @@ describe('queues', () => {
     const queueAt = (place: { zoneId: string | null; huddle?: string }, title: string, parked = false) =>
       client.call('item.create', { kind: 'queue', ...place, x: 6000, y: 6000, width: 340, height: 244, data: { title, madeBy: { kind: 'user' }, audience: 'agents', noAgents: parked, count: 0 } });
     const lead = await start('Queue: Backlog', undefined, 'Lead');
-    await cli(lead.env, 'queue', 'add', 'Backlog', 'First job', 'Second job');
+    await runCli(['queue', 'add', 'Backlog', 'First job', 'Second job'], lead.env);
     // The user's queue in the zone is not one to take from.
-    await cli(lead.env, 'queue', 'new', '--for-user', 'To look at');
+    await runCli(['queue', 'new', '--for-user', 'To look at'], lead.env);
 
-    const taken = await cli(lead.env, 'queue', 'take');
+    const taken = await runCli(['queue', 'take'], lead.env);
     expect(taken.out).toMatch(/You have job #?\w+/);
     expect(taken.out).toContain('First job');
     const mcp = new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, ...lead.env } }, tempDataDir());
@@ -218,46 +215,46 @@ describe('queues', () => {
     // Only a take finds the queue by itself.
     expect(await mcp.callTool('queue_update', { action: 'add', text: 'Third job' })).toMatchObject({ isError: true, text: expect.stringContaining('queue') });
     // A take of one job, with no queue, finds it there too.
-    await cli(lead.env, 'queue', 'add', 'Backlog', 'Third job', 'Fourth job');
-    const fourth = /#(\w{8})\s+task\s+queued\n\s+Fourth job/.exec((await cli(lead.env, 'queue', 'read', 'Backlog')).out)![1]!;
+    await runCli(['queue', 'add', 'Backlog', 'Third job', 'Fourth job'], lead.env);
+    const fourth = /#(\w{8})\s+task\s+queued\n\s+Fourth job/.exec((await runCli(['queue', 'read', 'Backlog'], lead.env)).out)![1]!;
     expect((await mcp.callTool('queue_update', { action: 'take', job: fourth })).text).toContain('Fourth job');
     // A queue set to No agents is not one to take from.
     await queueAt({ zoneId: zone.id }, 'Parked', true);
     expect((await mcp.callTool('queue_update', { action: 'take' })).text).toContain('Third job');
 
-    await cli(lead.env, 'queue', 'new', 'Ideas');
+    await runCli(['queue', 'new', 'Ideas'], lead.env);
     const two = await mcp.callTool('queue_update', { action: 'take' });
     expect(two).toMatchObject({ isError: true });
     expect(two.text).toMatch(/2 agents' queues in your zone: give `queue`, one of item:\w+ “Backlog”, item:\w+ “Ideas”/);
-    expect((await cli(lead.env, 'queue', 'take')).err).toMatch(/2 agents' queues in your zone: give the queue, one of item:\w+ “Backlog”, item:\w+ “Ideas”/);
+    expect((await runCli(['queue', 'take'], lead.env)).err).toMatch(/2 agents' queues in your zone: give the queue, one of item:\w+ “Backlog”, item:\w+ “Ideas”/);
 
     // A queue loose on the main board is a loose tile's, not a zone's.
     const loose = await queueAt({ zoneId: null }, 'Loose work');
     await client.call('queue.change', { id: loose.id, change: { action: 'add', text: 'Loose job' } });
     const billing = await client.call('zone.add', { path: tempRepo('billing'), x: 4000, y: 0, name: 'billing' });
     const impl = await start('Print your board identity', billing.id, 'Impl');
-    expect((await cli(impl.env, 'queue', 'take')).err).toMatch(/no agents' queue in your zone: give the queue/);
+    expect((await runCli(['queue', 'take'], impl.env)).err).toMatch(/no agents' queue in your zone: give the queue/);
     const wanderer = await start('Print your board identity', null, 'Wanderer', { repo: { path: tempRepo('loose') }, position: { x: 9000, y: 9000 } });
-    expect((await cli(wanderer.env, 'queue', 'take')).out).toContain('Loose job');
+    expect((await runCli(['queue', 'take'], wanderer.env)).out).toContain('Loose job');
 
     // A huddle's helper takes from its huddle's board, never from the loose queue.
     const chat = await start('Print your board identity', zone.id, 'chat', { huddleChat: true });
     const helper = await start('Print your board identity', zone.id, 'helper', { huddle: chat.agent.sessionId });
     await client.call('queue.change', { id: loose.id, change: { action: 'add', text: 'Another loose job' } });
-    expect((await cli(helper.env, 'queue', 'take')).err).toMatch(/no agents' queue on your huddle's board: give the queue/);
+    expect((await runCli(['queue', 'take'], helper.env)).err).toMatch(/no agents' queue on your huddle's board: give the queue/);
     const huddleQueue = await queueAt({ zoneId: null, huddle: chat.agent.sessionId }, 'Huddle work');
     await client.call('queue.change', { id: huddleQueue.id, change: { action: 'add', text: 'Huddle job' } });
-    expect((await cli(helper.env, 'queue', 'take')).out).toContain('Huddle job');
+    expect((await runCli(['queue', 'take'], helper.env)).out).toContain('Huddle job');
   });
 
   it("keeps the user's queue for the user: agents add to it, and none takes from it", async () => {
     const { client, start } = await boardDaemon();
     const { env, token, connection } = await start('Print your board identity');
-    const made = await cli(env, 'queue', 'new', '--for-user', 'To look at');
+    const made = await runCli(['queue', 'new', '--for-user', 'To look at'], env);
     expect(made.out).toContain('for the user');
     const card = (await client.call('item.list')).find((item) => item.kind === 'queue')!;
     expect((card.data as unknown as QueueData).audience).toBe('user');
-    await cli(env, 'queue', 'add', 'To look at', 'PR #12 is ready -> https://example.test/pr/12');
+    await runCli(['queue', 'add', 'To look at', 'PR #12 is ready -> https://example.test/pr/12'], env);
     await expect(connection.call('board.changeQueue', { token, id: card.id, change: { action: 'take' } })).rejects.toThrow(/the user's queue/);
     const { jobs } = await client.call('queue.read', { id: card.id });
     await client.call('queue.change', { id: card.id, change: { action: 'done', job: jobs[0]!.id } });
@@ -271,18 +268,18 @@ describe('kinds of queue row', () => {
   it("gives an agents' queue tasks, requests, prompts and info, and the user's backlog, reviews, questions and things to read", async () => {
     const { client, start } = await boardDaemon();
     const { env } = await start('Queue: Backlog');
-    await cli(env, 'queue', 'new', '--for-user', 'To look at');
+    await runCli(['queue', 'new', '--for-user', 'To look at'], env);
     const cards = (await client.call('item.list')).filter((item) => item.kind === 'queue');
     const work = cards.find((item) => (item.data as unknown as QueueData).audience === 'agents')!;
     const mine = cards.find((item) => (item.data as unknown as QueueData).audience === 'user')!;
     const kinds = async (id: string) => (await client.call('queue.read', { id })).jobs.map((job) => [job.kind, job.text]);
 
     // No kind is the queue's own: a task, or backlog on the user's. job and note still work.
-    await cli(env, 'queue', 'add', 'Backlog', 'Fix the login');
-    await cli(env, 'queue', 'add', 'Backlog', '--kind', 'request', 'Look over the schema');
-    await cli(env, 'queue', 'add', 'Backlog', '--kind', 'prompt', 'Run the release checklist');
-    await cli(env, 'queue', 'add', 'Backlog', '--kind', 'note', 'Staging is down');
-    await cli(env, 'queue', 'add', 'Backlog', '--kind', 'job', 'Write the docs');
+    await runCli(['queue', 'add', 'Backlog', 'Fix the login'], env);
+    await runCli(['queue', 'add', 'Backlog', '--kind', 'request', 'Look over the schema'], env);
+    await runCli(['queue', 'add', 'Backlog', '--kind', 'prompt', 'Run the release checklist'], env);
+    await runCli(['queue', 'add', 'Backlog', '--kind', 'note', 'Staging is down'], env);
+    await runCli(['queue', 'add', 'Backlog', '--kind', 'job', 'Write the docs'], env);
     expect(await kinds(work.id)).toEqual([
       ['task', 'Fix the login'],
       ['request', 'Look over the schema'],
@@ -290,45 +287,45 @@ describe('kinds of queue row', () => {
       ['info', 'Staging is down'],
       ['task', 'Write the docs'],
     ]);
-    await cli(env, 'queue', 'add', 'To look at', 'Pick a name');
-    await cli(env, 'queue', 'add', 'To look at', '--kind', 'review', 'PR #12 -> https://example.test/pr/12');
-    expect((await cli(env, 'queue', 'add', 'To look at', '--kind', 'note', 'Load-test findings')).out).toContain('Queued 1 thing to read on “To look at”');
+    await runCli(['queue', 'add', 'To look at', 'Pick a name'], env);
+    await runCli(['queue', 'add', 'To look at', '--kind', 'review', 'PR #12 -> https://example.test/pr/12'], env);
+    expect((await runCli(['queue', 'add', 'To look at', '--kind', 'note', 'Load-test findings'], env)).out).toContain('Queued 1 thing to read on “To look at”');
     expect(await kinds(mine.id)).toEqual([
       ['backlog', 'Pick a name'],
       ['review', 'PR #12'],
       ['read', 'Load-test findings'],
     ]);
     // Each queue takes its own kinds.
-    const wrong = await cli(env, 'queue', 'add', 'Backlog', '--kind', 'review', 'Look at this');
+    const wrong = await runCli(['queue', 'add', 'Backlog', '--kind', 'review', 'Look at this'], env);
     expect(wrong.code).not.toBe(0);
     expect(wrong.err).toContain('kind must be one of task, request, prompt, info');
     await expect(client.call('queue.change', { id: mine.id, change: { action: 'add', kind: 'task', text: 'Do it' } })).rejects.toThrow(/review, questions, backlog, read on the user's queue/);
-    expect((await cli(env, 'queue', 'add', 'Backlog', '--kind', 'chore', 'x')).err).toContain('kind is one of');
+    expect((await runCli(['queue', 'add', 'Backlog', '--kind', 'chore', 'x'], env)).err).toContain('kind is one of');
   });
 
   it('takes a headline with a body as one job, and keeps what its finisher says as it is done', async () => {
     const { client, start, cardOf } = await boardDaemon();
     const { agent, env } = await start('Queue: Backlog');
     const card = await cardOf('queue', agent);
-    const added = await cli(env, 'queue', 'add', 'Backlog', '--body', 'The token expires early.\n\nSee the logs.', 'Fix the login');
+    const added = await runCli(['queue', 'add', 'Backlog', '--body', 'The token expires early.\n\nSee the logs.', 'Fix the login'], env);
     expect(added.code).toBe(0);
     const [job] = (await client.call('queue.read', { id: card.id })).jobs;
     expect(job).toMatchObject({ kind: 'task', text: 'Fix the login\n\nThe token expires early.\n\nSee the logs.' });
-    expect((await cli(env, 'queue', 'add', 'Backlog', '--body', 'x', 'one\ntwo')).err).toContain('give one headline');
+    expect((await runCli(['queue', 'add', 'Backlog', '--body', 'x', 'one\ntwo'], env)).err).toContain('give one headline');
     const mcp = new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, ...env } }, tempDataDir());
     expect(await mcp.callTool('queue_update', { queue: 'Backlog', action: 'add', headline: 'one\ntwo', body: 'x' })).toMatchObject({ isError: true, text: expect.stringContaining('give one headline') });
     const long = 'x'.repeat(81);
-    expect((await cli(env, 'queue', 'add', 'Backlog', '--body', 'x', long)).err).toContain('a headline is one line of 1 to 80 characters');
+    expect((await runCli(['queue', 'add', 'Backlog', '--body', 'x', long], env)).err).toContain('a headline is one line of 1 to 80 characters');
     await expect(client.call('queue.change', { id: card.id, change: { action: 'add', text: 'a', headline: 'b' } })).rejects.toThrow(/not both/);
     await expect(client.call('queue.change', { id: card.id, change: { action: 'add', body: 'b' } })).rejects.toThrow(/a body goes with a headline/);
 
     // Taken, the job comes back whole; done, its result stays with it, and `read` shows it.
-    expect((await cli(env, 'queue', 'take', 'Backlog')).out).toContain('See the logs.');
-    const done = await cli(env, 'queue', 'done', 'Backlog', job!.id.slice(0, 8), '--result', 'Moved the expiry to 1h; PR #40.');
+    expect((await runCli(['queue', 'take', 'Backlog'], env)).out).toContain('See the logs.');
+    const done = await runCli(['queue', 'done', 'Backlog', job!.id.slice(0, 8), '--result', 'Moved the expiry to 1h; PR #40.'], env);
     expect(done.code).toBe(0);
     expect((await client.call('queue.read', { id: card.id })).jobs[0]).toMatchObject({ state: 'done', result: 'Moved the expiry to 1h; PR #40.' });
-    expect((await cli(env, 'queue', 'read', 'Backlog', '--done')).out).toContain('result: Moved the expiry to 1h; PR #40.');
-    expect((await cli(env, 'queue', 'take', 'Backlog', '--result', 'x')).err).toContain('--result is not for `queue take`');
+    expect((await runCli(['queue', 'read', 'Backlog', '--done'], env)).out).toContain('result: Moved the expiry to 1h; PR #40.');
+    expect((await runCli(['queue', 'take', 'Backlog', '--result', 'x'], env)).err).toContain('--result is not for `queue take`');
     await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Two' } });
     const two = (await client.call('queue.read', { id: card.id })).jobs.find((each) => each.text === 'Two')!;
     await expect(client.call('queue.change', { id: card.id, change: { action: 'done', job: two.id, result: 'y'.repeat(2_001) } })).rejects.toThrow(/at most 2000 characters/);
@@ -337,13 +334,13 @@ describe('kinds of queue row', () => {
   it('reads open jobs as their headlines and done jobs as a count, one job whole, and the done ones on request', async () => {
     const { start } = await boardDaemon();
     const { env } = await start('Queue: Backlog');
-    await cli(env, 'queue', 'add', 'Backlog', '--body', 'The token expires early.\n\nSee the logs.', 'Fix the login -> https://example.test/1');
-    await cli(env, 'queue', 'add', 'Backlog', 'Write the docs');
-    const taken = (await cli(env, 'queue', 'take', 'Backlog')).out.match(/You have job #?(\w+)/)![1]!;
-    await cli(env, 'queue', 'done', 'Backlog', taken, '--result', 'Moved the expiry to 1h.');
-    await cli(env, 'queue', 'add', 'Backlog', '--body', 'All of chapter two.', 'Proofread the guide');
+    await runCli(['queue', 'add', 'Backlog', '--body', 'The token expires early.\n\nSee the logs.', 'Fix the login -> https://example.test/1'], env);
+    await runCli(['queue', 'add', 'Backlog', 'Write the docs'], env);
+    const taken = (await runCli(['queue', 'take', 'Backlog'], env)).out.match(/You have job #?(\w+)/)![1]!;
+    await runCli(['queue', 'done', 'Backlog', taken, '--result', 'Moved the expiry to 1h.'], env);
+    await runCli(['queue', 'add', 'Backlog', '--body', 'All of chapter two.', 'Proofread the guide'], env);
 
-    const read = (await cli(env, 'queue', 'read', 'Backlog')).out;
+    const read = (await runCli(['queue', 'read', 'Backlog'], env)).out;
     expect(read).toContain('Write the docs\n');
     expect(read).toContain('Proofread the guide  [more]');
     expect(read).not.toContain('All of chapter two.');
@@ -353,17 +350,17 @@ describe('kinds of queue row', () => {
     expect(read).toMatch(/1 job done: `agent-board queue read item:\w+ --done` lists them\./);
 
     const proofread = /#(\w{8}) {2}task {2}queued\n {5}Proofread/.exec(read)![1]!;
-    const whole = (await cli(env, 'queue', 'read', 'Backlog', proofread)).out;
+    const whole = (await runCli(['queue', 'read', 'Backlog', proofread], env)).out;
     expect(whole).toContain('Proofread the guide\n     \n     All of chapter two.');
     expect(whole).toMatch(/^From “Backlog” \(item:\w+\):\n {2}2\. #/);
-    const done = (await cli(env, 'queue', 'read', 'Backlog', '--done')).out;
+    const done = (await runCli(['queue', 'read', 'Backlog', '--done'], env)).out;
     expect(done).toMatch(/^Done on “Backlog” \(item:\w+\), newest first:\n {2}✓ #\w{8} {2}task {2}done by /);
     expect(done).toContain('Fix the login  [more]\n     -> https://example.test/1\n     result: Moved the expiry to 1h.');
     expect(done).not.toContain('See the logs.');
     expect(done).toMatch(/`agent-board queue read item:\w+ <job>` shows one whole\.\n$/);
-    expect((await cli(env, 'queue', 'read', 'Backlog', taken)).out).toContain('See the logs.');
-    expect((await cli(env, 'queue', 'read', 'Backlog', 'ffffffff')).err).toContain('“Backlog” has no job ffffffff');
-    expect((await cli(env, 'queue', 'read', 'Backlog', taken, '--done')).err).toContain('give a job or --done, not both');
+    expect((await runCli(['queue', 'read', 'Backlog', taken], env)).out).toContain('See the logs.');
+    expect((await runCli(['queue', 'read', 'Backlog', 'ffffffff'], env)).err).toContain('“Backlog” has no job ffffffff');
+    expect((await runCli(['queue', 'read', 'Backlog', taken, '--done'], env)).err).toContain('give a job or --done, not both');
 
     const mcp = new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, ...env } }, tempDataDir());
     // The MCP's hints name the tool and its argument, where the CLI's name the command.
@@ -387,11 +384,11 @@ describe('kinds of queue row', () => {
   it("lets the user put off or skip a row of their own queue, and no one else's", async () => {
     const { client, start } = await boardDaemon();
     const { env, token, connection } = await start('Queue: Backlog');
-    await cli(env, 'queue', 'new', '--for-user', 'To look at');
+    await runCli(['queue', 'new', '--for-user', 'To look at'], env);
     const cards = (await client.call('item.list')).filter((item) => item.kind === 'queue');
     const work = cards.find((item) => (item.data as unknown as QueueData).audience === 'agents')!;
     const mine = cards.find((item) => (item.data as unknown as QueueData).audience === 'user')!;
-    for (const text of ['One', 'Two', 'Three']) await cli(env, 'queue', 'add', 'To look at', text);
+    for (const text of ['One', 'Two', 'Three']) await runCli(['queue', 'add', 'To look at', text], env);
     const rows = async () => (await client.call('queue.read', { id: mine.id })).jobs;
     const idOf = async (text: string) => (await rows()).find((job) => job.text === text)!.id;
 
@@ -431,7 +428,7 @@ describe('kinds of queue row', () => {
     const { client, start, cardOf } = await boardDaemon();
     const lead = await start('Queue: Backlog', undefined, 'Lead');
     const card = await cardOf('queue', lead.agent);
-    await cli(lead.env, 'queue', 'add', 'Backlog', '--', 'One', 'Two', 'Three');
+    await runCli(['queue', 'add', 'Backlog', '--', 'One', 'Two', 'Three'], lead.env);
     const rows = async () => (await client.call('queue.read', { id: card.id })).jobs;
     const idOf = async (text: string) => (await rows()).find((job) => job.text === text)!.id;
     const ref = async (text: string) => (await idOf(text)).slice(0, 8);
@@ -441,8 +438,8 @@ describe('kinds of queue row', () => {
     expect((await rows()).find((job) => job.text === 'One')).toMatchObject({ hiddenUntil: QUEUE_LATER, state: 'queued', lastChange: 'add' });
     expect((await client.call('queue.history', { id: card.id, job: await idOf('One') })).map((version) => version.action)).toEqual(['add']);
     // An agent marks Two Later too, from the command line, and the read says so.
-    expect((await cli(lead.env, 'queue', 'later', 'Backlog', await ref('Two'))).out).toContain('Marked');
-    const read = (await cli(lead.env, 'queue', 'read', 'Backlog')).out;
+    expect((await runCli(['queue', 'later', 'Backlog', await ref('Two')], lead.env)).out).toContain('Marked');
+    const read = (await runCli(['queue', 'read', 'Backlog'], lead.env)).out;
     expect(read.match(/ later/g)).toHaveLength(2);
 
     // take without a job passes them by; named, a Later job is refused until moved up.
@@ -452,29 +449,28 @@ describe('kinds of queue row', () => {
     await expect(take()).rejects.toThrow(/has no job waiting to be taken/);
     await expect(take(await idOf('One'))).rejects.toThrow(/is marked Later: move it up first/);
     // A taken job isn't put off: it is its taker's until done or dropped.
-    expect((await cli(impl.env, 'queue', 'later', 'Backlog', await ref('Three'))).err).toContain('is taken');
+    expect((await runCli(['queue', 'later', 'Backlog', await ref('Three')], impl.env)).err).toContain('is taken');
     // done tells the finisher nothing waits: the Later jobs aren't waiting.
-    expect((await cli(impl.env, 'queue', 'done', 'Backlog', await ref('Three'))).out).toContain('No job waiting.');
+    expect((await runCli(['queue', 'done', 'Backlog', await ref('Three')], impl.env)).out).toContain('No job waiting.');
 
     // Moved up (the MCP tool's way, as the CLI's), it is the next taken.
-    expect((await cli(impl.env, 'queue', 'up', 'Backlog', await ref('One'))).out).toContain('Moved');
+    expect((await runCli(['queue', 'up', 'Backlog', await ref('One')], impl.env)).out).toContain('Moved');
     expect((await rows()).find((job) => job.text === 'One')).toMatchObject({ hiddenUntil: null });
     expect((await take()).job).toMatchObject({ text: 'One' });
 
     // An agents' queue has no put-off until a time, and no skip.
     await expect(client.call('queue.change', { id: card.id, change: { action: 'later', job: await idOf('Two'), until: '2099-01-01T00:00:00Z' } })).rejects.toThrow(/Later, with no time/);
     // An agent that moves up a job not marked Later, or marks a thing to read, is told so: not that it worked.
-    await cli(lead.env, 'queue', 'add', 'Backlog', '--', 'Four');
-    expect((await cli(lead.env, 'queue', 'up', 'Backlog', await ref('Four'))).err).toContain("isn't marked Later");
-    await cli(lead.env, 'queue', 'add', 'Backlog', '--kind', 'note', 'Read the style guide');
-    expect((await cli(lead.env, 'queue', 'later', 'Backlog', await ref('Read the style guide'))).err).toContain('only a task, a request or a prompt is marked Later');
+    await runCli(['queue', 'add', 'Backlog', '--', 'Four'], lead.env);
+    expect((await runCli(['queue', 'up', 'Backlog', await ref('Four')], lead.env)).err).toContain("isn't marked Later");
+    await runCli(['queue', 'add', 'Backlog', '--kind', 'note', 'Read the style guide'], lead.env);
+    expect((await runCli(['queue', 'later', 'Backlog', await ref('Read the style guide')], lead.env)).err).toContain('only a task, a request or a prompt is marked Later');
   });
 
   it('swaps its rows for the kinds of the queue when it changes hands, so a thing to read is never taken', async () => {
     const { client, zone, start, cardOf } = await boardDaemon();
     const { agent, token, connection } = await start('Queue: Backlog');
-    const data = { title: 'To look at', madeBy: { kind: 'user' }, audience: 'user', noAgents: false, count: 0 };
-    const mine = await client.call('item.create', { kind: 'queue', zoneId: zone.id, x: 40, y: 400, width: 340, height: 244, data });
+    const mine = await queueCard(client, zone.id, { y: 400, data: { title: 'To look at', audience: 'user' } });
     const kinds = async (id: string) => (await client.call('queue.read', { id })).jobs.map((job) => [job.kind, job.text, job.state]);
     await client.call('queue.change', { id: mine.id, change: { action: 'add', kind: 'note', text: 'Load-test findings' } });
     await client.call('queue.change', { id: mine.id, change: { action: 'add', kind: 'questions', text: 'Pick a launch date' } });
@@ -514,8 +510,8 @@ describe('handing a job on', () => {
     const { client, recorder, start, cardOf } = await boardDaemon();
     const lead = await start('Queue: Backlog', undefined, 'Lead');
     const card = await cardOf('queue', lead.agent);
-    await cli(lead.env, 'queue', 'add', 'Backlog', '--', 'Fix the login -> https://example.test/1', 'Write the docs');
-    await cli(lead.env, 'queue', 'add', 'Backlog', '--kind', 'note', 'Ask before touching billing');
+    await runCli(['queue', 'add', 'Backlog', '--', 'Fix the login -> https://example.test/1', 'Write the docs'], lead.env);
+    await runCli(['queue', 'add', 'Backlog', '--kind', 'note', 'Ask before touching billing'], lead.env);
     const impl = await start('Print your board identity', undefined, 'Impl');
     const { jobs } = await client.call('queue.read', { id: card.id });
     const [fix, docs, note] = jobs;
@@ -560,8 +556,7 @@ describe('a hand-on its agent never gets', () => {
     });
     const client = await connectTestClient(daemon);
     const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
-    const data = { title: 'Backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 };
-    const card = await client.call('item.create', { kind: 'queue', zoneId: zone.id, x: 40, y: 80, width: 340, height: 244, data });
+    const card = await queueCard(client, zone.id);
     const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Fix the login' } });
     const worker = await client.call('agent.spawn', { zoneId: zone.id, name: 'worker', prompt: 'Write the handover', ...SIZE });
     await client.call('session.attach', { sessionId: worker.sessionId });
@@ -579,8 +574,7 @@ describe('draining a queue', () => {
   /** A queue of one job, drained one at a time and closing its agent when done; the agent it started, once it waits. */
   const drained = async (setup: Awaited<ReturnType<typeof boardDaemon>>, before?: (card: BoardItem) => Promise<unknown>) => {
     const { client, recorder, zone } = setup;
-    const data = { title: 'Backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 };
-    const card = await client.call('item.create', { kind: 'queue', zoneId: zone.id, x: 40, y: 80, width: 340, height: 244, data });
+    const card = await queueCard(client, zone.id);
     await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Fix the login' } });
     await before?.(card);
     await client.call('item.update', { id: card.id, data: { drain: { on: true, harness: 'claude', model: null, role: null, closeWhenDone: true, most: 1, started: [] } } });
@@ -645,8 +639,7 @@ describe('draining a queue', () => {
     });
     expect(read.status).toBe(200);
     const drain = { on: true, harness: 'claude', model: null, role: null, closeWhenDone: true, most: 1, started: [] };
-    const data = { title: 'Backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 };
-    const card = await client.call('item.create', { kind: 'queue', zoneId: zone.id, x: 40, y: 80, width: 340, height: 244, data });
+    const card = await queueCard(client, zone.id);
     await client.call('item.update', { id: card.id, data: { drain } });
     await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Write the docs' } });
     await first.stop();
@@ -676,8 +669,7 @@ describe('draining a queue', () => {
 
   it('starts a fresh agent for each waiting job while fewer than most are taken, and closes one done with its job', async () => {
     const { client, recorder, zone } = await boardDaemon();
-    const data = { title: 'Backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 };
-    const card = await client.call('item.create', { kind: 'queue', zoneId: zone.id, x: 40, y: 80, width: 340, height: 244, data });
+    const card = await queueCard(client, zone.id);
     for (const text of ['Fix the login', 'Write the docs']) await client.call('queue.change', { id: card.id, change: { action: 'add', text } });
     const jobs = async () => (await client.call('queue.read', { id: card.id })).jobs;
     const agentNamed = async (name: string) => (await client.call('agent.list')).find((agent) => agent.name === name && agent.endedAt === null);
@@ -708,8 +700,7 @@ describe('draining a queue', () => {
 
   it('keeps no more than most at work, and leaves a job dropped twice for a person', async () => {
     const { client, recorder, zone, dataDir } = await boardDaemon();
-    const data = { title: 'Backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 };
-    const card = await client.call('item.create', { kind: 'queue', zoneId: zone.id, x: 40, y: 80, width: 340, height: 244, data });
+    const card = await queueCard(client, zone.id);
     for (const text of ['One', 'Two', 'Three']) await client.call('queue.change', { id: card.id, change: { action: 'add', text } });
     const jobs = async () => (await client.call('queue.read', { id: card.id })).jobs;
     const live = async () => (await client.call('agent.list')).filter((agent) => agent.endedAt === null).map((agent) => agent.name);
@@ -743,8 +734,7 @@ describe('draining a queue', () => {
 
   it('starts no agent for a job marked Later, and starts one once it is moved up', async () => {
     const { client, zone } = await boardDaemon();
-    const data = { title: 'Backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 };
-    const card = await client.call('item.create', { kind: 'queue', zoneId: zone.id, x: 40, y: 80, width: 340, height: 244, data });
+    const card = await queueCard(client, zone.id);
     await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Someday' } });
     const job = (await client.call('queue.read', { id: card.id })).jobs[0]!;
     await client.call('queue.change', { id: card.id, change: { action: 'later', job: job.id } });
@@ -770,8 +760,7 @@ describe('draining a queue', () => {
     const [checkingOut, go] = [join(flags, 'checking-out'), join(flags, 'go')];
     onTestFinished(() => writeFileSync(go, ''));
     onCheckout(repo, `touch '${checkingOut}'; while [ ! -e '${go}' ]; do sleep 0.05; done`);
-    const data = { title: 'Backlog', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 };
-    const card = await client.call('item.create', { kind: 'queue', zoneId: zone.id, x: 40, y: 80, width: 340, height: 244, data });
+    const card = await queueCard(client, zone.id);
     const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Fix the login' } });
     await client.call('item.update', { id: card.id, data: { drain: { harness: 'claude', model: null, role: null, closeWhenDone: false, most: 1, started: [], on: true } } });
     await expect.poll(() => existsSync(checkingOut), { timeout: 15_000 }).toBe(true);
@@ -786,13 +775,13 @@ describe('draining a queue', () => {
     const { client, start, cardOf } = await boardDaemon();
     const lead = await start('Queue: Backlog', undefined, 'Lead');
     const card = await cardOf('queue', lead.agent);
-    await cli(lead.env, 'queue', 'add', 'Backlog', '--', 'Fix the login');
+    await runCli(['queue', 'add', 'Backlog', '--', 'Fix the login'], lead.env);
     const other = await start('Print your board identity', undefined, 'Other');
-    expect((await cli(other.env, 'queue', 'drain', 'Backlog', 'on')).err).toContain("isn't yours");
-    expect((await cli(lead.env, 'queue', 'drain', 'Backlog', 'on', '--most', '4')).err).toContain('most is 1, 2 or 3');
-    expect((await cli(lead.env, 'queue', 'drain', 'Backlog', 'on', '--most', '1')).out).toContain('at most 1 at once');
+    expect((await runCli(['queue', 'drain', 'Backlog', 'on'], other.env)).err).toContain("isn't yours");
+    expect((await runCli(['queue', 'drain', 'Backlog', 'on', '--most', '4'], lead.env)).err).toContain('most is 1, 2 or 3');
+    expect((await runCli(['queue', 'drain', 'Backlog', 'on', '--most', '1'], lead.env)).out).toContain('at most 1 at once');
     await expect.poll(async () => (await client.call('agent.list')).some((agent) => agent.name === 'Fix the login'), { timeout: 15_000 }).toBe(true);
-    expect((await cli(lead.env, 'queue', 'drain', 'Backlog', 'off')).out).toContain('starts no more agents');
+    expect((await runCli(['queue', 'drain', 'Backlog', 'off'], lead.env)).out).toContain('starts no more agents');
     expect(((await client.call('queue.read', { id: card.id })).item.data as unknown as QueueData).drain).toMatchObject({ on: false, most: 1, harness: 'claude' });
   });
 });
@@ -801,8 +790,7 @@ describe('a queue made on the board', () => {
   it('takes the user’s jobs and notes, moves them, folds, and keeps its count its open rows’', async () => {
     const daemon = await startTestDaemon();
     const client = await connectTestClient(daemon);
-    const data = { title: 'Jobs', madeBy: { kind: 'user' }, audience: 'agents', noAgents: false, count: 0 };
-    const card = await client.call('item.create', { kind: 'queue', zoneId: null, x: 0, y: 0, width: 340, height: 244, data });
+    const card = await queueCard(client, null, { data: { title: 'Jobs' } });
     for (const text of ['One', 'Two', 'Three']) await client.call('queue.change', { id: card.id, change: { action: 'add', text } });
     await client.call('queue.change', { id: card.id, change: { action: 'add', kind: 'note', text: 'Ask first' } });
     const texts = async () => (await client.call('queue.read', { id: card.id })).jobs.filter((job) => job.state !== 'done').map((job) => job.text);

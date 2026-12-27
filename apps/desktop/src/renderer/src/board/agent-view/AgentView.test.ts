@@ -5,7 +5,7 @@ import { describe, expect, it } from 'vitest';
 import { ToastProvider } from '../../ui';
 import { galleryAgent } from '../TileGallery';
 import { AgentView, framePlace, type AgentViewFrame, type PopUpBoard } from './AgentView';
-import { AgentViewHeader, switchViews } from './AgentViewHeader';
+import { AgentViewHeader, SWITCH_VIEWS } from './AgentViewHeader';
 import { NowAction } from './NowAction';
 
 const board: PopUpBoard = { agents: [], desk: { gap: 16, size: 1 }, onError: () => () => {}, expandedMember: () => null };
@@ -44,6 +44,9 @@ const draw = (helpers: readonly ReturnType<typeof galleryAgent>[] | undefined, g
     ),
   );
 
+/** A helper of the chat's huddle, waiting. */
+const helper = (fields: Partial<ReturnType<typeof galleryAgent>> = {}) => ({ ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix', ...fields });
+
 describe("an open agent's view", () => {
   it('draws one agent alone with its mark, name and status, and no row of tabs', () => {
     const html = draw(undefined);
@@ -60,17 +63,17 @@ describe("an open agent's view", () => {
   });
 
   it("names the helper its tab shows in the header, with the huddle it is in, its chat's tab by name, and its chat again once the chat's tab is on", () => {
-    const helper = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix' };
+    const child = helper();
     const name = (html: string) => html.match(/<h2[^>]*class="[^"]*session-window-name[^"]*"[^>]*>([^<]*)</)?.[1];
     const issue = { provider: 'linear', id: 'ACME-18', title: 'Workbench light theme', url: '' } as const;
-    const onHelper = draw([helper], { board, on: 'helper-1', agent: { issue } });
+    const onHelper = draw([child], { board, on: 'helper-1', agent: { issue } });
     expect(name(onHelper)).toBe('Build the fix');
     // The way back names the chat as its tab and its card do, not its issue's title.
     expect(onHelper).toMatch(/data-testid="agent-view-in-huddle"[^>]*>in The chat</);
     // Beside a helper's tab, the chat's own is drawn as an agent, by name, not as a view named "Terminal".
     expect(onHelper).toContain('<span class="session-tab-label">The chat</span><span class="session-tab-pill">chat</span>');
     expect(onHelper).not.toContain('<span class="session-tab-label">Terminal</span>');
-    const onChat = draw([helper], { board });
+    const onChat = draw([child], { board });
     expect(name(onChat)).toBe('The chat');
     expect(onChat).not.toContain('agent-view-in-huddle');
   });
@@ -98,11 +101,11 @@ describe("an open agent's view", () => {
   });
 
   it("marks a huddle whose chat builds it in its header, on the chat's tab only, and no lead's or one agent's alone", () => {
-    const helper = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix' };
+    const child = helper();
     const builds = /data-testid="huddle-builds"[^>]*>.*builds</s;
-    expect(draw([helper], { board, agent: { huddleChat: true, chatKind: 'implementer' } })).toMatch(builds);
-    expect(draw([helper], { board, on: 'helper-1', agent: { huddleChat: true, chatKind: 'implementer' } })).not.toContain('huddle-builds');
-    expect(draw([helper], { board, agent: { huddleChat: true, chatKind: 'lead' } })).not.toContain('huddle-builds');
+    expect(draw([child], { board, agent: { huddleChat: true, chatKind: 'implementer' } })).toMatch(builds);
+    expect(draw([child], { board, on: 'helper-1', agent: { huddleChat: true, chatKind: 'implementer' } })).not.toContain('huddle-builds');
+    expect(draw([child], { board, agent: { huddleChat: true, chatKind: 'lead' } })).not.toContain('huddle-builds');
     expect(draw(undefined, { agent: { huddleChat: true, chatKind: 'implementer' } })).not.toContain('huddle-builds');
   });
 
@@ -113,8 +116,7 @@ describe("an open agent's view", () => {
     expect(own).toContain('data-testid="agent-popup-merge"');
     expect(own).toContain('data-gate-merges="true"');
     // A helper's pull request: the window's gate is the chat's, so the huddle's Merge is the only way to it.
-    const helper = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix', pullRequests };
-    const helpers = draw([helper], { board, agent: { pullRequests: [], workCategory } });
+    const helpers = draw([helper({ pullRequests })], { board, agent: { pullRequests: [], workCategory } });
     expect(helpers).toContain('data-testid="agent-popup-merge"');
     expect(helpers).not.toContain('data-gate-merges');
   });
@@ -134,14 +136,17 @@ describe("an open agent's view", () => {
     expect(draw(undefined, { board, popped: ['agent-2'] })).toBe(alone);
   });
 
-  it("gives a huddle its Board, a tab in its row", () => {
+  it("gives a huddle its Board, a tab in its row, and keeps it without its full view, its helpers opening there on demand", () => {
     expect(draw([])).not.toContain('>Board<');
     expect(draw([], { board })).toContain('>Board<');
+    const html = draw([helper({ endedAt: null })], { board });
+    expect(html).toContain('>Board<');
+    expect(html).not.toContain('<span class="session-tab-label">Build the fix</span>');
   });
 
   it("draws a huddle's pop-up with its Board first, never closed, then its chat, then a tab for each helper from the start, opening on its chat", () => {
-    const helper = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix', endedAt: null };
-    const html = draw([helper], { board, everyHelper: true });
+    const child = helper({ endedAt: null });
+    const html = draw([child], { board, everyHelper: true });
     const at = (text: string) => html.indexOf(text);
     expect(at('>Board<')).toBeGreaterThan(-1);
     expect(html).not.toContain('Close Board');
@@ -152,9 +157,9 @@ describe("an open agent's view", () => {
   });
 
   it("draws a huddle expanded in place, given no board, with a tab for each helper from the start and no Board", () => {
-    const helper = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix', endedAt: null };
+    const child = helper({ endedAt: null });
     for (const on of [undefined, 'helper-1']) {
-      const html = draw([helper], { everyHelper: true, ...(on !== undefined && { on }) });
+      const html = draw([child], { everyHelper: true, ...(on !== undefined && { on }) });
       expect(html).not.toContain('>Board<');
       expect(html).toContain('<span class="session-tab-label">Build the fix</span>');
       // A live helper's tab has no ×, on or not.
@@ -163,27 +168,20 @@ describe("an open agent's view", () => {
   });
 
   it("gives an ended helper's tab in a huddle's full view its ×, after the live ones", () => {
-    const live = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix', endedAt: null };
-    const ended = { ...galleryAgent('waiting'), sessionId: 'helper-2', name: 'Review the fix', endedAt: '2026-12-02T18:00:00Z', state: 'done' as const };
+    const live = helper({ endedAt: null });
+    const ended = helper({ sessionId: 'helper-2', name: 'Review the fix', endedAt: '2026-12-02T18:00:00Z', state: 'done' });
     const html = draw([ended, live], { board, everyHelper: true, on: 'helper-2' });
     expect(html).toContain('Close Review the fix');
     const label = (name: string) => html.indexOf(`<span class="session-tab-label">${name}</span>`);
     expect(label('Build the fix')).toBeGreaterThan(-1);
     expect(label('Build the fix')).toBeLessThan(label('Review the fix'));
   });
-
-  it("keeps a huddle's Board without its full view, as a window of its own draws it, its helpers opening there on demand", () => {
-    const helper = { ...galleryAgent('waiting'), sessionId: 'helper-1', name: 'Build the fix', endedAt: null };
-    const html = draw([helper], { board });
-    expect(html).toContain('>Board<');
-    expect(html).not.toContain('<span class="session-tab-label">Build the fix</span>');
-  });
 });
 
 describe("a frame's own parts of the header", () => {
   it("draws an agent's tab with no status dot, and says its status and since when in the tab's tooltip", () => {
-    const helper = { ...galleryAgent('running'), sessionId: 'helper-1', name: 'Build the fix', stateSince: new Date(2020, 2, 4, 9, 5).toISOString() };
-    const html = draw([helper], { board, on: 'helper-1' });
+    const child = { ...galleryAgent('running'), sessionId: 'helper-1', name: 'Build the fix', stateSince: new Date(2020, 2, 4, 9, 5).toISOString() };
+    const html = draw([child], { board, on: 'helper-1' });
     expect(html).not.toContain('agent-popup-tab-dot');
     expect(html).toMatch(/<button[^>]*role="tab"[^>]*title="Build the fix: Working since 4 Mar 2020 09:05"/);
   });
@@ -239,9 +237,8 @@ describe("a stopped agent's status in its header", () => {
 });
 
 describe("the header's view switch", () => {
-  it('offers Chat and Terminal, and the Timeline between them under the Simplified design', () => {
-    expect(switchViews(false).map((view) => view.id)).toEqual(['chat', 'terminal']);
-    expect(switchViews(true).map((view) => view.id)).toEqual(['chat', 'timeline', 'terminal']);
+  it('offers Chat and Terminal', () => {
+    expect(SWITCH_VIEWS.map((view) => view.id)).toEqual(['chat', 'terminal']);
   });
 });
 

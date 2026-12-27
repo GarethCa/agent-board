@@ -86,7 +86,7 @@ const watchedPr = [pr(648, 'open')];
 /** A huddle in each of its looks at rest, by the name its screenshot takes. */
 export const HUDDLES: Record<string, { chat: Agent; helpers: Agent[] }> = {
   'at-rest': {
-    // Its reviews watch is grey, which Simplified hides; its checks are green.
+    // Its reviews watch is grey; its checks are green.
     chat: chat('huddle-rest', 'running', { status: line('Builder is adding the watch settings; the design is done.'), pullRequests: watchedPr, watch: watch({ reviews: tileOnly, checks: tileOnly }) }),
     helpers: crew('huddle-rest', ['done', 'running', 'idle']),
   },
@@ -140,16 +140,20 @@ export const HUDDLES: Record<string, { chat: Agent; helpers: Agent[] }> = {
 /** Every huddle here as a card, whatever Settings says they open as. */
 const AS_CARDS = Object.fromEntries(Object.values(HUDDLES).map(({ chat: each }) => [`agent:${each.sessionId}`, 'card' as const]));
 
+/** Each huddle's tile, under `testId` and its name. */
+const HuddleTiles = ({ huddles, testId }: { huddles: Record<string, { chat: Agent; helpers: Agent[] }>; testId: string }) =>
+  Object.entries(huddles).map(([name, { chat: shown, helpers }]) => (
+    <div key={name} style={AGENT_TILE_SIZE} data-testid={`${testId}-${name}`}>
+      <HybridTile id={`agent:${shown.sessionId}`} tile={{ label: shown.name, harness: shown.harness, agent: shown, helpers }} />
+    </div>
+  ));
+
 /** Huddles at rest, needing the user, ready to merge and merged, then with no helpers, six, one, two, and helpers beside subagents: the gallery shows them, in either design. */
 export function HuddleGallery() {
   return (
     <HuddleViewsContext value={AS_CARDS}>
       <div className="tile-gallery" data-testid="huddle-gallery">
-        {Object.entries(HUDDLES).map(([name, { chat: shown, helpers }]) => (
-          <div key={name} style={AGENT_TILE_SIZE} data-testid={`huddle-${name}`}>
-            <HybridTile id={`agent:${shown.sessionId}`} tile={{ label: shown.name, harness: shown.harness, agent: shown, helpers }} />
-          </div>
-        ))}
+        <HuddleTiles huddles={HUDDLES} testId="huddle" />
       </div>
     </HuddleViewsContext>
   );
@@ -191,11 +195,7 @@ export function HuddleCrewGallery() {
   return (
     <HuddleViewsContext value={CREW_AS_CARDS}>
       <div className="tile-gallery" data-testid="huddle-crew-gallery">
-        {Object.entries(CREW_STATES).map(([name, { chat: shown, helpers }]) => (
-          <div key={name} style={AGENT_TILE_SIZE} data-testid={`crew-${name}`}>
-            <HybridTile id={`agent:${shown.sessionId}`} tile={{ label: shown.name, harness: shown.harness, agent: shown, helpers }} />
-          </div>
-        ))}
+        <HuddleTiles huddles={CREW_STATES} testId="crew" />
       </div>
     </HuddleViewsContext>
   );
@@ -263,11 +263,7 @@ const SHEET = WATCHED['new-review']!.chat.watch!;
 export function HuddleWatchGallery() {
   return (
     <div className="tile-gallery" data-testid="huddle-watch-gallery">
-      {Object.entries(WATCHED).map(([name, { chat: shown, helpers }]) => (
-        <div key={name} style={AGENT_TILE_SIZE} data-testid={`huddle-watch-${name}`}>
-          <HybridTile id={`agent:${shown.sessionId}`} tile={{ label: shown.name, harness: shown.harness, agent: shown, helpers }} />
-        </div>
-      ))}
+      <HuddleTiles huddles={WATCHED} testId="huddle-watch" />
       <PopoverPreview className="huddle-watches-popover" aria-label="What ACME-726 watches">
         <WatchesSheet name="ACME-726" watch={SHEET} onChange={() => {}} onRead={() => {}} />
       </PopoverPreview>
@@ -304,31 +300,25 @@ const ZOOMED_AGENTS = [ZOOMED.chat, ...ZOOMED.helpers];
 const ZOOMED_ITEMS = [ZOOMED_NOTE];
 const NO_ERROR = () => () => {};
 
-/** A huddle's own board, zoomed into, under its breadcrumb (from a board named My board) and its watches' news; or as its pop-up's Board tab draws it. */
-export function HuddleBoardGallery({ inPopUp = false }: { inPopUp?: boolean }) {
+/**
+ * A huddle's own board, zoomed into, under its breadcrumb (from a board named My board) and its watches' news; or as its
+ * pop-up's Board tab draws it, there also with its Builder `expanded` in place: grown where it stood, the others pushed aside.
+ */
+export function HuddleBoardGallery({ expanded = false, inPopUp = expanded }: { expanded?: boolean; inPopUp?: boolean }) {
   const desk = useMemo(() => ({ gap: tokenNumber('--desk-dot-gap'), size: tokenNumber('--desk-dot-size') }), []);
   return (
-    <div className="huddle-board-gallery" data-testid="huddle-board-gallery">
-      <HuddleBoard chatId={ZOOMED.chat.sessionId} boardName="My board" agents={ZOOMED_AGENTS} onLeave={() => {}} onOpenAgent={() => {}} onError={NO_ERROR} desk={desk} shownItems={ZOOMED_ITEMS} inPopUp={inPopUp} expandedMember={ExpandedMember} />
-    </div>
-  );
-}
-
-/** The same board with its Builder expanded in place: grown where it stood, the others pushed aside. */
-export function HuddleBoardExpandedGallery() {
-  const desk = useMemo(() => ({ gap: tokenNumber('--desk-dot-gap'), size: tokenNumber('--desk-dot-size') }), []);
-  return (
-    <div className="huddle-board-gallery" data-testid="huddle-board-expanded-gallery">
+    <div className="huddle-board-gallery" data-testid={expanded ? 'huddle-board-expanded-gallery' : 'huddle-board-gallery'}>
       <HuddleBoard
         chatId={ZOOMED.chat.sessionId}
+        boardName="My board"
         agents={ZOOMED_AGENTS}
         onLeave={() => {}}
         onOpenAgent={() => {}}
         onError={NO_ERROR}
         desk={desk}
         shownItems={ZOOMED_ITEMS}
-        inPopUp
-        expanded={ZOOMED.helpers[1]!.sessionId}
+        inPopUp={inPopUp}
+        expanded={expanded ? ZOOMED.helpers[1]!.sessionId : undefined}
         expandedMember={ExpandedMember}
       />
     </div>
@@ -356,7 +346,6 @@ export function HuddlePopupRowGallery() {
         row={ROW_TABS}
         active={REVIEWER}
         from={ROW.chat.sessionId}
-        nodeId={`agent:${ROW.chat.sessionId}`}
         views={ROW_VIEWS}
         open={['board']}
         // As the app names it: a chat with helpers beside it is drawn as an agent, not as its view.
@@ -394,7 +383,6 @@ export function HuddleSimulatorGallery() {
         simulators={[typeof view === 'string' ? { ...PHONE_TAB, live: false, away: true } : PHONE_TAB]}
         active={PHONE_TAB.id}
         from={ROW.chat.sessionId}
-        nodeId={`agent:${ROW.chat.sessionId}`}
         views={ROW_VIEWS}
         open={['board']}
         ownLabel={soloRow(ROW_TABS, 'chat').ownLabel}

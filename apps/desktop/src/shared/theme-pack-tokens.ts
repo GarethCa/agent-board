@@ -8,21 +8,18 @@ import { THEME_PACKS, type PackTheme } from './theme-packs';
  * to the renderer's theme-packs.css and holds every pack to the same rules as the app's own dark theme.
  */
 
-/**
- * The app's own two themes' declarations, as tokens.css writes them: `:root` and the dark theme's block, and the
- * Simplified design's light and dark blocks.
- */
+/** What tokens.css declares: `:root` (the light theme), what every dark theme inherits, and the app's own dark theme's block. */
 export interface BaseThemes {
   light: ReadonlyMap<string, string>;
+  darkScheme: ReadonlyMap<string, string>;
   dark: ReadonlyMap<string, string>;
-  simplified: { light: ReadonlyMap<string, string>; dark: ReadonlyMap<string, string> };
 }
 
 /** How much less than AA a pack's own ink may read where its palette leaves no more headroom (tokens.test.ts holds the same bar). */
 export const PACK_INK_ROOM = 0.5;
 /** The least contrast a light note's paper fill keeps against its theme's desk, so a loose note doesn't sink into the board. */
 const NOTE_DESK_RATIO = 1.05;
-/** ... and the least it keeps against a tile, so a note is told apart from an agent at a glance (Classic and Simplified reach 1.18). */
+/** ... and the least it keeps against a tile, so a note is told apart from an agent at a glance (the app's own reaches 1.18). */
 export const NOTE_TILE_RATIO = 1.15;
 
 const WHITE = '#ffffff';
@@ -37,8 +34,9 @@ const STICKY_HUES = ['yellow', 'orange', 'pink', 'violet', 'blue', 'green', 'gre
 
 /**
  * The tokens of `theme`, in tokens.css's order: each colour in `required` (the light theme's literal colours that
- * every theme sets) and the dark theme's other overrides for a dark pack. Throws on a required token it has no value
- * for, so a token added to tokens.css is never left to the light theme's look.
+ * every theme sets) and the dark theme's other overrides for a dark pack, but those the pack inherits as they are.
+ * Throws on a required token it has no value for and doesn't inherit one for its mode, so a token added to tokens.css is
+ * never left to the light theme's look.
  */
 function packTokens(theme: PackTheme, base: BaseThemes, required: readonly string[]): Map<string, string> {
   const p = theme.palette;
@@ -46,8 +44,8 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
   const tokens = new Map<string, string>();
   const set = (name: string, value: string) => tokens.set(name, value);
 
-  // A dark pack takes the dark theme's shadows, scrims and zone tints, which aren't the palette's colours, its
-  // window shadow's edge drawn in the pack's border.
+  // A dark pack takes the dark theme's own values that aren't the palette's colours, its window shadow's edge drawn in
+  // the pack's border.
   if (dark) {
     for (const [name, value] of base.dark) {
       if (!HEX.test(value)) set(name, value.replace(/#[0-9a-f]{6}/gi, p.border));
@@ -111,7 +109,7 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
   set('--neutral-edge', mix(p.text, p.tile, 0.2));
   const badge = fillUnder(p.warn, WHITE);
   set('--badge', badge);
-  set('--rail-token-send', 'var(--badge)');
+  if (!dark) set('--rail-token-send', 'var(--badge)');
   const badgeNeutral = mix(p.text, p.tile, 0.14);
   set('--badge-neutral', badgeNeutral);
 
@@ -158,7 +156,7 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
     pick((fill) => apart(fill) && inkable(fill) && (dark ? ownInks(fill) : clear(fill))) ??
     pick((fill) => apart(fill) && inkable(fill)) ??
     appShare;
-  set('--agent-note-paper', dark ? 'var(--pressed)' : 'var(--border)');
+  if (!dark) set('--agent-note-paper', 'var(--border)');
   const fill = fillAt(fillShare);
   if (fillShare !== appShare) set('--agent-note-fill-mix', `${Math.round(fillShare * 100)}%`);
   const inks = inksOn(fill);
@@ -358,12 +356,12 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
     set(name, slot === 0 ? colour : readable(colour, [well]));
   });
 
-  // A light pack keeps the light theme's shadows, scrims and tints, which aren't the palette's colours.
+  // What is left it inherits, so it is not written again: a light pack the light theme's shadows, scrims and tints,
+  // which aren't the palette's colours, and a dark one those every dark theme shares.
   for (const name of required) {
     if (tokens.has(name)) continue;
-    const value = dark ? undefined : base.light.get(name);
-    if (value === undefined || HEX.test(value)) throw new Error(`${theme.id}: no value for ${name}`);
-    set(name, value);
+    const inherited = dark ? base.darkScheme.get(name) : base.light.get(name);
+    if (inherited === undefined || HEX.test(inherited)) throw new Error(`${theme.id}: no value for ${name}`);
   }
 
   const order = [...base.light.keys()];
@@ -378,45 +376,25 @@ function toastTokens(tokens: ReadonlyMap<string, string>): Map<string, string> {
   return new Map([['--focus', readable(tokens.get('--accent')!, [tokens.get('--text')!, tokens.get('--inverse-raised')!], FOCUS_RATIO)]]);
 }
 
-/**
- * The Simplified design over a pack theme: every token the design's own blocks set in the theme's mode, so it outranks
- * both those blocks and the pack's (whichever comes later). Those are its shapes, type and shadows; it sets no colour of
- * the palette, so the pack's own colours show as under Classic.
- */
-function simplifiedPackTokens(theme: PackTheme, base: BaseThemes): Map<string, string> {
-  return new Map([...base.simplified.light, ...(theme.scheme === 'dark' ? base.simplified.dark : [])]);
-}
-
 const block = (selector: string, declarations: ReadonlyMap<string, string>, head: string[] = []) =>
   [`${selector} {`, ...head, ...[...declarations].map(([name, value]) => `  ${name}: ${value};`), '}'].join('\n');
 
-/**
- * theme-packs.css: one `:root[data-theme]` block per pack theme, headed by its credit, then the Simplified design's
- * block for each.
- */
+/** theme-packs.css: one `:root[data-theme]` block per pack theme, headed by its credit. */
 export function themePacksCss(base: BaseThemes, required: readonly string[]): string {
   const themes = THEME_PACKS.flatMap(({ credit, themes }) => themes.map((theme) => ({ credit, theme, tokens: packTokens(theme, base, required) })));
-  const classic = themes.map(({ credit, theme, tokens }) =>
+  const blocks = themes.map(({ credit, theme, tokens }) =>
     [
       `/* ${theme.name}: ${credit} */`,
       block(`:root[data-theme='${theme.id}']`, tokens, [`  color-scheme: ${theme.scheme};`]),
       ...(theme.scheme === 'dark' ? [block(`:root[data-theme='${theme.id}'] .ui-toast`, toastTokens(tokens))] : []),
     ].join('\n'),
   );
-  const simplified = themes.map(({ theme }) =>
-    [`/* ${theme.name} */`, block(`:root[data-design='simplified'][data-theme='${theme.id}']`, simplifiedPackTokens(theme, base))].join('\n'),
-  );
   return [
     '/*',
     ' * The theme packs, made from their palettes (shared/theme-packs.ts) by shared/theme-pack-tokens.ts. Generated: edit',
     ' * the palette, then run `pnpm vitest run apps/desktop/src/renderer/src/tokens.test.ts -u` to write this file again.',
     ' */',
-    ...classic,
-    '/*',
-    ' * The Simplified design over each pack (docs/adr/0022-simplified-design.md): its shapes, type and shadows, over the',
-    " * pack's own colours.",
-    ' */',
-    ...simplified,
+    ...blocks,
     '',
   ].join('\n');
 }

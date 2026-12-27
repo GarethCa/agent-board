@@ -29,7 +29,7 @@ test('a board with an item of a kind this version does not know loads, and draws
     const placeholder = window.getByTestId('unknown-item');
     await expect(placeholder).toHaveAttribute('data-kind', 'mod');
     await expect(placeholder).toContainText('Mod item');
-    await expect(window.getByRole('button', { name: 'Zone', exact: true })).toBeVisible();
+    await expect(window.getByRole('toolbar', { name: 'Create' }).getByRole('button', { name: 'Zone', exact: true })).toBeVisible();
 
     // Moved, it keeps its data as the newer version left it.
     const box = (await placeholder.boundingBox())!;

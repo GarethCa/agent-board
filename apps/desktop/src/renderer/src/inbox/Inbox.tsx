@@ -6,8 +6,6 @@ import { HarnessMark } from '../board/HarnessMark';
 import { dismissal, heldPrompts, needsYouEffortSections, rowTicks, secondsLeft, sinceText, waitsOnBoard, type NeedsYouEffort, type NeedsYouEffortSection, type NeedsYouRowKind } from '../../../shared/needs-you';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { useNow, useNowForSince } from './use-now';
-import { useSimplified } from '../design';
-import { GroupedInbox } from './GroupedInbox';
 import { AlertLine, OpenAlertLink, openAlerted } from './alert-parts';
 import { DraftsList, useDraftsToReview } from './DraftsList';
 import { inboxTitle, OtherBoardsGroup } from './OtherBoards';
@@ -22,13 +20,13 @@ import { dismissProblem, useDismissedProblems } from './dismissed-problems';
 
 interface InboxProps {
   agents: readonly Agent[];
-  /** The board's zones, which the Simplified design groups the list by. */
+  /** The board's zones, which its rows name. */
   zones?: readonly Zone[];
   /** Opens the agent's session window. */
   onOpen(agent: Agent): void;
   /** Opens the settings, where what it lists is picked. */
   onSettings?(): void;
-  /** Whether it names itself; the docked pane's own header does that instead. */
+  /** Whether it names itself. */
   heading?: boolean;
   /** A row opened something in another place (a draft on its board), for a popover to close. */
   onLeave?(): void;
@@ -40,24 +38,6 @@ interface InboxProps {
   elsewhereCount?: number;
   /** Shows another board, from its line in Other boards. */
   onOpenBoard?(board: Board): void;
-}
-
-/**
- * The needs-you inbox: what agents asked of the user (a permission prompt, a question, a plan, or a flag with its
- * reason), changes ready to accept, failed or stuck agents and, if the settings say so, every agent whose turn ended,
- * each row tagged with its kind and answerable without opening its shell. Its rows are in sections by what each takes
- * (`needsYouEffortSections`): one click, read then decide, and a command to run outside the app, each oldest first.
- * ↑ and ↓ move between rows across sections, Return opens the row's agent, 1–9 pick a question's answer, and D
- * dismisses a request that isn't real (a question's being its Skip), held a moment for Undo. It follows the agents live, so an item goes as soon as the agent moves on,
- * however it was answered. An item whose session was opened since it began asking is read: it stays while the agent
- * waits, but no longer counts. A flag goes once its session is opened. Below it, apart, a Done list holds what agents
- * alerted the user is done: no request, so it counts toward no badge, and it goes once the agent's session is opened.
- * Below that, the crews agents drafted for the user, each opened on its board. It lists the board shown's agents: given
- * the other boards anyone waits on, a folded Other boards group comes last, a line for each.
- * The Simplified design groups it by zone instead (`GroupedInbox`), with the same items.
- */
-export function Inbox({ zones = [], ...props }: InboxProps) {
-  return useSimplified() ? <GroupedInbox zones={zones} {...props} /> : <ClassicInbox zones={zones} {...props} />;
 }
 
 /** Each section's icon: a click, something to read, a terminal. */
@@ -95,7 +75,20 @@ function SectionHead({ section, oldest }: { section: NeedsYouEffortSection; olde
   );
 }
 
-function ClassicInbox({ agents, zones = [], onOpen, onSettings, onLeave, heading = true, boardName, elsewhere = [], elsewhereCount = 0, onOpenBoard }: InboxProps) {
+/**
+ * The needs-you inbox: what agents asked of the user (a permission prompt, a question, a plan, or a flag with its
+ * reason), changes ready to accept, failed or stuck agents and, if the settings say so, every agent whose turn ended,
+ * each row tagged with its kind and answerable without opening its shell. Its rows are in sections by what each takes
+ * (`needsYouEffortSections`): one click, read then decide, and a command to run outside the app, each oldest first.
+ * ↑ and ↓ move between rows across sections, Return opens the row's agent, 1–9 pick a question's answer, and D
+ * dismisses a request that isn't real (a question's being its Skip), held a moment for Undo. It follows the agents live, so an item goes as soon as the agent moves on,
+ * however it was answered. An item whose session was opened since it began asking is read: it stays while the agent
+ * waits, but no longer counts. A flag goes once its session is opened. Below it, apart, a Done list holds what agents
+ * alerted the user is done: no request, so it counts toward no badge, and it goes once the agent's session is opened.
+ * Below that, the crews agents drafted for the user, each opened on its board. It lists the board shown's agents: given
+ * the other boards anyone waits on, a folded Other boards group comes last, a line for each.
+ */
+export function Inbox({ agents, zones = [], onOpen, onSettings, onLeave, heading = true, boardName, elsewhere = [], elsewhereCount = 0, onOpenBoard }: InboxProps) {
   const shows = useNeedsYouShows();
   const drafts = useDraftsToReview();
   const [dismissed] = useDismissedProblems();

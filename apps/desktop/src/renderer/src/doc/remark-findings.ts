@@ -1,5 +1,6 @@
 import type { BlockContent, Blockquote, Emphasis, List, ListItem, Nodes, Paragraph, PhrasingContent, Root } from 'mdast';
 import { toString } from 'mdast-util-to-string';
+import { upperFirst } from '../upper-first';
 
 /** How much a review's finding matters, from the tag that starts it: `[blocker]`, `[major]` or `[minor]`. */
 export type Severity = 'blocker' | 'major' | 'minor';
@@ -62,11 +63,9 @@ function stripTag(holder: { children: PhrasingContent[] }): void {
   if (text?.type === 'text') text.value = text.value.replace(TAG, '');
 }
 
-const label = (severity: Severity) => severity[0]!.toUpperCase() + severity.slice(1);
-
 /** A severity chip: `<span class="sev" data-sev>`. */
 function chip(severity: Severity): Emphasis {
-  return { type: 'emphasis', data: { hName: 'span', hProperties: { className: ['sev'], dataSev: severity } }, children: [{ type: 'text', value: label(severity) }] };
+  return { type: 'emphasis', data: { hName: 'span', hProperties: { className: ['sev'], dataSev: severity } }, children: [{ type: 'text', value: upperFirst(severity) }] };
 }
 
 /** The first sentence of a run of text, and what follows it, or undefined with no sentence end before more text. */

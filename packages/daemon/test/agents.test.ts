@@ -1,9 +1,9 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
-import { fakeHarnessEnv, type CodexStartScreen, type FakeScenario } from '@agent-board/fake-harness';
+import { fakeHarnessEnv, type FakeHarnessEnvOptions, type FakeScenario } from '@agent-board/fake-harness';
 import type { CredentialStore } from '@agent-board/tracker';
 import { createMemoryCredentialStore } from '@agent-board/tracker/testing';
 import { DaemonRpcError, type DaemonClient } from '../src/client.ts';
@@ -26,113 +26,32 @@ import {
   type PermissionPrompt,
   type SessionExitedEvent,
 } from '../src/protocol.ts';
-import type { Clock } from '../src/clock.ts';
+import type { DaemonOptions } from '../src/daemon.ts';
 import { QUIET_TURN_MS, readTranscriptTail, turnEndedInTranscript } from '../src/quiet-turns.ts';
 import { readSender } from '../src/sender-marker.ts';
 import { createFakeClock } from './fake-clock.ts';
 import { newestPromptRecording, recordingBytes } from './startup-recordings.ts';
-import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, git, isHook, recordEvents, startTestDaemon, tempDataDir, tempRepo, untilHook } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
 
 /** A daemon whose agents run the fake claude with `scenario`, with their worktrees under a temp dir. */
 async function agentDaemon(
   scenario: FakeScenario,
-  options: {
-    idleNotifyMs?: number;
-    stepDelayMs?: number;
-    dataDir?: string;
-    permissionHoldMs?: number;
-    clock?: Clock;
-    repeat?: boolean;
-    /** The fake harnesses' home, where they keep their conversations: a fresh one by default. */
-    home?: string;
-    /** Where the daemon's log lines go: nowhere by default. */
-    log?: (message: string) => void;
-    /** Its fakes fire no `SessionStart`, their other hooks running. */
-    noSessionStart?: boolean;
-    /** The source its fakes' `SessionStart` names. */
-    sessionStartSource?: string;
-    /** Its fakes show Claude's trust screen first, as in a folder Claude has never opened (`late-start`: see the fakes). */
-    trustScreen?: boolean | 'late-start' | 'slow-prompt' | 'slow-redraw' | 'stuck-pointer';
-    /** A file of raw bytes its fake Claude writes to its terminal as it starts: a start-up screen of the real TUI's. */
-    startupScreen?: string;
-    /** The startup screen its fake Codex shows over its composer until Enter answers it. */
-    startScreen?: CodexStartScreen;
-    /** How long its fake Claude sits idle at its prompt before it compacts its conversation, as Claude's idle compaction. */
-    idleCompactMs?: number;
-    /** How long its fake Claude sits idle at its prompt before it says another session needs your input. */
-    idleNeedsInputMs?: number;
-    /** The message it says it with instead: a dialog of Claude's own, by its text. */
-    idleNeedsInputMessage?: string;
-    /** Its fake Claude's dialog is closed in its terminal this long after it opens, with no hook. */
-    dialogCloseMs?: number;
-    /** How many of its fakes' turns end with no `Stop` hook. */
-    loseStopHooks?: number;
-    /** How many Enters typed after text its fakes lose, the text staying at the prompt. */
-    loseEnters?: number;
-    /** How long its fakes take to exit after their `SessionEnd`, still reading what is typed. */
-    sessionEndExitMs?: number;
-    /** Its fake Claude draws its prompt box each time it sits at its prompt (`spinner`: under its spinner line). */
-    promptBox?: boolean | 'spinner';
-    /** Its fake Claude's first tool call never returns. */
-    hangTool?: boolean;
-    /** Its fake Claude's tool calls fail when they run (`PostToolUseFailure`). */
-    toolFails?: boolean;
-    /** Its fake Claude's question dialog ignores a hook's answers, as a Claude that doesn't take them would. */
-    questionsKeepDialog?: boolean;
-    /** Its fake Claude's question dialog closes on a hook's allow but runs the call with no answers. */
-    questionsDropAnswers?: boolean;
-    /** Its fake Claude asks as it does where only a person may allow a call: no suggestions, its dialog after its hooks. */
-    personOnlyPermissions?: boolean;
-    /** How long after answers are sent to Claude's dialog the daemon waits for its call to run. */
-    dialogTakeMs?: number;
-    /** The plan usage its fake Codex writes to its rollout as a turn ends, and as a limit stops one. */
-    codexRateLimits?: Record<string, unknown>;
-    /** Who its fake Codex says answers its approvals: the user by default. */
-    codexApprovalsReviewer?: 'user' | 'auto_review';
-    /** The keychain it keeps credentials and launch settings in: an empty one in memory by default. */
-    credentials?: CredentialStore;
-  } = {},
+  options: Partial<Omit<FakeHarnessEnvOptions, 'scenario'>> &
+    Pick<DaemonOptions, 'permissionHoldMs' | 'dialogTakeMs' | 'clock' | 'log' | 'credentials'> & { dataDir?: string } = {},
 ) {
-  const home = options.home ?? tempDataDir();
+  const { dataDir = tempDataDir(), permissionHoldMs, dialogTakeMs, clock, log, credentials, home = tempDataDir(), ...fakes } = options;
   const worktreesDir = tempDataDir();
-  const dataDir = options.dataDir ?? tempDataDir();
   const daemon = await startTestDaemon({
     dataDir,
     worktreesDir,
-    agentEnv: fakeHarnessEnv({
-      scenario,
-      home,
-      idleNotifyMs: options.idleNotifyMs ?? 200,
-      stepDelayMs: options.stepDelayMs,
-      repeat: options.repeat,
-      noSessionStart: options.noSessionStart,
-      sessionStartSource: options.sessionStartSource,
-      trustScreen: options.trustScreen,
-      startupScreen: options.startupScreen,
-      startScreen: options.startScreen,
-      idleCompactMs: options.idleCompactMs,
-      idleNeedsInputMs: options.idleNeedsInputMs,
-      idleNeedsInputMessage: options.idleNeedsInputMessage,
-      dialogCloseMs: options.dialogCloseMs,
-      loseStopHooks: options.loseStopHooks,
-      loseEnters: options.loseEnters,
-      sessionEndExitMs: options.sessionEndExitMs,
-      promptBox: options.promptBox,
-      hangTool: options.hangTool,
-      toolFails: options.toolFails,
-      questionsKeepDialog: options.questionsKeepDialog,
-      questionsDropAnswers: options.questionsDropAnswers,
-      personOnlyPermissions: options.personOnlyPermissions,
-      codexRateLimits: options.codexRateLimits,
-      codexApprovalsReviewer: options.codexApprovalsReviewer,
-    }),
-    permissionHoldMs: options.permissionHoldMs,
-    dialogTakeMs: options.dialogTakeMs,
-    clock: options.clock,
-    ...(options.log === undefined ? {} : { log: options.log }),
-    ...(options.credentials === undefined ? {} : { credentials: options.credentials }),
+    agentEnv: fakeHarnessEnv({ ...fakes, scenario, home, idleNotifyMs: fakes.idleNotifyMs ?? 200 }),
+    permissionHoldMs,
+    dialogTakeMs,
+    clock,
+    ...(log === undefined ? {} : { log }),
+    ...(credentials === undefined ? {} : { credentials }),
   });
   const client = await connectTestClient(daemon);
   return { daemon, client, recorder: recordEvents(client), worktreesDir, dataDir, home };
@@ -167,20 +86,6 @@ async function untilState(
 
 async function addZone(client: DaemonClient, path: string) {
   return client.call('zone.add', { path, x: 0, y: 0 });
-}
-
-/** Waits for an update after the first `after` events the recorder saw in which the agent matches `match`. */
-async function untilAgent(
-  recorder: ReturnType<typeof recordEvents>,
-  sessionId: string,
-  match: (agent: Agent) => boolean,
-  after = 0,
-): Promise<Agent> {
-  const event = await recorder.waitFor(
-    (e): e is AgentUpdatedEvent =>
-      isAgentUpdate(e) && e.agent.sessionId === sessionId && match(e.agent) && recorder.events.indexOf(e) >= after,
-  );
-  return event.agent;
 }
 
 describe('Claude agents', () => {
@@ -248,22 +153,17 @@ describe('Claude agents', () => {
     const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Map the code', ...SIZE });
     expect(agent.subagents).toEqual([]);
 
-    const started = await recorder.waitFor(
-      (e): e is AgentUpdatedEvent => isAgentUpdate(e) && e.agent.sessionId === agent.sessionId && e.agent.subagents.length > 0,
-    );
-    expect(started.agent.subagents).toEqual([
+    const started = await recorder.waitForAgent(agent.sessionId, (a) => a.subagents.length > 0);
+    expect(started.subagents).toEqual([
       { id: expect.any(String), type: 'Explore', state: 'running', startedAt: expect.any(String), endedAt: null, result: null },
     ]);
-    const finished = await recorder.waitFor(
-      (e): e is AgentUpdatedEvent =>
-        isAgentUpdate(e) && e.agent.sessionId === agent.sessionId && e.agent.subagents[0]?.endedAt != null,
-    );
-    expect(finished.agent.subagents).toEqual([
+    const finished = await recorder.waitForAgent(agent.sessionId, (a) => a.subagents[0]?.endedAt != null);
+    expect(finished.subagents).toEqual([
       expect.objectContaining({ state: 'done', result: 'Sessions are created in src/daemon/sessions.ts.' }),
     ]);
     // Its parent kept the state its own hooks gave it.
-    expect(finished.agent.state).toBe('running');
-    expect(await client.call('agent.list')).toEqual([expect.objectContaining({ subagents: finished.agent.subagents })]);
+    expect(finished.state).toBe('running');
+    expect(await client.call('agent.list')).toEqual([expect.objectContaining({ subagents: finished.subagents })]);
   });
 
   it('authenticates its hooks with a token from its environment, never its command line', async () => {
@@ -271,9 +171,7 @@ describe('Claude agents', () => {
     const zone = await addZone(client, tempRepo());
     const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Run the tests', ...SIZE });
 
-    const start = await recorder.waitFor(
-      (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart',
-    );
+    const start = await untilHook(recorder, agent.sessionId, 'SessionStart');
 
     expect(start.payload).toMatchObject({ session_id: agent.sessionId, cwd: agent.cwd });
     const command = execFileSync('ps', ['-ww', '-o', 'command=', '-p', String((await client.call('session.list'))[0]!.pid)], {
@@ -291,7 +189,7 @@ describe('Claude agents', () => {
     // Sent before its session is up: queued, so nothing goes before the task.
     expect(await client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
 
-    const submitted = (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit';
+    const submitted = isHook(agent.sessionId, 'UserPromptSubmit');
     await recorder.waitFor((e): e is HookEvent => submitted(e) && e.payload.prompt === 'Also lint');
     expect(recorder.events.filter(submitted).map((e) => e.payload.prompt)).toEqual([task, 'Also lint']);
     const command = await commandLine(client, agent.sessionId);
@@ -307,19 +205,15 @@ describe('Claude agents', () => {
     const clock = createFakeClock(new Date());
     const { client, recorder } = await agentDaemon('output', { home, clock });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
     expect((await client.call('agent.list'))[0]).toMatchObject({ state: 'starting', untypedPrompt: null });
 
     // Given up on as starting: its tile offers the task, still untyped.
     clock.advance(60_000);
-    const offered = await recorder.waitFor(
-      (e): e is AgentUpdatedEvent =>
-        isAgentUpdate(e) && e.agent.sessionId === agent.sessionId && e.agent.untypedPrompt === 'Tidy the docs' && e.agent.state === 'idle',
-    );
-    expect(offered.agent.startup).toBeNull();
+    const offered = await recorder.waitForAgent(agent.sessionId, (a) => a.untypedPrompt === 'Tidy the docs' && a.state === 'idle');
+    expect(offered.startup).toBeNull();
     // No hook ever came: the board can't follow its turns, and its tile says so.
-    expect(offered.agent.hooksSilent).toBe(true);
+    expect(offered.hooksSilent).toBe(true);
     expect(await client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
     expect(recorder.screenText(agent.sessionId)).not.toContain('Tidy the docs');
 
@@ -332,16 +226,15 @@ describe('Claude agents', () => {
     const clock = createFakeClock(new Date());
     const { client, recorder } = await agentDaemon('output', { clock, noSessionStart: true });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
     expect((await client.call('agent.list'))[0]).toMatchObject({ state: 'starting', hooksSilent: false });
 
     clock.advance(60_000);
-    await untilAgent(recorder, agent.sessionId, (a) => a.hooksSilent);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.hooksSilent);
 
     const silentAt = recorder.events.length;
     await client.call('session.write', { sessionId: agent.sessionId, data: 'Say hi\r' });
-    await untilAgent(recorder, agent.sessionId, (a) => !a.hooksSilent, silentAt);
+    await recorder.waitForAgent(agent.sessionId, (a) => !a.hooksSilent, silentAt);
     expect((await client.call('agent.list'))[0]!.hooksSilent).toBe(false);
   });
 
@@ -353,10 +246,9 @@ describe('Claude agents', () => {
     const clock = createFakeClock(new Date());
     const first = await agentDaemon('output', { home, dataDir, clock });
     const zone = await addZone(first.client, tempRepo());
-    const agent = await first.client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await first.client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(first.client, zone.id, 'Tidy the docs');
     clock.advance(60_000);
-    await untilAgent(first.recorder, agent.sessionId, (a) => a.hooksSilent);
+    await first.recorder.waitForAgent(agent.sessionId, (a) => a.hooksSilent);
 
     // The warning's Restart, which stops it first: its hooks are still off, so it still says so, however long it runs.
     await first.client.call('agent.stop', { sessionId: agent.sessionId });
@@ -494,10 +386,7 @@ describe('Claude agents', () => {
     await untilState(recorder, agent.sessionId, 'running');
     const before = recorder.events.length;
     await client.call('agent.restartWith', { sessionId: agent.sessionId, launchSettings: { env: { DISABLE_TELEMETRY: '1' } } });
-    await recorder.waitFor(
-      (e: DaemonEvent): e is HookEvent =>
-        e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit' && (e.payload as { prompt?: string }).prompt === CONTINUE_LINE && recorder.events.indexOf(e) >= before,
-    );
+    await untilHook(recorder, agent.sessionId, 'UserPromptSubmit', (e) => (e.payload as { prompt?: string }).prompt === CONTINUE_LINE && recorder.events.indexOf(e) >= before);
   });
 
   it("refuses launch settings that would cut an agent off from the board", async () => {
@@ -516,20 +405,15 @@ describe('Claude agents', () => {
     const clock = createFakeClock(new Date());
     const { client, recorder } = await agentDaemon('output', { clock, noSessionStart: true });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
 
     clock.advance(60_000);
-    const offered = await recorder.waitFor(
-      (e): e is AgentUpdatedEvent => isAgentUpdate(e) && e.agent.sessionId === agent.sessionId && e.agent.untypedPrompt === 'Tidy the docs',
-    );
-    expect(offered.agent.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/first prompt.*Send.*Its terminal shows: \S/) });
+    const offered = await recorder.waitForAgent(agent.sessionId, (a) => a.untypedPrompt === 'Tidy the docs');
+    expect(offered.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/first prompt.*Send.*Its terminal shows: \S/) });
 
     // The user types at its terminal: that turn's hooks say nothing of its session being up, so the task waits.
     await client.call('session.write', { sessionId: agent.sessionId, data: 'Say hi\r' });
-    await recorder.waitFor(
-      (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop',
-    );
+    await untilHook(recorder, agent.sessionId, 'Stop');
     expect(recorder.screenText(agent.sessionId)).not.toContain('Tidy the docs');
     expect((await client.call('agent.list'))[0]).toMatchObject({ untypedPrompt: 'Tidy the docs', flag: { to: 'user' } });
 
@@ -541,16 +425,15 @@ describe('Claude agents', () => {
   it('holds a message to a Claude agent started with no task until its session is up, never typing it into its trust screen', async () => {
     const { client, recorder } = await agentDaemon('output', { trustScreen: true });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id);
     expect(await client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
 
-    const asking = await untilAgent(recorder, agent.sessionId, (a) => a.trustFolder !== null);
+    const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.trustFolder !== null);
     expect(asking).toMatchObject({ untypedPrompt: null, queuedUntilUp: 1, flag: { to: 'user' } });
     expect(recorder.screenText(agent.sessionId)).not.toContain('Also lint');
 
     await client.call('agent.trustFolder', { sessionId: agent.sessionId });
-    const submitted = (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit';
+    const submitted = isHook(agent.sessionId, 'UserPromptSubmit');
     await recorder.waitFor(submitted);
     expect(recorder.events.filter(submitted).map((e) => e.payload.prompt)).toEqual(['Also lint']);
     expect((await client.call('agent.list'))[0]).toMatchObject({ trustFolder: null, flag: null, unsent: null, queuedUntilUp: 0 });
@@ -560,12 +443,11 @@ describe('Claude agents', () => {
     const clock = createFakeClock(new Date());
     const { client, recorder } = await agentDaemon('output', { clock, noSessionStart: true });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id);
     expect(await client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
 
     clock.advance(60_000);
-    const flagged = await untilAgent(recorder, agent.sessionId, (a) => a.flag !== null);
+    const flagged = await recorder.waitForAgent(agent.sessionId, (a) => a.flag !== null);
     expect(flagged.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/never said it was up.*messages to it wait.*Its terminal shows: \S/) });
     expect(flagged.flag!.reason).not.toContain('Send');
     expect(flagged.untypedPrompt).toBeNull();
@@ -573,7 +455,7 @@ describe('Claude agents', () => {
 
     // The user's own turn is its session up: what waited goes after it.
     await client.call('session.write', { sessionId: agent.sessionId, data: 'Say hi\r' });
-    const submitted = (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit';
+    const submitted = isHook(agent.sessionId, 'UserPromptSubmit');
     await recorder.waitFor((e): e is HookEvent => submitted(e) && e.payload.prompt === 'Also lint');
     expect(recorder.events.filter(submitted).map((e) => e.payload.prompt)).toEqual(['Say hi', 'Also lint']);
     expect((await client.call('agent.list'))[0]).toMatchObject({ flag: null, unsent: null, queuedUntilUp: 0 });
@@ -583,8 +465,7 @@ describe('Claude agents', () => {
     // It still reads what is typed for a while after its `SessionEnd`: long enough for a message to be taken up there.
     const { client, recorder } = await agentDaemon('output', { noSessionStart: true, sessionEndExitMs: 3_000 });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id);
     expect(await client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
 
     // Ctrl-C twice in a row at its prompt quits Claude: its `SessionEnd` says it is going, never that it is up. Pressed
@@ -593,10 +474,10 @@ describe('Claude agents', () => {
       await client.call('session.write', { sessionId: agent.sessionId, data: '\x03' });
       await new Promise((resolve) => setTimeout(resolve, 100));
     }
-    const kept = await untilAgent(recorder, agent.sessionId, (a) => a.endedAt !== null && a.messagesWaiting === 1);
+    const kept = await recorder.waitForAgent(agent.sessionId, (a) => a.endedAt !== null && a.messagesWaiting === 1);
     expect(kept.undelivered).toEqual([]);
     expect(recorder.screenText(agent.sessionId)).not.toContain('Also lint');
-    expect(recorder.events.some((e) => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit')).toBe(false);
+    expect(recorder.events.some(isHook(agent.sessionId, 'UserPromptSubmit'))).toBe(false);
   });
 
   it('pauses a Claude agent with no task before its session is up only while nothing waits to be typed at it', async () => {
@@ -608,7 +489,7 @@ describe('Claude agents', () => {
 
     const empty = await client.call('agent.spawn', { zoneId: zone.id, ...SIZE });
     await client.call('agent.pause', { sessionId: empty.sessionId });
-    await untilAgent(recorder, empty.sessionId, (a) => a.state === 'hibernated');
+    await recorder.waitForAgent(empty.sessionId, (a) => a.state === 'hibernated');
   });
 
   it("answers Claude's trust screen by itself in a zone that trusts its folder, and types the task once", async () => {
@@ -617,15 +498,14 @@ describe('Claude agents', () => {
     const zone = await addZone(client, tempRepo());
     expect(zone.trustsFolder).toBe(false);
     await client.call('zone.configure', { id: zone.id, trustsFolder: true });
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
 
-    const submitted = (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit';
+    const submitted = isHook(agent.sessionId, 'UserPromptSubmit');
     await recorder.waitFor(submitted);
     expect(recorder.events.filter(submitted).map((e) => e.payload.prompt)).toEqual(['Tidy the docs']);
     // Never flagged to the user, never offered Trust folder: the zone's setting answered, and the tile says so.
     expect(recorder.events.some((e) => e.type === 'agent.updated' && e.agent.sessionId === agent.sessionId && (e.agent.trustFolder !== null || e.agent.flag !== null))).toBe(false);
-    await untilAgent(recorder, agent.sessionId, (a) => a.trustedByZone);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.trustedByZone);
     expect((await client.call('agent.list'))[0]).toMatchObject({ trustedByZone: true, trustFolder: null, flag: null, untypedPrompt: null });
     expect(logs.filter((line) => line.includes("by its zone's setting"))).toHaveLength(1);
   });
@@ -634,11 +514,10 @@ describe('Claude agents', () => {
     const { client, recorder } = await agentDaemon('output', { trustScreen: 'slow-redraw' });
     const zone = await addZone(client, tempRepo());
     await client.call('zone.configure', { id: zone.id, trustsFolder: true });
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
-    await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit');
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
+    await untilHook(recorder, agent.sessionId, 'UserPromptSubmit');
     expect(recorder.events.some((e) => isAgentUpdate(e) && e.agent.sessionId === agent.sessionId && (e.agent.flag !== null || e.agent.trustFolder !== null))).toBe(false);
-    await untilAgent(recorder, agent.sessionId, (a) => a.trustedByZone);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.trustedByZone);
     expect((await client.call('agent.list'))[0]).toMatchObject({ trustedByZone: true, flag: null });
   });
 
@@ -646,10 +525,9 @@ describe('Claude agents', () => {
     const { client, recorder } = await agentDaemon('output', { trustScreen: 'late-start' });
     const zone = await addZone(client, tempRepo());
     await client.call('zone.configure', { id: zone.id, trustsFolder: true });
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
-    await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit' && e.payload.prompt === 'Tidy the docs');
-    await untilAgent(recorder, agent.sessionId, (a) => a.trustedByZone);
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
+    await untilHook(recorder, agent.sessionId, 'UserPromptSubmit', (e) => e.payload.prompt === 'Tidy the docs');
+    await recorder.waitForAgent(agent.sessionId, (a) => a.trustedByZone);
     expect((await client.call('agent.list'))[0]).toMatchObject({ trustFolder: null, flag: null, untypedPrompt: null });
   });
 
@@ -658,9 +536,8 @@ describe('Claude agents', () => {
     const { client, recorder } = await agentDaemon('output', { trustScreen: 'stuck-pointer', log: (message) => void logs.push(message) });
     const zone = await addZone(client, tempRepo());
     await client.call('zone.configure', { id: zone.id, trustsFolder: true });
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
-    const asking = await untilAgent(recorder, agent.sessionId, (a) => a.trustFolder !== null);
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
+    const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.trustFolder !== null);
     expect(asking).toMatchObject({ trustedByZone: false, flag: { to: 'user' } });
     expect(logs.some((line) => line.includes('left to the user'))).toBe(true);
     expect(recorder.screenText(agent.sessionId)).not.toContain('Tidy the docs');
@@ -674,12 +551,11 @@ describe('Claude agents', () => {
       const whole = await addZone(client, repo);
       const folder = await client.call('zone.add', { path: join(repo, 'apps', 'web'), x: 400, y: 0 });
       await client.call('zone.configure', { id: folder.id, trustsFolder: true });
-      const agent = await client.call('agent.spawn', { zoneId: whole.id, prompt: 'Tidy the docs', ...SIZE });
-      await client.call('session.attach', { sessionId: agent.sessionId });
+      const agent = await spawnAttached(client, whole.id, 'Tidy the docs');
       await client.call('agent.move', { sessionId: agent.sessionId, zoneId: folder.id, x: 0, y: 0 });
       const ticking = setInterval(() => clock.advance(100), 20);
       try {
-        const asking = await untilAgent(recorder, agent.sessionId, (a) => a.trustFolder !== null);
+        const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.trustFolder !== null);
         expect(asking).toMatchObject({ trustedByZone: false, flag: { to: 'user' } });
         expect(recorder.screenText(agent.sessionId)).not.toContain('Tidy the docs');
       } finally {
@@ -693,12 +569,11 @@ describe('Claude agents', () => {
       const trusting = await addZone(client, tempRepo());
       await client.call('zone.configure', { id: trusting.id, trustsFolder: true });
       const other = await client.call('zone.add', { path: tempRepo('other'), x: 400, y: 0 });
-      const agent = await client.call('agent.spawn', { zoneId: other.id, prompt: 'Tidy the docs', ...SIZE });
-      await client.call('session.attach', { sessionId: agent.sessionId });
+      const agent = await spawnAttached(client, other.id, 'Tidy the docs');
       await client.call('agent.move', { sessionId: agent.sessionId, zoneId: trusting.id, x: 0, y: 0 });
       const ticking = setInterval(() => clock.advance(100), 20);
       try {
-        const asking = await untilAgent(recorder, agent.sessionId, (a) => a.trustFolder !== null);
+        const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.trustFolder !== null);
         expect(asking).toMatchObject({ trustedByZone: false, flag: { to: 'user' } });
       } finally {
         clearInterval(ticking);
@@ -710,10 +585,9 @@ describe('Claude agents', () => {
       const repo = tempRepo();
       const folder = await client.call('zone.add', { path: join(repo, 'apps', 'web'), x: 0, y: 0 });
       await client.call('zone.configure', { id: folder.id, trustsFolder: true });
-      const agent = await client.call('agent.spawn', { zoneId: folder.id, prompt: 'Tidy the docs', ...SIZE });
-      await client.call('session.attach', { sessionId: agent.sessionId });
-      await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit');
-      await untilAgent(recorder, agent.sessionId, (a) => a.trustedByZone);
+      const agent = await spawnAttached(client, folder.id, 'Tidy the docs');
+      await untilHook(recorder, agent.sessionId, 'UserPromptSubmit');
+      await recorder.waitForAgent(agent.sessionId, (a) => a.trustedByZone);
       expect((await client.call('agent.list'))[0]).toMatchObject({ trustedByZone: true, trustFolder: null, flag: null });
     });
   });
@@ -723,19 +597,17 @@ describe('Claude agents', () => {
     const zone = await addZone(client, tempRepo());
     await client.call('zone.configure', { id: zone.id, trustsFolder: true });
     await client.call('zone.configure', { id: zone.id, trustsFolder: false });
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
-    const asking = await untilAgent(recorder, agent.sessionId, (a) => a.trustFolder !== null);
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
+    const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.trustFolder !== null);
     expect(asking).toMatchObject({ trustedByZone: false, flag: { to: 'user' } });
   });
 
   it("flags Claude's trust screen to the user, never typing into it, and types the task once Trust folder answers it", async () => {
     const { client, recorder } = await agentDaemon('output', { trustScreen: true });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
 
-    const asking = await untilAgent(recorder, agent.sessionId, (a) => a.trustFolder !== null);
+    const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.trustFolder !== null);
     expect(asking).toMatchObject({
       trustFolder: agent.cwd,
       untypedPrompt: null,
@@ -750,7 +622,7 @@ describe('Claude agents', () => {
 
     const trusted = await client.call('agent.trustFolder', { sessionId: agent.sessionId });
     expect(trusted.endedAt).toBeNull();
-    const submitted = (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit';
+    const submitted = isHook(agent.sessionId, 'UserPromptSubmit');
     await recorder.waitFor((e): e is HookEvent => submitted(e) && e.payload.prompt === 'Also lint');
     expect(recorder.events.filter(submitted).map((e) => e.payload.prompt)).toEqual(['Tidy the docs', 'Also lint']);
     expect((await client.call('agent.list'))[0]).toMatchObject({ trustFolder: null, flag: null, untypedPrompt: null, queuedUntilUp: 0 });
@@ -760,15 +632,14 @@ describe('Claude agents', () => {
   it('keeps what was queued for an agent whose session ended before it was up for its next session, flagging nothing', async () => {
     const { client, recorder } = await agentDaemon('output', { trustScreen: true });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
-    await untilAgent(recorder, agent.sessionId, (a) => a.trustFolder !== null);
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
+    await recorder.waitForAgent(agent.sessionId, (a) => a.trustFolder !== null);
     expect(await client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
 
     // Enter on the trust screen picks `No, exit`: Claude quits before it was ever up.
     await client.call('session.write', { sessionId: agent.sessionId, data: '\r' });
     // Its tile says why the message waits, for once it has waited longer than expected.
-    const kept = await untilAgent(recorder, agent.sessionId, (a) => a.endedAt !== null && a.messagesWaiting === 1 && a.messageWait?.why != null);
+    const kept = await recorder.waitForAgent(agent.sessionId, (a) => a.endedAt !== null && a.messagesWaiting === 1 && a.messageWait?.why != null);
     expect(kept).toMatchObject({ undelivered: [], flag: null, messageWait: { since: expect.any(String), why: 'it waits for its next session' } });
     // An ISO time the app reads to say how long it has waited.
     expect(Math.abs(Date.now() - Date.parse(kept.messageWait!.since))).toBeLessThan(60_000);
@@ -778,16 +649,15 @@ describe('Claude agents', () => {
   it("types the task once at Claude's prompt after its trust screen is answered, though no SessionStart says it is up", async () => {
     const { client, recorder } = await agentDaemon('output', { trustScreen: true, noSessionStart: true });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
-    await untilAgent(recorder, agent.sessionId, (a) => a.trustFolder !== null);
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
+    await recorder.waitForAgent(agent.sessionId, (a) => a.trustFolder !== null);
 
     // Answered by hand in its terminal, as the user may: Down, then Enter.
     await client.call('session.write', { sessionId: agent.sessionId, data: '\x1b[B' });
     await client.call('session.write', { sessionId: agent.sessionId, data: '\r' });
-    const submitted = (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit';
+    const submitted = isHook(agent.sessionId, 'UserPromptSubmit');
     await recorder.waitFor((e): e is HookEvent => submitted(e) && e.payload.prompt === 'Tidy the docs');
-    await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+    await untilHook(recorder, agent.sessionId, 'Stop');
     expect(recorder.events.filter(submitted)).toHaveLength(1);
     expect((await client.call('agent.list'))[0]).toMatchObject({ trustFolder: null, flag: null, untypedPrompt: null });
   });
@@ -795,15 +665,14 @@ describe('Claude agents', () => {
   it("sends the task typed at Claude's prompt once its trust screen is answered, its SessionStart landing as it is typed", async () => {
     const { client, recorder } = await agentDaemon('output', { trustScreen: 'late-start' });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
-    await untilAgent(recorder, agent.sessionId, (a) => a.trustFolder !== null);
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
+    await recorder.waitForAgent(agent.sessionId, (a) => a.trustFolder !== null);
 
     await client.call('agent.trustFolder', { sessionId: agent.sessionId });
-    const submitted = (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit';
+    const submitted = isHook(agent.sessionId, 'UserPromptSubmit');
     const typed = await recorder.waitFor((e): e is HookEvent => submitted(e) && e.payload.prompt === 'Tidy the docs');
-    await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
-    const started = recorder.events.findIndex((e) => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart');
+    await untilHook(recorder, agent.sessionId, 'Stop');
+    const started = recorder.events.findIndex(isHook(agent.sessionId, 'SessionStart'));
     expect(started).toBeGreaterThan(-1);
     expect(started).toBeLessThan(recorder.events.indexOf(typed));
     expect(recorder.events.filter(submitted)).toHaveLength(1);
@@ -817,22 +686,19 @@ describe('Claude agents', () => {
     const ticking = setInterval(() => clock.advance(100), 20);
     try {
       const zone = await addZone(client, tempRepo());
-      const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-      await client.call('session.attach', { sessionId: agent.sessionId });
-      await untilAgent(recorder, agent.sessionId, (a) => a.trustFolder !== null);
+      const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
+      await recorder.waitForAgent(agent.sessionId, (a) => a.trustFolder !== null);
       // Given up on while it waits there: still the trust flag, no other.
       const before = recorder.events.length;
       clock.advance(60_000);
-      const stalled = await untilAgent(recorder, agent.sessionId, (a) => a.state !== 'starting', before);
+      const stalled = await recorder.waitForAgent(agent.sessionId, (a) => a.state !== 'starting', before);
       expect(stalled.flag?.reason).toMatch(/^Claude is asking whether to trust this folder/);
 
       await client.call('session.write', { sessionId: agent.sessionId, data: '\x1b[B' });
       // Its screen read after Down, before Enter: the read after Enter finds Claude's own line, not its prompt yet.
       await new Promise((resolve) => setTimeout(resolve, 300));
       await client.call('session.write', { sessionId: agent.sessionId, data: '\r' });
-      await recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit' && e.payload.prompt === 'Tidy the docs',
-      );
+      await untilHook(recorder, agent.sessionId, 'UserPromptSubmit', (e) => e.payload.prompt === 'Tidy the docs');
       const flagged = recorder.events.filter((e) => isAgentUpdate(e) && e.agent.sessionId === agent.sessionId && e.agent.flag !== null);
       expect(flagged.map((e) => (e as AgentUpdatedEvent).agent.flag!.reason)).not.toContainEqual(expect.stringContaining('never said it was up'));
     } finally {
@@ -847,14 +713,11 @@ describe('Claude agents', () => {
     const clock = createFakeClock(new Date());
     const { client, recorder } = await agentDaemon('output', { clock, noSessionStart: true, startupScreen: recordingBytes(recording) });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
     // Given up on only once the whole recording is drawn, at its own pace: the screen read then is the one Claude shows.
     await recorder.waitForText(agent.sessionId, readFileSync(recordingBytes(recording), 'utf8').slice(-24));
     clock.advance(60_000);
-    await recorder.waitFor(
-      (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit' && e.payload.prompt === 'Tidy the docs',
-    );
+    await untilHook(recorder, agent.sessionId, 'UserPromptSubmit', (e) => e.payload.prompt === 'Tidy the docs');
     const flagged = recorder.events.filter((e) => isAgentUpdate(e) && e.agent.sessionId === agent.sessionId && e.agent.flag !== null);
     expect(flagged).toEqual([]);
   });
@@ -863,9 +726,8 @@ describe('Claude agents', () => {
     const clock = createFakeClock(new Date());
     const { client, recorder } = await agentDaemon('output', { clock, sessionStartSource: 'compact' });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
-    await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart');
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
+    await untilHook(recorder, agent.sessionId, 'SessionStart');
 
     clock.advance(60_000);
     await recorder.waitFor(
@@ -877,12 +739,9 @@ describe('Claude agents', () => {
   it('keeps waiting at its prompt, not running, when Claude compacts its conversation while idle', async () => {
     const { client, recorder } = await agentDaemon('output', { idleNotifyMs: 100, idleCompactMs: 400 });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
     await untilState(recorder, agent.sessionId, 'waiting');
-    const compacted = await recorder.waitFor(
-      (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart' && e.payload.source === 'compact',
-    );
+    const compacted = await untilHook(recorder, agent.sessionId, 'SessionStart', (e) => e.payload.source === 'compact');
 
     const after = statesOf(recorder.events.slice(recorder.events.indexOf(compacted)), agent.sessionId);
     expect(after).not.toContain('running');
@@ -894,7 +753,7 @@ describe('Claude agents', () => {
     const { client, recorder } = await agentDaemon('output', { idleNeedsInputMs: 100, idleNotifyMs: 300 });
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
-    const ended = await untilAgent(recorder, agent.sessionId, (a) => a.finishedAt !== null);
+    const ended = await recorder.waitForAgent(agent.sessionId, (a) => a.finishedAt !== null);
     await recorder.waitFor(
       (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.payload.notification_type === 'agent_needs_input',
     );
@@ -916,7 +775,7 @@ describe('Claude agents', () => {
     const { client, recorder } = await agentDaemon('output', { ...timing, idleNeedsInputMessage: notice });
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
-    const waiting = await untilAgent(recorder, agent.sessionId, (a) => a.state === 'waiting' && a.lastMessage === notice);
+    const waiting = await recorder.waitForAgent(agent.sessionId, (a) => a.state === 'waiting' && a.lastMessage === notice);
     expect(waiting.seen).toBe(false);
 
     await expect(client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).rejects.toThrow(
@@ -940,7 +799,7 @@ describe('Claude agents', () => {
       const stateNow = async () => (await daemon.client.call('agent.list')).find((a) => a.sessionId === agent.sessionId)!.state;
       // The fake prints a reply before it writes it to its transcript: the clock moves on only once the turn's end is in it, or the net reads a turn under way.
       const turnWritten = async () => {
-        const start = await daemon.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart');
+        const start = await untilHook(daemon.recorder, agent.sessionId, 'SessionStart');
         const path = String(start.payload.transcript_path);
         await vi.waitFor(async () => expect(turnEndedInTranscript(await readTranscriptTail(path))).toBe(true), { timeout: 10_000 });
       };
@@ -967,7 +826,7 @@ describe('Claude agents', () => {
         idleNeedsInputMessage: notice,
         dialogCloseMs: 5_000,
       });
-      await untilAgent(recorder, agent.sessionId, (a) => a.state === 'waiting' && a.lastMessage === notice);
+      await recorder.waitForAgent(agent.sessionId, (a) => a.state === 'waiting' && a.lastMessage === notice);
 
       const left = new RegExp(`^agent ${agent.sessionId} was waiting with no hook or output for 5 min, but its screen shows no prompt of Claude's between turns: left waiting$`);
       clock.advance(QUIET_TURN_MS);
@@ -1013,7 +872,7 @@ describe('Claude agents', () => {
 
     it("stays at work while a silent tool call holds its turn, though its screen shows only Claude's prompt box (reduced motion)", async () => {
       const { clock, recorder, agent, netSaid, stateNow } = await quietAgent('output', { hangTool: true, promptBox: true });
-      await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'PreToolUse');
+      await untilHook(recorder, agent.sessionId, 'PreToolUse');
       await recorder.waitForText(agent.sessionId, '❯');
 
       clock.advance(QUIET_TURN_MS);
@@ -1052,9 +911,7 @@ describe('Claude agents', () => {
     const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the web app', ...SIZE });
 
     expect(agent.cwd).toBe(join(agent.worktree, 'apps', 'web'));
-    const start = await recorder.waitFor(
-      (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart',
-    );
+    const start = await untilHook(recorder, agent.sessionId, 'SessionStart');
     expect(start.payload.cwd).toBe(agent.cwd);
   });
 
@@ -1094,7 +951,7 @@ describe('Claude agents', () => {
     const muted = await first.client.call('agent.setMuted', { sessionId: agent.sessionId, muted: true });
 
     expect(muted.muted).toBe(true);
-    await untilAgent(first.recorder, agent.sessionId, (known) => known.muted);
+    await first.recorder.waitForAgent(agent.sessionId, (known) => known.muted);
     await first.daemon.stop();
     const second = await agentDaemon('output', { dataDir });
     expect((await second.client.call('agent.list'))[0]?.muted).toBe(true);
@@ -1116,7 +973,7 @@ describe('Claude agents', () => {
 
     // Paused, its time is its pause's.
     await first.client.call('agent.pause', { sessionId: agent.sessionId });
-    const paused = await untilAgent(first.recorder, agent.sessionId, (a) => a.state === 'hibernated');
+    const paused = await first.recorder.waitForAgent(agent.sessionId, (a) => a.state === 'hibernated');
     expect(paused.stateSince).toBe(new Date(clock.now()).toISOString());
     await first.daemon.stop();
 
@@ -1139,22 +996,14 @@ describe('Claude agents', () => {
     const seen = await client.call('agent.markSeen', { sessionId: agent.sessionId });
 
     expect(seen).toMatchObject({ state: 'waiting', seen: true });
-    await untilAgent(recorder, agent.sessionId, (known) => known.seen);
+    await recorder.waitForAgent(agent.sessionId, (known) => known.seen);
     expect((await client.call('agent.list'))[0]?.seen).toBe(true);
-  });
-
-  it('clears seen on the next working transition, so the agent needs you again when it waits', async () => {
-    const { client, recorder } = await agentDaemon('waiting', { repeat: true });
-    const zone = await addZone(client, tempRepo());
-    const agent = await spawnAttached(client, zone.id, 'Set up the app');
-    await untilState(recorder, agent.sessionId, 'waiting');
-    await client.call('agent.markSeen', { sessionId: agent.sessionId });
 
     const answered = recorder.events.length;
     await client.call('agent.answer', { sessionId: agent.sessionId, text: 'SQLite' });
-    const worked = await untilAgent(recorder, agent.sessionId, (known) => known.state !== 'waiting', answered);
+    const worked = await recorder.waitForAgent(agent.sessionId, (known) => known.state !== 'waiting', answered);
     expect(worked.seen).toBe(false);
-    const asking = await untilAgent(recorder, agent.sessionId, (known) => known.state === 'waiting', answered);
+    const asking = await recorder.waitForAgent(agent.sessionId, (known) => known.state === 'waiting', answered);
     expect(asking.seen).toBe(false);
   });
 
@@ -1162,13 +1011,13 @@ describe('Claude agents', () => {
     const { client, recorder } = await agentDaemon('subagent-permission', { stepDelayMs: 1000 });
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Clean up');
-    const first = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length >= 1);
+    const first = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length >= 1);
     // The second subagent has not asked yet: this is the first ask, and it is seen.
     expect(first.permissions).toHaveLength(1);
     expect((await client.call('agent.markSeen', { sessionId: agent.sessionId })).seen).toBe(true);
 
     // Its sibling's prompt lands in the same needs-permission state: a new ask all the same.
-    const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 2);
+    const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 2);
     expect(asking).toMatchObject({ state: 'needs-permission', seen: false });
   });
 
@@ -1181,7 +1030,7 @@ describe('Claude agents', () => {
 
     await client.call('session.kill', { sessionId: agent.sessionId });
 
-    const ended = await untilAgent(recorder, agent.sessionId, (a) => a.endedAt !== null);
+    const ended = await recorder.waitForAgent(agent.sessionId, (a) => a.endedAt !== null);
     expect(ended.seen).toBe(false);
     expect((await client.call('agent.list'))[0]?.seen).toBe(false);
   });
@@ -1203,7 +1052,7 @@ describe('Claude agents', () => {
     expect(agent.pinnedExpanded).toBe(false);
 
     expect((await first.client.call('agent.setPinnedExpanded', { sessionId: agent.sessionId, pinned: true })).pinnedExpanded).toBe(true);
-    await untilAgent(first.recorder, agent.sessionId, (known) => known.pinnedExpanded);
+    await first.recorder.waitForAgent(agent.sessionId, (known) => known.pinnedExpanded);
     await first.daemon.stop();
     const second = await agentDaemon('output', { dataDir });
     expect((await second.client.call('agent.list'))[0]?.pinnedExpanded).toBe(true);
@@ -1236,7 +1085,7 @@ describe('Claude agents', () => {
     const renamed = await first.client.call('agent.setName', { sessionId: agent.sessionId, name: '  Fix the login  ' });
 
     expect(renamed).toMatchObject({ name: 'Fix the login', sessionId: agent.sessionId, branch: agent.branch, worktree: agent.worktree });
-    await untilAgent(first.recorder, agent.sessionId, (known) => known.name === 'Fix the login');
+    await first.recorder.waitForAgent(agent.sessionId, (known) => known.name === 'Fix the login');
     await first.daemon.stop();
     const second = await agentDaemon('output', { dataDir });
     expect((await second.client.call('agent.list'))[0]?.name).toBe('Fix the login');
@@ -1270,7 +1119,7 @@ describe('Claude agents', () => {
 
     const within = await first.client.call('agent.move', { sessionId: slotted.sessionId, zoneId: zone.id, x: 300, y: 50, z: 9 });
     expect(within).toMatchObject({ zoneId: zone.id, position: { x: 300, y: 50, z: 9 } });
-    await untilAgent(first.recorder, slotted.sessionId, (known) => known.position?.x === 300);
+    await first.recorder.waitForAgent(slotted.sessionId, (known) => known.position?.x === 300);
     const across = await first.client.call('agent.move', { sessionId: placed.sessionId, zoneId: other.id, x: 5, y: 6 });
     expect(across).toMatchObject({ zoneId: other.id, position: { x: 5, y: 6, z: placed.position!.z } });
     await first.daemon.stop();
@@ -1382,6 +1231,23 @@ describe('Claude agents', () => {
 
       expect(await client.call('agent.list')).toEqual([]);
       expect(existsSync(join(agent.worktree, 'notes.md'))).toBe(true);
+      expect(git(repo, 'branch', '--list', agent.branch)).toContain(agent.branch);
+    });
+
+    it("goes with its worktree where the repo's config is a link, and its branch stays", async () => {
+      const { client, recorder } = await agentDaemon('waiting');
+      const repo = tempRepo();
+      const zone = await addZone(client, repo);
+      const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Go', ...SIZE });
+      await untilState(recorder, agent.sessionId, 'waiting');
+      const theirs = join(tempDataDir(), 'config');
+      renameSync(join(repo, '.git', 'config'), theirs);
+      symlinkSync(theirs, join(repo, '.git', 'config'));
+
+      await client.call('agent.delete', { sessionId: agent.sessionId });
+
+      expect(await client.call('agent.list')).toEqual([]);
+      expect(existsSync(agent.worktree)).toBe(false);
       expect(git(repo, 'branch', '--list', agent.branch)).toContain(agent.branch);
     });
 
@@ -1588,8 +1454,8 @@ describe('Claude agents', () => {
       const first = await agentDaemon('output', { dataDir, home });
       const zone = await addZone(first.client, tempRepo());
       const agent = await spawnAttached(first.client, zone.id, 'Fix the tests', 'codex');
-      const start = await first.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart');
-      await first.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+      const start = await untilHook(first.recorder, agent.sessionId, 'SessionStart');
+      await untilHook(first.recorder, agent.sessionId, 'Stop');
       const rollout = String(start.payload.transcript_path);
       const before = readFileSync(rollout).length;
       await first.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' });
@@ -1619,7 +1485,7 @@ describe('Claude agents', () => {
       await vi.waitFor(() => expect(typed()).toHaveLength(typedAgain));
       // A message after it is typed once its turn is over: by then it would have been typed again, were it to be.
       await second.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Then format' });
-      await second.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit' && e.payload.prompt === 'Then format');
+      await untilHook(second.recorder, agent.sessionId, 'UserPromptSubmit', (e) => e.payload.prompt === 'Then format');
       expect(typed()).toHaveLength(typedAgain);
     });
 
@@ -1630,7 +1496,7 @@ describe('Claude agents', () => {
       const agent = await first.client.call('agent.spawn', { zoneId: zone.id, ...SIZE });
       expect(await first.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
       await first.client.call('agent.stop', { sessionId: agent.sessionId });
-      await untilAgent(first.recorder, agent.sessionId, (a) => a.endedAt !== null && a.messagesWaiting === 1);
+      await first.recorder.waitForAgent(agent.sessionId, (a) => a.endedAt !== null && a.messagesWaiting === 1);
       await first.daemon.stop();
 
       const second = await agentDaemon('output', { dataDir });
@@ -1642,8 +1508,7 @@ describe('Claude agents', () => {
       // Its Enters are lost: the daemon is still pressing Enter on its task when it stops, the message behind it.
       const first = await agentDaemon('output', { dataDir, loseEnters: 10 });
       const zone = await addZone(first.client, tempRepo());
-      const agent = await first.client.call('agent.spawn', { zoneId: zone.id, prompt: 'Tidy the docs', ...SIZE });
-      await first.client.call('session.attach', { sessionId: agent.sessionId });
+      const agent = await spawnAttached(first.client, zone.id, 'Tidy the docs');
       expect(await first.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
       await vi.waitFor(() => expect(first.recorder.screenText(agent.sessionId)).toContain('Tidy the docs'), { timeout: 10_000 });
       await first.daemon.stop();
@@ -1722,9 +1587,7 @@ describe('Claude agents', () => {
       expect(resumed).toMatchObject({ sessionId: agent.sessionId, endedAt: null, state: 'idle' });
       await second.client.call('session.attach', { sessionId: agent.sessionId });
       await second.recorder.waitForText(agent.sessionId, 'Which database should I use');
-      const sessionStart = await second.recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart',
-      );
+      const sessionStart = await untilHook(second.recorder, agent.sessionId, 'SessionStart');
       expect(sessionStart.payload).toMatchObject({ source: 'resume', session_id: agent.sessionId });
       await second.client.call('agent.answer', { sessionId: agent.sessionId, text: 'SQLite' });
       await second.recorder.waitForText(agent.sessionId, 'Done: SQLite.');
@@ -1732,6 +1595,7 @@ describe('Claude agents', () => {
         code: RPC_ERROR.invalidParams,
         message: expect.stringContaining('is still running'),
       });
+      await expect(second.client.call('agent.resume', { sessionId: 'nope' })).rejects.toMatchObject({ code: RPC_ERROR.invalidParams });
     });
 
     it('tells a Claude agent its daemon stopped mid-turn to carry on once resumed, and says nothing of the restart', async () => {
@@ -1747,9 +1611,7 @@ describe('Claude agents', () => {
       const resumed = await second.client.call('agent.resume', { sessionId: agent.sessionId });
 
       expect(resumed.notice).toBeNull();
-      const told = await second.recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit',
-      );
+      const told = await untilHook(second.recorder, agent.sessionId, 'UserPromptSubmit');
       expect(told.payload.prompt).toBe('The app restarted; carry on from where you were.');
       await vi.waitFor(async () => expect((await second.client.call('agent.list'))[0]).toMatchObject({ state: 'idle', notice: null }));
       await second.daemon.stop();
@@ -1758,10 +1620,8 @@ describe('Claude agents', () => {
       const third = await agentDaemon('output', { dataDir, home: first.home });
       await third.client.call('agent.resume', { sessionId: agent.sessionId });
       // At its prompt for its idle spell: anything typed at it would have come before.
-      await third.recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Notification' && e.payload.notification_type === 'idle_prompt',
-      );
-      expect(third.recorder.events.some((e) => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit')).toBe(false);
+      await untilHook(third.recorder, agent.sessionId, 'Notification', (e) => e.payload.notification_type === 'idle_prompt');
+      expect(third.recorder.events.some(isHook(agent.sessionId, 'UserPromptSubmit'))).toBe(false);
       expect((await third.client.call('agent.list'))[0]).toMatchObject({ notice: null });
     });
 
@@ -1797,7 +1657,7 @@ describe('Claude agents', () => {
 
       expect(await third.client.call('agent.resume', { sessionId: agent.sessionId })).toMatchObject({ cutOffMidTurn: true });
 
-      const submitted = (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit';
+      const submitted = isHook(agent.sessionId, 'UserPromptSubmit');
       expect((await third.recorder.waitFor(submitted)).payload.prompt).toBe('The app restarted; carry on from where you were.');
       await vi.waitFor(async () => expect((await third.client.call('agent.list'))[0]).toMatchObject({ state: 'idle', cutOffMidTurn: false }));
       expect(loading.recorder.events.filter(submitted)).toEqual([]);
@@ -1809,7 +1669,7 @@ describe('Claude agents', () => {
       const first = await agentDaemon('waiting', { dataDir });
       const zone = await addZone(first.client, tempRepo());
       const agent = await first.client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Pick a database', ...SIZE });
-      const stop = await first.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+      const stop = await untilHook(first.recorder, agent.sessionId, 'Stop');
       const thread = stop.payload.session_id;
       await first.daemon.stop();
       // As a daemon killed hard mid-turn leaves it: the session still live, the agent at work.
@@ -1822,9 +1682,7 @@ describe('Claude agents', () => {
       await second.client.call('agent.resume', { sessionId: agent.sessionId });
       await second.client.call('session.attach', { sessionId: agent.sessionId });
 
-      const told = await second.recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit',
-      );
+      const told = await untilHook(second.recorder, agent.sessionId, 'UserPromptSubmit');
       expect(told.payload).toMatchObject({ prompt: 'The app restarted; carry on from where you were.', session_id: thread });
       expect(await commandLine(second.client, agent.sessionId)).toContain(`resume ${thread}`);
     });
@@ -1845,9 +1703,7 @@ describe('Claude agents', () => {
 
       await second.client.call('agent.resume', { sessionId: agent.sessionId });
 
-      const told = await second.recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit',
-      );
+      const told = await untilHook(second.recorder, agent.sessionId, 'UserPromptSubmit');
       expect(told.payload.prompt).toBe('The app restarted; carry on from where you were.');
     });
 
@@ -1884,9 +1740,7 @@ describe('Claude agents', () => {
       const resumed = await second.client.call('agent.resume', { sessionId: agent.sessionId });
 
       expect(resumed).toMatchObject({ sessionId: agent.sessionId, endedAt: null, notice: null });
-      const sessionStart = await second.recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart',
-      );
+      const sessionStart = await untilHook(second.recorder, agent.sessionId, 'SessionStart');
       expect(sessionStart.payload).toMatchObject({ source: 'startup', session_id: agent.sessionId });
     });
 
@@ -1903,9 +1757,7 @@ describe('Claude agents', () => {
       const resumed = await second.client.call('agent.resume', { sessionId: agent.sessionId });
 
       expect(resumed.notice).toBe('No earlier conversation: started fresh');
-      const sessionStart = await second.recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart',
-      );
+      const sessionStart = await untilHook(second.recorder, agent.sessionId, 'SessionStart');
       expect(sessionStart.payload).toMatchObject({ source: 'startup', session_id: agent.sessionId });
       // Its task goes again as its first message.
       await second.client.call('session.attach', { sessionId: agent.sessionId });
@@ -1921,7 +1773,7 @@ describe('Claude agents', () => {
       const agent = await first.client.call('agent.spawn', { zoneId: zone.id, ...SIZE });
       // Its one turn is typed at its prompt, so it has had a turn but has no task to retype.
       await first.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Pick a database' });
-      await first.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+      await untilHook(first.recorder, agent.sessionId, 'Stop');
       await first.daemon.stop();
       rmSync(join(first.home, '.claude', 'projects'), { recursive: true, force: true });
       const second = await agentDaemon('output', { dataDir, home: first.home });
@@ -1930,9 +1782,7 @@ describe('Claude agents', () => {
 
       expect(resumed.notice).toBe('No earlier conversation: started fresh');
       // Up and at its prompt, with no turn begun: it is still there.
-      await second.recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart',
-      );
+      await untilHook(second.recorder, agent.sessionId, 'SessionStart');
       await vi.waitFor(async () => expect((await second.client.call('agent.list'))[0]).toMatchObject({ state: 'idle' }));
       expect((await second.client.call('agent.list'))[0]).toMatchObject({ notice: 'No earlier conversation: started fresh' });
       // Its next turn begins: it is over.
@@ -1960,9 +1810,7 @@ describe('Claude agents', () => {
       expect(resumed).toMatchObject({ endedAt: null, notice: null });
       // Codex fires its `SessionStart` with its first prompt, typed here by the user.
       await carryOn(second, agent.sessionId);
-      const sessionStart = await second.recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart',
-      );
+      const sessionStart = await untilHook(second.recorder, agent.sessionId, 'SessionStart');
       expect(sessionStart.payload).toMatchObject({ source: 'startup' });
     });
 
@@ -1971,12 +1819,10 @@ describe('Claude agents', () => {
       const first = await agentDaemon('waiting', { dataDir });
       const zone = await addZone(first.client, tempRepo());
       const agent = await first.client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Pick a database', ...SIZE });
-      const started = await first.recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart',
-      );
+      const started = await untilHook(first.recorder, agent.sessionId, 'SessionStart');
       const thread = started.payload.session_id as string;
       expect(thread).not.toBe(agent.sessionId);
-      await first.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+      await untilHook(first.recorder, agent.sessionId, 'Stop');
       await first.daemon.stop();
       const second = await agentDaemon('waiting', { dataDir, home: first.home });
 
@@ -1985,9 +1831,7 @@ describe('Claude agents', () => {
       await second.client.call('session.attach', { sessionId: agent.sessionId });
       await second.recorder.waitForText(agent.sessionId, 'Which database should I use');
       await carryOn(second, agent.sessionId);
-      const resumed = await second.recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart',
-      );
+      const resumed = await untilHook(second.recorder, agent.sessionId, 'SessionStart');
       expect(resumed.payload).toMatchObject({ source: 'resume', session_id: thread });
       expect(await commandLine(second.client, agent.sessionId)).toContain(`resume ${thread}`);
     });
@@ -1997,7 +1841,7 @@ describe('Claude agents', () => {
       const first = await agentDaemon('waiting', { dataDir });
       const zone = await addZone(first.client, tempRepo());
       const agent = await first.client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Pick a database', ...SIZE });
-      await first.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+      await untilHook(first.recorder, agent.sessionId, 'Stop');
       await first.daemon.stop();
       // Its conversation is gone: Codex pruned it, or the user deleted it.
       rmSync(join(first.home, '.codex', 'sessions'), { recursive: true, force: true });
@@ -2006,25 +1850,12 @@ describe('Claude agents', () => {
       await second.client.call('agent.resume', { sessionId: agent.sessionId });
 
       // Said once it has started afresh; a resume after a restart says nothing.
-      const live = await untilAgent(second.recorder, agent.sessionId, (a) => a.endedAt === null && a.notice !== null);
+      const live = await second.recorder.waitForAgent(agent.sessionId, (a) => a.endedAt === null && a.notice !== null);
       expect(live.notice).toContain('started a new conversation');
       expect(live.state).not.toBe('failed');
       await carryOn(second, agent.sessionId);
-      const fresh = await second.recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart',
-      );
+      const fresh = await untilHook(second.recorder, agent.sessionId, 'SessionStart');
       expect(fresh.payload).toMatchObject({ source: 'startup' });
-    });
-
-    it('refuses to resume an agent that is still running, or is gone', async () => {
-      const { client, recorder } = await agentDaemon('waiting');
-      const zone = await addZone(client, tempRepo());
-      const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Go', ...SIZE });
-      await untilState(recorder, agent.sessionId, 'waiting');
-
-      const refused = { code: RPC_ERROR.invalidParams };
-      await expect(client.call('agent.resume', { sessionId: agent.sessionId })).rejects.toMatchObject(refused);
-      await expect(client.call('agent.resume', { sessionId: 'nope' })).rejects.toMatchObject(refused);
     });
   });
 });
@@ -2035,9 +1866,9 @@ describe('an agent that exited', () => {
     const daemon = await agentDaemon('waiting');
     const zone = await addZone(daemon.client, tempRepo());
     const agent = await daemon.client.call('agent.spawn', { zoneId: zone.id, harness, prompt: 'Pick a database', ...SIZE });
-    await daemon.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+    await untilHook(daemon.recorder, agent.sessionId, 'Stop');
     await daemon.client.call('session.write', { sessionId: agent.sessionId, data: '\x04' });
-    const ended = await untilAgent(daemon.recorder, agent.sessionId, (a) => a.shellSessionId !== null);
+    const ended = await daemon.recorder.waitForAgent(agent.sessionId, (a) => a.shellSessionId !== null);
     return { ...daemon, agent: ended };
   }
 
@@ -2062,9 +1893,7 @@ describe('an agent that exited', () => {
     const restarted = await client.call('agent.resume', { sessionId: agent.sessionId });
 
     expect(restarted).toMatchObject({ sessionId: agent.sessionId, endedAt: null, shellSessionId: null });
-    const sessionStart = await recorder.waitFor(
-      (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart' && e.payload.source === 'resume',
-    );
+    const sessionStart = await untilHook(recorder, agent.sessionId, 'SessionStart', (e) => e.payload.source === 'resume');
     expect(sessionStart.payload).toMatchObject({ session_id: agent.sessionId });
     expect((await client.call('session.list')).map((session) => session.id)).not.toContain(shellId);
   });
@@ -2074,14 +1903,12 @@ describe('an agent that exited', () => {
     const zone = await addZone(daemon.client, tempRepo());
     const agent = await daemon.client.call('agent.spawn', { zoneId: zone.id, ...SIZE });
     await daemon.client.call('session.write', { sessionId: agent.sessionId, data: '\x04' });
-    await untilAgent(daemon.recorder, agent.sessionId, (a) => a.shellSessionId !== null);
+    await daemon.recorder.waitForAgent(agent.sessionId, (a) => a.shellSessionId !== null);
 
     const restarted = await daemon.client.call('agent.resume', { sessionId: agent.sessionId });
 
     expect(restarted).toMatchObject({ sessionId: agent.sessionId, endedAt: null, notice: null });
-    const sessionStart = await daemon.recorder.waitFor(
-      (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart' && e.payload.source === 'startup',
-    );
+    const sessionStart = await untilHook(daemon.recorder, agent.sessionId, 'SessionStart', (e) => e.payload.source === 'startup');
     expect(sessionStart.payload).toMatchObject({ session_id: agent.sessionId });
   });
 
@@ -2091,7 +1918,7 @@ describe('an agent that exited', () => {
 
     await client.call('agent.resume', { sessionId: agent.sessionId });
 
-    const live = await untilAgent(recorder, agent.sessionId, (a) => a.endedAt === null && a.notice !== null);
+    const live = await recorder.waitForAgent(agent.sessionId, (a) => a.endedAt === null && a.notice !== null);
     expect(live.notice).toContain('started a new conversation');
   });
 
@@ -2116,7 +1943,7 @@ describe('an agent that exited', () => {
 
     await client.call('session.write', { sessionId: shellId, data: 'exit\r' });
 
-    await untilAgent(recorder, agent.sessionId, (a) => a.shellSessionId === null);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.shellSessionId === null);
     await expect.poll(() => existsSync(screen)).toBe(false);
     // Nor is it written back once the exit has finished.
     await new Promise((resolve) => setTimeout(resolve, 300));
@@ -2146,7 +1973,7 @@ describe('an agent that exited', () => {
     const zone = await addZone(client, tempRepo());
     const spawnIdle = async () => {
       const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Pick a database', ...SIZE });
-      await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+      await untilHook(recorder, agent.sessionId, 'Stop');
       expect((await client.call('agent.setPinnedExpanded', { sessionId: agent.sessionId, pinned: true })).pinnedExpanded).toBe(true);
       return agent;
     };
@@ -2154,15 +1981,15 @@ describe('an agent that exited', () => {
     // Paused, it keeps its pin; closed paused, it never settles an exit, and drops it.
     const paused = await spawnIdle();
     await client.call('agent.pause', { sessionId: paused.sessionId });
-    expect((await untilAgent(recorder, paused.sessionId, (a) => a.state === 'hibernated')).pinnedExpanded).toBe(true);
+    expect((await recorder.waitForAgent(paused.sessionId, (a) => a.state === 'hibernated')).pinnedExpanded).toBe(true);
     await client.call('agent.stop', { sessionId: paused.sessionId });
-    await untilAgent(recorder, paused.sessionId, (a) => a.state !== 'hibernated' && !a.pinnedExpanded);
+    await recorder.waitForAgent(paused.sessionId, (a) => a.state !== 'hibernated' && !a.pinnedExpanded);
 
     // Its folder gone, its pane drops into no shell, which nothing else would announce.
     const homeless = await spawnIdle();
     rmSync(homeless.cwd, { recursive: true, force: true });
     await client.call('session.write', { sessionId: homeless.sessionId, data: '\x04' });
-    const closed = await untilAgent(recorder, homeless.sessionId, (a) => a.endedAt !== null && !a.pinnedExpanded);
+    const closed = await recorder.waitForAgent(homeless.sessionId, (a) => a.endedAt !== null && !a.pinnedExpanded);
     expect(closed.shellSessionId).toBeNull();
   });
 
@@ -2171,7 +1998,7 @@ describe('an agent that exited', () => {
     const first = await agentDaemon('waiting', { dataDir });
     const zone = await addZone(first.client, tempRepo());
     const agent = await first.client.call('agent.spawn', { zoneId: zone.id, prompt: 'Pick a database', ...SIZE });
-    await first.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+    await untilHook(first.recorder, agent.sessionId, 'Stop');
     await first.client.call('agent.setPinnedExpanded', { sessionId: agent.sessionId, pinned: true });
     await first.daemon.stop();
     // As an exit that landed while the daemon closed leaves it: ended by itself, its pane never settled into a shell.
@@ -2204,7 +2031,7 @@ describe('an agent that exited', () => {
 });
 
 /** Spawns an agent and attaches to its session, so the recorder sees its screen. */
-async function spawnAttached(client: DaemonClient, zoneId: string, prompt: string, harness: Harness = 'claude'): Promise<Agent> {
+async function spawnAttached(client: DaemonClient, zoneId: string, prompt?: string, harness: Harness = 'claude'): Promise<Agent> {
   const agent = await client.call('agent.spawn', { zoneId, prompt, harness, ...SIZE });
   await client.call('session.attach', { sessionId: agent.sessionId });
   return agent;
@@ -2217,7 +2044,7 @@ describe("the daemon's log of how an agent's session ended", () => {
     const daemon = await agentDaemon('waiting', { log: (message) => void logs.push(message) });
     const zone = await addZone(daemon.client, tempRepo());
     const agent = await daemon.client.call('agent.spawn', { zoneId: zone.id, prompt: 'Pick a database', ...SIZE });
-    await daemon.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+    await untilHook(daemon.recorder, agent.sessionId, 'Stop');
     const pid = (await daemon.client.call('session.list')).find((session) => session.id === agent.sessionId)!.pid;
     return { ...daemon, agent, pid, logs };
   }
@@ -2287,7 +2114,7 @@ describe("the daemon's log of how an agent's session ended", () => {
   it("names the app's restart, and ends the shell its pane dropped into for it", async () => {
     const { client, recorder, agent, logs } = await idleAgent();
     await client.call('session.write', { sessionId: agent.sessionId, data: '\x04' });
-    const ended = await untilAgent(recorder, agent.sessionId, (a) => a.shellSessionId !== null);
+    const ended = await recorder.waitForAgent(agent.sessionId, (a) => a.shellSessionId !== null);
 
     await client.call('agent.resume', { sessionId: agent.sessionId });
 
@@ -2327,12 +2154,12 @@ describe('the needs-you inbox', () => {
     const agent = await spawnAttached(client, zone.id, 'Pick a database');
     expect(agent.finishedAt).toBeNull();
 
-    const first = await untilAgent(recorder, agent.sessionId, (a) => a.finishedAt !== null);
+    const first = await recorder.waitForAgent(agent.sessionId, (a) => a.finishedAt !== null);
     const answered = recorder.events.length;
     await client.call('agent.answer', { sessionId: agent.sessionId, text: 'SQLite' });
-    const working = await untilAgent(recorder, agent.sessionId, (a) => a.state === 'running', answered);
+    const working = await recorder.waitForAgent(agent.sessionId, (a) => a.state === 'running', answered);
     expect(working.finishedAt).toBe(first.finishedAt);
-    const second = await untilAgent(recorder, agent.sessionId, (a) => a.finishedAt !== first.finishedAt, answered);
+    const second = await recorder.waitForAgent(agent.sessionId, (a) => a.finishedAt !== first.finishedAt, answered);
     expect(second.finishedAt! > first.finishedAt!).toBe(true);
   });
 
@@ -2398,7 +2225,7 @@ describe('the needs-you inbox', () => {
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Clean up');
 
-    const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0);
+    const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0);
     expect(asking.state).toBe('needs-permission');
     expect(asking.permissions).toEqual([
       {
@@ -2421,7 +2248,7 @@ describe('the needs-you inbox', () => {
     const notified = await recorder.waitFor(
       (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.payload.notification_type === 'permission_prompt',
     );
-    await untilAgent(recorder, agent.sessionId, () => true, recorder.events.indexOf(notified) + 1);
+    await recorder.waitForAgent(agent.sessionId, () => true, recorder.events.indexOf(notified) + 1);
     const decided = recorder.events.length;
     const requestId = asking.permissions[0]!.id;
     await client.call('agent.decidePermission', { sessionId: agent.sessionId, requestId, behavior: 'allow' });
@@ -2451,7 +2278,7 @@ describe('the needs-you inbox', () => {
     expect(logged.some((line) => line.includes('Claude asks a person, not the board, to allow Bash'))).toBe(true);
 
     // Its dialog is real, so its notification flags the agent, with nothing for the inbox to answer.
-    const flagged = await untilAgent(recorder, agent.sessionId, (a) => a.state === 'needs-permission', recorder.events.indexOf(notified));
+    const flagged = await recorder.waitForAgent(agent.sessionId, (a) => a.state === 'needs-permission', recorder.events.indexOf(notified));
     expect(flagged.permissions).toEqual([]);
     const typed = recorder.events.length;
     await client.call('session.write', { sessionId: agent.sessionId, data: 'y\r' });
@@ -2463,7 +2290,7 @@ describe('the needs-you inbox', () => {
     const { client, recorder } = await agentDaemon('permission');
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Clean up');
-    const { permissions } = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0);
+    const { permissions } = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0);
 
     const decision = { sessionId: agent.sessionId, requestId: permissions[0]!.id };
     await client.call('agent.decidePermission', { ...decision, behavior: 'deny', message: 'Keep dist' });
@@ -2481,7 +2308,7 @@ describe('the needs-you inbox', () => {
     const { client, recorder } = await agentDaemon('permission', { permissionHoldMs: 300 });
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Clean up');
-    const [prompt] = (await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0)).permissions;
+    const [prompt] = (await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0)).permissions;
     await recorder.waitForText(agent.sessionId, '(y/n)');
 
     await new Promise((resolve) => setTimeout(resolve, 900));
@@ -2490,20 +2317,20 @@ describe('the needs-you inbox', () => {
 
     await client.call('agent.decidePermission', { sessionId: agent.sessionId, requestId: prompt!.id, behavior: 'allow' });
     await recorder.waitForText(agent.sessionId, 'Removed dist.');
-    await untilAgent(recorder, agent.sessionId, (a) => a.state !== 'needs-permission' && a.permissions.length === 0);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.state !== 'needs-permission' && a.permissions.length === 0);
   });
 
   it("clears the agent's own held prompt once it is answered in its terminal instead", async () => {
     const { client, recorder } = await agentDaemon('permission');
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Clean up');
-    const [prompt] = (await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0)).permissions;
+    const [prompt] = (await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0)).permissions;
     await recorder.waitForText(agent.sessionId, '(y/n)');
 
     const typed = recorder.events.length;
     await client.call('session.write', { sessionId: agent.sessionId, data: 'y\r' });
     await recorder.waitForText(agent.sessionId, 'Removed dist.');
-    const moved = await untilAgent(recorder, agent.sessionId, (a) => a.state !== 'needs-permission', typed);
+    const moved = await recorder.waitForAgent(agent.sessionId, (a) => a.state !== 'needs-permission', typed);
     expect(moved.permissions).toEqual([]);
     await expect(
       client.call('agent.decidePermission', { sessionId: agent.sessionId, requestId: prompt!.id, behavior: 'allow' }),
@@ -2514,13 +2341,13 @@ describe('the needs-you inbox', () => {
     const { client, recorder } = await agentDaemon('permission', { toolFails: true });
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Clean up');
-    const [prompt] = (await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0)).permissions;
+    const [prompt] = (await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0)).permissions;
     await recorder.waitForText(agent.sessionId, '(y/n)');
 
     const typed = recorder.events.length;
     await client.call('session.write', { sessionId: agent.sessionId, data: 'y\r' });
     await recorder.waitForText(agent.sessionId, 'Error: Bash failed');
-    const moved = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 0, typed);
+    const moved = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 0, typed);
     expect(moved.state).not.toBe('needs-permission');
     await expect(
       client.call('agent.decidePermission', { sessionId: agent.sessionId, requestId: prompt!.id, behavior: 'deny' }),
@@ -2532,7 +2359,7 @@ describe('the needs-you inbox', () => {
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Set up the build');
 
-    const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0);
+    const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0);
     await recorder.waitForText(agent.sessionId, '3. Other');
     const now = (await client.call('agent.list')).find((a) => a.sessionId === agent.sessionId)!;
     expect(now.state).toBe('waiting');
@@ -2556,13 +2383,13 @@ describe('the needs-you inbox', () => {
     // An answer is kept, and every window hears it, but nothing reaches Claude until Send.
     const picked = recorder.events.length;
     await client.call('agent.answerQuestion', { ...ref, index: 0, answer: { option: 0 } });
-    await untilAgent(recorder, agent.sessionId, (a) => a.permissions[0]?.dialog?.answers[0] !== null, picked);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.permissions[0]?.dialog?.answers[0] !== null, picked);
     expect(recorder.screenText(agent.sessionId)).not.toContain('Going with');
 
     const sent = recorder.events.length;
     await client.call('agent.sendAnswers', ref);
     await recorder.waitForText(agent.sessionId, 'Going with Redis.');
-    await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 0 && a.state !== 'waiting', sent);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 0 && a.state !== 'waiting', sent);
     await expect(client.call('agent.answerQuestion', { ...ref, index: 0, answer: { option: 1 } })).rejects.toMatchObject({ code: AGENT_ERROR.permissionGone });
   });
 
@@ -2572,12 +2399,12 @@ describe('the needs-you inbox', () => {
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Set up the build');
 
-    const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0);
+    const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0);
     await recorder.waitForText(agent.sessionId, '3. Other');
     const typed = recorder.events.length;
     await client.call('session.write', { sessionId: agent.sessionId, data: '2\r' });
     await recorder.waitForText(agent.sessionId, 'Going with In memory.');
-    await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 0 && a.state !== 'waiting', typed);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 0 && a.state !== 'waiting', typed);
     const ref = { sessionId: agent.sessionId, requestId: asking.permissions[0]!.id };
     await expect(client.call('agent.answerQuestion', { ...ref, index: 0, answer: { option: 0 } })).rejects.toMatchObject({ code: AGENT_ERROR.permissionGone });
     await expect(client.call('agent.sendAnswers', ref)).rejects.toMatchObject({ code: AGENT_ERROR.permissionGone });
@@ -2591,13 +2418,13 @@ describe('the needs-you inbox', () => {
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Set up the build');
 
-    const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0);
+    const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0);
     await recorder.waitForText(agent.sessionId, '3. Other');
     const declined = recorder.events.length;
     // The fake takes Ctrl-C at its dialog as Claude takes Esc there; written as keys, not the board's interrupt.
     await client.call('session.write', { sessionId: agent.sessionId, data: '\x03' });
     await recorder.waitForText(agent.sessionId, 'User declined to answer questions');
-    const idle = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 0 && a.state === 'idle', declined);
+    const idle = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 0 && a.state === 'idle', declined);
     expect(idle.flag).toBeNull();
     const ref = { sessionId: agent.sessionId, requestId: asking.permissions[0]!.id };
     await expect(client.call('agent.answerQuestion', { ...ref, index: 0, answer: { option: 0 } })).rejects.toMatchObject({ code: AGENT_ERROR.permissionGone });
@@ -2605,7 +2432,7 @@ describe('the needs-you inbox', () => {
     // Back at its prompt: its next turn runs as any other.
     const next = recorder.events.length;
     await client.call('session.write', { sessionId: agent.sessionId, data: 'carry on\r' });
-    await untilAgent(recorder, agent.sessionId, (a) => a.state === 'idle' && a.lastMessage?.includes('carry on') === true, next);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.state === 'idle' && a.lastMessage?.includes('carry on') === true, next);
   });
 
   it("says Claude kept its dialog open when its call doesn't run after the answers were sent, until its terminal answers", async () => {
@@ -2613,7 +2440,7 @@ describe('the needs-you inbox', () => {
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Set up the build');
 
-    const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0);
+    const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0);
     await recorder.waitForText(agent.sessionId, '3. Other');
     const ref = { sessionId: agent.sessionId, requestId: asking.permissions[0]!.id };
     await client.call('agent.answerQuestion', { ...ref, index: 0, answer: { text: 'Memcached' } });
@@ -2625,14 +2452,14 @@ describe('the needs-you inbox', () => {
       message: expect.stringContaining('answers were already sent from the board'),
     });
 
-    const kept = await untilAgent(recorder, agent.sessionId, (a) => a.permissions[0]?.dialog?.keptOpen === true);
+    const kept = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions[0]?.dialog?.keptOpen === true);
     expect(kept.state).toBe('waiting');
     expect(kept.permissions[0]).toMatchObject({ heldUntil: null, dialog: { sentAt: expect.any(String) } });
 
     const typed = recorder.events.length;
     await client.call('session.write', { sessionId: agent.sessionId, data: '1\r' });
     await recorder.waitForText(agent.sessionId, 'Going with Redis.');
-    await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 0, typed);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 0, typed);
   });
 
   it('flags the user when Claude runs its questions without the answers sent from the board', async () => {
@@ -2640,16 +2467,63 @@ describe('the needs-you inbox', () => {
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Set up the build');
 
-    const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0);
+    const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0);
     await recorder.waitForText(agent.sessionId, '3. Other');
     const ref = { sessionId: agent.sessionId, requestId: asking.permissions[0]!.id };
     await client.call('agent.answerQuestion', { ...ref, index: 0, answer: { option: 0 } });
     const sent = recorder.events.length;
     await client.call('agent.sendAnswers', ref);
     await recorder.waitForText(agent.sessionId, 'No answer came.');
-    const flagged = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 0 && a.flag !== null, sent);
+    const flagged = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 0 && a.flag !== null, sent);
     expect(flagged.flag).toMatchObject({ reason: ANSWERS_DROPPED_FLAG, to: 'user', via: null });
   });
+
+  /** A Claude agent whose every PostToolUse also sends a late permission_prompt notification. */
+  async function withLatePrompt(scenario: FakeScenario) {
+    const { client, recorder, home } = await agentDaemon(scenario, { permissionHoldMs: 300, stepDelayMs: 1500 });
+    // A permission_prompt Notification that reaches the daemon 1 s after each PostToolUse, as one still in flight when
+    // the prompt was answered would.
+    const notification = JSON.stringify({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' });
+    const late = `cat > /dev/null; sleep 1; curl -s -o /dev/null -X POST -H "Authorization: Bearer $${HOOK_TOKEN_ENV}" -H 'Content-Type: application/json' --data '${notification}' "$${HOOK_URL_ENV}"`;
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ hooks: { PostToolUse: [{ hooks: [{ type: 'command', command: late }] }] } }));
+    const zone = await addZone(client, tempRepo());
+    const agent = await spawnAttached(client, zone.id, 'Clean up');
+    return { client, recorder, agent };
+  }
+
+  it('ignores a permission_prompt notification that lands after its prompt was answered in the terminal', async () => {
+    const { client, recorder, agent } = await withLatePrompt('permission');
+    await untilState(recorder, agent.sessionId, 'needs-permission');
+    await recorder.waitForText(agent.sessionId, '(y/n)');
+    const answered = recorder.events.length;
+    await client.call('session.write', { sessionId: agent.sessionId, data: 'y\r' });
+    await untilState(recorder, agent.sessionId, 'thinking', answered);
+
+    const notifications = () => recorder.events.filter((e) => e.type === 'hook' && e.event === 'Notification' && e.payload.notification_type === 'permission_prompt').length;
+    await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.event === 'Notification' && notifications() >= 2);
+    // The fake's own notification came with the prompt; the second is the late copy. Let the daemon handle it, then check it didn't put the agent back to needs-permission.
+    await new Promise((resolve) => setTimeout(resolve, 300));
+    // The turn is still going on: the answered prompt left it thinking, and the late notification must not change that.
+    const states = statesOf(recorder.events.slice(answered), agent.sessionId);
+    expect(states.slice(states.indexOf('thinking'))).not.toContain('needs-permission');
+    expect((await client.call('agent.list'))[0]!.state).not.toBe('needs-permission');
+  }, 20_000);
+
+  it('still shows a genuine second permission prompt after a late notification of the first was ignored', async () => {
+    const { client, recorder, agent } = await withLatePrompt('two-permissions');
+    const asks = (command: string) => (a: Agent) => a.state === 'needs-permission' && a.permissions.some((p) => (p.toolInput as { command?: string }).command === command);
+    await recorder.waitForAgent(agent.sessionId, asks('rm -rf dist'));
+    await recorder.waitForText(agent.sessionId, '(y/n)');
+    await client.call('session.write', { sessionId: agent.sessionId, data: 'y\r' });
+
+    // The first prompt's late notification is ignored (dropped), then the second prompt is a new one and must show.
+    const second = await recorder.waitForAgent(agent.sessionId, asks('rm -rf build'));
+    expect(second.permissions).toHaveLength(1);
+    await recorder.waitForText(agent.sessionId, '(y/n)');
+    await client.call('session.write', { sessionId: agent.sessionId, data: 'y\r' });
+    await recorder.waitForText(agent.sessionId, 'Removed build.');
+  }, 30_000);
 
   describe("Claude's plan approval", () => {
     it('holds it as a permission with its plan to read, and its first yes leaves plan mode for auto mode, its row kept till Claude moves on', async () => {
@@ -2657,17 +2531,17 @@ describe('the needs-you inbox', () => {
       const zone = await addZone(client, tempRepo());
       const agent = await spawnAttached(client, zone.id, 'Add a cache');
 
-      const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0);
+      const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0);
       expect(asking.state).toBe('needs-permission');
       expect(asking.permissions[0]).toMatchObject({ toolName: 'ExitPlanMode', plan: expect.stringContaining('# Add a cache'), sessionGrant: 'auto mode', questions: null });
       const sent = recorder.events.length;
       await client.call('agent.decidePermission', { sessionId: agent.sessionId, requestId: asking.permissions[0]!.id, behavior: 'allow', scope: 'session' });
       // Sent, not yet taken: the row stays, read only, and the agent still waits on it.
-      const answered = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 0 || a.permissions[0]!.planSent !== undefined, sent);
+      const answered = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 0 || a.permissions[0]!.planSent !== undefined, sent);
       expect(answered.state).toBe('needs-permission');
       expect(answered.permissions[0]).toMatchObject({ id: asking.permissions[0]!.id, heldUntil: null, planSent: { keptOpen: false } });
       await recorder.waitForText(agent.sessionId, 'Starting on the plan.');
-      await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 0, sent);
+      await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 0, sent);
       expect(recorder.screenText(agent.sessionId)).toContain('Auto mode on');
       expect(recorder.screenText(agent.sessionId)).not.toContain('Still in plan mode');
       expect(recorder.screenText(agent.sessionId)).not.toContain('Accepting edits');
@@ -2678,7 +2552,7 @@ describe('the needs-you inbox', () => {
       const zone = await addZone(client, tempRepo());
       const agent = await spawnAttached(client, zone.id, 'Add a cache');
 
-      const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0);
+      const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0);
       await client.call('agent.decidePermission', { sessionId: agent.sessionId, requestId: asking.permissions[0]!.id, behavior: 'allow' });
       await recorder.waitForText(agent.sessionId, 'Starting on the plan.');
       expect(recorder.screenText(agent.sessionId)).not.toContain('Still in plan mode');
@@ -2691,9 +2565,101 @@ describe('the needs-you inbox', () => {
       const zone = await addZone(client, tempRepo());
       const agent = await spawnAttached(client, zone.id, 'Add a cache');
 
-      const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0);
+      const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0);
       await client.call('agent.decidePermission', { sessionId: agent.sessionId, requestId: asking.permissions[0]!.id, behavior: 'deny', message: 'Use the LRU first' });
       await recorder.waitForText(agent.sessionId, 'Keeping on planning: Use the LRU first.');
+    });
+  });
+
+  describe("allowing a Codex edit's files for the session", () => {
+    const EVERY = { behavior: 'allow', scope: 'session' } as const;
+    const EDIT_PROMPT = 'Would you like to make the following edits?';
+
+    /** A fake Codex whose first edit the board holds, its session choice on offer. */
+    async function askingToEdit(options: Parameters<typeof agentDaemon>[1] = {}) {
+      const { client, recorder } = await agentDaemon('patch-permission', options);
+      const zone = await addZone(client, tempRepo());
+      const agent = await spawnAttached(client, zone.id, 'Change two files', 'codex');
+      const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0);
+      expect(asking.permissions[0]).toMatchObject({ toolName: 'apply_patch', sessionGrant: 'edits to src/deploy.ts', heldUntil: expect.any(String) });
+      return { client, recorder, sessionId: agent.sessionId, requestId: asking.permissions[0]!.id };
+    }
+
+    it("picks that choice in Codex's own prompt, and leaves later edits of the same files to it", async () => {
+      const { client, recorder, sessionId, requestId } = await askingToEdit();
+      expect(recorder.screenText(sessionId)).not.toContain(EDIT_PROMPT);
+
+      const decided = recorder.events.length;
+      await client.call('agent.decidePermission', { sessionId, requestId, ...EVERY });
+      await recorder.waitForText(sessionId, 'Allowed these files for the session');
+
+      // The next one asked about is of the other file: the second edit of the first went through with no prompt.
+      const next = await recorder.waitForAgent(sessionId, (a) => a.permissions.some((prompt) => prompt.id !== requestId), decided);
+      expect(next.permissions).toEqual([expect.objectContaining({ sessionGrant: 'edits to src/notes.ts' })]);
+      const edits = recorder.events.filter((e): e is HookEvent => e.type === 'hook' && e.sessionId === sessionId && e.payload.hook_event_name === 'PermissionRequest');
+      expect(edits).toHaveLength(3);
+      await client.call('agent.decidePermission', { sessionId, requestId: next.permissions[0]!.id, behavior: 'allow' });
+      await recorder.waitForText(sessionId, 'Edits made: 3 of 3.');
+      expect(recorder.screenText(sessionId).split(EDIT_PROMPT)).toHaveLength(2);
+    });
+
+    it('is not offered while a subagent waits on a permission of its own, and is again once that one is done', async () => {
+      const { client, recorder } = await agentDaemon('patch-beside-subagent');
+      const zone = await addZone(client, tempRepo());
+      const { sessionId } = await spawnAttached(client, zone.id, 'Change a file', 'codex');
+      const both = await recorder.waitForAgent(sessionId, (a) => a.permissions.length === 2);
+      const own = both.permissions.find((prompt) => prompt.subagent === null)!;
+      const other = both.permissions.find((prompt) => prompt.subagent !== null)!;
+      expect(own).toMatchObject({ toolName: 'apply_patch', sessionGrant: null });
+      await expect(client.call('agent.decidePermission', { sessionId, requestId: own.id, ...EVERY })).rejects.toThrow(/nothing to allow for the session/);
+      // Still held, so Codex has drawn no prompt and nothing was typed.
+      expect(recorder.screenText(sessionId)).not.toContain(EDIT_PROMPT);
+
+      const decided = recorder.events.length;
+      await client.call('agent.decidePermission', { sessionId, requestId: other.id, behavior: 'deny' });
+      await recorder.waitForAgent(sessionId, (a) => a.permissions.some((prompt) => prompt.id === own.id && prompt.sessionGrant !== null), decided);
+      await client.call('agent.decidePermission', { sessionId, requestId: own.id, ...EVERY });
+      await recorder.waitForText(sessionId, 'Allowed these files for the session');
+    });
+
+    it.each(['before the click', 'after it'])('types nothing where the user pressed a key in the terminal just %s, and keeps no grant', async (when) => {
+      const { client, recorder, sessionId, requestId } = await askingToEdit();
+      // An arrow key, which answers nothing.
+      const press = () => client.call('session.write', { sessionId, data: '\x1b[B' });
+      if (when === 'before the click') await press();
+      const picking = client.call('agent.decidePermission', { sessionId, requestId, ...EVERY });
+      const refused = expect(picking).rejects.toThrow(/you typed in .+'s terminal just now/);
+      if (when === 'after it') await press();
+      await refused;
+      await recorder.waitForText(sessionId, EDIT_PROMPT);
+
+      // Answered in the terminal, for this edit alone: the next of the same file is held as before.
+      const answered = recorder.events.length;
+      await client.call('session.write', { sessionId, data: 'y' });
+      const next = await recorder.waitForAgent(sessionId, (a) => a.permissions.some((prompt) => prompt.id !== requestId), answered);
+      expect(next.permissions).toEqual([expect.objectContaining({ sessionGrant: 'edits to src/deploy.ts', heldUntil: expect.any(String) })]);
+      expect(recorder.screenText(sessionId)).not.toContain('Allowed these files for the session');
+    });
+
+    it('allows only the one edit with a plain allow: the next of the same file asks again', async () => {
+      const { client, recorder, sessionId, requestId } = await askingToEdit();
+      const decided = recorder.events.length;
+      await client.call('agent.decidePermission', { sessionId, requestId, behavior: 'allow' });
+      const next = await recorder.waitForAgent(sessionId, (a) => a.permissions.some((prompt) => prompt.id !== requestId), decided);
+      expect(next.permissions).toEqual([expect.objectContaining({ sessionGrant: 'edits to src/deploy.ts' })]);
+      expect(recorder.screenText(sessionId)).not.toContain(EDIT_PROMPT);
+    });
+
+    it('lists an edit of those files Codex asks about all the same, for its terminal to answer', async () => {
+      const { client, recorder, sessionId, requestId } = await askingToEdit({ patchAsksAgain: true });
+      const decided = recorder.events.length;
+      await client.call('agent.decidePermission', { sessionId, requestId, ...EVERY });
+      const again = await recorder.waitForAgent(sessionId, (a) => a.permissions.some((prompt) => prompt.id !== requestId), decided);
+      expect(again).toMatchObject({ state: 'needs-permission', permissions: [{ toolName: 'apply_patch', heldUntil: null }] });
+      const typed = recorder.events.length;
+      await client.call('session.write', { sessionId, data: 'y' });
+      const moved = await recorder.waitForAgent(sessionId, (a) => a.permissions.every((prompt) => prompt.id !== again.permissions[0]!.id), typed);
+      expect(moved.permissions.every((prompt) => prompt.sessionGrant === 'edits to src/notes.ts')).toBe(true);
     });
   });
 
@@ -2705,7 +2671,7 @@ describe('the needs-you inbox', () => {
       const zone = await addZone(client, tempRepo());
       const agent = await spawnAttached(client, zone.id, 'Clean up');
 
-      const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 2);
+      const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 2);
       expect(asking.state).toBe('needs-permission');
       const [dist, build] = ['rm -rf dist', 'rm -rf build'].map((command) => asking.permissions.find((p) => commandOf(p) === command)!);
       expect(dist!.subagent).toEqual({ id: expect.any(String), type: 'general-purpose' });
@@ -2723,7 +2689,7 @@ describe('the needs-you inbox', () => {
       await recorder.waitForText(agent.sessionId, 'Both workers are done.');
       expect(recorder.screenText(agent.sessionId)).toContain('Removed dist.');
       expect(recorder.screenText(agent.sessionId)).not.toContain('(y/n)');
-      const done = await untilAgent(recorder, agent.sessionId, (a) => a.state === 'waiting' || a.state === 'idle');
+      const done = await recorder.waitForAgent(agent.sessionId, (a) => a.state === 'waiting' || a.state === 'idle');
       expect(done.permissions).toEqual([]);
     });
 
@@ -2732,8 +2698,8 @@ describe('the needs-you inbox', () => {
       const zone = await addZone(client, tempRepo());
       const agent = await spawnAttached(client, zone.id, 'Clean up');
 
-      const lapsed = await untilAgent(
-        recorder,
+      const lapsed = await recorder.waitForAgent(
+        
         agent.sessionId,
         (a) => a.permissions.length === 2 && a.permissions.every((p) => p.heldUntil === null),
       );
@@ -2742,11 +2708,11 @@ describe('the needs-you inbox', () => {
       // The fake asks for both in its terminal; each typed line answers one.
       const typed = recorder.events.length;
       await client.call('session.write', { sessionId: agent.sessionId, data: 'y\r' });
-      const one = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 1, typed);
+      const one = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 1, typed);
       expect(one.state).toBe('needs-permission');
       await client.call('session.write', { sessionId: agent.sessionId, data: 'n\r' });
       await recorder.waitForText(agent.sessionId, 'Both workers are done.');
-      const settled = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 0, typed);
+      const settled = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 0, typed);
       expect(settled.state).not.toBe('needs-permission');
     });
   });
@@ -2778,7 +2744,7 @@ describe('long-lived agents', () => {
   };
   /** Waits for the agent's first turn to end. */
   const untilFirstStop = (recorder: ReturnType<typeof recordEvents>, sessionId: string) =>
-    recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === sessionId && e.event === 'Stop');
+    untilHook(recorder, sessionId, 'Stop');
 
   it('runs on its cron schedule: the prompt goes to the agent at each fire time, and it waits for the next one', async () => {
     const clock = createFakeClock(start);
@@ -2808,7 +2774,7 @@ describe('long-lived agents', () => {
     await recorder.waitForText(agent.sessionId, ' Check the nightly build.');
     await untilState(recorder, agent.sessionId, 'thinking', fired);
     // The run settles just after the turn's end is saved: wait for its own update rather than the first `scheduled`.
-    const after = await untilAgent(recorder, agent.sessionId, (a) => a.schedule?.lastRun?.outcome === 'done', fired);
+    const after = await recorder.waitForAgent(agent.sessionId, (a) => a.schedule?.lastRun?.outcome === 'done', fired);
     expect(statesOf(recorder.events.slice(fired), agent.sessionId)).toEqual(['scheduled', 'thinking', 'scheduled']);
     expect(after).toMatchObject({ state: 'scheduled' });
     expect(after.schedule).toMatchObject({
@@ -2842,7 +2808,7 @@ describe('long-lived agents', () => {
 
     // 08:00: still waiting on its first permission prompt.
     clock.advanceTo(new Date(2026, 9, 10, 8, 0));
-    const skipped = await untilAgent(recorder, agent.sessionId, (a) => (a.schedule?.lastRun ?? null) !== null);
+    const skipped = await recorder.waitForAgent(agent.sessionId, (a) => (a.schedule?.lastRun ?? null) !== null);
     expect(skipped).toMatchObject({ state: 'needs-permission', schedule: { lastRun: { outcome: 'skipped', reason: 'it was waiting for you' } } });
     expect(recorder.events.some(isRunPrompt('Clean up again'))).toBe(false);
 
@@ -2853,7 +2819,7 @@ describe('long-lived agents', () => {
     // 09:00: the run asks for permission, so it waits for you in the inbox.
     clock.advanceTo(nineOClock);
     await recorder.waitFor(isRunPrompt('Clean up again'));
-    const waiting = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length > 0 && a.schedule?.lastRun?.outcome === 'started', decided);
+    const waiting = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length > 0 && a.schedule?.lastRun?.outcome === 'started', decided);
     expect(waiting).toMatchObject({
       state: 'needs-permission',
       permissions: [{ toolName: 'Bash' }],
@@ -2910,7 +2876,7 @@ describe('long-lived agents', () => {
 
     // 08:00: its question is still unanswered.
     clock.advanceTo(new Date(2026, 9, 10, 8, 0));
-    const skipped = await untilAgent(recorder, agent.sessionId, (a) => (a.schedule?.lastRun ?? null) !== null);
+    const skipped = await recorder.waitForAgent(agent.sessionId, (a) => (a.schedule?.lastRun ?? null) !== null);
     expect(skipped).toMatchObject({ state: 'waiting', schedule: { lastRun: { outcome: 'skipped', reason: 'it was waiting for you' } } });
 
     const answered = recorder.events.length;
@@ -2922,10 +2888,10 @@ describe('long-lived agents', () => {
     const ran = recorder.events.length;
     clock.advanceTo(nineOClock);
     await recorder.waitFor(isRunPrompt('Set it up again'));
-    const waiting = await untilAgent(recorder, agent.sessionId, (a) => a.lastMessage?.endsWith('?') === true, ran);
+    const waiting = await recorder.waitForAgent(agent.sessionId, (a) => a.lastMessage?.endsWith('?') === true, ran);
     expect(waiting).toMatchObject({ state: 'waiting', schedule: { lastRun: { outcome: 'started' } } });
     clock.advanceTo(new Date(2026, 9, 10, 10, 0));
-    await untilAgent(recorder, agent.sessionId, (a) => a.schedule?.lastRun?.outcome === 'skipped', ran);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.schedule?.lastRun?.outcome === 'skipped', ran);
   });
 
   it('skips a fire time while the agent is rate-limited', async () => {
@@ -2937,7 +2903,7 @@ describe('long-lived agents', () => {
     await client.call('agent.setSchedule', { sessionId: agent.sessionId, schedule: { cron: '0 8 * * *', prompt: 'Sweep' } });
 
     clock.advanceTo(new Date(2026, 9, 10, 8, 0));
-    const skipped = await untilAgent(recorder, agent.sessionId, (a) => (a.schedule?.lastRun ?? null) !== null);
+    const skipped = await recorder.waitForAgent(agent.sessionId, (a) => (a.schedule?.lastRun ?? null) !== null);
     expect(skipped.schedule!.lastRun).toMatchObject({ outcome: 'skipped', reason: 'it was rate-limited' });
   });
 
@@ -2951,12 +2917,12 @@ describe('long-lived agents', () => {
 
     await client.call('session.write', { sessionId: agent.sessionId, data: 'half a tho' });
     clock.advanceTo(new Date(2026, 9, 10, 8, 0));
-    const skipped = await untilAgent(recorder, agent.sessionId, (a) => (a.schedule?.lastRun ?? null) !== null);
+    const skipped = await recorder.waitForAgent(agent.sessionId, (a) => (a.schedule?.lastRun ?? null) !== null);
     expect(skipped.schedule!.lastRun).toMatchObject({ outcome: 'skipped', reason: 'you were typing in its terminal' });
 
     const submitted = recorder.events.length;
     await client.call('session.write', { sessionId: agent.sessionId, data: 'ught\r' });
-    await untilAgent(recorder, agent.sessionId, (a) => a.lastMessage === 'Done: half a thought.' && a.state === 'scheduled', submitted);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.lastMessage === 'Done: half a thought.' && a.state === 'scheduled', submitted);
     clock.advanceTo(nineOClock);
     await recorder.waitFor(isRunPrompt('Sweep'));
   });
@@ -2969,18 +2935,16 @@ describe('long-lived agents', () => {
     await untilFirstStop(recorder, agent.sessionId);
     await client.call('agent.stop', { sessionId: agent.sessionId });
     // Its pane drops into a shell as it stops.
-    const shellId = (await untilAgent(recorder, agent.sessionId, (a) => a.shellSessionId !== null)).shellSessionId!;
+    const shellId = (await recorder.waitForAgent(agent.sessionId, (a) => a.shellSessionId !== null)).shellSessionId!;
 
     const ended = await client.call('agent.setSchedule', { sessionId: agent.sessionId, schedule: { cron: '0 9 * * *', prompt: 'Check the nightly build' } });
     expect(ended).toMatchObject({ state: 'done', schedule: { nextRunAt: nineOClock.toISOString() } });
 
     const fired = recorder.events.length;
     clock.advanceTo(nineOClock);
-    const relaunched = await untilAgent(recorder, agent.sessionId, (a) => a.endedAt === null && a.schedule?.lastRun != null, fired);
+    const relaunched = await recorder.waitForAgent(agent.sessionId, (a) => a.endedAt === null && a.schedule?.lastRun != null, fired);
     expect(relaunched).toMatchObject({ cwd: agent.cwd, schedule: { lastRun: { outcome: 'started', reason: null } } });
-    const sessionStart = await recorder.waitFor(
-      (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'SessionStart' && recorder.events.indexOf(e) >= fired,
-    );
+    const sessionStart = await untilHook(recorder, agent.sessionId, 'SessionStart', (e) => recorder.events.indexOf(e) >= fired);
     // Claude carries on the same conversation; Codex starts a new one in the same worktree.
     expect(sessionStart.payload.source).toBe(harness === 'claude' ? 'resume' : 'startup');
     await recorder.waitFor(isRunPrompt('Check the nightly build'));
@@ -3003,16 +2967,17 @@ describe('long-lived agents', () => {
     const agent = await spawnAttached(client, zone.id, 'Fix the tests');
     await untilFirstStop(recorder, agent.sessionId);
     await client.call('session.write', { sessionId: agent.sessionId, data: '\x04' });
-    const shellId = (await untilAgent(recorder, agent.sessionId, (a) => a.shellSessionId !== null)).shellSessionId!;
+    const shellId = (await recorder.waitForAgent(agent.sessionId, (a) => a.shellSessionId !== null)).shellSessionId!;
     // Its own echo of the line never reads "running": only the command's output does, as it starts its sleep.
     await client.call('session.attach', { sessionId: shellId });
     await client.call('session.write', { sessionId: shellId, data: 'echo run""ning; sleep 300\r' });
-    await recorder.waitForText(shellId, '\nrunning');
+    // Bash 5.1 and later end a control sequence with a carriage return just before it.
+    await recorder.waitForMatch(shellId, /[\r\n]running/);
     // Hourly from nine, its first fire at nine.
     await client.call('agent.setSchedule', { sessionId: agent.sessionId, schedule: { cron: '0 9-11 * * *', prompt: 'Check the nightly build' } });
     const fired = recorder.events.length;
     clock.advanceTo(nineOClock);
-    const kept = await untilAgent(recorder, agent.sessionId, (a) => a.messagesWaiting === 1 && a.messageWait?.why?.startsWith("it can't be woken") === true, fired);
+    const kept = await recorder.waitForAgent(agent.sessionId, (a) => a.messagesWaiting === 1 && a.messageWait?.why?.startsWith("it can't be woken") === true, fired);
     const listed = async () => (await client.call('agent.list')).find((a) => a.sessionId === agent.sessionId)!;
     // A try at its wake just after, looking at the shell over real time, is turned away too: none is under way now.
     await vi.waitFor(async () => expect((await listed()).messageWait?.why).toBe("it can't be woken: its shell is running something"));
@@ -3065,7 +3030,7 @@ describe('long-lived agents', () => {
     expect(woken).toMatchObject({ endedAt: null, undelivered: [] });
     await client.call('session.attach', { sessionId: agent.sessionId });
     await recorder.waitFor(isRunPrompt('Check the nightly build'), fired);
-    await untilAgent(recorder, agent.sessionId, (a) => a.messagesWaiting === 0, fired);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.messagesWaiting === 0, fired);
     // Its turn over, its run is done: typed, not failed for being kept so long.
     await vi.waitFor(async () => expect((await runs()).at(-1)).toMatchObject({ outcome: 'done', finishedAt: expect.any(String) }), { timeout: 10_000 });
     expect(recorder.events.filter(isRunPrompt('Check the nightly build'))).toHaveLength(1);
@@ -3118,7 +3083,7 @@ describe('long-lived agents', () => {
 
     const fired = recorder.events.length;
     clock.advanceTo(nineOClock);
-    await untilAgent(recorder, agent.sessionId, (a) => a.endedAt === null && a.schedule?.lastRun != null, fired);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.endedAt === null && a.schedule?.lastRun != null, fired);
     await client.call('session.attach', { sessionId: agent.sessionId });
     // Started unattended, it never stops at Codex's hook review.
     expect(await commandLine(client, agent.sessionId)).toContain('--dangerously-bypass-hook-trust');
@@ -3203,7 +3168,10 @@ describe.each<Harness>(['claude', 'codex'])('the session window controls, for a 
     await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.event === 'PostToolUse' && posts() === 2);
 
     // At its prompt: idle, or waiting once Claude's idle_prompt has fired. Not back mid-turn.
-    expect(['idle', 'waiting']).toContain((await client.call('agent.list'))[0]!.state);
+    const landed = (await client.call('agent.list'))[0]!;
+    // Under Codex the late hook is itself a shell the process table shows, so it can count as a command left running.
+    if (harness === 'codex' && landed.state === 'on-command') expect(landed.commands).toEqual([{ command: expect.stringMatching(/sleep 2; curl/), startedAt: expect.any(String) }]);
+    else expect(['idle', 'waiting']).toContain(landed.state);
     const after = recorder.events.length;
     await client.call('agent.answer', { sessionId: agent.sessionId, text: 'carry on' });
     await untilState(recorder, agent.sessionId, 'thinking', after);
@@ -3213,7 +3181,7 @@ describe.each<Harness>(['claude', 'codex'])('the session window controls, for a 
     const { client, recorder } = await agentDaemon('permission');
     const zone = await addZone(client, tempRepo());
     const agent = await spawnAttached(client, zone.id, 'Clean up', harness);
-    await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 1);
+    await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 1);
 
     const interrupted = await client.call('agent.interrupt', { sessionId: agent.sessionId });
 
@@ -3363,7 +3331,7 @@ describe('Codex agents', () => {
     // Sent before its session is up: queued, so nothing goes before the task.
     expect(await client.call('agent.answer', { sessionId: agent.sessionId, text: 'Also lint' })).toEqual({ queued: true });
 
-    const submitted = (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit';
+    const submitted = isHook(agent.sessionId, 'UserPromptSubmit');
     await recorder.waitFor((e): e is HookEvent => submitted(e) && e.payload.prompt === 'Also lint');
     expect(recorder.events.filter(submitted).map((e) => e.payload.prompt)).toEqual([task, 'Also lint']);
     const command = await commandLine(client, agent.sessionId);
@@ -3377,36 +3345,30 @@ describe('Codex agents', () => {
       const clock = createFakeClock(new Date());
       const { client, recorder } = await agentDaemon('output', { clock, startScreen });
       const zone = await addZone(client, tempRepo());
-      const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Tidy the docs', ...SIZE });
-      await client.call('session.attach', { sessionId: agent.sessionId });
+      const agent = await spawnAttached(client, zone.id, 'Tidy the docs', 'codex');
       await recorder.waitForText(agent.sessionId, 'enter ');
 
       clock.advance(60_000);
-      const offered = await untilAgent(recorder, agent.sessionId, (a) => a.untypedPrompt === 'Tidy the docs');
+      const offered = await recorder.waitForAgent(agent.sessionId, (a) => a.untypedPrompt === 'Tidy the docs');
       expect(offered.flag).toMatchObject({ to: 'user', reason: expect.stringMatching(/first prompt.*Send/) });
       expect(recorder.screenText(agent.sessionId)).not.toContain('Tidy the docs');
 
       // The user answers the screen in its terminal: its composer comes up, and the task is typed there.
       await client.call('session.write', { sessionId: agent.sessionId, data: '\r' });
-      await recorder.waitFor(
-        (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit' && e.payload.prompt === 'Tidy the docs',
-      );
-      expect(await untilAgent(recorder, agent.sessionId, (a) => a.untypedPrompt === null)).toMatchObject({ flag: null });
+      await untilHook(recorder, agent.sessionId, 'UserPromptSubmit', (e) => e.payload.prompt === 'Tidy the docs');
+      expect(await recorder.waitForAgent(agent.sessionId, (a) => a.untypedPrompt === null)).toMatchObject({ flag: null });
     },
   );
 
   it("types a Codex agent's task by itself once the user answers its trust screen with a row's number and Enter", async () => {
     const { client, recorder } = await agentDaemon('output', { startScreen: 'folder-trust' });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs', 'codex');
     await recorder.waitForText(agent.sessionId, 'enter continue');
 
     // Its number is typed, not a draft at its composer, which is not up yet.
     await client.call('session.write', { sessionId: agent.sessionId, data: '1\r' });
-    await recorder.waitFor(
-      (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit' && e.payload.prompt === 'Tidy the docs',
-    );
+    await untilHook(recorder, agent.sessionId, 'UserPromptSubmit', (e) => e.payload.prompt === 'Tidy the docs');
     const updates = recorder.events.filter((e): e is AgentUpdatedEvent => isAgentUpdate(e) && e.agent.sessionId === agent.sessionId);
     expect(updates.filter((e) => e.agent.untypedPrompt !== null)).toEqual([]);
   });
@@ -3414,8 +3376,7 @@ describe('Codex agents', () => {
   it("never types a Codex agent's task over the user's draft, nor into or after a turn the user began by hand: it offers it on its tile", async () => {
     const { client, recorder } = await agentDaemon('output', { startScreen: 'folder-trust' });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs', 'codex');
     await recorder.waitForText(agent.sessionId, 'enter continue');
 
     // The user answers its trust screen and starts typing at once: its composer comes up holding their draft.
@@ -3426,11 +3387,11 @@ describe('Codex agents', () => {
 
     // They send it: a turn of theirs, whose composer stays drawn under it. The task waits on the tile for Send.
     await client.call('session.write', { sessionId: agent.sessionId, data: '\r' });
-    const offered = await untilAgent(recorder, agent.sessionId, (a) => a.untypedPrompt === 'Tidy the docs');
+    const offered = await recorder.waitForAgent(agent.sessionId, (a) => a.untypedPrompt === 'Tidy the docs');
     expect(offered.flag).toMatchObject({ reason: expect.stringMatching(/first prompt.*Send/) });
-    await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+    await untilHook(recorder, agent.sessionId, 'Stop');
     await new Promise((resolve) => setTimeout(resolve, 1_000));
-    const submitted = recorder.events.filter((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit');
+    const submitted = recorder.events.filter(isHook(agent.sessionId, 'UserPromptSubmit'));
     expect(submitted.map((e) => e.payload.prompt)).toEqual(['Say hi']);
     expect(recorder.screenText(agent.sessionId)).not.toContain('Tidy the docs');
   });
@@ -3439,16 +3400,13 @@ describe('Codex agents', () => {
     const clock = createFakeClock(new Date());
     const { client, recorder } = await agentDaemon('output', { clock, startScreen: 'folder-trust' });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Tidy the docs', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, 'Tidy the docs', 'codex');
     await recorder.waitForText(agent.sessionId, 'enter continue');
 
     // Its composer comes up 10 s in, with output all the while, its hooks silent as Codex's are before a prompt.
     clock.advance(10_000);
     await client.call('session.write', { sessionId: agent.sessionId, data: '\r' });
-    await recorder.waitFor(
-      (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit' && e.payload.prompt === 'Tidy the docs',
-    );
+    await untilHook(recorder, agent.sessionId, 'UserPromptSubmit', (e) => e.payload.prompt === 'Tidy the docs');
     const updates = recorder.events.filter((e): e is AgentUpdatedEvent => isAgentUpdate(e) && e.agent.sessionId === agent.sessionId);
     expect(updates.filter((e) => e.agent.flag !== null || e.agent.untypedPrompt !== null)).toEqual([]);
   });
@@ -3456,8 +3414,7 @@ describe('Codex agents', () => {
   it('raises no flag for a Codex agent with no task that the user types into by hand before its composer settles', async () => {
     const { client, recorder } = await agentDaemon('output', { startScreen: 'folder-trust' });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, undefined, 'codex');
     await recorder.waitForText(agent.sessionId, 'enter continue');
 
     // The user answers its trust screen and starts typing at once: its composer comes up holding their draft, and they send it.
@@ -3465,7 +3422,7 @@ describe('Codex agents', () => {
     await recorder.waitForText(agent.sessionId, 'default · ');
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     await client.call('session.write', { sessionId: agent.sessionId, data: '\r' });
-    await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+    await untilHook(recorder, agent.sessionId, 'Stop');
     await new Promise((resolve) => setTimeout(resolve, 1_000));
     const updates = recorder.events.filter((e): e is AgentUpdatedEvent => isAgentUpdate(e) && e.agent.sessionId === agent.sessionId);
     expect(updates.filter((e) => e.agent.flag !== null)).toEqual([]);
@@ -3475,10 +3432,9 @@ describe('Codex agents', () => {
   it('holds its PermissionRequest for the inbox, and its forwarder carries the decision back to Codex', async () => {
     const { client, recorder } = await agentDaemon('permission');
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Clean up', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, 'Clean up', 'codex');
 
-    const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 1);
+    const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 1);
     expect(asking).toMatchObject({ state: 'needs-permission', permissions: [{ toolName: 'Bash', heldUntil: expect.any(String) }] });
     const decided = recorder.events.length;
     await client.call('agent.decidePermission', { sessionId: agent.sessionId, requestId: asking.permissions[0]!.id, behavior: 'allow' });
@@ -3495,10 +3451,9 @@ describe('Codex agents', () => {
       const started = await agentDaemon('permission', { permissionHoldMs: 300, ...options });
       const { client, recorder } = started;
       const zone = await addZone(client, tempRepo());
-      const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Clean up', ...SIZE });
-      await client.call('session.attach', { sessionId: agent.sessionId });
-      const asking = await untilAgent(recorder, agent.sessionId, (a) => a.permissions.length === 1);
-      const request = await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'PermissionRequest');
+      const agent = await spawnAttached(client, zone.id, 'Clean up', 'codex');
+      const asking = await recorder.waitForAgent(agent.sessionId, (a) => a.permissions.length === 1);
+      const request = await untilHook(recorder, agent.sessionId, 'PermissionRequest');
       const rollout = request.payload.transcript_path as string;
       await new Promise((resolve) => setTimeout(resolve, 900));
       return { ...started, sessionId: agent.sessionId, prompt: asking.permissions[0]!, ran: () => readFileSync(rollout, 'utf8').includes('exit_code=0') };
@@ -3557,7 +3512,7 @@ describe('Codex agents', () => {
     it('allows nothing when its session is stopped, and drops the request', async () => {
       const { client, recorder, sessionId, prompt, ran } = await askingCodex();
       await client.call('session.kill', { sessionId });
-      await untilAgent(recorder, sessionId, (a) => a.permissions.length === 0);
+      await recorder.waitForAgent(sessionId, (a) => a.permissions.length === 0);
       await expect(client.call('agent.decidePermission', { sessionId, requestId: prompt.id, behavior: 'allow' })).rejects.toThrow();
       expect(ran()).toBe(false);
     });
@@ -3578,8 +3533,7 @@ describe('Codex agents', () => {
   it("asks in the terminal once the short hold lapses where Codex's own reviewer answers its approvals", async () => {
     const { client, recorder } = await agentDaemon('permission', { permissionHoldMs: 300, codexApprovalsReviewer: 'auto_review' });
     const zone = await addZone(client, tempRepo());
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Clean up', ...SIZE });
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, 'Clean up', 'codex');
 
     await untilState(recorder, agent.sessionId, 'needs-permission');
     // The hold lapsed with no decision, so Codex asks in its terminal.
@@ -3590,61 +3544,12 @@ describe('Codex agents', () => {
     await recorder.waitForText(agent.sessionId, 'Removed dist.');
   });
 
-  it('ignores a permission_prompt notification that lands after its prompt was answered in the terminal', async () => {
-    const { client, recorder, home } = await agentDaemon('permission', { permissionHoldMs: 300, stepDelayMs: 1500 });
-    // A permission_prompt Notification that reaches the daemon 1 s after each PostToolUse, as one still in flight when
-    // the prompt was answered would.
-    const notification = JSON.stringify({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' });
-    const late = `cat > /dev/null; sleep 1; curl -s -o /dev/null -X POST -H "Authorization: Bearer $${HOOK_TOKEN_ENV}" -H 'Content-Type: application/json' --data '${notification}' "$${HOOK_URL_ENV}"`;
-    mkdirSync(join(home, '.claude'), { recursive: true });
-    writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ hooks: { PostToolUse: [{ hooks: [{ type: 'command', command: late }] }] } }));
-    const zone = await addZone(client, tempRepo());
-    const agent = await spawnAttached(client, zone.id, 'Clean up', 'claude');
-    await untilState(recorder, agent.sessionId, 'needs-permission');
-    await recorder.waitForText(agent.sessionId, '(y/n)');
-    const answered = recorder.events.length;
-    await client.call('session.write', { sessionId: agent.sessionId, data: 'y\r' });
-    await untilState(recorder, agent.sessionId, 'thinking', answered);
-
-    const notifications = () => recorder.events.filter((e) => e.type === 'hook' && e.event === 'Notification' && e.payload.notification_type === 'permission_prompt').length;
-    await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.event === 'Notification' && notifications() >= 2);
-    // The fake's own notification came with the prompt; the second is the late copy. Let the daemon handle it, then check it didn't put the agent back to needs-permission.
-    await new Promise((resolve) => setTimeout(resolve, 300));
-    // The turn is still going on: the answered prompt left it thinking, and the late notification must not change that.
-    const states = statesOf(recorder.events.slice(answered), agent.sessionId);
-    expect(states.slice(states.indexOf('thinking'))).not.toContain('needs-permission');
-    expect((await client.call('agent.list'))[0]!.state).not.toBe('needs-permission');
-  }, 20_000);
-
-  it('still shows a genuine second permission prompt after a late notification of the first was ignored', async () => {
-    const { client, recorder, home } = await agentDaemon('two-permissions', { permissionHoldMs: 300, stepDelayMs: 1500 });
-    const notification = JSON.stringify({ hook_event_name: 'Notification', notification_type: 'permission_prompt', message: 'Claude needs your permission' });
-    const late = `cat > /dev/null; sleep 1; curl -s -o /dev/null -X POST -H "Authorization: Bearer $${HOOK_TOKEN_ENV}" -H 'Content-Type: application/json' --data '${notification}' "$${HOOK_URL_ENV}"`;
-    mkdirSync(join(home, '.claude'), { recursive: true });
-    writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ hooks: { PostToolUse: [{ hooks: [{ type: 'command', command: late }] }] } }));
-    const zone = await addZone(client, tempRepo());
-    const agent = await spawnAttached(client, zone.id, 'Clean up', 'claude');
-    const asks = (command: string) => (a: Agent) => a.state === 'needs-permission' && a.permissions.some((p) => (p.toolInput as { command?: string }).command === command);
-    await untilAgent(recorder, agent.sessionId, asks('rm -rf dist'));
-    await recorder.waitForText(agent.sessionId, '(y/n)');
-    await client.call('session.write', { sessionId: agent.sessionId, data: 'y\r' });
-
-    // The first prompt's late notification is ignored (dropped), then the second prompt is a new one and must show.
-    const second = await untilAgent(recorder, agent.sessionId, asks('rm -rf build'));
-    expect(second.permissions).toHaveLength(1);
-    await recorder.waitForText(agent.sessionId, '(y/n)');
-    await client.call('session.write', { sessionId: agent.sessionId, data: 'y\r' });
-    await recorder.waitForText(agent.sessionId, 'Removed build.');
-  }, 30_000);
-
   it('drops the bypass flag when the zone turns it off', async () => {
     const { client, recorder } = await agentDaemon('output');
     const zone = await addZone(client, tempRepo());
     await client.call('zone.configure', { id: zone.id, codexBypassHookTrust: false });
 
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Go', ...SIZE });
-
-    await client.call('session.attach', { sessionId: agent.sessionId });
+    const agent = await spawnAttached(client, zone.id, 'Go', 'codex');
     expect(await commandLine(client, agent.sessionId)).not.toContain('--dangerously-bypass-hook-trust');
     expect(agent.notice).toBeNull();
     // The fake codex has no review screen: untrusted hooks never run.
@@ -3702,7 +3607,7 @@ describe('Codex agents', () => {
     const { client, recorder } = await agentDaemon('waiting');
     const zone = await addZone(client, tempRepo());
     const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', prompt: 'Pick a database', ...SIZE });
-    await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Stop');
+    await untilHook(recorder, agent.sessionId, 'Stop');
 
     // What the agent could do with a shell command; a /new in its TUI would then load it with the flag still on.
     mkdirSync(join(agent.cwd, '.codex'));

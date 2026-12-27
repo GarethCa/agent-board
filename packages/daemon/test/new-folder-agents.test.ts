@@ -10,6 +10,7 @@ import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import * as gitModule from '../src/git.ts';
 import { createGitHubTracker } from '@agent-board/tracker';
 import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testing';
+import { saysNotAFolder } from '../src/folder-words.ts';
 import { RPC_ERROR, zoneSnapshot, type DaemonEvent, type HookEvent, type ZoneUpdatedEvent } from '../src/protocol.ts';
 import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir } from './helpers.ts';
 
@@ -142,6 +143,18 @@ describe('a zone on a folder outside git', () => {
       code: RPC_ERROR.invalidParams,
       message: expect.stringContaining('is not a git repo, so not a copy of acme/app'),
     });
+  });
+
+  it('is refused in words the app knows when no folder is there, and in others when the folder is there', async () => {
+    const { client } = await setup();
+    const folder = plainFolder('notes');
+    const file = join(folder, 'todo.txt');
+    writeFileSync(file, 'Milk\n');
+    const refusal = (params: { path: string; repo?: string }) => client.call('zone.checkFolder', params).then(() => 'taken', (error: Error) => error.message);
+
+    expect(saysNotAFolder(await refusal({ path: join(folder, 'gone') }))).toBe(true);
+    expect(saysNotAFolder(await refusal({ path: file }))).toBe(true);
+    expect(saysNotAFolder(await refusal({ path: folder, repo: 'acme/app' }))).toBe(false);
   });
 
   it('is never a repo git can’t read: a bare repo or a broken .git is refused, saying why', async () => {
@@ -278,13 +291,6 @@ describe('a zone on a folder outside git', () => {
 });
 
 describe('a repo with no commits yet', () => {
-  it('can be a zone', async () => {
-    const { client } = await setup();
-    const repo = freshRepo('fresh');
-
-    expect(await client.call('zone.add', { path: repo, ...at })).toMatchObject({ kind: 'repo', repoRoot: repo, name: 'fresh' });
-  });
-
   it.skipIf(orphanCapable === undefined)('gives an agent a worktree on a new branch with no commits, and makes no commit', async () => {
     newGit();
     const { client } = await setup();
@@ -310,6 +316,7 @@ describe('a repo with no commits yet', () => {
     const { client } = await setup();
     const repo = freshRepo('fresh');
     const zone = await client.call('zone.add', { path: repo, ...at });
+    expect(zone).toMatchObject({ kind: 'repo', repoRoot: repo, name: 'fresh' });
 
     const agent = await client.call('agent.spawn', { zoneId: zone.id, prompt: 'Start it', ...SIZE });
 

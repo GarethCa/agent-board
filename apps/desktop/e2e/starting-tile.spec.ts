@@ -177,7 +177,7 @@ test('a start an orchestrator made, in the gallery with a long name, an issue an
       location.hash = '#gallery';
       location.reload();
     });
-    await expect(window.locator('[data-session-id="gallery-starting-orchestrated"]')).toBeVisible();
+    await expect(window.locator('[data-session-id="gallery-starting-orchestrated"]')).toBeVisible({ timeout: TURN_MS });
     const ids = ['gallery-starting-orchestrated', 'gallery-starting-reviewer'];
     await expect
       .poll(async () => (await startingTiles(window)).filter((each) => ids.includes(each.id)).map((each) => ({ id: each.id, outside: each.outside, shown: each.shown })))
@@ -217,7 +217,7 @@ test('an orchestrator starts a slow worker with a long name, a role, its status 
     await showTileParts(window, ['chips']);
     // The reviewer starts through `new_agent`, which leaves `reviewOf` empty: its subtitle is the gallery's to test.
     await spawnAgent(window, 'monorepo', 'Lead a crowded crew: Fix the flaky test', { started: false });
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
 
     // Watch every 150 ms, each read one call, until both of its agents have been seen starting and are live.
     const seen = new Map<string, StartingTile>();

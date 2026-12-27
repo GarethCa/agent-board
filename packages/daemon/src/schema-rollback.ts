@@ -31,7 +31,7 @@ export function backwardSafety(sql: string): 'safe' | 'unsafe' | undefined {
   return first[1] === undefined ? 'safe' : 'unsafe';
 }
 
-export function isBackwardSafe(migration: Migration): boolean {
+function isBackwardSafe(migration: Migration): boolean {
   return backwardSafety(migration.sql) === 'safe';
 }
 
@@ -217,10 +217,14 @@ function clearInCopy<T>(path: string, clear: (copy: DatabaseSync) => T): T {
   }
 }
 
-/** Clears, in a new backup at `path`, what no backup keeps: held hand-off copies, and launch settings' values. */
+/**
+ * Clears, in a new backup at `path`, what no backup keeps: held hand-off copies, notifications, and launch settings'
+ * values.
+ */
 function dropSecrets(path: string): void {
   clearInCopy(path, (copy) => {
     dropHeldCopies(copy);
+    dropNotices(copy);
     keepLaunchSettingNamesOnly(copy);
   });
 }
@@ -260,6 +264,15 @@ function dropHeldCopies(copy: DatabaseSync): void {
   if (cleared.length === 0) return;
   const where = columns.has('payload') ? " WHERE payload != 'final-message'" : '';
   copy.exec(`UPDATE flow_edges SET ${cleared.map((column) => `${column} = NULL`).join(', ')}${where}`);
+}
+
+/**
+ * Empties, in a backup, the notifications' outbox: one waiting to be sent can say a command an agent asked to run, and
+ * is kept only until it is sent. A restored board would be sending old news. A database from before it has no table.
+ */
+function dropNotices(copy: DatabaseSync): void {
+  const table = copy.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'notice_outbox'").get();
+  if (table !== undefined) copy.exec('DELETE FROM notice_outbox');
 }
 
 interface Backup {

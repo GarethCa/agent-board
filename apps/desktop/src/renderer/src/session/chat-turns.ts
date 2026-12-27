@@ -1,6 +1,7 @@
 // The conversation in turns, for the looks that don't draw it as one stream: what opened each turn, and the replies to it,
 // each with the work it came from.
 
+import { plural } from '@agent-board/daemon/text-words';
 import { toolKind, type ChatItem, type ToolCall } from './chat';
 import { fileOf, runSummary } from './run-summary';
 
@@ -97,10 +98,7 @@ export function workTally(calls: readonly ToolCall[]): WorkTally {
   };
 }
 
-/** A count and its noun, `1 edit` or `3 edits`. */
-export const counted = (count: number, noun: string) => `${count} ${noun}${count === 1 ? '' : 's'}`;
-
 /** A tally in words, without what it did none of: `3 edits in 2 files`, `1 run`. */
 export function tallyWords({ edits, files, runs }: WorkTally): string[] {
-  return [edits > 0 && `${counted(edits, 'edit')} in ${counted(files, 'file')}`, runs > 0 && counted(runs, 'run')].filter((words) => words !== false);
+  return [edits > 0 && `${plural(edits, 'edit')} in ${plural(files, 'file')}`, runs > 0 && plural(runs, 'run')].filter((words) => words !== false);
 }

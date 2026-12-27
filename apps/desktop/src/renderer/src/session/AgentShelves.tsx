@@ -40,15 +40,16 @@ import {
   X,
   type LucideIcon,
 } from 'lucide-react';
-import { branchLine, plainWhereLine, shelvesSetupLine } from '../board/AgentSetup';
+import { branchLine, shelvesSetupLine } from '../board/AgentSetup';
 import { clockBadge } from '../board/schedule';
 import { checksLabel } from '../board/tile-footer';
 import { keyText } from '../keys/registry';
 import { CloseButton, IconButton, Kbd, Tabs, Truncate } from '../ui';
+import { upperFirst } from '../upper-first';
 import { shortWhen } from '../when';
 import { PAGE_ICON_COMPONENTS } from './page-icons';
 import { useShelfFold, type ShelfGroupId } from './shelf-folds';
-import { clockMeta, crewNeedingYou, crewStatus, foldCue, type FoldCue, folderMeta, gateWords, ICON_TABS_BELOW, pageProgress, planMeta, pullRequestsToWatch, sentenceCase, startedBy, statusLine, shortFolder, subagentStatus, nowCard, shelfShown, shelfTabs, type ShelfId, type ShelfTab } from './shelves';
+import { clockMeta, crewNeedingYou, crewStatus, foldCue, type FoldCue, folderMeta, gateWords, ICON_TABS_BELOW, pageProgress, planMeta, pullRequestsToWatch, startedBy, statusLine, shortFolder, subagentStatus, nowCard, shelfShown, shelfTabs, type ShelfId, type ShelfTab } from './shelves';
 import { tildify } from '@agent-board/daemon/text-words';
 import { pinOpener, recordedWhen, RecordList, type RecordDeletes } from './RecordList';
 import { crewSection, docSection, documentSection, helperDocRows, isDocFile, pinSection, pullRequestSection, subagentSection, type PullRequestRow, type SidebarRow } from './sidebar-records';
@@ -78,8 +79,6 @@ interface ShelvesData {
   /** Every agent on the board: its crew's, and who started it. */
   agents: readonly Agent[];
   shows: NeedsYouShows;
-  /** Whether the technical layer shows: always under Classic, under the Simplified design with its switch. */
-  technical: boolean;
   /** Its folder now, following `cd`. */
   folder: string;
   home: string | undefined;
@@ -96,8 +95,12 @@ interface ShelvesProps extends ShelvesData {
   /** Collapsed to the rail (⌘I), and how to change that. */
   collapsed: boolean;
   onCollapsed(collapsed: boolean): void;
-  /** The shelf to open on; the page unless said (the gallery opens others). */
-  initialShelf?: ShelfId;
+  /** The shelf asked for, which shows while it has a tab, and how to ask for another. */
+  shelf: ShelfId;
+  /** Must be stable. */
+  onShelf(shelf: ShelfId): void;
+  /** The agent's Background card, on its page while it is open there; not in a peek. */
+  shells?: ReactNode;
   /** On the rail, a peek open as the window is drawn (the gallery's). */
   initialPeek?: ShelfId;
   /** The views a pop-up opens as tabs, listed first, above the shelves; none outside a pop-up. */
@@ -123,31 +126,24 @@ export interface ShelfViews {
  * with Made, Crew and Setup a tab away and a two-line workspace footer. A shelf with nothing in it has no tab. The page's
  * tab has the name and icon the agent picked; until it writes a page, the tab is the board's Now.
  */
-export function AgentShelves({ width, collapsed, onCollapsed, initialShelf = 'page', initialPeek, views, ...data }: ShelvesProps) {
-  const { agent, agents, shows, technical, records } = data;
-  const tabs = shelfTabs(agent, agents, shows, { technical, fading: records.fading });
-  const [asked, setAsked] = useState<ShelfId>(initialShelf);
-  const on = shelfShown(asked, tabs);
+export function AgentShelves({ width, collapsed, onCollapsed, shelf, onShelf, shells, initialPeek, views, ...data }: ShelvesProps) {
+  const { agent, agents, shows, records } = data;
+  const tabs = shelfTabs(agent, agents, shows, { fading: records.fading });
+  const on = shelfShown(shelf, tabs);
   // A shelf that lost its tab is let go: the page shows, and stays when the tab comes back.
   useEffect(() => {
-    if (on !== asked) setAsked(on);
-  }, [on, asked]);
+    if (on !== shelf) onShelf(on);
+  }, [on, shelf, onShelf]);
   const iconsOnly = width < ICON_TABS_BELOW;
   const ids = useId();
-  const tabId = (shelf: ShelfId) => `${ids}-tab-${shelf}`;
-  if (collapsed) return <ShelvesRail {...data} tabs={tabs} views={views} initialPeek={initialPeek} onShowShelves={() => onCollapsed(false)} onOpen={(shelf) => (setAsked(shelf), onCollapsed(false))} />;
+  const tabId = (id: ShelfId) => `${ids}-tab-${id}`;
+  if (collapsed) return <ShelvesRail {...data} tabs={tabs} views={views} initialPeek={initialPeek} onShowShelves={() => onCollapsed(false)} onOpen={(picked) => (onShelf(picked), onCollapsed(false))} />;
   return (
     <aside className="agent-shelves" aria-label="Agent sidebar" data-testid="agent-shelves" style={{ width }} data-icons-only={iconsOnly || undefined}>
       {views !== undefined && views.views.length > 0 && <ViewsGroup {...views} />}
-      {/* A row of one tab has no choice to offer: the page shows under no tabs until a second shelf has something, its
-          name and icon then a header of their own. */}
-      {tabs.length > 1 ? (
-        <ShelfTabRow tabs={tabs} on={on} iconsOnly={iconsOnly} onPick={setAsked} tabId={tabId} panelId={`${ids}-panel`} />
-      ) : (
-        agent.page !== null && <PageHeader name={agent.page.name} icon={agent.page.icon} />
-      )}
-      <div className="agent-shelves-body" {...(tabs.length > 1 ? { role: 'tabpanel', 'aria-labelledby': tabId(on) } : {})} id={`${ids}-panel`} data-shelf={on}>
-        <ShelfBody {...data} shelf={on} narrow={iconsOnly} onShelf={setAsked} />
+      <ShelfTabRow tabs={tabs} on={on} iconsOnly={iconsOnly} onPick={onShelf} tabId={tabId} panelId={`${ids}-panel`} />
+      <div className="agent-shelves-body" role="tabpanel" aria-labelledby={tabId(on)} id={`${ids}-panel`} data-shelf={on}>
+        <ShelfBody {...data} shelf={on} narrow={iconsOnly} onShelf={onShelf} shells={shells} />
       </div>
       <WorkspaceFooter {...data} onCollapse={() => onCollapsed(true)} />
     </aside>
@@ -185,10 +181,10 @@ function ViewsGroup({ views, onOpen }: ShelfViews) {
 }
 
 /** One shelf's rows, in the shelves or in a peek. */
-function ShelfBody({ shelf, narrow, onShelf, ...data }: ShelvesData & { shelf: ShelfId; narrow: boolean; onShelf(shelf: ShelfId): void }) {
+function ShelfBody({ shelf, narrow, onShelf, shells, ...data }: ShelvesData & { shelf: ShelfId; narrow: boolean; onShelf(shelf: ShelfId): void; shells?: ReactNode }) {
   switch (shelf) {
     case 'page':
-      return <PageShelf {...data} narrow={narrow} onShelf={onShelf} />;
+      return <PageShelf {...data} narrow={narrow} onShelf={onShelf} shells={shells} />;
     case 'made':
       return <MadeShelf {...data} />;
     case 'crew':
@@ -210,18 +206,6 @@ function AgentMark({ title = 'Put here by the agent' }: { title?: string }) {
     <span className="agent-shelves-agent-mark" title={title} aria-label={title} role="img">
       <Bot aria-hidden />
     </span>
-  );
-}
-
-/** The page's name and icon as the agent picked them, with the robot mark: its tab's, drawn alone when it is the one shelf. */
-function PageHeader({ name, icon }: { name: string; icon: PageIcon }) {
-  const Icon = PAGE_ICON_COMPONENTS[icon];
-  return (
-    <h2 className="agent-shelves-page-head" data-testid="page-head">
-      <Icon aria-hidden />
-      <span className="agent-shelves-tab-label">{name}</span>
-      <AgentMark title="Its icon and name, picked by the agent" />
-    </h2>
   );
 }
 
@@ -272,13 +256,14 @@ function PickedIcon({ icon }: { icon: PageIcon | null }) {
  * The page shelf: the agent's blocks, then its pins, then From the board, which adds only what needs the user or is failing. Until the
  * agent writes a page, the board's Now and a line saying what the page is for.
  */
-function PageShelf(props: ShelvesData & { narrow: boolean; onShelf(shelf: ShelfId): void }) {
+function PageShelf(props: ShelvesData & { narrow: boolean; onShelf(shelf: ShelfId): void; shells?: ReactNode }) {
   const { agent, agents, shows } = props;
   const { page } = agent;
   return (
     <div className="page-shelf">
       {/* What the header's status word leaves out (its flag's reason, "Asks you", an exit code, "Waits for…"), and who started it and when. */}
       <ShelfStatusLine agent={agent} agents={agents} shows={shows} />
+      {props.shells}
       {page === null ? <NowBlock agent={agent} actions={props.actions} /> : page.blocks.map((block, index) => <Block key={index} block={block} actions={props.actions} agent={agent} />)}
       <PinsBlock {...props} />
       <FromTheBoard {...props} />
@@ -351,13 +336,14 @@ function Progress({ value }: { value: number }) {
   );
 }
 
-/** A block's head: its icon and title, as the agent gave them. A review page's blocks share it. */
-export function BlockHead({ block }: { block: { title: string | null; icon: PageIcon | null } }) {
+/** A block's head: its icon and title, as the agent gave them, and `children` after them. A review page's blocks share it. */
+export function BlockHead({ block, children }: { block: { title: string | null; icon: PageIcon | null }; children?: ReactNode }) {
   if (block.title === null) return null;
   return (
     <p className="page-block-head">
       <PickedIcon icon={block.icon} />
       {block.title}
+      {children}
     </p>
   );
 }
@@ -414,15 +400,11 @@ function BlockBody({ block, actions, agent }: { block: PageBlock; actions: Shelf
       const done = block.items.filter((item) => item.state === 'done').length;
       return (
         <>
-          {block.title !== null && (
-            <p className="page-block-head">
-              <PickedIcon icon={block.icon} />
-              {block.title}
-              <span className="page-count">
-                {done} of {block.items.length}
-              </span>
-            </p>
-          )}
+          <BlockHead block={block}>
+            <span className="page-count">
+              {done} of {block.items.length}
+            </span>
+          </BlockHead>
           <ul className="page-checks">
             {block.items.map((item, index) => (
               <li key={index} className="page-check" data-state={item.state}>
@@ -668,8 +650,8 @@ const prTone = (pr: PullRequest | undefined) => (pr === undefined ? undefined : 
  * Made: its pull requests (the newest open one as a card with its checks, gate and linked issue), what it showed you
  * (its plan and documents) and its hand-off docs, each row saying which it is.
  */
-function MadeShelf({ agent, agents, shows, technical, records, actions, gate }: ShelvesData) {
-  const cues = { agent, agents, shows, gate: technical ? gate : null };
+function MadeShelf({ agent, agents, shows, records, actions, gate }: ShelvesData) {
+  const cues = { agent, agents, shows, gate };
   const pulls = pullRequestSection(agent, records.fading);
   const docs = docSection(agent, records.fading);
   const documents = documentSection(agent, agents);
@@ -678,7 +660,7 @@ function MadeShelf({ agent, agents, shows, technical, records, actions, gate }: 
   const rest = { ...pulls, rows: pulls.rows.filter((row) => row !== card) };
   return (
     <>
-      {card && <PullRequestCard row={card} agent={agent} gate={technical ? gate : null} records={records} actions={actions} />}
+      {card && <PullRequestCard row={card} agent={agent} gate={gate} records={records} actions={actions} />}
       {(rest.rows.length > 0 || rest.hidden.length > 0) && (
         <RecordList
           section={rest}
@@ -845,43 +827,41 @@ function CrewShelf({ agent, agents, shows, records, actions, narrow }: ShelvesDa
 
 /**
  * Setup: where it works (its folder now, its branch, its AI, model and role) and what is around it (its issue, clock and
- * gate). Under the Simplified design, where it works and its gate wait for Show technical details.
+ * gate).
  */
-function SetupShelf({ agent, agents, shows, technical, folder, home, gate, now, actions, narrow }: ShelvesData & { narrow: boolean }) {
-  const cues = { agent, agents, shows, gate: technical ? gate : null };
+function SetupShelf({ agent, agents, shows, folder, home, gate, now, actions, narrow }: ShelvesData & { narrow: boolean }) {
+  const cues = { agent, agents, shows, gate };
   const { issue, schedule } = agent;
   const badge = schedule && clockBadge(schedule, agent.endedAt !== null, now);
   return (
     <>
-      {technical && (
-        <Group id="setup-where" label="Where it works">
-          <ul className="agent-shelves-rows">
-            <li>
-              <ShelfRow
-                icon={FolderOpen}
-                name={
-                  // Cut from its start, so the end of the path, which differs, survives.
-                  <span className="agent-shelves-mono agent-shelves-folder">
-                    <bdi>{shortFolder(tildify(folder, home))}</bdi>
-                  </span>
-                }
-                meta={folderMeta(folder, agent.worktree)}
-                title={folder}
-                testId="setup-folder"
-                // Its reveal is the footer's, just below; narrow, its copy is too.
-                end={narrow ? undefined : <IconButton icon={<Copy />} size="sm" aria-label="Copy folder" tooltip="Copy the folder's path" onClick={() => actions.copyFolder(folder)} />}
-              />
-            </li>
-            <li>
-              <ShelfRow icon={GitBranch} name={<span className="agent-shelves-mono">{branchLine(agent)}</span>} meta="branch" title={agent.worktree} testId="setup-branch" />
-            </li>
-            <li>
-              <ShelfRow icon={Cpu} name={shelvesSetupLine(agent)} meta="AI, model and role" />
-            </li>
-          </ul>
-        </Group>
-      )}
-      {(issue !== null || badge || (technical && gate !== null)) && (
+      <Group id="setup-where" label="Where it works">
+        <ul className="agent-shelves-rows">
+          <li>
+            <ShelfRow
+              icon={FolderOpen}
+              name={
+                // Cut from its start, so the end of the path, which differs, survives.
+                <span className="agent-shelves-mono agent-shelves-folder">
+                  <bdi>{shortFolder(tildify(folder, home))}</bdi>
+                </span>
+              }
+              meta={folderMeta(folder, agent.worktree)}
+              title={folder}
+              testId="setup-folder"
+              // Its reveal is the footer's, just below; narrow, its copy is too.
+              end={narrow ? undefined : <IconButton icon={<Copy />} size="sm" aria-label="Copy folder" tooltip="Copy the folder's path" onClick={() => actions.copyFolder(folder)} />}
+            />
+          </li>
+          <li>
+            <ShelfRow icon={GitBranch} name={<span className="agent-shelves-mono">{branchLine(agent)}</span>} meta="branch" title={agent.worktree} testId="setup-branch" />
+          </li>
+          <li>
+            <ShelfRow icon={Cpu} name={shelvesSetupLine(agent)} meta="AI, model and role" />
+          </li>
+        </ul>
+      </Group>
+      {(issue !== null || badge || gate !== null) && (
         <Group id="setup-around" label="Around it" cue={foldCue('setup-around', cues)}>
           <ul className="agent-shelves-rows">
             {issue !== null && (
@@ -901,12 +881,12 @@ function SetupShelf({ agent, agents, shows, technical, folder, home, gate, now, 
                 <ShelfRow icon={CalendarClock} tone="scheduled" name={cronWords(schedule.cron)} meta={clockMeta(badge.label)} title={badge.title} />
               </li>
             )}
-            {technical && gate !== null && (
+            {gate !== null && (
               <li>
                 <ShelfRow
                   icon={gateIcon(gate)}
                   tone={gate?.status === 'passed' ? 'passing' : gate?.status === 'failed' ? 'failing' : undefined}
-                  name={gate === undefined ? 'Gate not run' : sentenceCase(gateWords(gate))}
+                  name={gate === undefined ? 'Gate not run' : upperFirst(gateWords(gate))}
                   meta={gate === undefined ? 'runs only when you ask' : `on ${shortCommit(gate.commit)}`}
                   testId="setup-gate"
                   end={
@@ -925,16 +905,16 @@ function SetupShelf({ agent, agents, shows, technical, folder, home, gate, now, 
 }
 
 /**
- * The workspace, two lines at the foot of every shelf: its branch (in plain words, with no branch name, while technical details
- * are off), with copy and reveal of its folder and Collapse; its AI and model.
+ * The workspace, two lines at the foot of every shelf: its branch, with copy and reveal of its folder and Collapse; its AI
+ * and model.
  */
-function WorkspaceFooter({ agent, folder, actions, technical, onCollapse }: ShelvesData & { onCollapse(): void }) {
+function WorkspaceFooter({ agent, folder, actions, onCollapse }: ShelvesData & { onCollapse(): void }) {
   return (
     <footer className="agent-shelves-footer" data-testid="shelves-footer">
       <p className="agent-shelves-footer-top">
         <FolderGit2 className="agent-shelves-footer-lead" aria-hidden />
         <span className="agent-shelves-footer-branch" title={folder}>
-          {technical ? branchLine(agent) : plainWhereLine(agent)}
+          {branchLine(agent)}
         </span>
         <IconButton icon={<Copy />} size="sm" aria-label="Copy folder" tooltip="Copy the folder's path" onClick={() => actions.copyFolder(folder)} />
         <IconButton icon={<FolderOpen />} size="sm" aria-label="Reveal folder in Finder" tooltip="Reveal in Finder" onClick={() => actions.revealFolder(folder)} />
@@ -980,7 +960,7 @@ const PEEK_MARGIN = 8;
  */
 function ShelvesRail({ tabs, views, initialPeek, onShowShelves, onOpen, ...data }: ShelvesData & { tabs: ShelfTab[]; views: ShelfViews | undefined; initialPeek?: ShelfId; onShowShelves(): void; onOpen(shelf: ShelfId): void }) {
   const { agent, agents, shows, records } = data;
-  const [peek, setPeek] = useState<{ shelf: ShelfId; top: number } | undefined>(initialPeek && { shelf: initialPeek, top: 8 });
+  const [peek, setPeek] = useState<{ shelf: ShelfId; top: number } | undefined>(initialPeek && { shelf: initialPeek, top: PEEK_MARGIN });
   const root = useRef<HTMLDivElement>(null);
   const opener = useRef<HTMLElement | null>(null);
   const open = peek && tabs.find((tab) => tab.id === peek.shelf);

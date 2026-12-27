@@ -3,7 +3,7 @@
 // app's last report, while the connection that sent it is open; arrange and the zone map prefer them to estimates. Each
 // measure holds only while what it depends on is as it was: a box's own saved box, a note's text and width, and for a
 // spot an expanded tile pushed it to, the expanded tiles themselves.
-import { invalidParams, paramsObject, stringParam } from './params.ts';
+import { invalidParams, optionalBooleanParam, paramsObject, stringParam } from './params.ts';
 import { MAX_MEASURED_BOXES, measuredText, type BoxRect, type DaemonMethods, type ExpandedBox, type MeasuredBox } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
 import type { BoardConnection } from './board.ts';
@@ -118,7 +118,7 @@ export function createLayoutMeasures({ waitMs = DEFAULT_MEASURE_WAIT_MS, mayRepo
         if (params.boxes.length > MAX_MEASURED_BOXES) throw invalidParams(`boxes must be at most ${MAX_MEASURED_BOXES}`);
         if (!Array.isArray(params.expanded)) throw invalidParams('expanded must be a list');
         if (params.expanded.length > MAX_MEASURED_BOXES) throw invalidParams(`expanded must be at most ${MAX_MEASURED_BOXES}`);
-        if (params.away !== undefined && typeof params.away !== 'boolean') throw invalidParams('away must be true or false');
+        const isAway = optionalBooleanParam(params, 'away') === true;
         const window = params.window === undefined ? undefined : windowParam(params.window);
         const next = new Map(params.boxes.map((each) => measuredBoxParam(each)).map((box) => [box.key, box] as const));
         const round = params.expanded.map((each) => expandedBoxParam(each));
@@ -140,7 +140,7 @@ export function createLayoutMeasures({ waitMs = DEFAULT_MEASURE_WAIT_MS, mayRepo
         }
         boxes = next;
         drawnRound = round;
-        away = params.away === true;
+        away = isAway;
         size = window;
         for (const listener of [...listeners]) listener();
         return null;

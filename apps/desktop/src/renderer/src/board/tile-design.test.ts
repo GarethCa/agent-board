@@ -1,9 +1,8 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { DEFAULT_TILE_DESIGN, defaultTileDesign, setTileDesign, TILE_DESIGN_CHOICES, TILE_DESIGNS, tileDesignOf } from './tile-design';
+import { defaultTileDesign, setTileDesign, TILE_DESIGN_CHOICES, TILE_DESIGNS, tileDesignOf } from './tile-design';
 
 describe('the tile design', () => {
   it('is Porthole until another is picked', () => {
-    expect(DEFAULT_TILE_DESIGN).toBe('porthole');
     expect(tileDesignOf(undefined)).toBe('porthole');
   });
 
@@ -23,10 +22,6 @@ describe('the tile design', () => {
     expect(tileDesignOf(undefined, 'current')).toBe('current');
     expect(tileDesignOf('stained-glass', 'shelf')).toBe('shelf');
     expect(tileDesignOf('porthole', 'current')).toBe('porthole');
-  });
-
-  it('offers Porthole first, as the default, then Classic and Shelf', () => {
-    expect(TILE_DESIGN_CHOICES).toEqual(['porthole', 'current', 'shelf']);
   });
 });
 

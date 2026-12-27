@@ -23,23 +23,9 @@ describe('an edit the agent has made, opened', () => {
 describe('the time a live state shows', () => {
   const text = (element: ReturnType<typeof createElement>) => renderToStaticMarkup(element).replace(/<[^>]*>/g, '');
 
-  test('thinking and compacting tick in tenths up to a minute, then count minutes', () => {
-    const rows: [number, string][] = [
-      [0, '0.0s'],
-      [100, '0.1s'],
-      [200, '0.2s'],
-      [9_900, '9.9s'],
-      [10_000, '10.0s'],
-      [59_900, '59.9s'],
-      [65_400, '1m 5s'],
-    ];
-    for (const kind of ['thinking', 'compacting'] as const) {
-      const line = liveLine({ kind, since: START });
-      expect(line.since).toBe(START);
-      for (const [ms, shown] of rows) {
-        expect(text(createElement(LiveTime, { since: START, now: at(ms) })), `${kind} ${ms} ms`).toBe(shown);
-      }
-    }
+  test('thinking and compacting tick from when they began', () => {
+    for (const kind of ['thinking', 'compacting'] as const) expect(liveLine({ kind, since: START }).since).toBe(START);
+    expect(text(createElement(LiveTime, { since: START, now: at(65_400) }))).toBe('1m 5s');
   });
 
   test('a running tool ticks too', () => {

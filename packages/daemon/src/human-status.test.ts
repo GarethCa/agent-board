@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { AGENT_STATES, needsYouKind, needsYouReading, REQUEST_WORDS, type Agent, type AgentState } from './protocol.ts';
-import { asksInWords, CARRYING_ON_STATES, standsOut, HUMAN_STATUS_LABELS, HUMAN_STATUSES, humanStatus, WORKING_STATES, type HumanStatus } from './human-status.ts';
+import { asksInWords, CARRYING_ON_STATES, standsOut, humanStatus, WORKING_STATES, type HumanStatus } from './human-status.ts';
 
 const agent = (patch: Partial<Agent>): Agent =>
   ({
@@ -175,9 +175,6 @@ describe("an agent's status, one of six", () => {
     expect(standsOut(humanStatus(agent({ state: 'stopped-by-restart', endedAt: '1' }), 'explicit'))).toBe(false);
   });
 
-  it('has a word for each status', () => {
-    expect(HUMAN_STATUSES.map((status) => HUMAN_STATUS_LABELS[status])).toEqual(['Needs you', 'Problem', 'Working', 'Done', 'Paused', 'Scheduled']);
-  });
 });
 
 describe('what needs the user, read once', () => {
@@ -197,9 +194,6 @@ describe('what needs the user, read once', () => {
     expect(needsYouReading(agent({ ...base, state: 'stopped-by-restart', endedAt: at(5) }), 'explicit')).toBeNull();
   });
 
-  it('has words for every kind', () => {
-    for (const words of Object.values(REQUEST_WORDS)) expect(words.tag && words.says && words.why).toBeTruthy();
-  });
 });
 
 describe('the working states', () => {

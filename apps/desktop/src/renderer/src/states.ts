@@ -1,4 +1,4 @@
-import { needsYouKind, planPending, type Agent, type AgentState, type NeedsYouShows } from '@agent-board/daemon/protocol';
+import { needsYouKind, planPending, type Agent, type AgentState, type AgentWorkflow, type NeedsYouShows } from '@agent-board/daemon/protocol';
 
 /** How the app names each agent state, on tiles and characters. */
 export const STATE_LABELS: Record<AgentState, string> = {
@@ -29,6 +29,14 @@ export const TILE_STATE_LABELS: Record<AgentState, string> = {
   'rate-limited': 'limited',
 };
 
+/** The word for an agent's state: `on a workflow` where one is what it left running, whatever command runs beside it. */
+export function stateLabel(agent: Pick<Agent, 'state' | 'workflows'>, labels: Record<AgentState, string> = STATE_LABELS, state: AgentState = agent.state): string {
+  return state === 'on-command' && runningWorkflows(agent).length > 0 ? 'on a workflow' : labels[state];
+}
+
+/** The workflows an agent has running: an older daemon lists none at all. */
+export const runningWorkflows = (agent: Pick<Agent, 'workflows'>): AgentWorkflow[] => (agent.workflows as AgentWorkflow[] | undefined) ?? [];
+
 /**
  * The state and label an agent's pill draws, as the needs-you inbox lists it under `shows`: a flag to the user reads
  * "needs you"; once its waiting has been seen it loses the needs-you look but keeps the name of what it waits for, as
@@ -46,7 +54,7 @@ export function agentPill(
   const kind = needsYouKind(agent, shows);
   if (kind === 'flagged' && state !== 'needs-permission') return { state: 'waiting', label: 'needs you' };
   if (state === 'waiting' && kind === null) return { state: 'idle', label: labels.idle };
-  return { state: agent.seen && kind !== null ? 'idle' : state, label: (state === 'waiting' && askLabel(agent)) || labels[state] };
+  return { state: agent.seen && kind !== null ? 'idle' : state, label: (state === 'waiting' && askLabel(agent)) || stateLabel(agent, labels, state) };
 }
 
 /**

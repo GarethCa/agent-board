@@ -55,12 +55,11 @@ async function dragTo(from: Locator, to: { x: number; y: number }, hold?: () => 
   await page.mouse.up();
 }
 
-// A tab dropped on a shell tile lights it and joins it. Under the Simplified design that tile is the calm shell tile, which
-// copies Classic's root attributes by hand, so this is what would break if they drifted.
-test("a shell tab dropped on a shell tile in the Simplified design lights the tile while it is over it and joins it", async () => {
+// A tab dropped on a shell tile lights it and joins it.
+test("a shell tab dropped on a shell tile lights the tile while it is over it and joins it", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
-  const { app, window } = await launch(dataDir, env, [], { design: 'simplified' });
+  const { app, window } = await launch(dataDir, env);
   try {
     await pickFolderNext(app, repo);
     await browseForZone(window);
@@ -77,11 +76,10 @@ test("a shell tab dropped on a shell tile in the Simplified design lights the ti
     await expect(shellTab).toHaveCount(1);
     for (let step = 0; step < 6 && !(await inView(window, [expanded])); step += 1) await zoomOut(window);
 
-    // The first shell tab onto bare board: a shell tile of its own, the calm one.
+    // The first shell tab onto bare board: a shell tile of its own.
     await dragTo(shellTab, await bareBoard(window));
     const shellTile = window.getByTestId('shell-tile');
     await expect(shellTile).toHaveCount(1);
-    await expect(shellTile).toHaveClass(/calm-tile/);
     await expect(shellTab).toHaveCount(0);
 
     // A second tab onto that tile: it is lit while the tab is over it, and the tab joins it.

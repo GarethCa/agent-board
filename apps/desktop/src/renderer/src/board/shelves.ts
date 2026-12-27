@@ -9,9 +9,8 @@ import { clusterWidth, droppedCluster, droppedTile, layoutClusters, type Cluster
 import { DEFAULT_ZONE_SIZE, MIN_ZONE_SIZE, NO_CLUSTER_PLACES, type Agent, type BoardItem, type ClusterPlaces, type ClusterSlot, type ClusterStyle, type NeedsYouShows, type Zone, type ZoneLayout } from '@agent-board/daemon/protocol';
 import { isLead } from '@agent-board/daemon/work-units';
 import { rowItemsOf, zoneTopRow, type TopRow } from '@agent-board/daemon/zone-top-row';
-import { agentNoteData } from './items/agent-note';
 import { isItemNode } from './items/items';
-import { stagedTile } from './stage-boards';
+import { drawnOver, notesByOwner, stagedTile } from './stage-boards';
 import type { TileNodeType } from './tile';
 import { AGENT_TILE_SIZE, CHIP_SIZE, inFreeArea, rotatedBounds, ZONE_GAP, zoneGrid } from '@agent-board/daemon/board-layout';
 import type { Rect } from '../geometry';
@@ -130,14 +129,7 @@ export function withShelves(
     // under it.
     const sizes = new Map(tiles.map((node) => [node.id, sizeOfNode(node)]));
     // Each agent's notes in the zone, by its session id: its card or label counts them, folded into it.
-    const notes = new Map<string, string[]>();
-    for (const node of nodes) {
-      if (!isItemNode(node) || node.parentId !== zone.id || node.data.item.kind !== 'agent-note') continue;
-      // A lead's note about one of its crew is that agent's, as its tether says.
-      const note = agentNoteData(node.data.item.data);
-      const owner = note.about ?? note.agent.sessionId;
-      notes.set(owner, [...(notes.get(owner) ?? []), node.id]);
-    }
+    const notes = notesByOwner(nodes, zone.id);
     const noteCount = (members: readonly string[]) => members.reduce((sum, id) => sum + (notes.get(id)?.length ?? 0), 0);
     // As saved: never as drawn, which this draws bigger only when what it lays out doesn't fit it. Being resized, at the
     // width it is being dragged to, so what it holds reflows as it goes. A lanes area of its own lays it out at its width.
@@ -287,10 +279,7 @@ export function withShelves(
       data: { ...zone.data, ...data, ...(sizing ? { fits, lanesArea } : {}), ...(fit === undefined ? {} : { fit }) },
     } as Partial<ZoneNodeType>);
   }
-  return nodes.map((node) => {
-    const change = drawn.get(node.id);
-    return change === undefined ? node : ({ ...node, ...change } as BoardNode);
-  });
+  return drawnOver(nodes, drawn);
 }
 
 /**

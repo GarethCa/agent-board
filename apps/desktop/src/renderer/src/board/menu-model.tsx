@@ -16,7 +16,6 @@ import {
   Clock,
   Coins,
   Copy,
-  Ellipsis,
   Expand,
   Eye,
   FileCheck,
@@ -29,8 +28,6 @@ import {
   GitBranch,
   GitPullRequest,
   Hash,
-  Layers,
-  LayoutDashboard,
   LayoutGrid,
   Broom,
   Undo2,
@@ -45,9 +42,9 @@ import {
   Columns2,
   RotateCcw,
   Route,
-  Palette,
   Pause,
   MessageSquareText,
+  Palette,
   Pencil,
   Pin,
   PinOff,
@@ -62,8 +59,8 @@ import {
   ShieldCheck,
   Sparkles,
   Spline,
+  Square,
   SquareArrowOutUpRight,
-  StickyNote,
   Trash2,
   UnfoldVertical,
   Unlink,
@@ -71,7 +68,6 @@ import {
   Smartphone,
   Ticket,
   Users,
-  Zap,
   LibraryBig,
   SquareKanban,
   SendHorizontal,
@@ -79,6 +75,7 @@ import {
   AppWindow,
 } from 'lucide-react';
 import { CrewFaces } from '../crews/icons';
+import { prefabWords } from '../crews/prefab-flow';
 import { currentPrefabs, prefabGroupHeading, prefabGroups } from '../crews/prefab-store';
 import {
   AGENT_ROLES,
@@ -116,6 +113,7 @@ import {
 import { WORKING_STATES } from '@agent-board/daemon/human-status';
 import { isClosed, SPACING_GAPS } from '@agent-board/daemon/board-layout';
 import { startBlocked } from '@agent-board/daemon/review-doc';
+import { plural } from '@agent-board/daemon/text-words';
 import type { FlowAsk, FlowOrigin } from '../flowboard/flow-links';
 import type { MenuAction, MenuHeading, SliderRow, Submenu, SwatchRow } from '../ui/Menu';
 import { currentHarnessModels } from '../harness-models';
@@ -123,10 +121,10 @@ import { effortHint, EFFORT_LABELS, ROLE_LABELS, roleText } from './AgentSetup';
 import { gated } from '../gate/gate-view';
 import { runGateShortcut } from '../session/window-keys';
 import { keyText } from '../keys/registry';
-import { openAgentTile, type ClickOpens } from './click-opens';
+import type { ClickOpens } from './click-opens';
 import { checksLabel } from './tile-footer';
 import { folderLabel } from './folders';
-import { asleep, pauseControl, restartsInPlace, wakeAct, wakeLabel } from './paused';
+import { asleep, restartsInPlace, wakeAct, wakeLabel } from './paused';
 import type { Reorder } from './editing/arrange';
 import { sessionControls, type ControlId } from '../session/controls';
 import type { TileActions } from './tile';
@@ -141,11 +139,11 @@ export type ModelEntry =
   | MenuHeading
   | 'separator';
 
-/** The ids of a menu's rows in order, each submenu's rows after it as `submenu/row`. */
+/** The ids of a menu's rows in order, each submenu's rows, and a row's second action with an id, after it as `row/inner`. */
 export function menuIds(entries: readonly ModelEntry[]): string[] {
   return entries.flatMap((entry) => {
     if (entry === 'separator' || 'heading' in entry) return [];
-    return 'entries' in entry ? [entry.id, ...menuIds(entry.entries).map((id) => `${entry.id}/${id}`)] : [entry.id];
+    return 'entries' in entry ? [entry.id, ...menuIds(entry.entries).map((id) => `${entry.id}/${id}`)] : [entry.id, ...('aside' in entry && entry.aside?.id !== undefined ? [`${entry.id}/${entry.aside.id}`] : [])];
   });
 }
 
@@ -153,7 +151,7 @@ export function menuIds(entries: readonly ModelEntry[]): string[] {
  * An agent's first open row: under the pop-up setting, Open, which pops it up as a click on its tile does (its pop-up
  * holds Expand and Pop out); under the others, the way a click on the tile doesn't.
  */
-function agentOpen({ nodeId, agent, clickOpens, actions }: { nodeId: string; agent: Agent; clickOpens: ClickOpens; actions: Pick<TileActions, 'expand' | 'openAgent' | 'popUp'> }): ModelEntry {
+export function agentOpen({ nodeId, agent, clickOpens, actions }: { nodeId: string; agent: Agent; clickOpens: ClickOpens; actions: Pick<TileActions, 'expand' | 'openAgent' | 'popUp'> }): ModelEntry {
   if (clickOpens === 'popup') return { id: 'open', label: 'Open', icon: <AppWindow />, onSelect: () => actions.popUp(agent) };
   return otherOpen(clickOpens, () => actions.expand(nodeId), () => actions.openAgent(agent));
 }
@@ -175,23 +173,27 @@ type AgentMenuActions = Pick<
   | 'wakeAgent'
   | 'wakeFresh'
   | 'turnClockOff'
-  | 'resumeAgent'
+  | 'interruptAgent'
   | 'continueOnCredits'
   | 'pauseAgent'
+  | 'restartAgent'
+  | 'restartWith'
+  | 'stopAgent'
   | 'scheduleAgent'
   | 'linkIssue'
   | 'setMuted'
   | 'setEffort'
   | 'setRole'
-  | 'restartWith'
+  | 'openPullRequest'
   | 'openReview'
   | 'startReview'
   | 'openGate'
   | 'saveAsPrefab'
+  | 'setPinnedExpanded'
   | 'deleteAgent'
 >;
 
-/** What an agent's menu is drawn from: the agent, its tile, what a click on the tile opens, and its gate and reviews. */
+/** What an agent's menu is drawn from: the agent, its gate and reviews, and its tile where the menu can act on it. */
 export interface AgentMenuInput {
   nodeId: string;
   agent: Agent;
@@ -200,11 +202,60 @@ export interface AgentMenuInput {
   gate: GateRun | undefined;
   /** Its review rounds as the implementer, first to last. */
   rounds: readonly ReviewRound[];
+  /** For a reviewer, the round it writes. */
+  review: ReviewRound | undefined;
+  /** What the needs-you inbox lists, so the menu says Needs you of the agents its tile does. */
+  shows: NeedsYouShows;
   /** The flow that started it, and what shows that on its flow board; undefined for one started by hand. */
   started?: { origin: FlowOrigin; show(ask: FlowAsk): void } | undefined;
+  /** What Board ▸ does to its tile; undefined where it has no tile on the board shown. */
+  board?: TileBoardActions | undefined;
+  /** The tiles it is linked to, still on the board, which its own tile's menu shows. */
+  related?: readonly RelatedTile[] | undefined;
   /** Starts renaming it in place. */
   rename(): void;
+  /** Puts the text on the clipboard, saying what it was. */
+  copy(text: string, what: string): void;
   actions: AgentMenuActions;
+}
+
+/** How an agent's menu differs by where it is drawn: only in how the agent opens from there, and in what makes no sense there. */
+export interface AgentMenuShape {
+  /** The rows that open it from here, above Rename. */
+  opening: readonly ModelEntry[];
+  /** Opens it, from a first row such as Go to its question; undefined where it is what is open. */
+  open?: (() => void) | undefined;
+  /** On its own tile: with Ask Claude, the rows that take a click on the board, and Delete's key. */
+  onTile?: boolean;
+  /** The ids of the rows this place leaves out. */
+  leavesOut?: readonly string[];
+}
+
+/** What an agent's menu does to its tile on the board, rather than to the agent. */
+export interface TileBoardActions {
+  /** Opens Ask Claude about the tile. */
+  askClaude(): void;
+  /** Brings the tile forward or to the front, or sends it back. */
+  restack(how: Reorder): void;
+  /** Waits for a click on what to join the tile to; absent where it can't be joined. */
+  connect?: () => void;
+  /** For a lead tile in a shelved zone: whether it is pinned top-left, and how to free or pin it. */
+  leadPin?: { pinned: boolean; toggle(): void };
+  /** For a tile placed by hand in a zone with a layout rule: puts it back under the rule. */
+  backUnderRule?: () => void;
+  /** For an ended agent in a Spine zone: folds its finished ticket into the zone's Done line. */
+  moveToDone?: () => void;
+  /** Move to board ▸, where the tile can go to another board. */
+  moveToBoard?: ModelEntry;
+  /** Selects the tile of the session and flies to it. */
+  show(sessionId: string): void;
+}
+
+/** A tile the agent's is linked to, to show: its implementer or reviewer, or the orchestrator that started it. */
+export interface RelatedTile {
+  sessionId: string;
+  /** Its row's words, as "Show its reviewer" or "Show checkout-fix". */
+  label: string;
 }
 
 /** The rows of an agent a flow started: which flow, on which version, its item's trail, and the flow board. */
@@ -269,56 +320,9 @@ function clockEntries(agent: Agent, actions: Pick<AgentMenuActions, 'scheduleAge
   ];
 }
 
-/** An agent's menu: how to open it, its run (restart, credits, pause or wake), its settings, its reviews and gate, and Delete. */
-export function agentMenu(input: AgentMenuInput): ModelEntry[] {
-  const { nodeId, agent, gate, rename, actions } = input;
-  const pause = pauseControl(agent);
-  return [
-    agentOpen(input),
-    { id: 'pop-out', label: 'Pop out', icon: <SquareArrowOutUpRight />, onSelect: () => actions.popOutAgent(agent) },
-    ...(isClosed(agent) ? [{ id: 'fold', label: 'Fold', icon: <FoldVertical />, onSelect: () => actions.setFolded(nodeId, true) }] : []),
-    ...(wakeAct(agent) === 'restart' ? wakeEntries(agent, actions) : []),
-    ...(continuesOnCredits(agent) ? [{ id: 'continue-on-credits', label: 'Continue on credits', icon: <Coins />, onSelect: () => void actions.continueOnCredits(agent.sessionId) }] : []),
-    ...(pause === undefined
-      ? []
-      : [
-          pause.action === 'wake'
-            ? { id: 'wake', label: 'Wake', icon: <Play />, hint: pause.hint, onSelect: () => void actions.resumeAgent(agent.sessionId) }
-            : { id: 'pause', label: 'Pause', icon: <Pause />, disabled: !pause.enabled, hint: pause.hint, onSelect: () => void actions.pauseAgent(agent.sessionId) },
-        ]),
-    // Under that Wake: one its clock wakes has Wake in a new conversation under Wake now, below.
-    ...(pause?.action === 'wake' && wakeAct(agent) === 'resume' ? wakeFreshEntries(agent, actions) : []),
-    'separator',
-    { id: 'rename', label: 'Rename', icon: <Pencil />, shortcut: keyText('tile.rename'), onSelect: rename },
-    ...(wakeAct(agent) === 'run-now' ? wakeEntries(agent, actions) : []),
-    ...clockEntries(agent, actions),
-    { id: 'link-issue', label: agent.issue === null ? 'Link issue…' : 'Change issue…', icon: <Hash />, onSelect: () => actions.linkIssue(agent) },
-    {
-      id: 'mute',
-      label: agent.muted ? 'Unmute notifications' : 'Mute notifications',
-      icon: agent.muted ? <Bell /> : <BellOff />,
-      onSelect: () => actions.setMuted(agent.sessionId, !agent.muted),
-    },
-    reasoningEntry(agent, actions),
-    roleEntry(agent, actions),
-    ...restartWithEntry(agent, actions),
-    'separator',
-    ...reviewEntries(input),
-    ...gateEntries(agent, gate, actions),
-    'separator',
-    { id: 'delete', label: 'Delete agent', icon: <Trash2 />, danger: true, onSelect: () => actions.deleteAgent(agent.sessionId) },
-  ];
-}
-
-type PopUpAgentMenuActions = AgentMenuActions & Pick<TileActions, 'interruptAgent' | 'stopAgent' | 'restartAgent'>;
-
-/** What an agent's menu in its pop-up is drawn from: its agent menu's input, and how the pop-up splits beside it. */
-export interface PopUpAgentMenuInput extends AgentMenuInput {
-  actions: PopUpAgentMenuActions;
-  /**
-   * The agents it can be split beside, each opening the pop-up's split with that agent on the right; none where it
-   * can't be split.
-   */
+/** How an open agent splits beside another, in its pop-up or window. */
+export interface BesideInput {
+  /** The agents it can be split beside, each opening the split with that agent on the right; none where it can't be split. */
   openBeside?: readonly BesideChoice[] | undefined;
   /** Opens this agent beside the one shown, on another agent's tab; undefined where it can't. */
   openBesideThis?: (() => void) | undefined;
@@ -333,54 +337,20 @@ export interface BesideChoice {
   onSelect(): void;
 }
 
-/** The rows of an agent's menu kept apart in its pop-up, as the run of it and its session. */
-const POP_UP_RUN = ['pause', 'wake', 'continue-on-credits', 'run-gate', 'open-review', 'pop-out', 'fold'];
+/** Pop out: the agent in an OS window of its own. */
+export const popOutEntry = ({ agent, actions }: Pick<AgentMenuInput, 'agent' | 'actions'>): ModelEntry => ({
+  id: 'pop-out',
+  label: 'Pop out',
+  icon: <SquareArrowOutUpRight />,
+  onSelect: () => actions.popOutAgent(agent),
+});
 
-/**
- * An agent's menu in its pop-up, on its tab's ⋯ (or a right-click on the tab) and on a lone agent's header ⋯: its name,
- * then what it runs (Pause, Run gate, Open beside…, Open review, Pop out, Fold), its session (Interrupt, Rename,
- * Restart agent, Restart with…, Stop session), the rest of its menu, and Delete agent last. Open stays out: the pop-up is it.
- */
-export function popUpAgentMenu(input: PopUpAgentMenuInput): ModelEntry[] {
-  const { agent, actions, openBeside = [], openBesideThis, closeSide, rename } = input;
-  const rows = agentMenu(input).filter((entry): entry is ModelEntry & { id: string } => entry !== 'separator' && 'id' in entry);
-  const byId = (id: string) => rows.filter((entry) => entry.id === id);
-  const controls = sessionControls({ agent, live: true });
-  const interrupt = controls.find((each) => each.id === 'interrupt');
-  const stop = controls.find((each) => each.id === 'stop');
-  // Wake in a new conversation goes under Wake; under Wake now, one its clock wakes keeps it in the rest, as its menu has it.
-  const freshUnderWake = byId('wake').length > 0;
-  const run: ModelEntry[] = [
-    ...byId('wake'),
-    ...(freshUnderWake ? byId('wake-fresh') : []),
-    ...byId('pause'),
-    ...byId('continue-on-credits'),
-    ...byId('run-gate'),
-    ...(closeSide !== undefined
-      ? [{ id: 'close-side', label: 'Close this side', icon: <Columns2 />, hint: 'ends the split', onSelect: closeSide }]
-      : openBesideThis !== undefined
-        ? [{ id: 'open-beside', label: 'Open beside', icon: <Columns2 />, hint: 'splits the pop-up, this agent on the right', onSelect: openBesideThis }]
-        : openBeside.length > 0
-        ? [{ id: 'open-beside', label: 'Open beside…', icon: <Columns2 />, detail: 'split', entries: openBeside.map((each) => ({ id: `beside-${each.id}`, label: each.label, onSelect: each.onSelect })) }]
-        : []),
-    ...byId('open-review'),
-    ...byId('pop-out'),
-    ...byId('fold'),
-  ];
-  const session: ModelEntry[] = [
-    ...(agent.endedAt === null && interrupt !== undefined
-      ? [{ id: 'interrupt', label: 'Interrupt', icon: <Zap />, disabled: !interrupt.enabled, hint: interrupt.hint, onSelect: () => actions.interruptAgent(agent.sessionId) }]
-      : []),
-    { id: 'rename', label: 'Rename', icon: <Pencil />, shortcut: keyText('tile.rename'), onSelect: rename },
-    ...(agent.endedAt === null && restartsInPlace(agent)
-      ? [{ id: 'restart', label: 'Restart agent', icon: <RotateCcw />, hint: 'Stops it and starts it again, carrying on its conversation', onSelect: () => actions.restartAgent(agent.sessionId) }]
-      : []),
-    ...byId('restart-with'),
-    ...(stop?.enabled === true ? [{ id: 'stop', label: 'Stop session', icon: <OctagonX />, hint: stop.hint, onSelect: () => actions.stopAgent(agent.sessionId) }] : []),
-  ];
-  const placed = new Set([...POP_UP_RUN, ...(freshUnderWake ? ['wake-fresh'] : []), 'open', 'open-window', 'expand', 'rename', 'restart-with', 'delete']);
-  const rest = rows.filter((entry) => !placed.has(entry.id));
-  return [{ heading: agent.name }, ...run, 'separator', ...session, ...(rest.length > 0 ? ['separator' as const, ...rest] : []), 'separator', ...byId('delete')];
+/** Open beside… on an agent that is open, Open beside on another's tab, or Close this side in a split. */
+export function besideEntries({ openBeside = [], openBesideThis, closeSide }: BesideInput): ModelEntry[] {
+  if (closeSide !== undefined) return [{ id: 'close-side', label: 'Close this side', icon: <Columns2 />, hint: 'ends the split', onSelect: closeSide }];
+  if (openBesideThis !== undefined) return [{ id: 'open-beside', label: 'Open beside', icon: <Columns2 />, hint: 'splits the pop-up, this agent on the right', onSelect: openBesideThis }];
+  if (openBeside.length === 0) return [];
+  return [{ id: 'open-beside', label: 'Open beside…', icon: <Columns2 />, detail: 'split', entries: openBeside.map((each) => ({ id: `beside-${each.id}`, label: each.label, onSelect: each.onSelect })) }];
 }
 
 /**
@@ -415,73 +385,21 @@ function gateEntries(agent: Agent, gate: GateRun | undefined, actions: Pick<Agen
   ];
 }
 
-/** A tile the agent's is linked to, to show: its implementer or reviewer, or the orchestrator that started it. */
-export interface RelatedTile {
-  sessionId: string;
-  /** Its row's words, as "Show its reviewer" or "Show checkout-fix". */
-  label: string;
-}
-
-/** What an agent tile's menu does to the tile on the board, rather than to the agent. */
-export interface TileBoardActions {
-  /** Opens Ask Claude about the tile. */
-  askClaude(): void;
-  /** Brings the tile forward or to the front, or sends it back. */
-  restack(how: Reorder): void;
-  /** Waits for a click on what to join the tile to; absent where it can't be joined. */
-  connect?: () => void;
-  /** For a lead tile in a shelved zone: whether it is pinned top-left, and how to free or pin it. */
-  leadPin?: { pinned: boolean; toggle(): void };
-  /** For a tile placed by hand in a zone with a layout rule: puts it back under the rule. */
-  backUnderRule?: () => void;
-  /** For an ended agent in a Spine zone: folds its finished ticket into the zone's Done line. */
-  moveToDone?: () => void;
-  /** Move to board ▸, where the tile can go to another board. */
-  moveToBoard?: ModelEntry;
-  /** Puts the text on the clipboard, saying what it was. */
-  copy(text: string, what: string): void;
-  /** Selects the tile of the session and flies to it. */
-  show(sessionId: string): void;
-}
-
-type AgentTileMenuActions = AgentMenuActions & Pick<TileActions, 'interruptAgent' | 'stopAgent' | 'openPullRequest' | 'setPinnedExpanded'>;
-
-/** What an agent tile's menu is drawn from: its agent menu's input, and what it does to the tile on the board. */
-export interface AgentTileMenuInput extends AgentMenuInput {
-  actions: AgentTileMenuActions;
-  board: TileBoardActions;
-  /** The tiles it is linked to, still on the board. */
-  related: readonly RelatedTile[];
-  /** For a reviewer, the round it writes. */
-  review: ReviewRound | undefined;
-  /** What the needs-you inbox lists, so the menu says Needs you of the agents its tile does. */
-  shows: NeedsYouShows;
-}
-
 /** Whether a live agent waits on the user, by the rule its tile and the needs-you inbox use. */
-const needsYou = ({ agent, shows }: Pick<AgentTileMenuInput, 'agent' | 'shows'>): boolean => agent.endedAt === null && waitsForYou(agent, shows);
+const needsYou = ({ agent, shows }: Pick<AgentMenuInput, 'agent' | 'shows'>): boolean => agent.endedAt === null && waitsForYou(agent, shows);
 
 /** The rows of `entries`, at its top level, whose id is `id`. */
 const rowsWithId = (entries: readonly ModelEntry[], id: string): ModelEntry[] => entries.filter((entry) => entry !== 'separator' && !('heading' in entry) && entry.id === id);
 
 /**
- * The one step that leads an agent tile's menu, when it has one: the place to answer its question, Wake while it is
- * paused, or a reviewer's review once its doc is in. Each opens where to act, and does nothing for the user there.
+ * The one step that leads an agent's menu, when it has one: the place to answer its question, Wake while it is paused,
+ * or a reviewer's review once its doc is in. Each opens where to act, and does nothing for the user there.
  */
-function nextStep(input: AgentTileMenuInput): ModelEntry[] {
-  const { nodeId, agent, clickOpens, review, actions } = input;
-  if (needsYou(input))
-    return [
-      {
-        id: 'go-to-question',
-        label: 'Go to its question',
-        icon: <MessageCircleQuestion />,
-        hint: 'Opens it, to answer there',
-        onSelect: () => openAgentTile(clickOpens, actions, nodeId, agent),
-      },
-    ];
+function nextStep(input: AgentMenuInput, open: (() => void) | undefined): ModelEntry[] {
+  const { agent, review, actions } = input;
+  if (needsYou(input)) return open === undefined ? [] : [{ id: 'go-to-question', label: 'Go to its question', icon: <MessageCircleQuestion />, hint: 'Opens it, to answer there', onSelect: open }];
   const wake = wakeEntries(agent, actions);
-  // One its clock wakes has its clock's rows under Wake now, in place of Settings' own.
+  // One its clock wakes has its clock's rows under Wake now, in place of Agent's own.
   if (wakeAct(agent) === 'run-now') return [...wake, ...clockEntries(agent, actions)];
   if (wake.length > 0) return wake;
   if (agent.reviewOf !== null && review?.status === 'ready')
@@ -489,40 +407,58 @@ function nextStep(input: AgentTileMenuInput): ModelEntry[] {
   return [];
 }
 
-/** Run ▸: interrupt or pause it, carry an ended one on, and, kept apart, stop its session. */
-function runEntries(agent: Agent, actions: AgentTileMenuActions): ModelEntry[] {
+/**
+ * Run ▸: what gets it going, then what stops it, mildest first (Stop this turn, Pause, Restart), and, kept apart,
+ * End session.
+ */
+function runEntries({ agent, gate, actions }: AgentMenuInput): ModelEntry[] {
   const controls = sessionControls({ agent, live: true });
   const control = (id: ControlId) => controls.find((each) => each.id === id);
   const interrupt = control('interrupt');
   const pause = control('pause');
   const stop = control('stop');
-  const going: ModelEntry[] = [
+  return [
+    ...gateEntries(agent, gate, actions),
+    ...(continuesOnCredits(agent) ? [{ id: 'continue-on-credits', label: 'Continue on credits', icon: <Coins />, onSelect: () => void actions.continueOnCredits(agent.sessionId) }] : []),
+    'separator',
     ...(agent.endedAt === null && interrupt !== undefined
-      ? [{ id: 'interrupt', label: 'Interrupt', icon: <Zap />, disabled: !interrupt.enabled, hint: interrupt.hint, onSelect: () => actions.interruptAgent(agent.sessionId) }]
+      ? [{ id: 'interrupt', label: interrupt.label, icon: <Square />, disabled: !interrupt.enabled, hint: interrupt.hint, onSelect: () => actions.interruptAgent(agent.sessionId) }]
       : []),
     ...(pause === undefined ? [] : [{ id: 'pause', label: 'Pause', icon: <Pause />, disabled: !pause.enabled, hint: pause.hint, onSelect: () => void actions.pauseAgent(agent.sessionId) }]),
-    ...(continuesOnCredits(agent) ? [{ id: 'continue-on-credits', label: 'Continue on credits', icon: <Coins />, onSelect: () => void actions.continueOnCredits(agent.sessionId) }] : []),
+    ...restartEntries(agent, actions),
+    'separator',
+    ...(stop?.enabled === true ? [{ id: 'stop', label: stop.label, icon: <OctagonX />, hint: stop.hint, onSelect: () => actions.stopAgent(agent.sessionId) }] : []),
   ];
-  const stopping: ModelEntry[] =
-    stop?.enabled === true ? [{ id: 'stop', label: 'Stop session', icon: <OctagonX />, hint: stop.hint, onSelect: () => actions.stopAgent(agent.sessionId) }] : [];
-  return [...going, ...(going.length > 0 && stopping.length > 0 ? ['separator' as const] : []), ...stopping];
 }
 
-/** Review & gate ▸: its own pull request, its reviews, the tiles it is linked to, and its gate. */
-function reviewGateEntries(input: AgentTileMenuInput): ModelEntry[] {
-  const { agent, gate, related, actions } = input;
-  const [pr] = agent.pullRequests;
-  const checks: ModelEntry[] = [
-    ...(pr === undefined ? [] : [{ id: 'open-pr', label: `Open pull request #${pr.number}`, icon: <GitPullRequest />, hint: pr.title, onSelect: () => actions.openPullRequest(agent, pr) }]),
-    ...reviewEntries(input),
-    ...related.map((tile): ModelEntry => ({ id: `show-${tile.sessionId}`, label: tile.label, icon: <LocateFixed />, onSelect: () => input.board.show(tile.sessionId) })),
+/**
+ * Restart, for an agent that restarts in place, with Restart with… as the row's second action. One that has ended has
+ * nothing running to restart as it is (Wake starts it), so it has Restart with… alone.
+ */
+function restartEntries(agent: Agent, actions: Pick<AgentMenuActions, 'restartAgent' | 'restartWith'>): ModelEntry[] {
+  if (!restartsInPlace(agent)) return [];
+  const restartWith = { id: 'restart-with', label: 'Restart with…', icon: <Settings2 />, onSelect: () => actions.restartWith(agent) };
+  if (agent.endedAt !== null) return [{ ...restartWith, hint: 'Env vars it starts with; carries on its conversation' }];
+  return [
+    {
+      id: 'restart',
+      label: 'Restart',
+      icon: <RotateCcw />,
+      hint: 'Stops it and starts it again in its conversation',
+      aside: { ...restartWith, shown: true },
+      onSelect: () => actions.restartAgent(agent.sessionId),
+    },
   ];
-  const gates = gateEntries(agent, gate, actions);
-  return [...checks, ...(checks.length > 0 && gates.length > 0 ? ['separator' as const] : []), ...gates];
+}
+
+/** Its own first pull request, to open. */
+function openPrEntry({ agent, actions }: AgentMenuInput): ModelEntry[] {
+  const [pr] = agent.pullRequests;
+  return pr === undefined ? [] : [{ id: 'open-pr', label: `Open pull request #${pr.number}`, icon: <GitPullRequest />, hint: pr.title, onSelect: () => actions.openPullRequest(agent, pr) }];
 }
 
 /** Keep open, or Unpin: pinned, it stays open where it is, at its size. A closed agent has none to pin. */
-function pinExpandedEntry(agent: Agent, actions: AgentTileMenuActions): ModelEntry[] {
+function pinExpandedEntry(agent: Agent, actions: AgentMenuActions): ModelEntry[] {
   if (agent.pinnedExpanded) {
     return [{ id: 'pin-expanded', label: 'Unpin', icon: <PinOff />, hint: 'Then it can be collapsed, moved and resized', onSelect: () => actions.setPinnedExpanded(agent.sessionId, false) }];
   }
@@ -530,10 +466,13 @@ function pinExpandedEntry(agent: Agent, actions: AgentTileMenuActions): ModelEnt
   return [{ id: 'pin-expanded', label: 'Keep open', icon: <Pin />, hint: 'It stays open where it is, at its size', onSelect: () => actions.setPinnedExpanded(agent.sessionId, true) }];
 }
 
-/** Arrange ▸: the tile's z-order (its keys still work), Align, which takes two or more, and its place on the board. */
-function arrangeEntries({ nodeId, agent, board, actions }: AgentTileMenuInput): ModelEntry[] {
+/**
+ * Board ▸'s Arrange: the tile's z-order (its keys still work), Align, which takes two or more, and its place on the
+ * board. Keep open and Connect to… are its tile's alone: an open agent covers what they act on.
+ */
+function arrangeEntries({ nodeId, agent, actions }: AgentMenuInput, board: TileBoardActions, onTile: boolean): ModelEntry[] {
   const place: ModelEntry[] = [
-    ...pinExpandedEntry(agent, actions),
+    ...(onTile ? pinExpandedEntry(agent, actions) : []),
     ...(isClosed(agent) ? [{ id: 'fold', label: 'Fold', icon: <FoldVertical />, onSelect: () => actions.setFolded(nodeId, true) }] : []),
     ...(board.leadPin === undefined
       ? []
@@ -544,13 +483,13 @@ function arrangeEntries({ nodeId, agent, board, actions }: AgentTileMenuInput): 
         ]),
     ...(board.backUnderRule === undefined ? [] : [{ id: 'follow-rule', label: 'Put back in place', icon: <Rows3 />, hint: "The zone's rule lays it out again", onSelect: board.backUnderRule }]),
     ...(board.moveToDone === undefined ? [] : [{ id: 'move-to-done', label: 'Move to Done', icon: <CheckCheck />, hint: "Folds its finished ticket into the zone's Done line", onSelect: board.moveToDone }]),
-    ...(board.connect === undefined ? [] : [{ id: 'connect', label: 'Connect to…', icon: <Spline />, hint: 'Then click what to join it to', onSelect: board.connect }]),
+    ...(!onTile || board.connect === undefined ? [] : [{ id: 'connect', label: 'Connect to…', icon: <Spline />, hint: 'Then click what to join it to', onSelect: board.connect }]),
     ...(board.moveToBoard === undefined ? [] : [board.moveToBoard]),
   ];
   return [
     { id: 'front', label: 'Bring to front', icon: <ArrowUpToLine />, shortcut: keyText('edit.front'), onSelect: () => board.restack('front') },
-    { id: 'forward', label: 'Bring forward', icon: <ArrowUp />, shortcut: keyText('edit.forward'), onSelect: () => board.restack('forward') },
-    { id: 'backward', label: 'Send backward', icon: <ArrowDown />, shortcut: keyText('edit.backward'), onSelect: () => board.restack('backward') },
+    { id: 'forward', label: 'Bring forward', icon: <ArrowUp />, onSelect: () => board.restack('forward') },
+    { id: 'backward', label: 'Send backward', icon: <ArrowDown />, onSelect: () => board.restack('backward') },
     { id: 'back', label: 'Send to back', icon: <ArrowDownToLine />, shortcut: keyText('edit.back'), onSelect: () => board.restack('back') },
     // As the selection's Align ▸, which a lone tile has nothing to line up with.
     { id: 'align', label: 'Align', icon: <AlignStartVertical />, disabled: true, hint: 'Select two or more to line them up', entries: [] },
@@ -558,12 +497,10 @@ function arrangeEntries({ nodeId, agent, board, actions }: AgentTileMenuInput): 
   ];
 }
 
-/** Settings ▸: rename it, its schedule, its issue, its notifications, its reasoning and its role. */
-function settingsEntries(agent: Agent, rename: () => void, actions: AgentTileMenuActions): ModelEntry[] {
+/** Agent ▸'s Settings: its schedule, its issue, its notifications, its reasoning and its role. */
+function settingsEntries(agent: Agent, actions: AgentMenuActions): ModelEntry[] {
   return [
-    { id: 'rename', label: 'Rename', icon: <Pencil />, shortcut: keyText('tile.rename'), onSelect: rename },
-    // One its clock wakes has them at the top, under Wake now.
-    ...(wakeAct(agent) === 'run-now' ? [] : clockEntries(agent, actions)),
+    ...clockEntries(agent, actions),
     { id: 'link-issue', label: agent.issue === null ? 'Link issue…' : 'Change issue…', icon: <Hash />, onSelect: () => actions.linkIssue(agent) },
     {
       id: 'mute',
@@ -573,71 +510,28 @@ function settingsEntries(agent: Agent, rename: () => void, actions: AgentTileMen
     },
     reasoningEntry(agent, actions),
     roleEntry(agent, actions),
-    ...restartWithEntry(agent, actions),
   ];
 }
 
-/** Restart with…: new launch settings for an agent that restarts in place, carrying on its conversation. */
-function restartWithEntry(agent: Agent, actions: Pick<AgentMenuActions, 'restartWith'>): ModelEntry[] {
-  return restartsInPlace(agent)
-    ? [{ id: 'restart-with', label: 'Restart with…', icon: <RotateCcw />, hint: 'Env vars it starts with; carries on its conversation', onSelect: () => actions.restartWith(agent) }]
-    : [];
-}
-
-/** Copy ▸: its branch name, worktree path and session id; then Save as prefab…, after Copy as in the right-click menu. */
-function copyEntries({ agent, board }: AgentTileMenuInput): ModelEntry[] {
-  const copy = (id: string, label: string, text: string, what: string): ModelEntry => ({
+/** Agent ▸'s Copy: its branch name, worktree path and session id; then Save as prefab…, after Copy as in the right-click menu. */
+function copyEntries({ agent, copy, actions }: AgentMenuInput): ModelEntry[] {
+  const row = (id: string, label: string, text: string): ModelEntry => ({
     id,
     label,
     icon: <Copy />,
     ...(text === '' ? { disabled: true, hint: 'It has none' } : { detail: text }),
-    onSelect: () => board.copy(text, what),
+    onSelect: () => copy(text, label),
   });
-  return [copy('branch', 'Branch name', agent.branch, 'Branch name'), copy('worktree', 'Worktree path', agent.worktree, 'Worktree path'), copy('session-id', 'Session id', agent.sessionId, 'Session id')];
-}
-
-/** Save as prefab…: the agent as a crew of one to start again, without its chat, ticket or branch. */
-function savePrefabEntry({ agent, actions }: AgentTileMenuInput): ModelEntry {
-  return { id: 'save-prefab', label: 'Save as prefab…', icon: <Users />, hint: 'Keeps its role, AI and model, not its chat', onSelect: () => actions.saveAsPrefab(agent) };
-}
-
-/**
- * An agent tile's menu, from its ⋯ and a right-click alike: its next step first when it has one, how to open it, then
- * its rows in groups (Run, with Wake in a new conversation first for a frozen agent; Settings, Review & gate, Arrange), Ask Claude, Copy
- * and Delete. Ten rows at most, so it fits
- * beside a tile. No row answers, approves or nudges the agent: each does only what is pressed.
- */
-export function agentTileMenu(input: AgentTileMenuInput): ModelEntry[] {
-  const { agent, rename, actions, board } = input;
-  // Wake in a new conversation heads Run ▸ here, not the top block under Wake, so the menu keeps to ten rows.
-  const step = nextStep(input);
-  const fresh = rowsWithId(step, 'wake-fresh');
-  const own = runEntries(agent, actions);
-  const run = [...fresh, ...(fresh.length > 0 && own.length > 0 ? ['separator' as const] : []), ...own];
-  const review = reviewGateEntries(input);
   return [
-    ...withoutRows(step, ['wake-fresh']),
-    agentOpen(input),
-    { id: 'pop-out', label: 'Pop out', icon: <SquareArrowOutUpRight />, onSelect: () => actions.popOutAgent(agent) },
-    'separator',
-    ...(run.length === 0 ? [] : [{ id: 'run', label: 'Run', icon: <Play />, entries: run }]),
-    {
-      id: 'settings',
-      label: 'Settings',
-      icon: <Settings2 />,
-      entries: settingsEntries(agent, rename, actions),
-    },
-    ...(review.length === 0 ? [] : [{ id: 'review', label: 'Review & gate', icon: <ShieldCheck />, entries: review }]),
-    { id: 'arrange', label: 'Arrange', icon: <Layers />, entries: arrangeEntries(input) },
-    'separator',
-    { id: 'ask', label: 'Ask Claude about it…', icon: <Sparkles />, shortcut: keyText('make.askClaude'), hint: 'Sends nothing until you press Ask', onSelect: board.askClaude },
-    { id: 'copy', label: 'Copy', icon: <Copy />, entries: [...copyEntries(input), 'separator', savePrefabEntry(input)] },
-    'separator',
-    { id: 'delete', label: 'Delete agent', icon: <Trash2 />, danger: true, shortcut: keyText('tile.delete'), onSelect: () => actions.deleteAgent(agent.sessionId) },
+    row('branch', 'Branch name', agent.branch),
+    row('worktree', 'Worktree path', agent.worktree),
+    row('session-id', 'Session id', agent.sessionId),
+    // The agent as a crew of one to start again, without its chat, ticket or branch.
+    { id: 'save-prefab', label: 'Save as prefab…', icon: <Users />, hint: 'Keeps its role, AI and model, not its chat', onSelect: () => actions.saveAsPrefab(agent) },
   ];
 }
 
-/** What an agent tile's menu is shaped by under Classic: the six states, and Failed and Stopped, which lead with their own. */
+/** What an agent's menu is shaped by: the six states, and Failed and Stopped, which lead with their own. */
 type TileMenuState = 'thinking' | 'needs-you' | 'waiting' | 'idle' | 'done' | 'paused' | 'failed';
 
 /**
@@ -651,12 +545,12 @@ interface WaitsOn {
 }
 
 /** What the agent waits on, the first that holds; undefined when it waits on nothing. */
-function waitsOn({ agent, rounds, related, board, actions }: AgentTileMenuInput): WaitsOn | undefined {
+function waitsOn({ agent, rounds, related, board, actions }: AgentMenuInput): WaitsOn | undefined {
   if (agent.state === 'rate-limited') return { hint: 'Its usage limit' };
   if (agent.state === 'scheduled') return { hint: 'Its next scheduled run', show: () => actions.scheduleAgent(agent), replaces: 'schedule' };
   const latest = rounds.at(-1);
-  const reviewer = latest?.status === 'reviewing' ? related.find((tile) => tile.sessionId === latest.reviewer) : undefined;
-  if (reviewer !== undefined) return { hint: 'Its review', show: () => board.show(reviewer.sessionId), replaces: `show-${reviewer.sessionId}` };
+  const reviewer = latest?.status === 'reviewing' ? related?.find((tile) => tile.sessionId === latest.reviewer) : undefined;
+  if (reviewer !== undefined && board !== undefined) return { hint: 'Its review', show: () => board.show(reviewer.sessionId), replaces: `show-${reviewer.sessionId}` };
   const checking = agent.pullRequests.find((pr) => pr.state === 'open' && pr.checks === 'pending');
   if (checking !== undefined) return { hint: `PR #${checking.number}'s checks`, show: () => actions.openPullRequest(agent, checking) };
   const category = agent.workCategory;
@@ -665,8 +559,8 @@ function waitsOn({ agent, rounds, related, board, actions }: AgentTileMenuInput)
   return { hint: on === null ? (category.label ?? 'Others') : on.ref === null ? on.who : `${on.who} · ${on.ref}` };
 }
 
-/** Which of its states an agent tile's menu is shaped by. */
-function tileMenuState(input: AgentTileMenuInput): TileMenuState {
+/** Which of its states an agent's menu is shaped by. */
+function tileMenuState(input: AgentMenuInput): TileMenuState {
   const { agent } = input;
   // Stopped by a restart reads as paused: it is frosted, and Wake carries it on.
   if (asleep(agent)) return 'paused';
@@ -680,8 +574,6 @@ function tileMenuState(input: AgentTileMenuInput): TileMenuState {
 
 /** The mock's words for a row brought up to the top block, while it is enabled: a disabled one keeps its reason. */
 const TOP_HINTS: Record<string, string> = {
-  interrupt: 'Stops this turn; its session stays',
-  pause: 'Frees its memory; Wake starts it where it left off',
   wake: 'Starts its session where it left off',
   'open-review': 'Its review doc is in',
 };
@@ -694,43 +586,41 @@ function withTopHint(entry: ModelEntry): ModelEntry {
 
 /**
  * M3's first rows: one to three for what the agent is doing now, with the ids of the body rows they stand for. Each
- * opens where to act or does only what it says: Interrupt and Pause are Run's own rows brought up, and none answers,
- * approves or nudges the agent.
+ * opens where to act or does only what it says: Stop this turn and Pause are Run's own rows brought up, and none
+ * answers, approves or nudges the agent. Without `open`, as it is open already, no row only opens it.
  */
-function stateRows(input: AgentTileMenuInput, run: readonly ModelEntry[]): { rows: ModelEntry[]; replaces: string[] } {
-  const { nodeId, agent, clickOpens, review, actions } = input;
-  const open = () => openAgentTile(clickOpens, actions, nodeId, agent);
-  const openRow = (hint?: string): ModelEntry => ({ id: 'open', label: 'Open', icon: <SquareArrowOutUpRight />, ...(hint === undefined ? {} : { hint }), onSelect: open });
-  const just = (rows: ModelEntry[]) => ({ rows: rows.map(withTopHint), replaces: [] });
+function stateRows(input: AgentMenuInput, open: (() => void) | undefined, run: readonly ModelEntry[]): { rows: ModelEntry[]; replaces: string[] } {
+  const { agent, review, actions } = input;
+  const openRow = (hint?: string): ModelEntry[] =>
+    open === undefined ? [] : [{ id: 'open', label: 'Open', icon: <AppWindow />, ...(hint === undefined ? {} : { hint }), onSelect: open }];
+  const just = (rows: ModelEntry[], replaces: string[] = []) => ({ rows: rows.map(withTopHint), replaces });
   switch (tileMenuState(input)) {
     case 'thinking':
-      return just([{ id: 'watch', label: 'Open session', icon: <Eye />, hint: 'Opens its session; changes nothing', onSelect: open }, ...rowsWithId(run, 'interrupt')]);
+      return just([...(open === undefined ? [] : [{ id: 'watch', label: 'Open session', icon: <Eye />, hint: 'Opens its session; changes nothing', onSelect: open }]), ...rowsWithId(run, 'interrupt')]);
     case 'needs-you':
-      // Pause would put to sleep an agent that waits on you, so it is taken out of Run too.
-      return { rows: nextStep(input), replaces: ['pause'] };
+      // Pause would put to sleep an agent that waits on you, so its tile's Run has none. Opened, you have seen what it asks.
+      return { rows: nextStep(input, open), replaces: open === undefined ? [] : ['pause'] };
     case 'paused':
-      return just(nextStep(input));
+      return just(nextStep(input, open));
     case 'waiting': {
       // One its clock wakes leads with Wake now and its clock's rows.
-      if (wakeAct(agent) === 'run-now') return just(nextStep(input));
+      if (wakeAct(agent) === 'run-now') return just(nextStep(input, open));
       const on = waitsOn(input)!;
-      return { rows: [{ id: 'waits-on', label: 'Show what it waits on', icon: <Eye />, hint: on.hint, onSelect: on.show ?? open }], replaces: on.replaces === undefined ? [] : [on.replaces] };
+      const show = on.show ?? open;
+      if (show === undefined) return just([]);
+      return { rows: [{ id: 'waits-on', label: 'Show what it waits on', icon: <Eye />, hint: on.hint, onSelect: show }], replaces: on.replaces === undefined ? [] : [on.replaces] };
     }
     case 'idle': {
-      const docIn = agent.reviewOf !== null && review?.status === 'ready' ? nextStep(input) : [];
-      return just([...docIn, openRow(), ...rowsWithId(run, 'pause')]);
+      const docIn = agent.reviewOf !== null && review?.status === 'ready' ? nextStep(input, open) : [];
+      return just([...docIn, ...openRow(), ...rowsWithId(run, 'pause')]);
     }
     case 'done': {
-      const [pr] = agent.pullRequests;
-      const finished: ModelEntry[] = [
-        ...(pr === undefined ? [] : [{ id: 'open-pr', label: `Open pull request #${pr.number}`, icon: <GitPullRequest />, hint: pr.title, onSelect: () => actions.openPullRequest(agent, pr) }]),
-        ...rowsWithId(reviewEntries(input), 'open-review'),
-      ];
+      const finished = [...openPrEntry(input), ...rowsWithId(reviewEntries(input), 'open-review')];
       // A done agent's Wake starts it again here, before what it left.
-      return just([...wakeEntries(agent, actions), ...(finished.length > 0 ? finished : [openRow()])]);
+      return just([...wakeEntries(agent, actions), ...(finished.length > 0 ? finished : openRow())], agent.pullRequests.slice(0, 1).map((pr) => `pr-${pr.number}`));
     }
     case 'failed':
-      return just([...wakeEntries(agent, actions), openRow('Opens it, to see what failed')]);
+      return just([...wakeEntries(agent, actions), ...openRow('Opens it, to see what failed')]);
   }
 }
 
@@ -766,35 +656,39 @@ function without(entries: readonly ModelEntry[], taken: ReadonlySet<string>): Mo
 }
 
 /**
- * An agent tile's menu under Classic (M3), from its ⋯ and a right-click alike: one to three rows for what it is doing
- * now, then Open, Pop out, Run ▸, Agent ▸ (Settings, Review & gate and Copy, under headings), Board ▸ (the tiles it is
- * linked to, and Arrange), Ask Claude and Delete, with no row of the first block again. Ten rows at most; no row
- * answers, approves or nudges the agent. Simplified keeps `agentTileMenu`.
+ * An agent's menu, one shape wherever it is drawn (M3): one to three rows for what it is doing now, then how to open it
+ * from there and Rename, then Run ▸, Agent ▸ (Settings, Review and Copy, under headings) and Board ▸ (the tiles it is
+ * linked to, and Arrange), Ask Claude, and Delete last, with no row of the first block again. No row answers, approves
+ * or nudges the agent: each does only what is pressed.
  */
-export function stateTileMenu(input: AgentTileMenuInput): ModelEntry[] {
-  const { agent, rename, actions, board, related } = input;
-  const run = runEntries(agent, actions);
-  const first = stateRows(input, run);
-  const reviewGate = reviewGateEntries({ ...input, related: [] });
-  const shows = related.map((tile): ModelEntry => ({ id: `show-${tile.sessionId}`, label: tile.label, icon: <LocateFixed />, onSelect: () => board.show(tile.sessionId) }));
+export function agentMenu(input: AgentMenuInput, { opening, open, onTile = false, leavesOut = [] }: AgentMenuShape): ModelEntry[] {
+  const { agent, rename, actions, board, related = [] } = input;
+  const run = runEntries(input);
+  const first = stateRows(input, open, run);
+  const lead = withoutRows(first.rows, leavesOut);
+  // The tile's own chips show the rest of its pull requests; an open agent's header has none.
+  const prs = open === undefined ? pullRequestEntries(agent, actions) : openPrEntry(input);
+  const shows = board === undefined ? [] : related.map((tile): ModelEntry => ({ id: `show-${tile.sessionId}`, label: tile.label, icon: <LocateFixed />, onSelect: () => board.show(tile.sessionId) }));
   const body: ModelEntry[] = [
-    agentOpen(input),
-    { id: 'pop-out', label: 'Pop out', icon: <SquareArrowOutUpRight />, onSelect: () => actions.popOutAgent(agent) },
+    ...opening,
+    { id: 'rename', label: 'Rename', icon: <Pencil />, shortcut: keyText('tile.rename'), onSelect: rename },
     'separator',
-    ...(run.length === 0 ? [] : [{ id: 'run', label: 'Run', icon: <Play />, entries: run }]),
+    { id: 'run', label: 'Run', icon: <Play />, entries: run },
     {
       id: 'agent',
       label: 'Agent',
       icon: <UserRound />,
-      entries: [{ heading: 'Settings' }, ...settingsEntries(agent, rename, actions), 'separator', { heading: 'Review & gate' }, ...reviewGate, 'separator', { heading: 'Copy' }, ...copyEntries(input), savePrefabEntry(input)],
+      entries: [{ heading: 'Settings' }, ...settingsEntries(agent, actions), 'separator', { heading: 'Review' }, ...prs, ...reviewEntries(input), 'separator', { heading: 'Copy' }, ...copyEntries(input)],
     },
-    { id: 'board', label: 'Board', icon: <LayoutTemplate />, entries: [...shows, ...(shows.length > 0 ? ['separator' as const] : []), ...arrangeEntries(input)] },
+    ...(board === undefined ? [] : [{ id: 'board', label: 'Board', icon: <LayoutTemplate />, entries: [...shows, 'separator' as const, ...arrangeEntries(input, board, onTile)] }]),
     'separator',
-    { id: 'ask', label: 'Ask Claude about it…', icon: <Sparkles />, shortcut: keyText('make.askClaude'), hint: 'Sends nothing until you press Ask', onSelect: board.askClaude },
+    ...(onTile && board !== undefined
+      ? [{ id: 'ask', label: 'Ask Claude about it…', icon: <Sparkles />, shortcut: keyText('make.askClaude'), hint: 'Sends nothing until you press Ask', onSelect: board.askClaude }]
+      : []),
     'separator',
-    { id: 'delete', label: 'Delete agent', icon: <Trash2 />, danger: true, shortcut: keyText('tile.delete'), onSelect: () => actions.deleteAgent(agent.sessionId) },
+    { id: 'delete', label: 'Delete agent', icon: <Trash2 />, danger: true, ...(onTile ? { shortcut: keyText('tile.delete') } : {}), onSelect: () => actions.deleteAgent(agent.sessionId) },
   ];
-  return [...first.rows, 'separator', ...without(body, new Set([...menuIds(first.rows), ...first.replaces]))];
+  return [...lead, ...(lead.length > 0 ? ['separator' as const] : []), ...withoutRows(body, [...menuIds(first.rows), ...first.replaces, ...leavesOut])];
 }
 
 /**
@@ -919,18 +813,11 @@ export const SPACING_LABELS: Record<ArrangeSpacing, string> = { compact: 'Compac
  * repo; Tidy it; rename or recolour it, and delete it; turn the board MCP server off or on
  * for its agents.
  */
-export interface ZoneBindingActions {
+export interface ZoneBindingActions extends ZoneTabActions {
   unbind(zone: Zone): void;
   /** Makes a group's folder of the user's a git repo, with no commit, and binds the zone to it. */
   initRepo(zone: Zone): void;
-  /** Asks for a group's default repo, to set or clear it. */
-  pickDefaultRepo(zone: Zone): void;
-  /**
-   * Cleans it up: a Spine zone's notes and docs go to their agents' bands and its finished tickets to its Done line; a
-   * free zone's tiles are laid out in rows, in reading order, its height fitted to them.
-   */
-  tidy(zone: Zone): void;
-  /** Whether the step ⌘Z undoes now is this zone's Clean up. */
+  /** Whether the step ⌘Z undoes now is this zone's tidy. */
   cleanUpUndoable(zone: Zone): boolean;
   /** Undoes the board's last step. */
   undo(): void;
@@ -1008,10 +895,10 @@ function stageBoardRows(zone: Zone, has: boolean, actions: Pick<ZoneMenuActions,
 /**
  * The rows that fold a zone to a chip while it isn't needed, or unfold it: Fold, or Unfold (its agents stay paused, as
  * nothing wakes an agent by itself) and Unfold and wake, which wakes the agents the fold paused and none paused before
- * it. The same in both designs' menus.
+ * it.
  */
 function foldRows(zone: Zone, actions: Pick<ZoneMenuActions, 'fold' | 'unfold'>): ModelEntry[] {
-  // While it clones it has nothing to fold, and its header has no Fold button either.
+  // While it clones it has nothing to fold.
   if (zone.clone !== null) return [];
   if (!zone.folded) {
     return [
@@ -1030,23 +917,25 @@ function foldRows(zone: Zone, actions: Pick<ZoneMenuActions, 'fold' | 'unfold'>)
   ];
 }
 
+/** Delete zone…, last in its ⋯ menu and its folded chip's. */
+const deleteZoneRow = (zone: ZoneMenuInput['zone'], actions: Pick<ZoneMenuInput['actions'], 'deleteZone'>): ModelEntry => ({
+  id: 'delete',
+  label: 'Delete zone…',
+  icon: <X />,
+  danger: true,
+  hint: 'Its tiles stay on the board where they are',
+  onSelect: () => actions.deleteZone(zone),
+});
+
 /**
- * The ⋯ and right-click menu of a folded zone's chip: unfold it (or unfold and wake), rename it, delete it. `simplified`
- * words the delete as the Simplified design's project does.
+ * The ⋯ and right-click menu of a folded zone's chip: unfold it (or unfold and wake), rename it, delete it.
  */
-export function chipMenu({ zone, rename, actions, simplified = false }: Pick<ZoneMenuInput, 'zone' | 'rename' | 'actions'> & { simplified?: boolean }): ModelEntry[] {
+export function chipMenu({ zone, rename, actions }: Pick<ZoneMenuInput, 'zone' | 'rename'> & { actions: ZoneMenuActions }): ModelEntry[] {
   return [
     ...foldRows(zone, actions),
     'separator',
     { id: 'rename', label: 'Rename', icon: <Pencil />, onSelect: rename },
-    {
-      id: 'delete',
-      label: simplified ? 'Delete project…' : 'Delete zone…',
-      icon: <X />,
-      danger: true,
-      hint: simplified ? 'Its agents stay on the board where they are' : 'Its tiles stay on the board where they are',
-      onSelect: () => actions.deleteZone(zone),
-    },
+    deleteZoneRow(zone, actions),
   ];
 }
 
@@ -1073,8 +962,8 @@ export function tidyBlocked(zone: Pick<Zone, 'layoutMode' | 'layoutRule'>): { di
 }
 
 /**
- * What a zone's Clean up does, as its row's hint says: a Spine zone gathers and folds; one in clusters lays them out
- * afresh; a free one is tidied into rows.
+ * What tidying a zone does, as its row's hint says: a Spine zone gathers and folds; one in clusters lays them out
+ * afresh; a free one goes into rows.
  */
 export const cleanUpHint = (zone: Pick<Zone, 'layoutRule' | 'layoutMode'>): string =>
   zone.layoutRule === 'spine'
@@ -1083,8 +972,8 @@ export const cleanUpHint = (zone: Pick<Zone, 'layoutRule' | 'layoutMode'>): stri
       ? 'Its clusters laid out afresh, by status, forgetting where you put them'
       : 'Its tiles in rows, in reading order';
 
-/** A zone's Clean up row, `label` as the menu names it, with its key. */
-const cleanUpRow = (zone: Zone, actions: Pick<ZoneMenuActions, 'tidy'>, id: string, label: string): ModelEntry => ({
+/** The row that tidies a zone, `label` as the menu names it, with its key. */
+const cleanUpRow = (zone: Zone, actions: Pick<ZoneMenuActions, 'tidy'>, id: string, label = 'Tidy this zone'): ModelEntry => ({
   id,
   label,
   icon: <Broom />,
@@ -1094,9 +983,9 @@ const cleanUpRow = (zone: Zone, actions: Pick<ZoneMenuActions, 'tidy'>, id: stri
   onSelect: () => actions.tidy(zone),
 });
 
-/** Undo Clean up, while the zone's last Clean up is the step ⌘Z undoes; nothing otherwise. */
+/** Undo Tidy, while the zone's last tidy is the board's last step; nothing otherwise. */
 const undoCleanUpRows = (zone: Zone, actions: Pick<ZoneMenuActions, 'cleanUpUndoable' | 'undo'>): ModelEntry[] =>
-  actions.cleanUpUndoable(zone) ? [{ id: 'undo-clean-up', label: 'Undo Clean up', icon: <Undo2 />, shortcut: keyText('edit.undo'), onSelect: actions.undo }] : [];
+  actions.cleanUpUndoable(zone) ? [{ id: 'undo-clean-up', label: 'Undo Tidy', icon: <Undo2 />, shortcut: keyText('edit.undo'), onSelect: actions.undo }] : [];
 
 /** Each zone layout's name and what it draws, as the zone's Layout menu offers them. */
 const LAYOUT_MODE_LABELS: Record<ZoneLayoutChoice, { label: string; hint: string }> = {
@@ -1118,7 +1007,7 @@ function layoutModeEntries(zone: Zone, actions: Pick<ZoneMenuActions, 'setLayout
   }));
 }
 
-/** Each kind of item an arrange places, as the zone's Arrange items menu names it. */
+/** Each kind of item an arrange places, as the zone's Where each kind goes menu names it. */
 const ITEM_KIND_LABELS: Record<ArrangeItemKind, string> = {
   notes: 'Agent notes',
   files: 'Files and cards',
@@ -1136,20 +1025,20 @@ const PLACEMENT_LABELS: Record<ArrangePlacement, { label: string; hint: string }
   cluster: { label: 'Beside its agent', hint: "In its agent's lane; down the side if no agent here made it" },
   sidebar: { label: 'Down the side', hint: 'One column beside the lanes' },
   top: { label: 'Under the top row', hint: 'Grouped after the top row, before the lanes' },
-  stay: { label: 'Where it is', hint: 'Arrange leaves it, and lays the rest out round it' },
+  stay: { label: 'Where it is', hint: 'Left alone, with the rest laid out round it' },
 };
 
 /**
- * Arrange items ▸: a row per kind of item, saying where the zone's arrange puts it (its own pick, else where every
+ * Where each kind goes ▸: a row per kind of item, saying where the zone's arrange puts it (its own pick, else where every
  * zone does), and in it the places to pick from, the one in use ticked.
  */
 function placementRow(zone: Zone, actions: Pick<ZoneMenuActions, 'setPlacement'>): ModelEntry {
   const placements = placementsOf(zone.placements);
   return {
     id: 'placements',
-    label: 'Arrange items',
+    label: 'Where each kind goes',
     icon: <LayoutGrid />,
-    hint: 'Where an arrange puts each kind',
+    hint: "Tidy moves clocks, queues and to-dos; an agent's tidy moves every kind",
     entries: ARRANGE_ITEM_KINDS.map((kind) => ({
       id: `place-${kind}`,
       label: ITEM_KIND_LABELS[kind],
@@ -1165,50 +1054,77 @@ function placementRow(zone: Zone, actions: Pick<ZoneMenuActions, 'setPlacement'>
   };
 }
 
+type TidySettingActions = Pick<ZoneMenuActions, 'setSpacing' | 'setLayoutMode' | 'setPlacement'>;
+
+/** How a zone is tidied, in its ⋯ › Tidy settings and its tab's Tidy ▾ alike: its layout, its spacing and where each kind goes. */
+const tidySettingEntries = (zone: Zone, actions: TidySettingActions): ModelEntry[] => [
+  { heading: 'Layout' },
+  ...layoutModeEntries(zone, actions),
+  'separator',
+  { heading: 'Spacing in this zone' },
+  ...spacingEntries(zone, actions),
+  'separator',
+  placementRow(zone, actions),
+];
+
 /**
- * The tab's Clean up ▾ menu: Clean up now, the zone's layout and spacing, and where the spacing for new zones is set, named as it is
+ * The tab's Tidy ▾ menu: Tidy this zone, its Tidy settings, and where the spacing for new zones is set, named as it is
  * (`newZones`, read as the menu opens).
  */
-export function tidyMenu(zone: Zone, newZones: ArrangeSpacing | undefined, actions: Pick<ZoneMenuActions, 'tidy' | 'setSpacing' | 'openSettings' | 'setLayoutMode'>): ModelEntry[] {
+export function tidyMenu(zone: Zone, newZones: ArrangeSpacing | undefined, actions: TidySettingActions & Pick<ZoneMenuActions, 'tidy' | 'openSettings'>): ModelEntry[] {
   return [
-    cleanUpRow(zone, actions, 'tidy', 'Clean up now'),
+    cleanUpRow(zone, actions, 'tidy'),
     'separator',
-    { heading: 'Layout' },
-    ...layoutModeEntries(zone, actions),
-    'separator',
-    { heading: 'Spacing in this zone' },
-    ...spacingEntries(zone, actions),
-    'separator',
-    { id: 'new-zone-spacing', label: 'Default for new zones…', icon: <Rows3 />, detail: newZones === undefined ? 'Settings' : `${SPACING_LABELS[newZones]} · Settings`, onSelect: actions.openSettings },
+    ...tidySettingEntries(zone, actions),
+    { id: 'new-zone-spacing', label: 'Spacing for new zones…', icon: <Rows3 />, detail: newZones === undefined ? 'Settings' : `${SPACING_LABELS[newZones]} · Settings`, onSelect: actions.openSettings },
   ];
 }
 
+/** A group's ways to be given a folder: a repo's, or a new project's. */
+const bindFolderEntries = (zone: Zone, actions: Pick<ZoneTabActions, 'bind'>): ModelEntry[] => [
+  { id: 'repo', label: 'Open as repo…', icon: <GitBranch />, onSelect: () => actions.bind(zone, 'repo') },
+  { id: 'project', label: 'Open as project…', icon: <FolderPlus />, onSelect: () => actions.bind(zone, 'project') },
+];
+
 /** A group's ways to be bound: to a repo, to a new project, or to a tracker. */
-export function bindEntries(zone: Zone, actions: { bind(zone: Zone, as: ZoneBinding): void; pickTracker(zone: Zone): void }): ModelEntry[] {
+export function bindEntries(zone: Zone, actions: Pick<ZoneTabActions, 'bind' | 'pickTracker'>): ModelEntry[] {
   return [
-    { id: 'repo', label: 'Open as repo…', icon: <GitBranch />, onSelect: () => actions.bind(zone, 'repo') },
-    { id: 'project', label: 'Open as project…', icon: <FolderPlus />, onSelect: () => actions.bind(zone, 'project') },
+    ...bindFolderEntries(zone, actions),
     { id: 'tracker', label: 'Bind to a Linear team or GitHub repo…', icon: <ListTodo />, onSelect: () => actions.pickTracker(zone) },
   ];
 }
 
 /** A chip on a zone's tab that can fold into its ⋯ menu. */
-export type ZoneTabChip = 'default-repo' | 'cancel-clone' | 'tracker' | 'issue' | 'bind' | 'agent' | 'shell' | 'tidy' | 'fold';
+export type ZoneTabChip = 'default-repo' | 'cancel-clone' | 'tracker' | 'issue' | 'bind' | 'agent' | 'shell' | 'tidy';
 
 /** The handlers a zone's tab chips call. */
 export interface ZoneTabActions {
+  /** Asks the user for a new agent's task, to start it in the zone. */
   newAgent(zone: Zone): void;
+  /** Starts a shell tile in the zone: in its folder, or at home if it is unbound. */
   newShell(zone: Zone): void;
+  /** Asks the user which tracker team or repo the zone's issues come from. */
   pickTracker(zone: Zone): void;
+  /** Asks the user for a folder to bind an unbound zone to, as a repo or as a new project. */
   bind(zone: Zone, as: ZoneBinding): void;
+  /** Stops a zone's clone; the zone goes with it. */
   cancelClone(zone: Zone): void;
+  /** Asks the user for an issue from the zone's tracker, to put its card in the zone or start an agent from it. */
   addIssue(zone: Zone): void;
+  /** Asks for a group's default repo, to set or clear it. */
   pickDefaultRepo(zone: Zone): void;
+  /**
+   * Cleans it up: a Spine zone's notes and docs go to their agents' bands and its finished tickets to its Done line; a
+   * free zone's tiles are laid out in rows, in reading order, its height fitted to them.
+   */
   tidy(zone: Zone): void;
 }
 
+/** The tab's chips in the order it draws them. ⋯ comes after them all. */
+export const TAB_ORDER: readonly ZoneTabChip[] = ['agent', 'cancel-clone', 'shell', 'default-repo', 'tracker', 'issue', 'bind', 'tidy'];
+
 /** The tab's chips, the first to fold into ⋯ first when the zone is too narrow for them all. */
-export const TAB_FOLD_ORDER: readonly ZoneTabChip[] = ['fold', 'tidy', 'issue', 'tracker', 'bind', 'default-repo', 'shell', 'agent', 'cancel-clone'];
+export const TAB_FOLD_ORDER: readonly ZoneTabChip[] = ['tidy', 'issue', 'tracker', 'bind', 'default-repo', 'shell', 'agent', 'cancel-clone'];
 
 /** The chips a zone's tab shows at rest. The others are its tools: shown on hover, on focus and while it is selected. */
 export const TAB_AT_REST: ReadonlySet<ZoneTabChip> = new Set<ZoneTabChip>(['agent', 'cancel-clone']);
@@ -1251,10 +1167,8 @@ export function zoneTabEntries(zone: Zone, noAgents: string | undefined, actions
     bind: zone.repoRoot === null && clone === null ? { id: 'tab-bind', label: 'Bind…', icon: <Link2 />, entries: bindEntries(zone, actions) } : undefined,
     agent: { id: 'tab-new-agent', label: 'New agent', icon: <Plus />, disabled: noAgents !== undefined, hint: noAgents, onSelect: () => actions.newAgent(zone) },
     shell: { id: 'tab-new-shell', label: 'New shell', icon: <Plus />, onSelect: () => actions.newShell(zone) },
-    // The zone's own ⋯ has Clean up already; while it clones, ⋯ holds only the tab's rows.
-    tidy: clone === null ? undefined : cleanUpRow(zone, actions, 'tab-tidy', 'Clean up'),
-    // ⋯ has Fold already, and a zone still cloning has no Fold button.
-    fold: undefined,
+    // The zone's own ⋯ has its Tidy already; while it clones, ⋯ holds only the tab's rows.
+    tidy: clone === null ? undefined : cleanUpRow(zone, actions, 'tab-tidy'),
   };
 }
 
@@ -1273,64 +1187,42 @@ export interface ZoneMenuInput {
   moveToBoard?: ModelEntry;
   /** Xcode's simulators as last listed, for New simulator ▸: null till the first list comes. */
   simulators?: SimulatorsState | null;
-  actions: ZoneMenuActions;
+  actions: ZoneMenuActions & Pick<ZoneTabActions, 'bind'>;
 }
 
+/** What a zone's Linked to row says it is: its repo's folder, else the scope its issues come from, its default repo's folder, or its own outside git. */
+function linkedToWhat(zone: Zone): string {
+  if (zone.repoRoot !== null) return folderLabel(zone.repoRoot, undefined);
+  if (zone.tracker) return zone.tracker.scope;
+  const folder = zone.defaultRepo ?? (zone.userFolder ? zone.groupFolder : null);
+  return folder === null ? 'Nothing yet' : folderLabel(folder, undefined);
+}
+
+/** Where in its ⋯ a row of a zone's tab goes: its issues in Linked to ▸, and Bind… nowhere, as each way to bind has a row there. */
+const LINKED_ROWS: Record<string, 'issues' | 'bind'> = { 'tab-tracker': 'issues', 'tab-add-issue': 'issues', 'tab-bind': 'bind' };
+
 /**
- * A zone's ⋯ menu: its tab's rows, then Tidy, spacing, rename, colour, fill, its binding, its agents' settings, and
- * Delete. While it clones, it holds only its tab's rows.
+ * Linked to ▸: the repo a zone is bound to, or the ways to give it one, then where its issues come from (`issues`, its
+ * tab's rows for them), the command that checks its work and whether its folder is trusted.
  */
-export function zoneMenu({ zone, tabRows, themeFill, rename, stageBoard = false, moveToBoard, simulators = null, actions }: ZoneMenuInput): ModelEntry[] {
-  if (zone.clone !== null) return [...tabRows];
+function linkedToEntries(zone: Zone, issues: readonly ModelEntry[], actions: ZoneMenuInput['actions']): ModelEntry[] {
   const unbound = zone.repoRoot === null;
-  // A crew is one more way to start something: under what starts an agent or a shell.
-  const afterStarts = tabRows.findLastIndex((entry) => entry !== 'separator' && 'id' in entry && (entry.id === 'tab-new-agent' || entry.id === 'tab-new-shell')) + 1;
   return [
-    cleanUpRow(zone, actions, 'tidy', 'Clean up'),
-    ...undoCleanUpRows(zone, actions),
-    'separator',
-    ...tabRows.slice(0, afterStarts),
-    crewRow(zone, actions, 'New crew'),
-    simulatorRow(zone, simulators, actions),
-    ...tabRows.slice(afterStarts),
-    'separator',
-    // One row for both, so ⋯ grows no taller for the layout.
-    {
-      id: 'spacing',
-      label: 'Layout and spacing',
-      icon: <Rows3 />,
-      entries: [{ heading: 'Layout' }, ...layoutModeEntries(zone, actions), 'separator', { heading: 'Spacing' }, ...spacingEntries(zone, actions)],
-    },
-    placementRow(zone, actions),
-    ...stageBoardRows(zone, stageBoard, actions),
-    ...foldRows(zone, actions),
-    ...(moveToBoard === undefined ? [] : [moveToBoard]),
-    { id: 'rename', label: 'Rename', icon: <Pencil />, onSelect: rename },
-    {
-      id: 'colour',
-      label: 'Colour',
-      swatches: ZONE_COLORS.map((color) => ({ name: ZONE_COLOR_NAMES[color] ?? color, value: color, pressed: zone.color === color })),
-      onPick: (color: string) => actions.recolor(zone, color),
-    },
-    {
-      id: 'fill-opacity',
-      label: 'Fill opacity',
-      value: zone.fillOpacity ?? themeFill,
-      ...ZONE_FILL_OPACITY,
-      format: (value: number) => `${value}%`,
-      onChange: (value: number) => actions.previewFill(zone, value),
-      onCommit: (value: number) => actions.setFill(zone, value),
-      onCancel: () => actions.cancelFill(zone),
-    },
-    unbound
-      ? {
-          id: 'default-repo',
-          label: zone.defaultRepo === null ? 'Set a default repo…' : 'Change the default repo…',
-          icon: <FolderGit2 />,
-          hint: 'New agents here start in it without asking',
-          onSelect: () => actions.pickDefaultRepo(zone),
-        }
-      : { id: 'unbind', label: 'Unbind', icon: <Unlink />, hint: 'Its agents keep their repos, and it keeps its issues', onSelect: () => actions.unbind(zone) },
+    ...(unbound
+      ? [
+          ...bindFolderEntries(zone, actions),
+          {
+            id: 'default-repo',
+            label: zone.defaultRepo === null ? 'Set a default repo…' : 'Change the default repo…',
+            icon: <FolderGit2 />,
+            hint: 'New agents here start in it without asking',
+            onSelect: () => actions.pickDefaultRepo(zone),
+          },
+        ]
+      : [
+          { heading: zone.folder === '' ? zone.repoRoot! : `${zone.repoRoot}/${zone.folder}` },
+          { id: 'unbind', label: 'Unbind', icon: <Unlink />, hint: 'Its agents keep their repos, and it keeps its issues', onSelect: () => actions.unbind(zone) },
+        ]),
     ...(zone.userFolder
       ? [
           {
@@ -1342,6 +1234,16 @@ export function zoneMenu({ zone, tabRows, themeFill, rename, stageBoard = false,
           },
         ]
       : []),
+    'separator',
+    ...issues,
+    'separator',
+    {
+      id: 'gate-command',
+      label: zone.gateCommand === null ? 'Set a gate command…' : 'Change the gate command…',
+      icon: <ShieldCheck />,
+      hint: zone.gateCommand ?? "What checks an agent's work before it is merged, run when you ask",
+      onSelect: () => actions.editGateCommand(zone),
+    },
     ...(unbound
       ? []
       : [
@@ -1355,70 +1257,79 @@ export function zoneMenu({ zone, tabRows, themeFill, rename, stageBoard = false,
             onSelect: () => actions.setTrustsFolder(zone, !zone.trustsFolder),
           },
         ]),
-    {
-      id: 'board-mcp',
-      label: zone.boardMcp ? 'Turn off board MCP' : 'Turn on board MCP',
-      icon: <Plug />,
-      hint: zone.boardMcp ? 'Agents started here stop getting the agent-board MCP server; the CLI stays' : 'Agents started here get the agent-board MCP server again',
-      onSelect: () => actions.setBoardMcp(zone, !zone.boardMcp),
-    },
-    {
-      id: 'gate-command',
-      label: zone.gateCommand === null ? 'Set a gate command…' : 'Change the gate command…',
-      icon: <ShieldCheck />,
-      hint: zone.gateCommand ?? "What checks an agent's work before it is merged, run when you ask",
-      onSelect: () => actions.editGateCommand(zone),
-    },
-    {
-      id: 'role-templates',
-      label: 'Role templates…',
-      icon: <FileText />,
-      hint: 'What agents started here in a role begin with',
-      onSelect: () => actions.editRoleTemplates(zone),
-    },
-    'separator',
-    {
-      id: 'delete',
-      label: 'Delete zone…',
-      icon: <X />,
-      danger: true,
-      hint: 'Its tiles stay on the board where they are',
-      onSelect: () => actions.deleteZone(zone),
-    },
   ];
 }
 
-/** What a project's menus do under the Simplified design: everything its zone's tab and ⋯ do, but rename. */
-export type ProjectMenuActions = ZoneMenuActions & ZoneTabActions;
-
-/** What a project's ⋯ menu is drawn from, under the Simplified design. */
-export interface ProjectMenuInput {
-  zone: Zone;
-  /** Why no agent can start in it, if one can't. */
-  noAgents: string | undefined;
-  /** Whether rows use their technical names (Show technical details): "repo", "board MCP". */
-  technical: boolean;
-  /** The spacing new projects take, named as it is (read as the menu opens). */
-  newZones: ArrangeSpacing | undefined;
-  /** The fill opacity the theme gives it while it has none of its own, in percent. */
-  themeFill: number;
-  /** Starts renaming it in place. */
-  rename(): void;
-  /** Whether it has its stage board already. */
-  stageBoard?: boolean;
-  /** Xcode's simulators as last listed, for New simulator ▸: null till the first list comes. */
-  simulators?: SimulatorsState | null;
-  actions: ProjectMenuActions;
+/**
+ * A zone's ⋯ menu: Tidy and its settings, what starts something in it, what it is linked to and what its agents get,
+ * then its place and looks, and Delete. While it clones, it holds only its tab's rows.
+ */
+export function zoneMenu({ zone, tabRows, themeFill, rename, stageBoard = false, moveToBoard, simulators = null, actions }: ZoneMenuInput): ModelEntry[] {
+  if (zone.clone !== null) return [...tabRows];
+  const linked = (entry: ModelEntry) => (typeof entry === 'object' && 'id' in entry ? LINKED_ROWS[entry.id] : undefined);
+  return [
+    cleanUpRow(zone, actions, 'tidy'),
+    ...undoCleanUpRows(zone, actions),
+    { id: 'tidy-settings', label: 'Tidy settings', icon: <Rows3 />, entries: tidySettingEntries(zone, actions) },
+    'separator',
+    ...tabRows.filter((entry) => linked(entry) === undefined),
+    crewRow(zone, actions, 'New crew'),
+    simulatorRow(zone, simulators, actions),
+    ...stageBoardRows(zone, stageBoard, actions),
+    'separator',
+    { id: 'linked-to', label: 'Linked to', icon: <Link2 />, detail: linkedToWhat(zone), entries: linkedToEntries(zone, tabRows.filter((entry) => linked(entry) === 'issues'), actions) },
+    {
+      id: 'agents',
+      label: 'Agents in this zone',
+      icon: <Network />,
+      entries: [
+        {
+          id: 'board-mcp',
+          label: zone.boardMcp ? 'Turn off board MCP' : 'Turn on board MCP',
+          icon: <Plug />,
+          hint: zone.boardMcp ? 'Agents started here stop getting the agent-board MCP server; the CLI stays' : 'Agents started here get the agent-board MCP server again',
+          onSelect: () => actions.setBoardMcp(zone, !zone.boardMcp),
+        },
+        {
+          id: 'role-templates',
+          label: 'Role templates…',
+          icon: <FileText />,
+          hint: 'What agents started here in a role begin with',
+          onSelect: () => actions.editRoleTemplates(zone),
+        },
+      ],
+    },
+    'separator',
+    ...foldRows(zone, actions),
+    ...(moveToBoard === undefined ? [] : [moveToBoard]),
+    { id: 'rename', label: 'Rename', icon: <Pencil />, onSelect: rename },
+    {
+      id: 'colour-menu',
+      label: 'Colour and fill',
+      icon: <Palette />,
+      entries: [
+        {
+          id: 'colour',
+          label: 'Colour',
+          swatches: ZONE_COLORS.map((color) => ({ name: ZONE_COLOR_NAMES[color] ?? color, value: color, pressed: zone.color === color })),
+          onPick: (color: string) => actions.recolor(zone, color),
+        },
+        {
+          id: 'fill-opacity',
+          label: 'Fill opacity',
+          value: zone.fillOpacity ?? themeFill,
+          ...ZONE_FILL_OPACITY,
+          format: (value: number) => `${value}%`,
+          onChange: (value: number) => actions.previewFill(zone, value),
+          onCommit: (value: number) => actions.setFill(zone, value),
+          onCancel: () => actions.cancelFill(zone),
+        },
+      ],
+    },
+    'separator',
+    deleteZoneRow(zone, actions),
+  ];
 }
-
-const newAgentRow = ({ zone, noAgents, actions }: ProjectMenuInput, label: string): ModelEntry => ({
-  id: 'new-agent',
-  label,
-  icon: <Plus />,
-  disabled: noAgents !== undefined,
-  hint: noAgents,
-  onSelect: () => actions.newAgent(zone),
-});
 
 /**
  * Where a New crew's rows go: `start` opens the prompt box of a crew from the prefab named, `library` the library itself.
@@ -1439,46 +1350,52 @@ const NEW_FOR_MS = 24 * 60 * 60 * 1000;
 export const isNewPrefab = (prefab: LibraryPrefab, now: number): boolean =>
   !prefab.builtIn && prefab.editedAt !== null && now - Date.parse(prefab.editedAt) < NEW_FOR_MS;
 
-/** How many agents a prefab starts, at its row's end. */
-const agentCount = ({ members }: LibraryPrefab): string => `${members.length} agent${members.length === 1 ? '' : 's'}`;
+/** Whether New agent's card starts the same: a built-in of one agent is the card's Plain agent, or its Huddle. */
+const startsFromCard = ({ builtIn, members }: LibraryPrefab): boolean => builtIn && members.length === 1;
 
 /**
- * Every New crew's rows: a crew from each prefab, each group under its heading (yours first), then the library itself.
- * Each is one line: its faces, its name and how many agents it starts. `why`, if set, says why no crew can start here,
- * on each prefab's row in place of the count. With `picks.edit`, yours are newest first, marked new for a day, and Make
- * a prefab… sits beside the library.
+ * A crew from each prefab, each group under its heading (yours first) and after a line of its own.
+ * Each has its faces, its name and how many agents it starts, over a few words on what you get. The built-ins of one agent
+ * are left out: New agent's card starts those. `why`, if set, says why no crew can start here, on each prefab's row in
+ * place of the count and the words. With `picks.edit`, yours are newest first and marked new for a day.
  */
-const prefabEntries = (prefabs: readonly LibraryPrefab[], picks: CrewPicks, why?: string, now = Date.now()): ModelEntry[] => {
+const crewEntries = (prefabs: readonly LibraryPrefab[], picks: CrewPicks, why?: string, now = Date.now()): ModelEntry[] => {
   const { edit } = picks;
   const newest = (group: LibraryPrefab[]) =>
     edit === undefined || group[0]?.builtIn !== false ? group : [...group].sort((a, b) => (b.editedAt ?? '').localeCompare(a.editedAt ?? ''));
-  return [
-    ...prefabGroups(prefabs).flatMap((group): ModelEntry[] => [
-      { heading: prefabGroupHeading(group) },
-      ...newest(group).map(
-        (prefab): ModelEntry => ({
-          id: `crew-${prefab.name}`,
-          label: prefab.name,
-          icon: <CrewFaces members={prefab.members} />,
-          ...(why === undefined ? { detail: agentCount(prefab) } : { disabled: true, hint: why }),
-          ...(edit !== undefined && isNewPrefab(prefab, now) ? { badge: 'new' } : {}),
-          ...(edit === undefined
-            ? {}
-            : {
-                aside: prefab.builtIn
-                  ? { label: `Duplicate ${prefab.name} to change it`, icon: <Copy />, onSelect: () => edit(prefab) }
-                  : { label: `Change ${prefab.name}`, icon: <Pencil />, onSelect: () => edit(prefab) },
-              }),
-          onSelect: () => picks.start(prefab.name),
-        }),
-      ),
-      'separator',
-    ]),
-    ...(edit === undefined ? [] : [{ id: 'make-prefab', label: 'Make a prefab…', icon: <Pencil />, onSelect: () => edit(null) }]),
-    ...(picks.describe === undefined ? [] : [{ id: 'describe-crew', label: 'Describe a crew…', icon: <MessageSquareText />, onSelect: picks.describe }]),
-    { id: 'crew-library', label: edit === undefined ? 'Library…' : 'Crew library…', icon: <LibraryBig />, onSelect: picks.library },
-  ];
+  return prefabGroups(prefabs.filter((prefab) => !startsFromCard(prefab))).flatMap((group): ModelEntry[] => [
+    'separator',
+    { heading: prefabGroupHeading(group) },
+    ...newest(group).map(
+      (prefab): ModelEntry => ({
+        id: `crew-${prefab.name}`,
+        label: prefab.name,
+        icon: <CrewFaces members={prefab.members} />,
+        ...(why === undefined ? { detail: plural(prefab.members.length, 'agent'), hint: prefabWords(prefab) } : { disabled: true, hint: why }),
+        ...(edit !== undefined && isNewPrefab(prefab, now) ? { badge: 'new' } : {}),
+        ...(edit === undefined
+          ? {}
+          : {
+              aside: prefab.builtIn
+                ? { label: `Duplicate ${prefab.name} to change it`, icon: <Copy />, onSelect: () => edit(prefab) }
+                : { label: `Change ${prefab.name}`, icon: <Pencil />, onSelect: () => edit(prefab) },
+            }),
+        onSelect: () => picks.start(prefab.name),
+      }),
+    ),
+  ]);
 };
+
+/** What follows the crews: the library itself, after the ways to make a crew of your own where `picks` has them. */
+const libraryEntries = ({ edit, describe, library }: CrewPicks): ModelEntry[] => [
+  ...(edit === undefined ? [] : [{ id: 'make-prefab', label: 'Make a prefab…', icon: <Pencil />, onSelect: () => edit(null) }]),
+  ...(describe === undefined ? [] : [{ id: 'describe-crew', label: 'Describe a crew…', icon: <MessageSquareText />, onSelect: describe }]),
+  { id: 'crew-library', label: 'Crew library…', icon: <LibraryBig />, onSelect: library },
+];
+
+/** Every New crew's rows: a crew from each prefab, then the library after a line. The line they would start with is left out. */
+const prefabEntries = (prefabs: readonly LibraryPrefab[], picks: CrewPicks): ModelEntry[] =>
+  [...crewEntries(prefabs, picks), 'separator' as const, ...libraryEntries(picks)].slice(1);
 
 /** New crew where no zone is picked yet: the prompt box that follows asks for one. `onCrew(null)` opens the library. */
 export const crewMenu = (prefabs: readonly LibraryPrefab[], onCrew: (prefab: string | null) => void): ModelEntry => ({
@@ -1489,43 +1406,41 @@ export const crewMenu = (prefabs: readonly LibraryPrefab[], onCrew: (prefab: str
 });
 
 /** `prefabEntries` for the library as last known, each crew to start in `zone`. */
-const zonePrefabEntries = (zone: Zone, actions: Pick<ZoneMenuActions, 'startCrew' | 'crewLibrary'>, why?: string): ModelEntry[] =>
-  prefabEntries(currentPrefabs(), { start: (prefab) => actions.startCrew(prefab, zone), library: () => actions.crewLibrary(zone) }, why);
+const zonePrefabEntries = (zone: Zone, actions: Pick<ZoneMenuActions, 'startCrew' | 'crewLibrary'>): ModelEntry[] =>
+  prefabEntries(currentPrefabs(), { start: (prefab) => actions.startCrew(prefab, zone), library: () => actions.crewLibrary(zone) });
 
-/** A crew to start in the zone, from the library (`zonePrefabEntries`); `why` says why the zone can start none. */
-const crewRow = (zone: Zone, actions: Pick<ZoneMenuActions, 'startCrew' | 'crewLibrary' | 'newHuddle'>, label: string, why?: string): ModelEntry => ({
+/** A crew to start in the zone, from the library (`zonePrefabEntries`). */
+const crewRow = (zone: Zone, actions: Pick<ZoneMenuActions, 'startCrew' | 'crewLibrary' | 'newHuddle'>, label: string): ModelEntry => ({
   id: 'crew',
   label,
   icon: <Users />,
-  entries: [{ id: 'new-huddle', label: 'New huddle…', icon: <Ticket />, onSelect: () => actions.newHuddle(zone) }, 'separator', ...zonePrefabEntries(zone, actions, why)],
+  entries: [{ id: 'new-huddle', label: 'New huddle…', icon: <Ticket />, onSelect: () => actions.newHuddle(zone) }, 'separator', ...zonePrefabEntries(zone, actions)],
 });
 
 /**
- * The ▾ beside a zone's + agent: a blank huddle first, as + agent itself starts one, then a crew from each prefab in the
- * library as last known (yours first, each group under its heading), then the library itself. `noAgents` says why the
- * zone can start none, on every row that would.
+ * The ▾ beside a zone's + agent: New agent first, as + agent itself does, then a crew from each prefab in the
+ * library as last known (yours first, each group under its heading). Its `foot`, which stays in view as those scroll, is
+ * the ways to make a crew and the library itself. `noAgents` says why the zone can start none, on every row that would.
  */
 export function newAgentMenu(
   zone: Zone,
   noAgents: string | undefined,
-  actions: Pick<ZoneMenuActions, 'startCrew' | 'crewLibrary' | 'editPrefab' | 'describeCrew'> & { newAgent(zone: Zone): void },
+  actions: Pick<ZoneMenuActions, 'newAgent' | 'startCrew' | 'crewLibrary' | 'editPrefab' | 'describeCrew'>,
   now = Date.now(),
-): ModelEntry[] {
-  return [
-    { id: 'new-agent', label: 'Blank huddle', icon: <Plus />, shortcut: '⏎', ...(noAgents === undefined ? {} : { disabled: true, hint: noAgents }), onSelect: () => actions.newAgent(zone) },
-    'separator',
-    ...prefabEntries(
-      currentPrefabs(),
-      {
-        start: (prefab) => actions.startCrew(prefab, zone),
-        library: () => actions.crewLibrary(zone),
-        edit: actions.editPrefab,
-        describe: () => actions.describeCrew(zone),
-      },
-      noAgents,
-      now,
-    ),
-  ];
+): { entries: ModelEntry[]; foot: ModelEntry[] } {
+  const picks: CrewPicks = {
+    start: (prefab) => actions.startCrew(prefab, zone),
+    library: () => actions.crewLibrary(zone),
+    edit: actions.editPrefab,
+    describe: () => actions.describeCrew(zone),
+  };
+  return {
+    entries: [
+      { id: 'new-agent', label: 'New agent', icon: <Plus />, shortcut: '⏎', ...(noAgents === undefined ? {} : { disabled: true, hint: noAgents }), onSelect: () => actions.newAgent(zone) },
+      ...crewEntries(currentPrefabs(), picks, noAgents, now),
+    ],
+    foot: libraryEntries(picks),
+  };
 }
 
 /** The word after a device's runtime in New simulator ▸, while it is booted or booting. */
@@ -1553,178 +1468,3 @@ const simulatorRow = (zone: Zone, simulators: SimulatorsState | null, actions: P
   icon: <Smartphone />,
   entries: simulatorEntries(simulators, (device) => actions.newSimulator(device, zone)),
 });
-
-const newShellRow = ({ zone, actions }: ProjectMenuInput, label: string): ModelEntry => ({
-  id: 'new-shell',
-  label,
-  icon: <Plus />,
-  onSelect: () => actions.newShell(zone),
-});
-
-const addIssueRow = ({ zone, actions }: ProjectMenuInput): ModelEntry => ({ id: 'add-issue', label: 'Add issue…', icon: <ListPlus />, detail: zone.tracker?.scope, onSelect: () => actions.addIssue(zone) });
-
-const tidyUpRow = ({ zone, actions }: ProjectMenuInput): ModelEntry => cleanUpRow(zone, actions, 'tidy', 'Clean up');
-
-const colourRow = ({ zone, actions }: ProjectMenuInput): ModelEntry => ({
-  id: 'colour',
-  label: 'Colour',
-  swatches: ZONE_COLORS.map((color) => ({ name: ZONE_COLOR_NAMES[color] ?? color, value: color, pressed: zone.color === color })),
-  onPick: (color: string) => actions.recolor(zone, color),
-});
-
-const deleteRow = ({ zone, actions }: ProjectMenuInput): ModelEntry => ({
-  id: 'delete',
-  label: 'Delete project…',
-  icon: <X />,
-  danger: true,
-  hint: 'Its agents stay on the board where they are',
-  onSelect: () => actions.deleteZone(zone),
-});
-
-/** A project's Folder ›: its folder, trusting it and unbinding it; for a project with none, the ways to get one; or Cancel clone. */
-function folderEntries({ zone, technical, actions }: ProjectMenuInput): ModelEntry[] {
-  if (zone.clone !== null) return [{ id: 'cancel-clone', label: 'Cancel clone', icon: <X />, danger: true, onSelect: () => actions.cancelClone(zone) }];
-  if (zone.repoRoot !== null) {
-    return [
-      { heading: zone.folder === '' ? zone.repoRoot : `${zone.repoRoot}/${zone.folder}` },
-      {
-        id: 'trust-folder',
-        label: 'Trust this folder for new agents',
-        icon: zone.trustsFolder ? <Check /> : <FolderCheck />,
-        checked: zone.trustsFolder,
-        hint: "Claude's trust prompt is answered for agents started in this folder",
-        onSelect: () => actions.setTrustsFolder(zone, !zone.trustsFolder),
-      },
-      { id: 'unbind', label: technical ? 'Unbind from its repo' : 'Unbind from its folder', icon: <Unlink />, hint: 'Its agents keep their folders, and it keeps its issues', onSelect: () => actions.unbind(zone) },
-    ];
-  }
-  return [
-    { id: 'repo', label: 'Open a folder as a repo…', icon: <GitBranch />, onSelect: () => actions.bind(zone, 'repo') },
-    { id: 'project', label: 'Open a folder as a project…', icon: <FolderPlus />, onSelect: () => actions.bind(zone, 'project') },
-    { id: 'tracker', label: 'Link to a Linear team or GitHub repo…', icon: <ListTodo />, onSelect: () => actions.pickTracker(zone) },
-    {
-      id: 'default-repo',
-      label: technical ? 'Default repo for new agents…' : 'Default folder for new agents…',
-      icon: <FolderGit2 />,
-      detail: zone.defaultRepo === null ? undefined : folderLabel(zone.defaultRepo, undefined),
-      hint: 'New agents here start in it without asking',
-      onSelect: () => actions.pickDefaultRepo(zone),
-    },
-    ...(zone.userFolder
-      ? [{ id: 'init-repo', label: 'Make it a git repo', icon: <GitBranch />, hint: 'New agents then get folders of their own', onSelect: () => actions.initRepo(zone) }]
-      : []),
-  ];
-}
-
-/** A project's Agents in this project ›: what the agents started in it get and may do. */
-function agentSettingEntries({ zone, technical, actions }: ProjectMenuInput): ModelEntry[] {
-  return [
-    {
-      id: 'board-mcp',
-      label: technical ? 'Board MCP for new agents' : 'Board tools for new agents',
-      icon: zone.boardMcp ? <Check /> : <Plug />,
-      checked: zone.boardMcp,
-      hint: 'Agents started here can see and use the board',
-      onSelect: () => actions.setBoardMcp(zone, !zone.boardMcp),
-    },
-    {
-      id: 'gate-command',
-      label: technical ? 'Gate command…' : 'Check before merging…',
-      icon: <ShieldCheck />,
-      detail: technical ? (zone.gateCommand ?? undefined) : undefined,
-      hint: "What checks an agent's work before it is merged",
-      onSelect: () => actions.editGateCommand(zone),
-    },
-    { id: 'role-templates', label: 'Role templates…', icon: <FileText />, hint: 'What agents started here in a role begin with', onSelect: () => actions.editRoleTemplates(zone) },
-  ];
-}
-
-/**
- * A project's ⋯ menu under the Simplified design: every control of its zone's tab and ⋯, its settings in submenus.
- * While it clones, only what a cloning zone offers.
- */
-export function projectMenu(input: ProjectMenuInput): ModelEntry[] {
-  const { zone, newZones, themeFill, rename, actions } = input;
-  const issues: ModelEntry = {
-    id: 'issues',
-    label: 'Issues',
-    icon: <CircleDot />,
-    entries: [
-      { id: 'tracker', label: 'Where issues come from…', icon: <CircleDot />, detail: zone.tracker?.scope, onSelect: () => actions.pickTracker(zone) },
-      ...(zone.tracker === null ? [] : [addIssueRow(input)]),
-    ],
-  };
-  const folder: ModelEntry = { id: 'folder', label: 'Folder', icon: <FolderGit2 />, entries: folderEntries(input) };
-  if (zone.clone !== null) return [newAgentRow(input, 'New agent'), newShellRow(input, 'New terminal'), 'separator', tidyUpRow(input), issues, folder];
-  return [
-    newAgentRow(input, 'New agent'),
-    crewRow(zone, input.actions, 'New crew', input.noAgents),
-    newShellRow(input, 'New terminal'),
-    simulatorRow(zone, input.simulators ?? null, actions),
-    'separator',
-    { id: 'rename', label: 'Rename', icon: <Pencil />, onSelect: rename },
-    colourRow(input),
-    {
-      id: 'fill-opacity',
-      label: 'Fill',
-      value: zone.fillOpacity ?? themeFill,
-      ...ZONE_FILL_OPACITY,
-      format: (value: number) => `${value}%`,
-      onChange: (value: number) => actions.previewFill(zone, value),
-      onCommit: (value: number) => actions.setFill(zone, value),
-      onCancel: () => actions.cancelFill(zone),
-    },
-    'separator',
-    tidyUpRow(input),
-    {
-      id: 'spacing',
-      label: 'Spacing',
-      icon: <Rows3 />,
-      entries: [
-        ...spacingEntries(zone, actions),
-        'separator',
-        { id: 'new-zone-spacing', label: 'Default for new projects…', icon: <Rows3 />, detail: newZones === undefined ? 'Settings' : `${SPACING_LABELS[newZones]} · Settings`, onSelect: actions.openSettings },
-      ],
-    },
-    { id: 'layout', label: 'Layout', icon: <LayoutDashboard />, entries: layoutModeEntries(zone, actions) },
-    placementRow(zone, actions),
-    ...stageBoardRows(zone, input.stageBoard ?? false, actions),
-    ...foldRows(zone, actions),
-    issues,
-    folder,
-    { id: 'agents', label: 'Agents in this project', icon: <Network />, entries: agentSettingEntries(input) },
-    'separator',
-    deleteRow(input),
-  ];
-}
-
-/** What a project's right-click menu adds to its ⋯: a note where it was asked for. */
-export interface ProjectContextMenuInput extends ProjectMenuInput {
-  newNote(): void;
-}
-
-/**
- * A project's right-click menu under the Simplified design: making things in it and the everyday actions first, then its
- * ⋯ as Project options ›, so every row of ⋯ is one level down from here too.
- */
-export function projectContextMenu(input: ProjectContextMenuInput): ModelEntry[] {
-  const { zone, rename, newNote } = input;
-  const note: ModelEntry = { id: 'new-note', label: 'New note here', icon: <StickyNote />, onSelect: newNote };
-  const options: ModelEntry = { id: 'options', label: 'Project options', icon: <Ellipsis />, entries: projectMenu(input) };
-  if (zone.clone !== null) return [newShellRow(input, 'New terminal here'), note, 'separator', options];
-  return [
-    newAgentRow(input, 'New agent here'),
-    crewRow(zone, input.actions, 'New crew here', input.noAgents),
-    newShellRow(input, 'New terminal here'),
-    simulatorRow(zone, input.simulators ?? null, input.actions),
-    note,
-    ...(zone.tracker === null ? [] : [addIssueRow(input)]),
-    'separator',
-    { id: 'rename', label: 'Rename', icon: <Pencil />, onSelect: rename },
-    tidyUpRow(input),
-    { id: 'colour-menu', label: 'Colour', icon: <Palette />, entries: [colourRow(input)] },
-    options,
-    'separator',
-    deleteRow(input),
-  ];
-}

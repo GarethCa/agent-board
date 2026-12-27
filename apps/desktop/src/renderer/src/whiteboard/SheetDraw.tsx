@@ -1,11 +1,11 @@
 import { useEffect, useRef, useState, type PointerEvent } from 'react';
 import { useReactFlow, ViewportPortal } from '@xyflow/react';
-import type { ConnectorSide, WhiteboardItem } from '@agent-board/daemon/protocol';
-import { nearestSide } from '../board/connectors/endpoints';
+import type { WhiteboardItem } from '@agent-board/daemon/protocol';
+import { nearestSide, sidePoint } from '../board/connectors/endpoints';
 import { setNearNode, useFindNear } from '../board/connectors/near';
 import { useRecentShapes } from '../board/items/shapes/recents';
 import { TOOL_DRAG_MIN } from '../board/ToolOverlay';
-import type { Point, Rect } from '../geometry';
+import type { Point } from '../geometry';
 import { boxOp, lineOp, penOp, type AddedOp, type DrawTool } from './sheet-drawing';
 import { penPath } from './sheet-nodes';
 import { itemOfNode } from './use-sheet-editing';
@@ -115,12 +115,6 @@ export function SheetDraw({ tool, items, onDraw }: { tool: DrawTool; items: read
   );
 }
 
-/** The middle of a side, where its handle is. */
-const sideMiddle = ({ x, y, width, height }: Rect, side: ConnectorSide): Point => ({
-  x: side === 'left' ? x : side === 'right' ? x + width : x + width / 2,
-  y: side === 'top' ? y : side === 'bottom' ? y + height : y + height / 2,
-});
-
 /** What is being drawn, on the sheet. */
 function Draft({ tool, drawing: { points, dragged, item } }: { tool: DrawTool; drawing: Drawing }) {
   const from = points[0]!;
@@ -128,7 +122,7 @@ function Draft({ tool, drawing: { points, dragged, item } }: { tool: DrawTool; d
   if (tool === 'pen') return <path d={penPath(points.map(({ x, y }) => [x, y]))} />;
   if (!dragged) return null;
   if (item !== undefined) {
-    const start = sideMiddle(item, nearestSide(item, to));
+    const start = sidePoint(item, nearestSide(item, to), 0.5);
     return <line x1={start.x} y1={start.y} x2={to.x} y2={to.y} />;
   }
   if (tool === 'sticky' || tool === 'text' || tool === 'connector') return null;

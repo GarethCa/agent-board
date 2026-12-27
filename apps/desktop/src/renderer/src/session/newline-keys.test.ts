@@ -1,14 +1,16 @@
 import { describe, expect, it } from 'vitest';
 import { macLineEditKey, NEWLINE_SEQUENCES, newlineKey } from './newline-keys';
 
-const enter = (modifiers: Partial<Pick<KeyboardEvent, 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>> = {}) => ({
-  key: 'Enter',
+const key = (name: string, modifiers: Partial<Pick<KeyboardEvent, 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>> = {}) => ({
+  key: name,
   shiftKey: false,
   altKey: false,
   ctrlKey: false,
   metaKey: false,
   ...modifiers,
 });
+
+const enter = (modifiers: Parameters<typeof key>[1] = {}) => key('Enter', modifiers);
 
 describe('newlineKey', () => {
   it("gives each harness's newline sequence: ESC CR, which both TUIs read as Alt+Enter, a line break", () => {
@@ -33,15 +35,6 @@ describe('newlineKey', () => {
     expect(newlineKey(null, enter({ shiftKey: true }))).toBeUndefined();
     expect(newlineKey(null, enter({ altKey: true }))).toBeUndefined();
   });
-});
-
-const key = (name: string, modifiers: Partial<Pick<KeyboardEvent, 'shiftKey' | 'altKey' | 'ctrlKey' | 'metaKey'>> = {}) => ({
-  key: name,
-  shiftKey: false,
-  altKey: false,
-  ctrlKey: false,
-  metaKey: false,
-  ...modifiers,
 });
 
 const onMac = (event: Parameters<typeof macLineEditKey>[0]) => macLineEditKey(event, true);

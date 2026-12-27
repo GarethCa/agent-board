@@ -4,8 +4,8 @@
 import { approvePullRequest, ghLogin, isGitHubRepo, listOpenPullRequests, mergePullRequest, pullRequestDetails, pullRequestKey, runGh, type OpenPullRequest, type PullRequestRef } from '@agent-board/tracker';
 import type { DaemonMethods, PullRequestActed } from './protocol.ts';
 import { pastGateWhy } from './gate-rules.ts';
-import { gitHubRepoOf } from './zone-sources.ts';
-import { runGit } from './git.ts';
+import { originRepoOf } from './zone-sources.ts';
+import { limiter } from './limiter.ts';
 import { invalidParams, optionalBooleanParam, paramsObject, stringParam } from './params.ts';
 import type { RpcHandlers } from './rpc.ts';
 import { call as trackerCall } from './trackers.ts';
@@ -35,11 +35,10 @@ const SEARCH_CONCURRENCY = 4;
 
 /** The first of the folders that push to each GitHub repo; a folder whose remote can't be read stands for itself. */
 async function oneFolderPerRepo(folders: readonly string[]): Promise<string[]> {
-  const remotes = await Promise.all(folders.map((folder) => runGit(folder, ['remote', 'get-url', 'origin'])));
+  const repos = await Promise.all(folders.map((folder) => originRepoOf(folder)));
   const byRepo = new Map<string, string>();
   folders.forEach((folder, index) => {
-    const remote = remotes[index]!;
-    const repo = (remote.ok ? gitHubRepoOf(remote.stdout) : undefined) ?? folder;
+    const repo = repos[index] ?? folder;
     if (!byRepo.has(repo)) byRepo.set(repo, folder);
   });
   return [...byRepo.values()];
@@ -47,19 +46,8 @@ async function oneFolderPerRepo(folders: readonly string[]): Promise<string[]> {
 
 /** Each item's result, settled, running `work` on at most `limit` items at a time. */
 async function atMost<T, R>(limit: number, items: readonly T[], work: (item: T) => Promise<R>): Promise<PromiseSettledResult<R>[]> {
-  const settled: PromiseSettledResult<R>[] = [];
-  let next = 0;
-  const worker = async () => {
-    for (let index = next++; index < items.length; index = next++) {
-      try {
-        settled[index] = { status: 'fulfilled', value: await work(items[index]!) };
-      } catch (reason) {
-        settled[index] = { status: 'rejected', reason };
-      }
-    }
-  };
-  await Promise.all(Array.from({ length: Math.min(limit, items.length) }, worker));
-  return settled;
+  const slot = limiter(limit);
+  return Promise.allSettled(items.map((item) => slot(() => work(item))));
 }
 
 /** How long a search's answer is kept before GitHub is asked again. */

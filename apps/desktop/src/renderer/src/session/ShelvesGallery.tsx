@@ -3,6 +3,7 @@
 // Crew and Setup. Fixed data and no daemon, so its
 // shots are the same every run.
 import { Activity as ActivityIcon, FileCheck, LayoutDashboard } from 'lucide-react';
+import { useState } from 'react';
 import type { Agent, AgentPage, AgentRecord, GateRun, OrchestratorActivity } from '@agent-board/daemon/protocol';
 import { galleryAgent } from '../board/TileGallery';
 import { ActivityLog } from '../orchestrators/ActivityLog';
@@ -186,8 +187,9 @@ const LINKED: Agent = {
   },
 };
 
-/** One agent's sidebar beside a stand-in terminal, open on `shelf`. With `alone`, technical details off, as under the Simplified design by default. */
-function Frame({ agent, caption, shelf, peek, rail = peek !== undefined, views, alone = false, folder, gate = GATE, width = 316, height = 760, testId }: { agent: Agent; caption: string; shelf?: ShelfId; peek?: ShelfId; rail?: boolean; views?: ShelfViews; alone?: boolean; folder?: string; gate?: GateRun; width?: number; height?: number; testId: string }) {
+/** One agent's sidebar beside a stand-in terminal, open on `shelf`. */
+function Frame({ agent, caption, shelf: opensOn = 'page', peek, rail = peek !== undefined, views, folder, gate = GATE, width = 316, height = 760, testId }: { agent: Agent; caption: string; shelf?: ShelfId; peek?: ShelfId; rail?: boolean; views?: ShelfViews; folder?: string; gate?: GateRun; width?: number; height?: number; testId: string }) {
+  const [shelf, setShelf] = useState<ShelfId>(opensOn);
   return (
     <figure className="shelves-gallery-frame" data-testid={testId}>
       <figcaption>{caption}</figcaption>
@@ -196,7 +198,6 @@ function Frame({ agent, caption, shelf, peek, rail = peek !== undefined, views, 
           agent={agent}
           agents={AGENTS}
           shows="explicit"
-          technical={!alone}
           folder={folder ?? agent.cwd}
           home={undefined}
           gate={agent.sessionId === BUSY_ID ? gate : null}
@@ -206,7 +207,8 @@ function Frame({ agent, caption, shelf, peek, rail = peek !== undefined, views, 
           width={width}
           collapsed={rail}
           onCollapsed={() => {}}
-          initialShelf={shelf}
+          shelf={shelf}
+          onShelf={setShelf}
           initialPeek={peek}
           views={views}
         />
@@ -291,9 +293,7 @@ export function ShelvesGallery() {
         <Frame testId="shelves-made-gate-failed" caption="Made, its gate failed" agent={BUSY} shelf="made" gate={FAILED_GATE} height={620} />
         <Frame testId="shelves-setup-gate-failed" caption="Setup, its gate failed" agent={BUSY} shelf="setup" gate={FAILED_GATE} height={620} />
         <Frame testId="shelves-setup-quiet" caption="Quiet agent, Setup, its folder outside its worktree" agent={QUIET} shelf="setup" folder="/tmp/elsewhere" height={620} />
-        <Frame testId="shelves-made-plain" caption="Made, technical details off: no gate, a plain-words footer" agent={BUSY} shelf="made" alone height={620} />
         <Frame testId="shelves-linked" caption="Links and a note; a pull request failing" agent={LINKED} height={620} />
-        <Frame testId="shelves-alone" caption="Its page the one shelf: its name and icon as a header" agent={{ ...QUIET, page: { ...LINKED.page!, blocks: LINKED.page!.blocks.slice(1) } }} alone height={360} />
       </div>
     </section>
   );

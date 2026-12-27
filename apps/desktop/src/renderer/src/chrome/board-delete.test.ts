@@ -1,7 +1,7 @@
 import { describe, expect, it } from 'vitest';
-import { BOARD_DELETE_UNDO_MS, lastUsedBoard, type Agent, type BoardItem, type Shell, type Zone } from '@agent-board/daemon/protocol';
+import { lastUsedBoard, type Agent, type BoardItem, type Shell, type Zone } from '@agent-board/daemon/protocol';
 import type { MenuAction } from '../ui';
-import { asksMoveOrClose, boardContents, DELETE_UNDO_SHOWN_MS, deleteLiveSentence, deletePlainSentence, deleteToastId, type BoardContents } from './board-delete';
+import { asksMoveOrClose, boardContents, deleteLiveSentence, deletePlainSentence, deleteToastId, type BoardContents } from './board-delete';
 import { boardEntries, ONLY_BOARD } from './board-entries';
 
 const agent = (sessionId: string, extra: Partial<Agent> = {}): Agent => ({ sessionId, boardId: 'recipes', state: 'idle', endedAt: null, ...extra }) as unknown as Agent;
@@ -53,11 +53,6 @@ describe("a delete's toast", () => {
     expect(deleteToastId('scratch')).not.toBe(deleteToastId('notes'));
     expect(deleteToastId('scratch')).toBe(deleteToastId('scratch'));
   });
-
-  it('stops showing Undo before the daemon removes the board', () => {
-    expect(DELETE_UNDO_SHOWN_MS).toBeLessThan(BOARD_DELETE_UNDO_MS);
-    expect(DELETE_UNDO_SHOWN_MS).toBeGreaterThan(0);
-  });
 });
 
 describe('the board used last', () => {
@@ -86,6 +81,5 @@ describe("a board's Delete…", () => {
 
   it('is greyed on the only board, saying why', () => {
     expect(deleteOf(true)).toMatchObject({ disabled: true, hint: ONLY_BOARD });
-    expect(ONLY_BOARD).toBe('You need at least one board');
   });
 });

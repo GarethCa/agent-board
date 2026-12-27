@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { WORK_CATEGORIES, type Agent } from './protocol.ts';
-import { WORK_CATEGORY_GROUP, WORK_CATEGORY_LABELS, WORK_GROUPS, workCategory, type ReviewerFacts } from './work-category.ts';
+import type { Agent } from './protocol.ts';
+import { WORK_CATEGORY_GROUP, workCategory, type ReviewerFacts } from './work-category.ts';
 
 const agent = (patch: Partial<Agent>): Agent =>
   ({
@@ -41,20 +41,15 @@ const reviewer = (patch: Partial<ReviewerFacts> = {}): ReviewerFacts => ({ name:
 
 const read = (patch: Partial<Agent>, reviewers: ReviewerFacts[] = []) => workCategory(agent(patch), { shows: 'explicit', reviewers });
 
-describe('the seven work categories', () => {
-  it('are ordered by who acts next, each in one of four groups', () => {
-    expect(WORK_CATEGORIES).toEqual(['needs-help', 'ready-for-review', 'blocked', 'waiting-on-others', 'in-review', 'working', 'done']);
-    expect(WORK_GROUPS).toEqual(['on-you', 'stuck', 'on-others', 'on-its-own']);
-    expect(WORK_CATEGORY_GROUP).toEqual({
-      'needs-help': 'on-you',
-      'ready-for-review': 'on-you',
-      blocked: 'stuck',
-      'waiting-on-others': 'on-others',
-      'in-review': 'on-others',
-      working: 'on-its-own',
-      done: 'on-its-own',
-    });
-    expect(WORK_CATEGORY_LABELS['waiting-on-others']).toBe('Waiting on others');
+it('puts each work category in the group of who acts next', () => {
+  expect(WORK_CATEGORY_GROUP).toEqual({
+    'needs-help': 'on-you',
+    'ready-for-review': 'on-you',
+    blocked: 'stuck',
+    'waiting-on-others': 'on-others',
+    'in-review': 'on-others',
+    working: 'on-its-own',
+    done: 'on-its-own',
   });
 });
 

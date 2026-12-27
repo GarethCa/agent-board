@@ -74,7 +74,7 @@ describe("reading an agent's character", () => {
     expect(poseShown('waiting', agent({ state: 'waiting', character: set('waiting-on-review') }))).toBe('waiting');
     // Seen, or finished turns not counted: it rests, on what the agent says.
     expect(poseShown('idle', agent({ state: 'waiting', character: set('waiting-on-review') }))).toBe('waiting-on-review');
-    // A working pose that outlived its turn is not drawn at its prompt, by either design's reading of it.
+    // A working pose that outlived its turn is not drawn at its prompt.
     for (const state of ['idle', 'waiting'] as const) {
       expect(poseShown('idle', agent({ state, character: set('testing') }))).toBe('idle');
       expect(poseShown('running', agent({ state, character: set('testing') }))).toBe('running');

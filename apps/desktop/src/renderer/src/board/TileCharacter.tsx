@@ -80,12 +80,7 @@ export const TileCharacter = memo(function TileCharacter({
   style,
   height,
 }: CharacterLook & { harness: Harness; style: DrawnStyle; height: number }) {
-  const shown = useHeldLook({
-    pose,
-    ...(face === undefined ? {} : { face }),
-    ...(prop === undefined ? {} : { prop }),
-    ...(setBy === undefined ? {} : { setBy }),
-  });
+  const shown = useHeldLook({ pose, face, prop, setBy });
   const element = useRef<HTMLSpanElement>(null);
   useDip(element, lookKey(shown));
   return (

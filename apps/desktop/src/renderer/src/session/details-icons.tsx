@@ -2,7 +2,6 @@ import type { ReactNode } from 'react';
 import {
   Bot,
   Columns2,
-  FileText,
   FolderGit2,
   OctagonX,
   Pause,
@@ -15,7 +14,7 @@ import {
 import type { ControlId } from './controls';
 
 /** The details' sections that have an icon, which the icon rail opens the strip at. */
-export type SectionId = 'controls' | 'panes' | 'worktree' | 'subagents' | 'status';
+export type SectionId = 'controls' | 'panes' | 'worktree' | 'subagents';
 
 /**
  * The one place the details' icons are chosen: the icon rail draws them as buttons, and the expanded strip draws the
@@ -24,7 +23,6 @@ export type SectionId = 'controls' | 'panes' | 'worktree' | 'subagents' | 'statu
 const SECTION_COMPONENTS: Partial<Record<SectionId, LucideIcon>> = {
   worktree: FolderGit2,
   subagents: Bot,
-  status: FileText,
 };
 
 /** A section's icon, for the rail's buttons, the strip's headings and the rows under them. */

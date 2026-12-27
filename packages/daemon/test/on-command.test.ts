@@ -46,6 +46,21 @@ async function backgroundDaemon(backgroundPollMs = 200, scenario: 'background' |
   return { dataDir, daemon, client, recorder, zone, spawn, untilAgent };
 }
 
+/** Posts hook events as the agent `sessionId`, under a token put in the database: its `Bash` calls, unless the event says otherwise. */
+function hooksAs(daemon: Awaited<ReturnType<typeof backgroundDaemon>>['daemon'], dataDir: string, sessionId: string) {
+  const db = new DatabaseSync(daemonPaths(dataDir).database);
+  db.prepare('UPDATE sessions SET hook_token_sha256 = ? WHERE id = ?').run(hashToken('known'), sessionId);
+  db.close();
+  return async (fields: Record<string, unknown>) => {
+    const response = await fetch(`http://127.0.0.1:${daemon.hookPort}/hooks`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer known' },
+      body: JSON.stringify({ session_id: sessionId, tool_name: 'Bash', ...fields }),
+    });
+    expect(response.status).toBe(200);
+  };
+}
+
 /** A `ps` first on PATH for this test that fails while `broken` is set, or once, and is the machine's own otherwise. */
 function breakablePs() {
   const bin = tempDataDir();
@@ -155,23 +170,10 @@ describe('an agent on a command it left running in the background', () => {
     await untilAgent(agent.sessionId, (a) => a.state === 'on-command');
     await new Promise((resolve) => setTimeout(resolve, 600));
 
-    const db = new DatabaseSync(daemonPaths(dataDir).database);
-    db.prepare('UPDATE sessions SET hook_token_sha256 = ? WHERE id = ?').run(hashToken('known'), agent.sessionId);
-    db.close();
+    const post = hooksAs(daemon, dataDir, agent.sessionId);
     const mark = recorder.events.length;
     // A turn that takes up a command's report has no `UserPromptSubmit`.
-    const response = await fetch(`http://127.0.0.1:${daemon.hookPort}/hooks`, {
-      method: 'POST',
-      headers: { authorization: 'Bearer known' },
-      body: JSON.stringify({
-        hook_event_name: 'PreToolUse',
-        session_id: agent.sessionId,
-        tool_name: 'Bash',
-        tool_use_id: 'toolu_next',
-        tool_input: { command: 'pnpm dev', run_in_background: true },
-      }),
-    });
-    expect(response.status).toBe(200);
+    await post({ hook_event_name: 'PreToolUse', tool_use_id: 'toolu_next', tool_input: { command: 'pnpm dev', run_in_background: true } });
     await untilAgent(agent.sessionId, (a) => a.shells.some((each) => each.toolUseId === 'toolu_next'), mark);
     expect(new Set(statesOf(recorder.events.slice(mark), agent.sessionId))).toEqual(new Set(['running']));
   });
@@ -340,6 +342,60 @@ describe('an agent whose turn was cut short with a command it left running', () 
     await client.call('agent.interrupt', { sessionId: agent.sessionId });
     await expect(client.call('agent.pause', { sessionId: agent.sessionId })).rejects.toMatchObject(STILL_RUNS);
     await expectStillRan(agent);
+  }, 20_000);
+
+  /** A Claude agent interrupted with a command running, shown `on-command`, and hooks posted as its own. */
+  async function interruptedOnCommand() {
+    const setup = await backgroundDaemon(200, 'orchestrate', 60_000);
+    const { dataDir, daemon, client, recorder, spawn, untilAgent } = setup;
+    const agent = await spawn('claude', `Background, then work until interrupted: ${GATE_TO_END}`);
+    const { payload } = await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'PostToolUse');
+    const promptId = payload.prompt_id;
+    expect(promptId).toEqual(expect.any(String));
+    await client.call('agent.interrupt', { sessionId: agent.sessionId });
+    await untilAgent(agent.sessionId, (a) => a.state === 'on-command');
+    // Seen running by a read, not only named by its hooks.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect((await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.state).toBe('on-command');
+
+    const post = hooksAs(daemon, dataDir, agent.sessionId);
+    const nextCommand = (prompt: string, toolUseId: string) =>
+      post({ hook_event_name: 'PreToolUse', prompt_id: prompt, tool_use_id: toolUseId, tool_input: { command: 'pnpm dev', run_in_background: true } });
+    const state = async () => (await client.call('agent.list')).find((each) => each.sessionId === agent.sessionId)!.state;
+    return { ...setup, agent, promptId, post, nextCommand, state };
+  }
+
+  it("is running, never idle, when a turn that takes up a command's report opens on another after an interrupt", async () => {
+    const { recorder, untilAgent, agent, nextCommand } = await interruptedOnCommand();
+    const mark = recorder.events.length;
+    // Such a turn has no `UserPromptSubmit`, only a prompt id of its own.
+    await nextCommand('report', 'toolu_next');
+    await untilAgent(agent.sessionId, (a) => a.shells.some((each) => each.toolUseId === 'toolu_next'), mark);
+    expect(new Set(statesOf(recorder.events.slice(mark), agent.sessionId))).toEqual(new Set(['running']));
+  }, 20_000);
+
+  it("stays on its command when a hook of the interrupted turn lands late, in a turn that took up a report too", async () => {
+    const { client, recorder, agent, promptId, post, nextCommand, state } = await interruptedOnCommand();
+    const late = { hook_event_name: 'PostToolUse', prompt_id: promptId, tool_use_id: 'toolu_late', tool_input: { command: 'ls' }, tool_response: {} };
+    const mark = recorder.events.length;
+    await post(late);
+    expect(await state()).toBe('on-command');
+
+    await nextCommand('report', 'toolu_next');
+    expect(await state()).toBe('running');
+    await client.call('agent.interrupt', { sessionId: agent.sessionId });
+    const cut = recorder.events.length;
+    await post(late);
+    await post({ ...late, prompt_id: 'report' });
+    // Past a few reads of the process table: neither turn comes back.
+    await new Promise((resolve) => setTimeout(resolve, 600));
+    expect(await state()).toBe('on-command');
+    expect(statesOf(recorder.events.slice(mark, cut), agent.sessionId)).not.toContain('thinking');
+    expect(statesOf(recorder.events.slice(cut), agent.sessionId)).not.toContain('running');
+    expect(statesOf(recorder.events.slice(cut), agent.sessionId)).not.toContain('thinking');
+
+    await nextCommand('next report', 'toolu_third');
+    expect(await state()).toBe('running');
   }, 20_000);
 
   it('is paused with nothing running, its turn failed or interrupted', async () => {

@@ -4,7 +4,7 @@ import type { CreateShellTileParams, PaneLayout, ShellOwner, ShellPlace, SplitDi
 import type { Placement, Surface, WindowLayout } from '@agent-board/daemon/window-layout';
 import { SHELL_IPC } from '../preload/api';
 import { forwardEvents } from './broadcast';
-import { passthrough, passthroughVoid } from './passthrough';
+import { passthrough } from './passthrough';
 
 /** The shell tile IPC the preload's `shells` API calls. Every window hears every change, so tiles stay live. */
 export function registerShellIpc(daemon: DaemonLink): void {
@@ -21,11 +21,7 @@ export function registerShellIpc(daemon: DaemonLink): void {
   passthrough(daemon, SHELL_IPC.scripts, 'shell.scripts', (owner: ShellOwner) => ({ owner }));
   passthrough(daemon, SHELL_IPC.create, 'shell.create', (params: CreateShellTileParams) => params);
   passthrough(daemon, SHELL_IPC.move, 'shell.move', (shellId: string, move: TileMove) => ({ ...move, shellId }));
-  passthrough(daemon, SHELL_IPC.moveTab, 'shell.moveTab', (shellId: string, to: ShellPlace, order?: number | null) => ({
-    shellId,
-    to,
-    ...(order === undefined ? {} : { order }),
-  }));
+  passthrough(daemon, SHELL_IPC.moveTab, 'shell.moveTab', (shellId: string, to: ShellPlace, order?: number | null) => ({ shellId, to, order }));
   passthrough(daemon, SHELL_IPC.movePane, 'shell.movePane', (shellId: string, sessionId: string, to: ShellPlace, id?: string) => ({
     shellId,
     sessionId,
@@ -35,11 +31,7 @@ export function registerShellIpc(daemon: DaemonLink): void {
   passthrough(daemon, SHELL_IPC.returnPane, 'shell.returnPane', (shellId: string, sessionId: string, layout: PaneLayout) => ({ shellId, sessionId, layout }));
   passthrough(daemon, SHELL_IPC.windowLayout, 'shell.windowLayout', (owner: WindowOwner) => ({ owner }));
   passthrough(daemon, SHELL_IPC.unsplitTabs, 'shell.unsplitTabs', (owner: WindowOwner) => ({ owner }));
-  passthrough(daemon, SHELL_IPC.setWindowLayout, 'shell.setWindowLayout', (owner: WindowOwner, layout: WindowLayout, base?: WindowLayout | null) => ({
-    owner,
-    layout,
-    ...(base === undefined ? {} : { base }),
-  }));
+  passthrough(daemon, SHELL_IPC.setWindowLayout, 'shell.setWindowLayout', (owner: WindowOwner, layout: WindowLayout, base?: WindowLayout | null) => ({ owner, layout, base }));
   passthrough(
     daemon,
     SHELL_IPC.moveSurface,
@@ -65,5 +57,5 @@ export function registerShellIpc(daemon: DaemonLink): void {
   passthrough(daemon, SHELL_IPC.resumePane, 'shell.resumePane', (shellId: string, sessionId: string) => ({ shellId, sessionId }));
   passthrough(daemon, SHELL_IPC.setName, 'shell.setName', (shellId: string, name: string) => ({ shellId, name }));
   passthrough(daemon, SHELL_IPC.setPaneName, 'shell.setPaneName', (shellId: string, sessionId: string, name: string | null) => ({ shellId, sessionId, name }));
-  passthroughVoid(daemon, SHELL_IPC.delete, 'shell.delete', (shellId: string) => ({ shellId }));
+  passthrough(daemon, SHELL_IPC.delete, 'shell.delete', (shellId: string, undoable: boolean) => ({ shellId, undoable }));
 }

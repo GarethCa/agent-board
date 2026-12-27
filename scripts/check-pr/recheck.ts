@@ -4,6 +4,7 @@
  *
  *  - the static checks, always (the pre-flight, lint, typecheck, Markdown lint, knip);
  *  - what the record says failed: the failed test files and specs, or the whole step when a failure names no file;
+ *    for an e2e step cut off at a limit, the tests that failed or never ran, by file and line;
  *  - what changed since that commit, chosen as check:pr chooses for a PR (select.ts).
  *
  * Every other pass in the record is reused. A recheck is check:pr's subset, not the full gate, so it never writes the
@@ -24,6 +25,9 @@ const VISUAL_SPEC = /^apps\/desktop\/e2e\/visual\/[^/]+\.spec\.ts$/;
 /** The specs `playwright test --project app` runs; another project's spec (the perf benchmark) reruns the whole e2e step. */
 const APP_SPEC = /^[^/]+\.spec\.ts$/;
 const PERF_SPECS = ['board-perf.spec.ts'];
+
+/** The spec file of a `<spec file>:<line>` place. */
+const specOf = (place: string): string => place.replace(/:\d+$/, '');
 
 /** The nearest record on HEAD's first-parent line, HEAD's own tree first, with how many commits back it is. */
 export function findRecord(root: string, dir: string): { record: GateRecord; behind: number } | undefined {
@@ -75,6 +79,16 @@ export function recheckPlan(record: GateRecord, changed: Plan, changedFiles: rea
   const e2e = step('e2e');
   if (e2e.outcome === 'pass') {
     if (plan.e2e.length === 0 && !plan.e2eAll) reused.push('e2e');
+  } else if (e2e.unfinished !== undefined) {
+    const isPerf = (place: string): boolean => PERF_SPECS.includes(specOf(place));
+    if (e2e.unfinished.some(isPerf)) plan.perf = true;
+    if (!plan.e2eAll) {
+      // The lines are those of the record's tree: a spec changed since runs whole, as one the change selects does.
+      const whole = (spec: string): boolean => changed.e2e.includes(spec) || changedFiles.includes(`apps/desktop/e2e/${spec}`);
+      const places = e2e.unfinished.filter((place) => !isPerf(place)).map((place) => (whole(specOf(place)) ? specOf(place) : place));
+      plan.e2e = [...new Set([...plan.e2e, ...places])];
+    }
+    plan.reasons.push(`recheck: e2e, ${plan.e2eAll ? 'every app spec as the change needs, among them' : 'only'} the tests that failed or never ran before the run on ${short} was cut off, at ${e2e.unfinished.length} place(s)`);
   } else if (plan.e2eAll && e2e.failed !== undefined && e2e.failed.every((spec) => APP_SPEC.test(spec) && !PERF_SPECS.includes(spec))) {
     // The change runs every app spec, the failed ones among them.
     plan.reasons.push(`recheck: e2e, every app spec as the change needs, the ${e2e.failed.length} that failed on ${short} among them`);

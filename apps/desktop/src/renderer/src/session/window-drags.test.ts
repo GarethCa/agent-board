@@ -20,18 +20,14 @@ describe("what a window's tab drags as", () => {
     expect(surfaceDrag(known.get('session:agent:b')!, agent, { alone: false, canMove: true })).toEqual({ kind: 'surface', surface: known.get('session:agent:b')!, from: agent });
   });
 
-  it("is a PR tab as a surface, which moves and splits among the window's panes", () => {
-    const drag = surfaceDrag(known.get('pr:acme/app#41')!, agent, { alone: false, canMove: true });
-    expect(drag).toEqual({ kind: 'surface', surface: known.get('pr:acme/app#41')!, from: agent });
-    expect(draggedWithin(drag, agent, (key) => known.get(key))).toEqual({ kind: 'pr', repo: 'acme/app', number: 41 });
-    expect(draggedWithin(drag, { kind: 'agent', id: 'other' }, (key) => known.get(key))).toBeUndefined();
-  });
-
-  it("is a web tab as a surface, which moves and splits among the window's panes", () => {
-    const drag = surfaceDrag(known.get('web:w1')!, agent, { alone: false, canMove: true });
-    expect(drag).toEqual({ kind: 'surface', surface: known.get('web:w1')!, from: agent });
-    expect(draggedWithin(drag, agent, (key) => known.get(key))).toEqual({ kind: 'web', id: 'w1', url: 'http://localhost:5173/' });
-    expect(draggedWithin(drag, { kind: 'agent', id: 'other' }, (key) => known.get(key))).toBeUndefined();
+  it.each<[string, string, Surface]>([
+    ['PR', 'pr:acme/app#41', { kind: 'pr', repo: 'acme/app', number: 41 }],
+    ['web', 'web:w1', { kind: 'web', id: 'w1', url: 'http://localhost:5173/' }],
+  ])("is a %s tab as a surface, which moves and splits among the window's panes", (_, key, surface) => {
+    const drag = surfaceDrag(known.get(key)!, agent, { alone: false, canMove: true });
+    expect(drag).toEqual({ kind: 'surface', surface: known.get(key)!, from: agent });
+    expect(draggedWithin(drag, agent, (each) => known.get(each))).toEqual(surface);
+    expect(draggedWithin(drag, { kind: 'agent', id: 'other' }, (each) => known.get(each))).toBeUndefined();
   });
 
   it("is a shell tile alone in its window as the tile, to become another's tab, where the board can move it", () => {

@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
 import { agents, launch, sessionWindow, setClickOpens, spawnAgent, tile, windowKey, zones } from './agent-helpers.ts';
-import { test, browseForZone, pickFolderNext, removeDataDir, runDesign, tempDataDir } from './launch.ts';
+import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 // ⌘K and the app's other keys from anywhere, in every view an agent is open in, the focus in its terminal; and what
@@ -36,7 +36,7 @@ async function switcherFrom(page: Page, scope: string): Promise<void> {
   await expect.poll(() => terminalFocusedIn(page, scope)).toBe(true);
 }
 
-test("on the board ↵ flies to the tile picked and ⇧↵ opens its view; from the pop-up's terminal ⌘K and ⌘⇧P open, ↵ opens the agent picked in the pop-up's place, and a zone closes it onto the board", async () => {
+test("on the board ⇧↵ flies to the tile picked and ↵ opens its view; from the pop-up's terminal ⌘K and ⌘⇧P open, ↵ opens the agent picked in the pop-up's place, and a zone closes it onto the board", async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   // The app's own default, the pop-up.
@@ -53,11 +53,11 @@ test("on the board ↵ flies to the tile picked and ⇧↵ opens its view; from 
     const popup = window.getByTestId('agent-popup');
     const inPopUp = '[data-testid="agent-popup"]';
 
-    // On the board, ↵ flies to the tile picked and selects it; nothing opens.
+    // On the board, ⇧↵ flies to the tile picked and selects it; nothing opens.
     await window.keyboard.press(windowKey('k'));
-    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText('↵ show · ⇧↵ open');
+    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText('↵ open · ⇧↵ show');
     await window.keyboard.type('tidy');
-    await window.keyboard.press('Enter');
+    await window.keyboard.press('Shift+Enter');
     await expect(spotlight(window)).toHaveCount(0);
     await expect(window.locator('.react-flow__node.selected')).toContainText('Tidy the docs');
     await expect(popup).toHaveCount(0);
@@ -74,10 +74,10 @@ test("on the board ↵ flies to the tile picked and ⇧↵ opens its view; from 
     await window.mouse.wheel(0, 600);
     await expect.poll(zoneWhollyInView).toBe(false);
 
-    // ⇧↵ opens the view of the tile picked, another one selected, as a double-click on it does: here, its pop-up.
+    // ↵ opens the view of the tile picked, another one selected, as a double-click on it does: here, its pop-up.
     await window.keyboard.press(windowKey('k'));
     await window.keyboard.type('databa');
-    await window.keyboard.press('Shift+Enter');
+    await window.keyboard.press('Enter');
     await expect(spotlight(window)).toHaveCount(0);
     await expect(popup).toHaveAttribute('data-session-id', idOf('Pick a database'));
     await focusTerminal(window, inPopUp);
@@ -139,17 +139,15 @@ test("⌘K opens from the terminal of every other view an agent is open in: the 
     await expect(window.getByTestId('expanded-tile')).toHaveCount(1);
     await focusTerminal(window, '.expanded-tile');
     await switcherFrom(window, '.expanded-tile');
-    await window.getByTestId('expanded-tile').getByRole('button', { name: 'Collapse', exact: true }).click();
+    await window.getByTestId('expanded-tile').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(window.getByTestId('expanded-tile')).toHaveCount(0);
 
     await setClickOpens(window, 'Session window');
     await agentTile(window, 'Pick a database').dblclick();
     await expect(sessionWindow(window).getByRole('heading')).toHaveText('Pick a database');
-    if (runDesign() === 'simplified') await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Terminal' }).click();
     await focusTerminal(window, '[data-testid="session-window"]');
     await switcherFrom(window, '[data-testid="session-window"]');
-    // Classic's Close, the Simplified header's Done.
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(sessionWindow(window)).toHaveCount(0);
 
     // A huddle's tile switched to its terminal from its ⋯ is its chat's terminal, in place.

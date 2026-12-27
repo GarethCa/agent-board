@@ -1,7 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import { QUEUE_LATER, type HistoryVersion, type QueueJob } from '@agent-board/daemon/protocol';
 import type { NeedsYouEntry } from '../../../../shared/needs-you';
-import { chipText, fullAction, fullGroups, fullKey, groupCount, headCount, headingText, jobsMark, refocuser, refocusStep, lookPlace, nextRow, NO_FILTER, rowBy, rowsOf, sendAction, shownGroups, standing, whoWhen, type SentAction, type SentActs } from './queue-full';
+import { chipText, fullAction, fullGroups, fullKey, groupCount, headCount, headingText, jobsMark, refocuser, lookPlace, nextRow, NO_FILTER, rowBy, rowsOf, sendAction, shownGroups, standing, whoWhen, type SentAction, type SentActs } from './queue-full';
 
 const NOW = new Date(2026, 10, 5, 15, 0);
 const at = (hour: number, day = 5) => new Date(2026, 10, day, hour).toISOString();
@@ -115,31 +115,7 @@ describe('standing', () => {
   });
 });
 
-describe('refocusStep', () => {
-  const before = jobsMark([job('a'), job('b')]);
-  const raised = jobsMark([job('b', { updatedAt: at(10) }), job('a')]);
-  const lowered = jobsMark([job('b'), job('a', { updatedAt: at(10) })]);
-
-  it('does nothing when no move asked for the focus', () => {
-    expect(refocusStep(null, before, true)).toEqual({ focus: false, asked: null });
-  });
-
-  it('gives the focus back to the row picked when the move lost it, and clears', () => {
-    expect(refocusStep(before, raised, true)).toEqual({ focus: true, asked: null });
-  });
-
-  it('waits while the jobs are as they were when the move was asked for', () => {
-    expect(refocusStep(before, before, false)).toEqual({ focus: false, asked: before });
-  });
-
-  it('clears once a move up or down has come in with the focus kept, so a later redraw never takes it', () => {
-    for (const after of [raised, lowered]) {
-      const step = refocusStep(before, after, false);
-      expect(step).toEqual({ focus: false, asked: null });
-      expect(refocusStep(step.asked, after, true)).toEqual({ focus: false, asked: null });
-    }
-  });
-
+describe('jobsMark', () => {
   it('marks the jobs by their order and their last change', () => {
     expect(jobsMark([job('a'), job('b')])).not.toBe(jobsMark([job('b'), job('a')]));
     expect(jobsMark([job('a')])).not.toBe(jobsMark([job('a', { updatedAt: at(10) })]));

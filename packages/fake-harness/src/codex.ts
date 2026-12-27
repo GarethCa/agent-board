@@ -109,9 +109,12 @@ export function codexInvocation(argv: string[], env: NodeJS.ProcessEnv, processC
   };
 }
 
-/** The reasoning effort a `model_reasoning_effort` override sets, the last one winning, as Codex reads them. */
+/** What the overrides set `name` to, the last one winning, as Codex reads them. */
+const lastOverride = (overrides: [string, unknown][], name: string): unknown => overrides.findLast(([key]) => key === name)?.[1];
+
+/** The reasoning effort a `model_reasoning_effort` override sets. */
 function effortOverride(overrides: [string, unknown][]): string | undefined {
-  const effort = overrides.findLast(([key]) => key === 'model_reasoning_effort')?.[1];
+  const effort = lastOverride(overrides, 'model_reasoning_effort');
   return typeof effort === 'string' ? effort : undefined;
 }
 
@@ -149,7 +152,7 @@ function configOverrideHooks(overrides: [string, unknown][]): HooksConfig {
  * `exclude` matches (case-insensitive globs, `*` and `?`).
  */
 function shellEnvironment(env: NodeJS.ProcessEnv, overrides: [string, unknown][]): NodeJS.ProcessEnv {
-  const setting = (name: string) => overrides.filter(([key]) => key === `shell_environment_policy.${name}`).at(-1)?.[1];
+  const setting = (name: string) => lastOverride(overrides, `shell_environment_policy.${name}`);
   const exclude = setting('exclude') ?? [];
   if (!Array.isArray(exclude)) throw new ConfigError('shell_environment_policy.exclude: expected an array of patterns');
   const patterns = exclude.map((glob) => new RegExp(`^${String(glob).replace(/[.+^${}()|[\]\\]/g, '\\$&').replaceAll('*', '.*').replaceAll('?', '.')}$`, 'i'));
@@ -186,7 +189,7 @@ class CodexRollout implements Transcript {
   private readonly execCalls = new Set<string>();
 
   /** A resumed session carries on in the rollout it resumes; throws if there is none. */
-  constructor(codexHome: string, sessionId: string, cwd: string, model: string, resume: boolean, rateLimits: () => Record<string, unknown> | undefined, approvalsReviewer = 'user') {
+  constructor(codexHome: string, sessionId: string, cwd: string, model: string, resume: boolean, rateLimits: () => Record<string, unknown> | undefined, approvalsReviewer: string) {
     this.codexHome = codexHome;
     this.cwd = cwd;
     this.model = model;

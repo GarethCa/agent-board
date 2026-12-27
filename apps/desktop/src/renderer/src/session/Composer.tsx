@@ -1,16 +1,16 @@
-import { useEffect, useRef, useState, type ChangeEvent, type ClipboardEvent, type KeyboardEvent, type MouseEvent } from 'react';
-import type { Agent } from '@agent-board/daemon/protocol';
+import { useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
 import { ArrowUp, Plus } from 'lucide-react';
-import { Button, ErrorText, IconButton, Kbd, Menu, Textarea } from '../ui';
-import { useSimplified } from '../design';
-import { ipcErrorMessage } from '../../../shared/errors';
+import type { Agent } from '@agent-board/daemon/protocol';
+import { ErrorText, IconButton, Kbd, Spinner, Textarea } from '../ui';
+import { AttachmentRow } from './AttachmentRow';
+import { attachmentsWait, attachmentTools, createAttachments, filesIn, pastedFiles } from './attachments';
 import { agentAtWork } from './chat';
-import { composerBlock, composerPlaceholder, wakesAtText } from './composer-block';
-import { WAKE_ANYWAY_WHERE, wakeBusyText } from '../board/paused';
-import { composerExtras } from './composer-extras';
-import { composerKey, insertAt, keepPastedImages, pastedImages } from './composer-input';
+import { composerBlock, wakesAtText } from './composer-block';
+import { composerKey } from './composer-input';
 import { keyText } from '../keys/registry';
 import type { ChatStyle } from './chat-style';
+import { sendFromBox } from './send-from-box';
+import { recordSending } from './sent-attachments';
 import { sentMessages } from './sent-messages';
 
 interface ComposerProps {
@@ -21,7 +21,7 @@ interface ComposerProps {
   focusRequest?: number;
   /** The chat colours the composer is drawn in, where they are the user's choice (an agent's window), not the app's. */
   chatTheme?: string;
-  /** The chat's look, where it sits under a chat and is drawn as part of it. The Simplified design draws its own box, lined up with the look's words. */
+  /** The chat's look, where it sits under a chat and is drawn as part of it. */
   look?: ChatStyle;
   /** It sits under a split's panes, so it runs the width of them all rather than keep to the chat's column. */
   acrossPanes?: boolean;
@@ -30,22 +30,20 @@ interface ComposerProps {
 /**
  * Sends the agent a message, as the needs-you inbox answers it: typed at its prompt and submitted. It shows in the
  * chat at once, saying how it is getting on, until the transcript has it; a failure shows there, to retry. Enter sends;
- * Shift+Enter or Option+Enter make a new line, as in its terminal, and the lines reach it as one message. A pasted
- * image is kept where the agent can read it and its path put in the message, which is then pasted, as a terminal
- * pastes a dropped file. Under the Simplified design (docs/adr/0022-simplified-design.md) a "+" menu at the field's start
- * holds the extras: attaching an image, and the commands worth naming, which it types for the user to send.
+ * Shift+Enter or Option+Enter make a new line, as in its terminal, and the lines reach it as one message. Images and
+ * files picked with the +, pasted or dropped show above the words until they go: an image is kept where the agent can
+ * read it, any other file stays where it is, and their paths follow the words, pasted as a terminal pastes a dropped
+ * file.
  */
 export function Composer({ agent, placeholder, focusRequest, chatTheme, look, acrossPanes = false }: ComposerProps) {
   const [text, setText] = useState('');
-  const [images, setImages] = useState<string[]>([]);
-  const [pasting, setPasting] = useState(false);
-  const [pasteError, setPasteError] = useState<string>();
+  const [store] = useState(() => createAttachments(attachmentTools));
+  const attachments = useSyncExternalStore(store.subscribe, store.get, store.get);
+  const [wakeError, setWakeError] = useState<string>();
+  /** Files are being dragged over the box. */
+  const [over, setOver] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
-  // Set by a command typed from the menu: the menu then leaves focus in the field, not on its button.
-  const focusField = useRef(false);
-  const simplified = useSimplified();
-  const Field = simplified ? 'div' : 'label';
   const blocked = composerBlock(agent);
   // A done or exited agent takes a message too: sending wakes it (as Wake does), and the message waits until it is up.
   const wakes = blocked?.action === 'restart';
@@ -55,72 +53,64 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme, look, ac
   useEffect(() => {
     if (focusRequest !== undefined && focusRequest > 0) field.current?.focus();
   }, [focusRequest]);
-  const send = () => {
-    if (text.trim() === '' || closed || pasting || waking) return;
-    if (wakes) return void wakeAndSend();
-    void sentMessages.send(agent.sessionId, text, images, agentAtWork(agent));
-    setText('');
-    setImages([]);
-  };
-  /** Starts an ended agent again in its conversation, then sends it the message; a shell running something keeps both. */
-  const wakeAndSend = async () => {
-    setWaking(true);
-    setPasteError(undefined);
-    try {
-      const woke = await window.agentBoard.agents.restart(agent.sessionId, false);
-      if (woke.status === 'busy') return setPasteError(`${wakeBusyText(woke.message)} ${WAKE_ANYWAY_WHERE}`);
-      void sentMessages.send(agent.sessionId, text, images, false);
-      setText('');
-      setImages([]);
-    } catch (error) {
-      setPasteError(`Could not wake it: ${ipcErrorMessage(error)}`);
-    } finally {
-      setWaking(false);
-    }
+  /** Why the message can't go now, for the greyed Send to say. */
+  const waits = waking ? 'Waking the agent…' : (attachmentsWait(attachments) ?? (text.trim() === '' && attachments.length === 0 ? 'Write a message first' : undefined));
+  /** Sends what the box holds now, waking an ended agent first; anything typed or attached since stays. */
+  const send = async () => {
+    if (closed || waits !== undefined) return;
+    const { sessionId } = agent;
+    const midTurn = !wakes && agentAtWork(agent);
+    setWaking(wakes);
+    setWakeError(undefined);
+    const problem = await sendFromBox(text, attachments, {
+      wake: wakes ? () => window.agentBoard.agents.restart(sessionId, false) : undefined,
+      attached: store.get,
+      send: (message, paths, shown) => void recordSending(sessionId, shown, (kept) => sentMessages.send(sessionId, message, paths, midTurn, kept)),
+      taken: (gone) => {
+        setText((now) => (now === text ? '' : now));
+        store.remove(gone.map((each) => each.id));
+      },
+    });
+    setWaking(false);
+    setWakeError(problem);
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
     const action = composerKey(event.nativeEvent);
     if (action === undefined) return;
     event.preventDefault();
-    if (action === 'send') return send();
+    if (action === 'send') return void send();
     const box = event.currentTarget;
     box.setRangeText('\n', box.selectionStart, box.selectionEnd, 'end');
     setText(box.value);
   };
-  /** Keeps `files`' images where the agent can read them and puts their paths in the message, at the caret. */
-  const keepImages = (files: File[]) => {
-    setPasting(true);
-    setPasteError(undefined);
-    void keepPastedImages(files)
-      .then((paths) => {
-        // Where the caret is now: the user may have typed on while the image was kept.
-        const box = field.current;
-        if (box === null) return;
-        const placed = insertAt(box.value, box.selectionStart, box.selectionEnd, paths.join(' '));
-        setText(placed.text);
-        setImages((current) => [...current, ...paths]);
-        requestAnimationFrame(() => field.current?.setSelectionRange(placed.caret, placed.caret));
-      })
-      .catch((problem: unknown) => setPasteError(`could not paste the image: ${ipcErrorMessage(problem)}`))
-      .finally(() => setPasting(false));
-  };
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
-    const files = pastedImages(event.clipboardData);
+    const files = pastedFiles(event.clipboardData, attachmentTools.pathOf);
     if (files.length === 0) return;
     event.preventDefault();
-    keepImages(files);
+    store.add(files);
   };
-  const onPicked = (event: ChangeEvent<HTMLInputElement>) => {
-    const picked = [...(event.target.files ?? [])];
-    const files = picked.filter((file) => file.type.startsWith('image/'));
-    // Cleared so picking the same file again still changes the input.
-    event.target.value = '';
-    if (files.length > 0) keepImages(files);
-    else if (picked.length > 0) setPasteError('only images can be attached');
+  /**
+   * Files dragged over the box are its own, so the board, a sheet or a terminal behind it never takes them and the
+   * window never opens them; a box that can't take a message refuses them.
+   */
+  const onDrag = (event: DragEvent<HTMLFormElement>) => {
+    if (!event.dataTransfer.types.includes('Files')) return;
+    event.preventDefault();
+    event.stopPropagation();
+    event.dataTransfer.dropEffect = closed ? 'none' : 'copy';
+    setOver(event.type !== 'drop');
+    if (event.type !== 'drop' || closed) return;
+    store.add(filesIn(event.dataTransfer));
+    field.current?.focus();
   };
-  const typeCommand = (command: string) => {
-    setText(command);
-    focusField.current = true;
+  // Each takes away the button pressed, so the keyboard goes to the field.
+  const remove = (id: number) => {
+    store.remove([id]);
+    field.current?.focus();
+  };
+  const retry = (id: number) => {
+    store.retry(id);
+    field.current?.focus();
   };
   return (
     <form
@@ -128,74 +118,75 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme, look, ac
       data-chat-theme={chatTheme}
       data-chat-look={look}
       data-across-panes={acrossPanes || undefined}
+      onDragEnter={onDrag}
+      onDragOver={onDrag}
+      onDrop={onDrag}
+      onDragLeave={(event) => {
+        if (!event.currentTarget.contains(event.relatedTarget as Node | null)) setOver(false);
+      }}
       onSubmit={(event) => {
         event.preventDefault();
-        send();
+        void send();
       }}
     >
-      <Field
-        className="composer-field"
-        // Under the Simplified design the field is no label (its first control would be the "+"): a press on its padding focuses the text.
-        {...(simplified && {
-          onMouseDown: (event: MouseEvent<HTMLElement>) => {
-            if (event.target !== event.currentTarget) return;
-            event.preventDefault();
-            field.current?.focus();
-          },
-        })}
-      >
-        {simplified ? (
-          <>
-            <Menu
-              align="start"
-              side="top"
-              onCloseFocus={(event) => {
-                if (!focusField.current) return;
-                focusField.current = false;
-                event.preventDefault();
-                const box = field.current;
-                box?.focus();
-                box?.setSelectionRange(box.value.length, box.value.length);
-              }}
-              entries={composerExtras({ onAttach: () => picker.current?.click(), onCommand: typeCommand, draft: text })}
-            >
-              <IconButton className="composer-plus" icon={<Plus />} aria-label="Add to the message" data-testid="composer-plus" disabled={closed} />
-            </Menu>
-            <input ref={picker} type="file" accept="image/*" multiple hidden data-testid="composer-attach" onChange={onPicked} />
-          </>
-        ) : (
-          <span className="composer-prompt" aria-hidden>
-            &gt;
-          </span>
-        )}
-        <Textarea
-          ref={field}
-          className="composer-input"
-          aria-label="Message to the agent"
-          placeholder={simplified ? composerPlaceholder(agent, placeholder) : (blocked?.reason ?? wakesAtText(agent) ?? placeholder ?? `Message ${agent.name}…`)}
-          rows={1}
-          value={text}
-          disabled={closed}
-          onChange={(event) => setText(event.target.value)}
-          onKeyDown={onKeyDown}
-          onPaste={onPaste}
-        />
-        {!closed &&
-          (simplified ? (
-            <IconButton type="submit" className="composer-send" variant="primary" icon={<ArrowUp />} aria-label="Send" tooltip={keyText('window.send')} loading={pasting || waking} disabled={text.trim() === ''} />
-          ) : (
-            <Button type="submit" className="composer-send" size="sm" variant="primary" loading={pasting || waking} disabled={text.trim() === ''}>
-              Send
-              <Kbd className="composer-key">{keyText('window.send')}</Kbd>
-            </Button>
-          ))}
-      </Field>
-      {!closed && !simplified && (
-        <p className="composer-hint">
-          <Kbd>{keyText('window.newLine')}</Kbd> new line · paste an image to attach it
-        </p>
-      )}
-      {pasteError && <ErrorText className="composer-error">{pasteError}</ErrorText>}
+      <div className="composer-field" data-over={(over && !closed) || undefined}>
+        <AttachmentRow attachments={attachments} onRemove={remove} onRetry={retry} />
+        <div className="composer-row">
+          {!closed && (
+            <>
+              <input
+                ref={picker}
+                type="file"
+                multiple
+                hidden
+                data-testid="composer-files"
+                onChange={(event) => {
+                  store.add([...(event.target.files ?? [])].map((file) => ({ file })));
+                  // Empty again, so that picking the same file later is a change too.
+                  event.target.value = '';
+                  field.current?.focus();
+                }}
+              />
+              <IconButton className="composer-act composer-add" icon={<Plus />} aria-label="Add images or files" tooltip="Add images or files" onClick={() => picker.current?.click()} />
+            </>
+          )}
+          <Textarea
+            ref={field}
+            className="composer-input"
+            aria-label="Message to the agent"
+            placeholder={blocked?.reason ?? wakesAtText(agent) ?? placeholder ?? `Message ${agent.name}…`}
+            rows={1}
+            value={text}
+            disabled={closed}
+            onChange={(event) => setText(event.target.value)}
+            onKeyDown={onKeyDown}
+            onPaste={onPaste}
+          />
+          {!closed && (
+            <IconButton
+              type="submit"
+              className="composer-act composer-send"
+              variant="primary"
+              icon={waking ? <Spinner /> : <ArrowUp />}
+              aria-label="Send"
+              aria-busy={waking || undefined}
+              // Not `disabled`, which would keep its tooltip from saying why.
+              aria-disabled={waits !== undefined || undefined}
+              tooltip={
+                waits ?? (
+                  <>
+                    Send
+                    <Kbd>{keyText('window.send')}</Kbd>
+                    New line
+                    <Kbd>{keyText('window.newLine')}</Kbd>
+                  </>
+                )
+              }
+            />
+          )}
+        </div>
+      </div>
+      {wakeError && <ErrorText className="composer-error">{wakeError}</ErrorText>}
     </form>
   );
 }

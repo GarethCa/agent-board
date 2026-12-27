@@ -1,21 +1,25 @@
-import { expect } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import { launch } from './agent-helpers.ts';
 import { addEmptyZone, test, tempDataDir, removeDataDir } from './launch.ts';
 
 // The board menu keeps Agents and shells closed behind its heading until it is opened, and Settings last.
 
+const boardMenu = (window: Page) => window.getByRole('dialog', { name: 'Board menu' });
+
+/** Opens the board menu, unless it is open already. */
+async function openMenu(window: Page): Promise<void> {
+  if (!(await boardMenu(window).isVisible())) await window.getByRole('button', { name: 'Board menu' }).click();
+  await expect(boardMenu(window)).toBeVisible();
+}
+
 test('the board menu starts with Agents and shells closed, search opens it, and the choice is remembered', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, {});
   try {
-    const menu = window.getByRole('dialog', { name: 'Board menu' });
+    const menu = boardMenu(window);
     const fold = menu.getByRole('button', { name: /^Agents and shells/ });
-    const open = async () => {
-      if (!(await menu.isVisible())) await window.getByRole('button', { name: 'Board menu' }).click();
-      await expect(menu).toBeVisible();
-    };
-    await open();
-    await expect(fold).toHaveText(/Agents and shells \(0\)/);
+    await openMenu(window);
+    await expect(fold).toHaveText(/^Agents and shells\s*None$/);
     await expect(fold).toHaveAttribute('aria-expanded', 'false');
     await expect(menu.getByText('Nothing running')).toHaveCount(0);
 
@@ -36,7 +40,7 @@ test('the board menu starts with Agents and shells closed, search opens it, and 
     await expect(fold).toHaveAttribute('aria-expanded', 'true');
     await window.keyboard.press('Escape');
     await expect(menu).toBeHidden();
-    await open();
+    await openMenu(window);
     await expect(fold).toHaveAttribute('aria-expanded', 'true');
 
     // Zones is the one section open on first use; Help and Quick settings start folded.
@@ -51,7 +55,7 @@ test('the board menu starts with Agents and shells closed, search opens it, and 
     await help.click();
     await window.keyboard.press('Escape');
     await expect(menu).toBeHidden();
-    await open();
+    await openMenu(window);
     await expect(zones).toHaveAttribute('aria-expanded', 'false');
     await expect(help).toHaveAttribute('aria-expanded', 'true');
     await expect(menu.getByRole('button', { name: 'Quick settings' })).toHaveAttribute('aria-expanded', 'false');
@@ -74,14 +78,10 @@ test('a search opens a folded Zones only while a zone matches, and never changes
   const { app, window } = await launch(dataDir, {});
   try {
     await addEmptyZone(window, 'alpha');
-    const menu = window.getByRole('dialog', { name: 'Board menu' });
+    const menu = boardMenu(window);
     const zones = menu.getByRole('button', { name: /^Zones/ });
     const search = menu.getByRole('searchbox', { name: 'Search boards, zones, agents' });
-    const open = async () => {
-      if (!(await menu.isVisible())) await window.getByRole('button', { name: 'Board menu' }).click();
-      await expect(menu).toBeVisible();
-    };
-    await open();
+    await openMenu(window);
     await zones.click();
     await expect(zones).toHaveAttribute('aria-expanded', 'false');
 
@@ -94,7 +94,7 @@ test('a search opens a folded Zones only while a zone matches, and never changes
     await expect(zones).toHaveAttribute('aria-expanded', 'false');
     await window.keyboard.press('Escape');
     await expect(menu).toBeHidden();
-    await open();
+    await openMenu(window);
     await expect(zones).toHaveAttribute('aria-expanded', 'false');
 
     // A search that matches no zone leaves it folded.

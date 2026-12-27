@@ -9,9 +9,7 @@ import { permissionSentence } from '../../../shared/permission-sentence';
 import { visibleText } from '../../../shared/visible-text';
 import { doing } from './run-summary';
 
-const WAITING = 'Waiting for you';
-
-export interface LiveProps {
+interface LiveProps {
   agent: Agent;
   live: LiveState;
   onOpenPlan?(): void;
@@ -35,27 +33,6 @@ export function ChatPrompt({ agent, live, onOpenPlan, onShowTerminal }: LiveProp
       {why !== undefined && <p className="chat-prompt-detail">{why}</p>}
       <LiveActions agent={agent} live={live} onOpenPlan={onOpenPlan} onShowTerminal={onShowTerminal} roomy />
     </section>
-  );
-}
-
-/** A prompt the pane under the chat has the answers to: the chat says only that its agent waits. */
-export function ChatAsksBelow({ live }: { live: LiveState }) {
-  return (
-    <p className="chat-doing" data-live={live.kind} data-testid="chat-live">
-      <LiveGlyph line={liveLine(live)} />
-      <span className="chat-doing-said">
-        <AnswerBelow />
-      </span>
-    </p>
-  );
-}
-
-/** What a chat says of a prompt the pane under it has the answers to. */
-export function AnswerBelow() {
-  return (
-    <>
-      <b>{WAITING}</b> to answer below
-    </>
   );
 }
 

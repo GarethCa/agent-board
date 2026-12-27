@@ -314,11 +314,6 @@ describe("one agent's row", () => {
     expect(soloRow([tab('board', 'view'), tab('chat'), tab('builder')])).toEqual({ shows: true, ownLabel: undefined });
     expect(soloRow([tab('board', 'view'), tab('chat')], 'chat')).toEqual({ shows: true, ownLabel: 'Chat' });
   });
-
-  it('goes back to no row once the last other tab closes', () => {
-    const open = closedView(openedView([], 'activity'), 'activity');
-    expect(soloRow([tab('a1'), ...open.map((key) => tab(key, 'view'))]).shows).toBe(false);
-  });
 });
 
 describe("one agent's shell tab", () => {

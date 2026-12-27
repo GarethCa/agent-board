@@ -8,7 +8,7 @@ import { prefabDraftOfLink } from '@agent-board/daemon/protocol';
 import type { Nodes as MdastNodes, PhrasingContent, Root as MdastRoot } from 'mdast';
 import { remarkFindings } from '../doc/remark-findings';
 import { FindingsTools } from '../doc/FindingsTools';
-import { ChatCode } from './ChatCode';
+import { ChatCode, fenceLanguage } from './ChatCode';
 import { ChatTable } from './ChatTable';
 import { highlighted } from './highlight';
 
@@ -19,20 +19,13 @@ function rehypeHighlight() {
       for (const child of node.children) {
         if (child.type !== 'element') continue;
         const code = child.tagName === 'pre' ? child.children.find((inner): inner is Element => inner.type === 'element' && inner.tagName === 'code') : undefined;
-        const language = code && languageOf(code);
+        const language = fenceLanguage(code);
         if (code && language !== undefined) code.children = highlighted(language, toText(code, { whitespace: 'pre' })) ?? code.children;
         else visit(child);
       }
     };
     visit(tree);
   };
-}
-
-/** The language a code element's `language-*` class names. */
-function languageOf(code: Element): string | undefined {
-  const classes = code.properties.className;
-  const named = Array.isArray(classes) ? classes.find((name) => String(name).startsWith('language-')) : undefined;
-  return named === undefined ? undefined : String(named).slice('language-'.length);
 }
 
 interface MarkdownProps {

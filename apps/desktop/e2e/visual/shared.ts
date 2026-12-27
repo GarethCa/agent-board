@@ -1,12 +1,9 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { agentNoteSize } from '@agent-board/daemon/agent-notes';
-import { MIN_AGENT_NOTE_SIZE } from '@agent-board/daemon/protocol';
-import { existsSync, rmSync } from 'node:fs';
+import { existsSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, launch, listFinishedTurns, spawnAgent, tile, TURN_MS, zones } from '../agent-helpers.ts';
-import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone, type LaunchOptions } from '../launch.ts';
-import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinNow, pinRandomText, settle } from '../render.ts';
-import { scratch } from '../scratch.ts';
+import { launch, listFinishedTurns, TURN_MS } from '../agent-helpers.ts';
+import { test } from '../launch.ts';
+import { ignorePointer, RENDER_ARGS, RENDER_ENV, settle, VIEWPORT } from '../render.ts';
 import { openSettings } from '../settings-helpers.ts';
 import { untilStill, viewTransform, withDaemon } from '../board-helpers.ts';
 
@@ -18,6 +15,14 @@ import { untilStill, viewTransform, withDaemon } from '../board-helpers.ts';
 
 /** Tight: a recoloured PR chip is a few hundred pixels. Shots are stable to the pixel run to run. */
 export const SHOT = { maxDiffPixels: 100, animations: 'disabled' as const, caret: 'hide' as const };
+
+/** Takes `target`'s picture once `page` is still, with nothing hovered, then gives the pointer back. */
+export async function shootAtRest(page: Page, target: Locator, name: string, options: { mask?: Locator[] } = {}): Promise<void> {
+  const restorePointer = await ignorePointer(page);
+  await settle(page);
+  await expect.soft(target).toHaveScreenshot(name, { ...SHOT, ...options });
+  await restorePointer();
+}
 
 /**
  * The Settings groups that only some builds have: a requires block cuts them where their feature is left out. Every
@@ -158,11 +163,6 @@ export async function pinChatTimes(page: Page) {
       if (node.parentElement?.closest('.chat-frame') == null) continue;
       node.data = node.data.replace(/\b(?:\d+h )?(?:\d+m )?\d+(?:\.\d)?s\b/g, '4.1s');
     }
-    // The clock times down the side of the Simplified design's Timeline rail: each turn's first, as a run that crosses a
-    // minute shows another (the time column keeps its width without them).
-    for (const turn of document.querySelectorAll('[data-testid="timeline-turn"]')) {
-      turn.querySelectorAll('[data-testid="timeline-time"]').forEach((time, index) => (time.textContent = index === 0 ? '9:14' : ''));
-    }
   });
 }
 
@@ -195,9 +195,9 @@ export const THEMES = [
 /** The whole gallery starts over in 1.5 s, but in more than a step's 5 s when the app's own tests run beside these. */
 const GALLERY_MS = 20_000;
 
-/** Launches on the gallery (`#gallery`, or the page `hash`) in `theme`, a theme of `scheme`'s mode, and in `options`' design, with `env` on top. */
-export async function launchGallery(dataDir: string, theme: string, scheme: 'light' | 'dark' = theme === 'dark' ? 'dark' : 'light', options: LaunchOptions = {}, hash = '#gallery', env: Record<string, string> = {}) {
-  const launched = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, ...env }, RENDER_ARGS, options);
+/** Launches on the gallery (`#gallery`, or the page `hash`) in `theme`, a theme of `scheme`'s mode, with `env` on top. */
+export async function launchGallery(dataDir: string, theme: string, scheme: 'light' | 'dark' = theme === 'dark' ? 'dark' : 'light', hash = '#gallery', env: Record<string, string> = {}) {
+  const launched = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, ...env }, RENDER_ARGS);
   await listFinishedTurns(launched.window);
   const { window } = launched;
   await window.setViewportSize(VIEWPORT);
@@ -227,100 +227,6 @@ export async function showSection(window: Page, section: string) {
   await window.evaluate(() => new Promise((drawn) => requestAnimationFrame(() => requestAnimationFrame(drawn))));
 }
 
-/** The text of the Simplified shot's note with a line budget. */
-const BUDGETED_TEXT = '**ENG-199 · round 2 of 3**\n\n- Implementer: fixing findings, `2 of 3` done\n- Reviewer: idle until `R2` arrives\n- Then the gate, and I merge **#185**';
-
-/** The Simplified design's agent notes: bubbles from their agents' faces, one cut to its line budget, one with no author, beside a sticky and a waiting agent tile, one with long markdown. */
-export async function shootSimplifiedNotes(appearanceTheme: string, scheme: 'light' | 'dark', shot: string) {
-  const { dir, repo, env } = scratch('waiting');
-  const dataDir = tempDataDir();
-  const { app, window } = await launch(
-    dataDir,
-    { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: appearanceTheme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' },
-    RENDER_ARGS,
-    { design: 'simplified' },
-  );
-  await listFinishedTurns(window);
-  try {
-    await window.setViewportSize(VIEWPORT);
-    await window.emulateMedia({ colorScheme: scheme });
-    await expect(window.locator('html')).toHaveAttribute('data-design', 'simplified');
-    await expect.poll(() => window.evaluate(() => document.documentElement.dataset.theme)).toBe(appearanceTheme);
-    await pinFonts(window);
-    await pinNow(window);
-    await pickFolderNext(app, repo);
-    await browseForZone(window);
-    await spawnAgent(window, 'monorepo', 'Master Orchestrator');
-    await expect(tile(window)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
-    const [lead] = await agents(window);
-    const [zone] = await zones(window);
-    await window.evaluate(
-      async ({ zoneId, sessionId, budgetedText, budgetedHeight }) => {
-        const board = globalThis.window.agentBoard;
-        const agent = { sessionId, name: 'Master Orchestrator', harness: 'claude', role: 'orchestrator' };
-        // A time of its own, in the render's UTC, so the shot doesn't change with the clock.
-        const writtenAt = '2026-10-15T14:02:00.000Z';
-        await board.agents.move(sessionId, { zoneId, x: 330, y: 330 });
-        await board.items.create({ kind: 'sticky', zoneId, x: 30, y: 40, width: 200, height: 170, data: { text: 'ask reviewer to check the flaky retry test before merge!', color: '#fff3a3' } });
-        await board.items.create({
-          kind: 'agent-note',
-          zoneId,
-          x: 270,
-          y: 40,
-          width: 272,
-          // Given a line budget, and as tall as the daemon makes it for those lines: its text fades into a chip that counts the lines past it.
-          height: budgetedHeight,
-          data: { text: budgetedText, agent, about: sessionId, writtenAt, editedByUser: true, lines: 3 },
-        });
-        await board.items.create({
-          kind: 'agent-note',
-          zoneId,
-          x: 580,
-          y: 40,
-          width: 272,
-          height: 200,
-          // Sized by the user, shorter than its text: it scrolls inside the card and says there is more.
-          data: {
-            text: '**3 risks, 1 gap**\n\n1. Orders writes Postgres, then the queue: use an *outbox*.\n2. Cache tokens at the gateway.\n3. Retries on the payment call are not idempotent.\n4. Sessions are never revoked.\n5. Logs carry the card number.\n\n**Gap:** no load test for the checkout path.',
-            agent,
-            writtenAt,
-            editedByUser: false,
-            asked: "What's risky here?",
-            userSized: true,
-          },
-        });
-        // No known author: its first line reads just Note.
-        await board.items.create({
-          kind: 'agent-note',
-          zoneId,
-          x: 30,
-          y: 240,
-          width: 240,
-          height: 100,
-          data: { text: 'Nobody signed this one.', agent: { sessionId: '', name: '', harness: 'claude', role: null }, writtenAt, editedByUser: false },
-        });
-      },
-      { zoneId: zone!.id, sessionId: lead!.sessionId, budgetedText: BUDGETED_TEXT, budgetedHeight: agentNoteSize(BUDGETED_TEXT, 272, MIN_AGENT_NOTE_SIZE.height, 3).height },
-    );
-    await expect(window.getByTestId('agent-note')).toHaveCount(3);
-    // The zone grows round its moved crew and the notes take their size after they mount: fit the view to the board they
-    // settle at, not to one still on its way (the other shots wait for this too).
-    await nodesStill(window);
-    await window.getByRole('button', { name: /^Fit view/ }).click();
-    await viewSettled(window);
-    await nodesStill(window);
-    await pinRandomText(window);
-    const restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('.board')).toHaveScreenshot(`${shot}.png`, SHOT);
-    await restorePointer();
-  } finally {
-    await app.close();
-    await removeDataDir(dataDir);
-    rmSync(dir, { recursive: true, force: true });
-  }
-}
-
 /** A glance tile's foot shows its age whole, with every shown chip ending before it. */
 export async function expectAgeWhole(tile: Locator): Promise<void> {
   const foot = await tile.getByTestId('tile-times').evaluate((times) => {
@@ -341,5 +247,43 @@ export async function expectControlsClear(tile: Locator): Promise<void> {
     await expect(mark).toBeVisible();
     const box = await mark.boundingBox();
     expect(box!.x + box!.width).toBeLessThanOrEqual(controls!.x + 0.5);
+  }
+}
+
+/**
+ * Whether every shown child of a tile's `band` ends before the action in it matching `selector` starts, and the action
+ * ends inside it (true when it has no action). Run in the page, with `evaluate`.
+ */
+export function clearOfAction(band: Element, selector: string): boolean {
+  const action = band.querySelector(selector);
+  if (action === null) return true;
+  const { left: start, right: end } = action.getBoundingClientRect();
+  if (end > band.getBoundingClientRect().right + 0.5) return false;
+  const corner = action.parentElement!;
+  return [...band.children].filter((each) => each !== corner && getComputedStyle(each).display !== 'none').every((each) => each.getBoundingClientRect().right <= start + 0.5);
+}
+
+/** Whether every shown child of a tile's `band` ends inside it. Run in the page, with `evaluate`. */
+export function inside(band: Element): boolean {
+  const end = band.getBoundingClientRect().right + 0.5;
+  return [...band.children].filter((each) => getComputedStyle(each).display !== 'none').every((each) => each.getBoundingClientRect().right <= end);
+}
+
+/** A builder and its reviewer side by side in `pair` show the same name, and only the reviewer has the mark after it. */
+export async function expectPairMark(pair: Locator): Promise<void> {
+  await expect(pair.locator('.glance-tile-name')).toHaveText(['Fix login redirect', 'Fix login redirect']);
+  await expect(pair.getByTestId('agent-tile').first().getByTestId('tile-reviewer-mark')).toHaveCount(0);
+  await expect(pair.getByTestId('agent-tile').last().getByTestId('tile-reviewer-mark')).toBeVisible();
+}
+
+/** Hovers each reviewer's tile of the gallery `prefix` on its part `target`: its tray and its one mark show, clear of each other. */
+export async function hoverReviewers(window: Page, prefix: string, target: string): Promise<void> {
+  for (const name of ['reviewer-working', 'reviewer-long']) {
+    const tile = window.getByTestId(`${prefix}-${name}`);
+    await tile.scrollIntoViewIfNeeded();
+    await tile.getByTestId(target).hover();
+    await expect(tile.getByTestId('tile-controls')).toHaveCSS('opacity', '1');
+    await expect(tile.getByTestId('tile-reviewer-mark')).toHaveCount(1);
+    await expectControlsClear(tile);
   }
 }

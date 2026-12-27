@@ -1,9 +1,7 @@
 // The platform's command key: ⌘ on macOS, Ctrl elsewhere, for the app's own shortcuts and how they are written.
-import { pressed } from './registry';
+import { isMac as mac, pressed } from './registry';
 
-/** Whether this is macOS. */
-export const isMac = navigator.platform.startsWith('Mac');
-const mac = isMac;
+export { isMac } from './registry';
 
 /** Whether the platform's command key is held in `event`. */
 export function commandKey(event: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey'>): boolean {

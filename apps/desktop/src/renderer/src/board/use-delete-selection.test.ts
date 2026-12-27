@@ -44,3 +44,45 @@ describe("the board's ⌫", () => {
       expect(await deleted([whiteboard, zone], { within: ['.react-flow'], open })).toEqual([]);
   });
 });
+
+describe('deleting an ended chat whose helper still runs', () => {
+  const chat = { sessionId: 'chat', name: 'Chat', endedAt: '2026-11-20T00:00:00Z', ownsWorktree: false, cwd: '/w', huddle: null, reviewOf: null };
+  const builder = { ...chat, sessionId: 'builder', name: 'Builder', endedAt: null, huddle: 'chat' };
+  const tile = { id: 'agent:chat', type: 'tile', selected: true, position: { x: 0, y: 0 }, data: { agent: chat } } as unknown as BoardNode;
+
+  function deleting(nodes: BoardNode[], items: string[]) {
+    const askDelete = vi.fn();
+    const deleteAgent = vi.fn();
+    const remove = vi.fn();
+    let hook: ReturnType<typeof useDeleteSelection> | undefined;
+    const Uses = () => {
+      hook = useDeleteSelection({
+        editing: { selectedForDelete: () => ({ items, connectors: [] }) },
+        nodesRef: { current: nodes },
+        agentsRef: { current: [chat, builder] },
+        shellsRef: { current: [] },
+        selectedConnectorsRef: { current: new Set() },
+        tileActions: { deleteAgent },
+        askDelete,
+        remove: { agent: remove },
+        leftBehindBy: () => [],
+      } as unknown as Parameters<typeof useDeleteSelection>[0]);
+      return null;
+    };
+    renderToStaticMarkup(createElement(Uses));
+    hook!.deleteSelected();
+    expect(remove).not.toHaveBeenCalled();
+    return { askDelete, deleteAgent };
+  }
+
+  it("is left to its tile's own delete when it is all that is selected", () => {
+    const { askDelete, deleteAgent } = deleting([tile], []);
+    expect(deleteAgent).toHaveBeenCalledWith('chat');
+    expect(askDelete).not.toHaveBeenCalled();
+  });
+
+  it('names the helper in the question about a selection of several', () => {
+    const { askDelete } = deleting([tile, whiteboard], ['w']);
+    expect(askDelete.mock.calls[0]![0].lines).toContain('Builder is still running. It is ended too.');
+  });
+});

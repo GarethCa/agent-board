@@ -12,6 +12,7 @@ describe('safeSinceStamp', () => {
   it.each([
     'scripts/knip-worktree/main.ts',
     'scripts/release-public/verify-plan.ts',
+    // A one-line export fix here once cost a release window.
     'apps/desktop/src/renderer/src/session/chat.ts',
     'knip.json',
     'eslint.config.js',
@@ -20,10 +21,6 @@ describe('safeSinceStamp', () => {
     'apps/desktop/vitest.config.ts',
   ])('allows a one-line change to %s', (path) => {
     expect(safeSinceStamp([change(path)]).safe).toBe(true);
-  });
-
-  it('allows the one-line renderer export fix that cost a release window', () => {
-    expect(safeSinceStamp([change('apps/desktop/src/renderer/src/session/chat.ts', 2)])).toMatchObject({ safe: true });
   });
 
   it('allows a test or doc change of any size', () => {
@@ -134,7 +131,7 @@ describe('findReusableStamp', () => {
     git('init', '--quiet');
     const base = commit({ 'scripts/a.ts': 'one\n', 'apps/desktop/e2e/a.spec.ts': 'x\n' });
     writeStamp(stamps, base, new Date('2026-11-03T08:00:00Z'));
-    return { repo, stamps, base, commit };
+    return { repo, stamps, base, git, commit };
   }
 
   it('reuses the stamp across a one-line test change (a dry run on such a branch)', () => {
@@ -142,6 +139,7 @@ describe('findReusableStamp', () => {
     const head = commit({ 'scripts/a.test.ts': 'a line\n' });
     const found = findReusableStamp(repo, head, stamps);
     expect(found?.ancestor).toBe(base);
+    expect(found?.sameTreeAs).toBeUndefined();
     expect(found?.behind).toBe(1);
     expect(found?.verdict.safe).toBe(true);
   });
@@ -156,8 +154,7 @@ describe('findReusableStamp', () => {
   });
 
   it('refuses a submodule bump however few lines numstat reports', () => {
-    const { repo, stamps } = repoWithStampedBase();
-    const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' });
+    const { repo, stamps, git } = repoWithStampedBase();
     const inner = join(dir as string, 'inner');
     mkdirSync(inner);
     execFileSync('git', ['-C', inner, 'init', '--quiet']);
@@ -165,7 +162,7 @@ describe('findReusableStamp', () => {
     const sha = execFileSync('git', ['-C', inner, 'rev-parse', 'HEAD'], { encoding: 'utf8' }).trim();
     git('update-index', '--add', '--cacheinfo', `160000,${sha},scripts/vendored`);
     git('commit', '--quiet', '-m', 'sub');
-    const head = git('rev-parse', 'HEAD').trim();
+    const head = git('rev-parse', 'HEAD');
     const found = findReusableStamp(repo, head, stamps);
     expect(found?.verdict).toEqual({ safe: false, reason: 'a submodule changed' });
   });
@@ -179,8 +176,7 @@ describe('findReusableStamp', () => {
   });
 
   it("counts an ancestor whose tree was stamped on another commit (a squash merge), and names the commit that ran it", () => {
-    const { repo, stamps, base, commit } = repoWithStampedBase();
-    const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }).trim();
+    const { repo, stamps, base, git, commit } = repoWithStampedBase();
     const tip = commit({ 'scripts/a.ts': 'two\n' });
     const tree = git('rev-parse', `${tip}^{tree}`);
     writeStamp(stamps, tip, new Date('2026-11-03T09:00:00Z'), tree);
@@ -197,8 +193,7 @@ describe('findReusableStamp', () => {
   });
 
   it('walks past a stale pass of an ancestor found by its tree to a fresher one further back', () => {
-    const { repo, stamps, base, commit } = repoWithStampedBase();
-    const git = (...a: string[]) => execFileSync('git', ['-C', repo, '-c', 'user.name=t', '-c', 'user.email=t@example.com', ...a], { encoding: 'utf8' }).trim();
+    const { repo, stamps, base, git, commit } = repoWithStampedBase();
     const tip = commit({ 'scripts/a.ts': 'two\n' });
     const tree = git('rev-parse', `${tip}^{tree}`);
     // The near ancestor passed only by its tree, long ago; the base's own stamp (3 Nov) is the fresh one.
@@ -207,12 +202,6 @@ describe('findReusableStamp', () => {
     const found = findReusableStamp(repo, head, stamps, (at) => at.getUTCDate() === 3);
     expect(found?.ancestor).toBe(base);
     expect(found?.sameTreeAs).toBeUndefined();
-  });
-
-  it('leaves sameTreeAs empty for an ancestor with a stamp of its own', () => {
-    const { repo, stamps, commit } = repoWithStampedBase();
-    const head = commit({ 'scripts/a.test.ts': 'a line\n' });
-    expect(findReusableStamp(repo, head, stamps)?.sameTreeAs).toBeUndefined();
   });
 
   it('finds nothing when no ancestor is stamped', () => {

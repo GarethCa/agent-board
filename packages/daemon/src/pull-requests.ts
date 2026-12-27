@@ -5,7 +5,7 @@ export interface WatchedAgent {
   sessionId: string;
   branch: string;
   worktree: string;
-  /** The GitHub repo to look in (`owner/repo`), when its zone has one; else gh infers it from the worktree. */
+  /** The GitHub repo to look in (`owner/repo`), when its zone has one; else gh infers it from the worktree's remotes, `upstream` first. */
   repo?: string;
   /** Its session has ended. */
   ended: boolean;
@@ -38,9 +38,11 @@ export interface PullRequestWatcherOptions {
   onChange(sessionId: string): void;
   /**
    * The agent's pull requests were read, changed or not: its own branch's, and whether it was their first read since the
-   * watcher started: what is there at the first is no news.
+   * watcher started: what is there at the first is no news. `trusted` are those `PullRequestWatcher.trusted` will give.
    */
-  onRead?(sessionId: string, own: readonly PullRequest[], first: boolean): void;
+  onRead?(sessionId: string, own: readonly PullRequest[], first: boolean, trusted: readonly PullRequest[]): void;
+  /** A round has asked about every agent. */
+  onRound?(): void;
   log(message: string): void;
 }
 
@@ -62,6 +64,9 @@ export interface PullRequestWatcher {
   /** Stops asking. Asking in flight finishes without reporting changes. */
   stop(): void;
 }
+
+/** Its own and pushed ones that aren't a stranger's. */
+const trustedOf = ({ own, pushed, strangers = [] }: AgentPullRequests): PullRequest[] => [...own, ...pushed].filter((pr) => !strangers.includes(pr.url));
 
 /** What an agent has before its pull requests are first seen. */
 const NONE = JSON.stringify({ own: [], pushed: [] } satisfies AgentPullRequests);
@@ -95,7 +100,7 @@ export function watchPullRequests(options: PullRequestWatcherOptions): PullReque
       failures.delete(agent.sessionId);
       const first = !read.has(agent.sessionId);
       read.add(agent.sessionId);
-      if (!stopped) options.onRead?.(agent.sessionId, pullRequests.own, first);
+      if (!stopped) options.onRead?.(agent.sessionId, pullRequests.own, first, trustedOf(pullRequests));
     } catch (error) {
       const message = (error as Error).message;
       if (failures.get(agent.sessionId) !== message) {
@@ -128,6 +133,7 @@ export function watchPullRequests(options: PullRequestWatcherOptions): PullReque
       if (!agent.ended) settled.delete(agent.sessionId);
       if (!settled.has(agent.sessionId)) await ask(agent);
     }
+    if (!stopped) options.onRound?.();
   };
 
   const schedule = (delayMs: number) => {
@@ -151,8 +157,8 @@ export function watchPullRequests(options: PullRequestWatcherOptions): PullReque
     pushed: (sessionId) => seen.get(sessionId)?.pullRequests.pushed ?? [],
     recorded: (sessionId) => seen.get(sessionId)?.pullRequests.recorded ?? [],
     trusted: (sessionId) => {
-      const { own, pushed, strangers = [] } = seen.get(sessionId)?.pullRequests ?? { own: [], pushed: [] };
-      return [...own, ...pushed].filter((pr) => !strangers.includes(pr.url));
+      const held = seen.get(sessionId)?.pullRequests;
+      return held === undefined ? [] : trustedOf(held);
     },
     read: (sessionId) => read.has(sessionId),
     start,

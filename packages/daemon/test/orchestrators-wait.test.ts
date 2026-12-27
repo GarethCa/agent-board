@@ -8,6 +8,12 @@ import type { Agent, AgentState, DaemonEvent } from '../src/protocol.ts';
 type HostOptions = Parameters<typeof createOrchestratorHost>[0];
 type HostAgents = HostOptions['agents'];
 
+/** What the orchestrator host asks of its daemon and these tests never give it. */
+const notHere = () => {
+  throw new Error('not here');
+};
+const rejects = () => Promise.reject(new Error('not here'));
+
 /**
  * An orchestrator host over agents kept in a map, so a test says exactly which updates arrive and when: what a wait
  * makes of them can't depend on how fast a fake harness runs. `stubs` stand in for the agents' own calls, and `deleteAgent`
@@ -29,6 +35,7 @@ function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}
       permissions: [],
       commands: [],
       shells: [],
+      workflows: [],
       ask: null,
       removeAsk: null,
       plan: null,
@@ -66,55 +73,37 @@ function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}
       handCrew: () => [],
       removedOrchestrator: () => undefined,
       answer: async () => ({ queued: false }),
-      spawn: () => Promise.reject(new Error('not here')),
-      interrupt: () => {
-        throw new Error('not here');
-      },
-      setEffort: () => Promise.reject(new Error('not here')),
-      setRole: () => {
-        throw new Error('not here');
-      },
-      setPinnedExpanded: () => {
-        throw new Error('not here');
-      },
-      continueOnCredits: () => Promise.reject(new Error('not here')),
-      sendUnsent: () => Promise.reject(new Error('not here')),
-      clearUnsent: () => {
-        throw new Error('not here');
-      },
-      queueAfterTurn: () => {
-        throw new Error('not here');
-      },
+      spawn: rejects,
+      interrupt: notHere,
+      setEffort: rejects,
+      setRole: notHere,
+      setPinnedExpanded: notHere,
+      continueOnCredits: rejects,
+      sendUnsent: rejects,
+      clearUnsent: notHere,
+      queueAfterTurn: notHere,
       deliveryOf: () => undefined,
       dropNotices: () => 0,
       deliverAfterTurn: () => {},
       restedWith: () => undefined,
       userTyping: () => false,
-      resume: () => Promise.reject(new Error('not here')),
-      restartWith: () => Promise.reject(new Error('not here')),
-      stop: () => Promise.reject(new Error('not here')),
-      pause: () => Promise.reject(new Error('not here')),
+      resume: rejects,
+      restartWith: rejects,
+      stop: rejects,
+      pause: rejects,
       finalMessage: () => undefined,
       waitsAtPrompt: (id) => waitsAtPrompt.has(id),
       lookForCommands: async () => {},
       commandsUnknown: () => false,
       clearFlag: (id) => agents.get(id)!,
-      setStatus: () => {
-        throw new Error('not here');
-      },
-      setName: () => {
-        throw new Error('not here');
-      },
-      setPurpose: () => {
-        throw new Error('not here');
-      },
+      setStatus: notHere,
+      setName: notHere,
+      setPurpose: notHere,
       ...stubs,
     },
     zones: () => [],
     flowEdges: {
-      create: () => {
-        throw new Error('not here');
-      },
+      create: notHere,
       link: () => undefined,
       get: () => undefined,
       remove: () => {},
@@ -123,7 +112,7 @@ function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}
     closeAgent: async () => null,
     unsavedWork: async () => undefined,
     inReview: () => false,
-    removeAsks: { ask: () => Promise.reject(new Error('not here')) },
+    removeAsks: { ask: rejects },
     broadcast: () => {},
     log: () => {},
   });
@@ -267,10 +256,9 @@ describe('waiting for the turn an orchestrator caused', () => {
   });
 
   it('fails a wait on an agent deleted meanwhile', async () => {
-    const { handlers, orchestrators, agents } = host();
+    const { handlers, remove } = host();
     const waited = handlers['orchestrator.wait']({ token: 'me-token', sessionIds: ['worker'], states: ['done'], timeoutMs: 60_000 }, {});
-    agents.delete('worker');
-    orchestrators.onEvent({ type: 'agent.removed', sessionId: 'worker', boardId: 'brd_test' });
+    remove('worker');
     await expect(waited).rejects.toThrow(/was deleted/);
   });
 });
@@ -474,7 +462,7 @@ describe('crew events across a restart, a question, pull requests and a removal'
     expect((await heard(start)).lines).toEqual(['worker pr-opened #9 https://github.com/o/r/pull/9']);
   });
 
-  it('hears a pull request opened after a first read that found none and told no one (review 2)', async () => {
+  it('hears a pull request opened after a first read that found none and told no one', async () => {
     const { heard, read } = host();
     const { cursor: start } = await heard('now');
     // No pull requests at the first read: nothing changed, so no agent update came.

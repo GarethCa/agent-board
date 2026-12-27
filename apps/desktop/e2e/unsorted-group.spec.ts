@@ -1,12 +1,12 @@
-import { expect, type ElectronApplication, type Page } from '@playwright/test';
+import { expect, type Page } from '@playwright/test';
 import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { mkdtempSync, realpathSync, rmSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import type { ExternalSession, Zone } from '@agent-board/daemon/protocol';
-import { claudeInTerminal, launch, zoneNamed } from './agent-helpers.ts';
+import { claudeInTerminal, launch, restartApp, zoneNamed } from './agent-helpers.ts';
 import { settledBox, withDaemon } from './board-helpers.ts';
-import { connectedDaemonPid, removeDataDir, stopDaemon, tempDataDir, test } from './launch.ts';
+import { removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 const storedZones = (dataDir: string): Promise<Zone[]> => withDaemon(dataDir, (client) => client.call('zone.list'));
@@ -20,29 +20,17 @@ async function dragBy(page: Page, from: { x: number; y: number }, to: { x: numbe
   await page.mouse.up();
 }
 
-/** A full restart: the app and its daemon both go, so the board must come back from the database. */
-async function restart(app: ElectronApplication, page: Page, dataDir: string, env: Record<string, string>) {
-  await connectedDaemonPid(page);
-  await app.close();
-  await stopDaemon(dataDir);
-  return launch(dataDir, env);
-}
-
 test('Unsorted is a group zone that moves, resizes, renames and dissolves like any other, and keeps its layout across a restart', async () => {
   const { dir, env } = scratch('waiting');
   const home = env.HOME!;
   const elsewhere = realpathSync(mkdtempSync(join(tmpdir(), 'ab-e2e-elsewhere-')));
   const dataDir = tempDataDir();
-  // Never the developer's own ~/.claude or ~/.codex.
-  const appEnv = { ...env, CLAUDE_CONFIG_DIR: join(home, '.claude'), CODEX_HOME: join(home, '.codex') };
-  let { app, window: page } = await launch(dataDir, appEnv);
+  let { app, window: page } = await launch(dataDir, env);
   const sessions: ChildProcessWithoutNullStreams[] = [];
   try {
     await page.evaluate(() => window.agentBoard.external.setHooksEnabled(true));
     for (const cwd of [dir, elsewhere]) {
       const session = claudeInTerminal(cwd, home, ['Pick a database'], 'waiting');
-      session.stdout.resume();
-      session.stderr.resume();
       sessions.push(session);
     }
 
@@ -89,7 +77,7 @@ test('Unsorted is a group zone that moves, resizes, renames and dissolves like a
     expect(loose.position).not.toBeNull();
 
     // The layout outlives a restart: the group where and as big as it was, its new name, the tile still out.
-    ({ app, window: page } = await restart(app, page, dataDir, appEnv));
+    ({ app, window: page } = await restartApp(app, page, dataDir, env));
     await expect(strays()).toHaveCount(1);
     await expect(zoneNamed(page, 'Unsorted')).toHaveCount(0);
     const kept = (await storedZones(dataDir)).find((zone) => zone.id === unsorted.id)!;
@@ -114,7 +102,7 @@ test('Unsorted is a group zone that moves, resizes, renames and dissolves like a
     expect(await storedZones(dataDir)).toEqual([]);
     expect((await storedExternals(dataDir)).every((session) => session.zoneId === null && session.position !== null)).toBe(true);
 
-    ({ app, window: page } = await restart(app, page, dataDir, appEnv));
+    ({ app, window: page } = await restartApp(app, page, dataDir, env));
     await expect(page.getByTestId('external-tile')).toHaveCount(2);
     await expect(page.getByTestId('zone')).toHaveCount(0);
     expect(await storedZones(dataDir)).toEqual([]);
@@ -131,14 +119,10 @@ test('a group dissolved right after it was dragged leaves its tile exactly where
   const { dir, env } = scratch('waiting');
   const home = env.HOME!;
   const dataDir = tempDataDir();
-  // Never the developer's own ~/.claude or ~/.codex.
-  const appEnv = { ...env, CLAUDE_CONFIG_DIR: join(home, '.claude'), CODEX_HOME: join(home, '.codex') };
-  const { app, window: page } = await launch(dataDir, appEnv);
+  const { app, window: page } = await launch(dataDir, env);
   const session = claudeInTerminal(dir, home, ['Pick a database'], 'waiting');
   try {
     await page.evaluate(() => window.agentBoard.external.setHooksEnabled(true));
-    session.stdout.resume();
-    session.stderr.resume();
     const group = zoneNamed(page, 'Unsorted');
     await expect(group).toHaveCount(1);
     const tileIn = page.getByTestId('external-tile');

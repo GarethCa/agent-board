@@ -2,13 +2,12 @@ import { expect, type ElectronApplication, type Locator, type Page } from '@play
 import { connectDaemon } from '@agent-board/daemon/client';
 import { daemonPaths } from '@agent-board/daemon/paths';
 import type { Agent, ExternalSession, Shell, Zone } from '@agent-board/daemon/protocol';
-import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { spawn, type ChildProcessWithoutNullStreams } from 'node:child_process';
+import type { ChildProcessWithoutNullStreams } from 'node:child_process';
 import { rmSync } from 'node:fs';
 import { basename, join } from 'node:path';
 import { centreOf, drag, settledBox, withDaemon } from './board-helpers.ts';
-import { launch, normalNewZones, setClickOpens, SHELL_ENV, showDetails, spawnAgent, tile, tileAction, groupName, windowKey } from './agent-helpers.ts';
-import { test, addEmptyZone, classicOnly, browseForZone, connectedDaemonPid, pickFolderNext, removeDataDir, stopDaemon, tempDataDir, placeWithTool } from './launch.ts';
+import { claudeInTerminal, launch, normalNewZones, restartApp, setClickOpens, SHELL_ENV, showDetails, spawnAgent, tile, tileAction, windowKey } from './agent-helpers.ts';
+import { test, addEmptyZone, browseForZone, pickFolderNext, removeDataDir, tempDataDir, placeWithTool } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings, settingsSection } from './settings-helpers.ts';
 
@@ -57,15 +56,6 @@ async function addZone(app: ElectronApplication, window: Page, path: string): Pr
   await expect(window.getByTestId('zone')).toHaveCount(before + 1);
 }
 
-/** A full restart: the app and its daemon both go, so the board must come back from the database. */
-async function restart(app: ElectronApplication, window: Page, dataDir: string, env: Record<string, string>) {
-  const firstDaemon = await connectedDaemonPid(window);
-  await app.close();
-  // Stopped here, unless a slow quit (Linux) already let it idle out on its own.
-  expect([firstDaemon, undefined]).toContain(await stopDaemon(dataDir));
-  return launch(dataDir, env);
-}
-
 test('the Shell tool puts a loose shell tile where the board is clicked, which drags into a zone and stays there across a restart', async () => {
   const { dir, repo, env } = scratch('output');
   const appEnv = { ...env, ...SHELL_ENV };
@@ -85,7 +75,7 @@ test('the Shell tool puts a loose shell tile where the board is clicked, which d
     expect(Math.abs(first.y - (board.y + 260))).toBeLessThan(12);
     // It starts at home: the test's home, never the real one.
     await expect.poll(async () => (await stored(dataDir)).shells.map((shell) => [shell.zoneId, shell.cwd])).toEqual([[null, join(dir, 'home')]]);
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
 
     // A new zone keeps clear of it, and dragging the tile onto the zone puts it in.
     await addZone(app, window, repo);
@@ -125,7 +115,7 @@ test('the Shell tool puts a loose shell tile where the board is clicked, which d
     await expect.poll(placeInZone).not.toEqual(loose);
     const placedAgain = await placeInZone();
 
-    ({ app, window } = await restart(app, window, dataDir, appEnv));
+    ({ app, window } = await restartApp(app, window, dataDir, appEnv));
 
     await expect(window.getByTestId('shell-tile')).toHaveAttribute('data-zone', zoneId);
     expect(await placeInZone()).toEqual(placedAgain);
@@ -234,7 +224,7 @@ test('an agent tile drags within its zone, out onto the board and into another z
     await expect(tile(window).getByTestId('tile-repo')).toHaveCount(0);
     const moved = (await stored(dataDir)).agents[0]!.position;
 
-    ({ app, window } = await restart(app, window, dataDir, env));
+    ({ app, window } = await restartApp(app, window, dataDir, env));
 
     await expect(tile(window)).toHaveAttribute('data-zone', folderZone!.id);
     expect((await stored(dataDir)).agents[0]!.position).toEqual(moved);
@@ -282,7 +272,7 @@ test('agent tiles drop into an empty zone and loose on the board, say which repo
       .toEqual([ideas.id, null]);
     const before = await placed();
 
-    ({ app, window } = await restart(app, window, dataDir, env));
+    ({ app, window } = await restartApp(app, window, dataDir, env));
 
     await expect(tile(window).filter({ hasText: 'Sketch the first screen' })).toHaveAttribute('data-zone', ideas.id);
     await expect(tile(window).filter({ hasText: 'Write the release notes' })).toHaveAttribute('data-zone', '');
@@ -298,10 +288,8 @@ test('agent tiles drop into an empty zone and loose on the board, say which repo
 test('a tile for a session started in another terminal drags within its zone, out onto the board and out of the Unsorted group, and keeps its place across a restart', async () => {
   const { dir, repo, env } = scratch('waiting');
   const home = env.HOME!;
-  // Never the developer's own ~/.claude or ~/.codex.
-  const appEnv = { ...env, CLAUDE_CONFIG_DIR: join(home, '.claude'), CODEX_HOME: join(home, '.codex') };
   const dataDir = tempDataDir();
-  let { app, window } = await launch(dataDir, appEnv);
+  let { app, window } = await launch(dataDir, env);
   let session: ChildProcessWithoutNullStreams | undefined;
   let other: ChildProcessWithoutNullStreams | undefined;
   try {
@@ -311,9 +299,7 @@ test('a tile for a session started in another terminal drags within its zone, ou
     await otherTerminals.click();
     await expect(otherTerminals).toBeChecked();
     // The fake claude, as if typed into another terminal.
-    session = spawn('claude', ['Pick a database'], { cwd: repo, env: fakeHarnessEnv({ scenario: 'waiting', home, stepDelayMs: 100, idleNotifyMs: 300 }) });
-    session.stdout.resume();
-    session.stderr.resume();
+    session = claudeInTerminal(repo, home, ['Pick a database'], 'waiting');
     const externalTile = window.getByTestId('external-tile');
     const zoneId = (await stored(dataDir)).zones[0]!.id;
     await expect(externalTile).toHaveAttribute('data-zone', zoneId);
@@ -335,7 +321,7 @@ test('a tile for a session started in another terminal drags within its zone, ou
     await expect(expanded.getByRole('button', { name: 'Maximise' })).toHaveCount(0);
     await details.getByRole('button', { name: 'Hide details' }).click();
     await expect(expanded.getByRole('navigation', { name: 'Session controls' }).getByRole('button', { name: 'Show details' })).toBeVisible();
-    await expanded.getByRole('button', { name: 'Collapse', exact: true }).click();
+    await expanded.getByRole('button', { name: 'Back to its tile' }).click();
     await expect(expanded).toHaveCount(0);
     await window.getByRole('button', { name: 'Fit View' }).click();
 
@@ -359,9 +345,7 @@ test('a tile for a session started in another terminal drags within its zone, ou
     expect((await storedExternals(dataDir))[0]!.position).not.toEqual(placed);
 
     // One started outside every zone is in the Unsorted group, and leaves it by being dragged out onto the board.
-    other = spawn('claude', ['Sketch an idea'], { cwd: dir, env: fakeHarnessEnv({ scenario: 'waiting', home, stepDelayMs: 100, idleNotifyMs: 300 }) });
-    other.stdout.resume();
-    other.stderr.resume();
+    other = claudeInTerminal(dir, home, ['Sketch an idea'], 'waiting');
     await expect.poll(async () => (await storedExternals(dataDir)).length).toBe(2);
     // The group is right of the zones, maybe out of view, where tiles aren't drawn. Zoomed out, there's board below it.
     const unsortedZone = window.getByTestId('zone').filter({ hasText: 'Unsorted' });
@@ -390,7 +374,7 @@ test('a tile for a session started in another terminal drags within its zone, ou
     await expect.poll(async () => (await storedExternals(dataDir)).map((external) => external.position !== null)).toEqual([true, true]);
     const placedLoose = await storedExternals(dataDir);
 
-    ({ app, window } = await restart(app, window, dataDir, appEnv));
+    ({ app, window } = await restartApp(app, window, dataDir, env));
 
     await expect(window.getByTestId('external-tile').and(window.locator('[data-zone=""]'))).toHaveCount(2);
     expect((await storedExternals(dataDir)).map(({ zoneId, position }) => ({ zoneId, position }))).toEqual(
@@ -413,7 +397,7 @@ test('an agent is found by name from ⌘K, and its tile’s More menu works from
     await addZone(app, window, repo);
     await spawnAgent(window, 'monorepo', 'Pick a database');
 
-    // ⌘K finds the agent by name, with its state; picking it shows its tile.
+    // ⌘K finds the agent by name, with its state; ⇧↵ shows its tile.
     const switcher = window.getByRole('dialog', { name: 'Jump to a session, zone or setting' });
     await window.keyboard.press(windowKey('k'));
     await window.keyboard.type('database');
@@ -421,7 +405,7 @@ test('an agent is found by name from ⌘K, and its tile’s More menu works from
     await expect(found).toHaveCount(1);
     await expect(found).toContainText('Pick a database');
     await expect(found).toContainText(/thinking|waiting|running|idle|asks you/);
-    await found.click();
+    await window.keyboard.press('Shift+Enter');
     await expect(switcher).toHaveCount(0);
     await expect(window.locator('.react-flow__node.selected').getByTestId('agent-tile')).toHaveCount(1);
 
@@ -429,7 +413,7 @@ test('an agent is found by name from ⌘K, and its tile’s More menu works from
     await more.focus();
     await window.keyboard.press('Enter');
     const menu = window.getByRole('menu');
-    await expect(menu.getByRole('menuitem', { name: groupName('Settings') })).toBeVisible();
+    await expect(menu.getByRole('menuitem', { name: /^Agent/ })).toBeVisible();
     await expect(menu.getByRole('menuitem', { name: 'Delete agent' })).toBeVisible();
     await window.keyboard.press('Escape');
     await expect(menu).toHaveCount(0);
@@ -437,7 +421,7 @@ test('an agent is found by name from ⌘K, and its tile’s More menu works from
 
     // Opened again from the keyboard, a pick does what it says.
     await window.keyboard.press('Enter');
-    await window.getByRole('menuitem', { name: groupName('Settings') }).focus();
+    await window.getByRole('menuitem', { name: /^Agent/ }).focus();
     await window.keyboard.press('ArrowRight');
     await window.getByRole('menuitem', { name: 'Schedule…' }).focus();
     await window.keyboard.press('Enter');
@@ -450,7 +434,6 @@ test('an agent is found by name from ⌘K, and its tile’s More menu works from
 });
 
 test('hovering a tile moves nothing on it: its state stays at the bottom and its corner actions show over the end of its name, as focus does', async () => {
-  classicOnly();
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -486,7 +469,7 @@ test('hovering a tile moves nothing on it: its state stays at the bottom and its
     await card.getByRole('button', { name: 'Expand' }).focus();
     await expect(corner).toHaveCSS('opacity', '1');
     // While its name is typed, the buttons give the field the whole head.
-    await tileAction(card, 'Rename', 'Settings');
+    await tileAction(card, 'Rename');
     await expect(card.locator('.editable-name-field')).toBeVisible();
     await expect(corner).toHaveCSS('visibility', 'hidden');
     await window.keyboard.press('Escape');
@@ -499,7 +482,6 @@ test('hovering a tile moves nothing on it: its state stays at the bottom and its
 });
 
 test('a tile at its least width keeps its corner, Expand and ⋯, inside it', async () => {
-  classicOnly();
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);

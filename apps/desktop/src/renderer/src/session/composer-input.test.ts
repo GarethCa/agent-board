@@ -1,5 +1,5 @@
 import { describe, expect, test } from 'vitest';
-import { composerKey, droppedPath, insertAt, pastedImages } from './composer-input';
+import { composerKey, droppedPath, pastedImages } from './composer-input';
 
 const key = (init: Partial<Pick<KeyboardEvent, 'key' | 'shiftKey' | 'altKey' | 'metaKey' | 'ctrlKey' | 'isComposing'>>) =>
   composerKey({ key: 'Enter', shiftKey: false, altKey: false, metaKey: false, ctrlKey: false, isComposing: false, ...init });
@@ -19,18 +19,6 @@ describe("the composer's keys", () => {
     expect(key({ key: 'a' })).toBeUndefined();
     expect(key({ metaKey: true })).toBeUndefined();
     expect(key({ ctrlKey: true })).toBeUndefined();
-  });
-});
-
-describe('putting a pasted image path into the message', () => {
-  test('at the caret, spaced from the words either side', () => {
-    expect(insertAt('Look at this', 7, 7, '/p/a.png')).toEqual({ text: 'Look at /p/a.png this', caret: 16 });
-    expect(insertAt('Look at', 7, 7, '/p/a.png')).toEqual({ text: 'Look at /p/a.png', caret: 16 });
-    expect(insertAt('', 0, 0, '/p/a.png')).toEqual({ text: '/p/a.png', caret: 8 });
-  });
-
-  test('over the selection', () => {
-    expect(insertAt('see THIS please', 4, 8, '/p/a.png')).toEqual({ text: 'see /p/a.png please', caret: 12 });
   });
 });
 

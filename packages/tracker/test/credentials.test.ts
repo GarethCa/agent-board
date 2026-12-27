@@ -120,32 +120,22 @@ it('says storing is unsupported where it has no keychain', async () => {
 });
 
 it('never reaches the Secret Service when given a keychain file, which only macOS has', async () => {
-  // With no secret-tool on the PATH, any call to it would fail with "secret-tool was not found".
-  const path = process.env.PATH;
-  process.env.PATH = mkdtempSync(join(tmpdir(), 'no-tools-'));
-  try {
+  await withoutTools(async () => {
     const store = createKeychainStore({ platform: 'linux', keychain: '/tmp/test.keychain-db' });
     expect(await store.get('linear')).toBeUndefined();
     await expect(store.set('linear', 'lin_api_x')).rejects.toThrow('keychain files are macOS-only');
     await expect(store.delete('linear')).resolves.toBeUndefined();
-  } finally {
-    process.env.PATH = path;
-  }
+  });
 });
 
 it('checks account names on the Secret Service too, without running its tool', async () => {
-  // With no secret-tool on the PATH, any call to it would fail with "secret-tool was not found".
-  const path = process.env.PATH;
-  process.env.PATH = mkdtempSync(join(tmpdir(), 'no-tools-'));
-  try {
+  await withoutTools(async () => {
     const store = createKeychainStore({ platform: 'linux' });
     await expect(store.set('a"b', 'lin_api_x')).rejects.toThrow('not a valid account name');
     await expect(store.set('--help', 'lin_api_x')).rejects.toThrow('not a valid account name');
     expect(await store.get('--help')).toBeUndefined();
     await expect(store.delete('--help')).resolves.toBeUndefined();
-  } finally {
-    process.env.PATH = path;
-  }
+  });
 });
 
 /** Runs `test` with a fake `secret-tool` alone on the PATH: a shell script of `body`. */
@@ -153,6 +143,13 @@ async function withSecretTool(body: string, test: () => Promise<void>): Promise<
   const dir = mkdtempSync(join(tmpdir(), 'secret-tool-'));
   onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
   writeFileSync(join(dir, 'secret-tool'), `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  await withPath(dir, test);
+}
+
+/** Runs `test` with no tools on the PATH, so any call to secret-tool fails with "secret-tool was not found". */
+const withoutTools = (test: () => Promise<void>): Promise<void> => withPath(mkdtempSync(join(tmpdir(), 'no-tools-')), test);
+
+async function withPath(dir: string, test: () => Promise<void>): Promise<void> {
   const path = process.env.PATH;
   process.env.PATH = dir;
   try {
@@ -198,17 +195,10 @@ describe('keychainAvailability', () => {
 // As for gh: what fails without the fix is Vitest's check for unhandled errors. A secret fits in a pipe buffer, so
 // only some writes lose the race with the exiting tool; enough attempts make at least one lose it.
 it('settles when the Secret Service tool exits without reading the secret', async () => {
-  const dir = mkdtempSync(join(tmpdir(), 'secret-tool-exits-'));
-  onTestFinished(() => rmSync(dir, { recursive: true, force: true }));
-  writeFileSync(join(dir, 'secret-tool'), '#!/bin/sh\nexit 1\n', { mode: 0o755 });
-  const path = process.env.PATH;
-  process.env.PATH = dir;
-  try {
+  await withSecretTool('exit 1', async () => {
     const store = createKeychainStore({ platform: 'linux' });
     for (let attempt = 0; attempt < 50; attempt++) {
       await expect(store.set('linear', 'lin_api_x')).rejects.toThrow('could not write to the Secret Service');
     }
-  } finally {
-    process.env.PATH = path;
-  }
+  });
 });

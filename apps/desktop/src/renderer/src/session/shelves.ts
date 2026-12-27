@@ -27,27 +27,25 @@ export interface ShelfTab {
 /** Rows that count: a guess, or a record not just deleted. */
 const live = (rows: readonly SidebarRow<unknown>[]) => rows.filter((row) => row.source === 'guessed' || row.gone !== true).length;
 
-/** How many things Made holds: its pull requests, what it showed you (documents and the plan) and its hand-off docs; a huddle's chat, its helpers' documents and hand-off docs too. */
-export function madeCount(agent: Agent, fading?: Fading, agents: readonly Agent[] = []): number {
-  return live(pullRequestSection(agent, fading).rows) + documentSection(agent, agents).length + live(docSection(agent, fading).rows) + helperDocRows(agent, agents).length;
+/** What a shelf holds: how many rows count, and whether it has anything to show, which one the user deleted is too (its "N hidden · Show"). */
+interface Held {
+  count: number;
+  holds: boolean;
 }
 
-/** Whether Made has anything to show, a record the user deleted included: its "N hidden · Show" is there. */
-function madeHolds(agent: Agent, agents: readonly Agent[], fading?: Fading): boolean {
+/** Made: its pull requests, what it showed you (documents and the plan) and its hand-off docs; a huddle's chat, its helpers' documents and hand-off docs too. */
+export function madeHeld(agent: Agent, agents: readonly Agent[] = [], fading?: Fading): Held {
   const pulls = pullRequestSection(agent, fading);
   const docs = docSection(agent, fading);
-  return pulls.rows.length + pulls.hidden.length + documentSection(agent, agents).length + docs.rows.length + docs.hidden.length + helperDocRows(agent, agents).length > 0;
+  const shown = documentSection(agent, agents).length + helperDocRows(agent, agents).length;
+  return { count: live(pulls.rows) + live(docs.rows) + shown, holds: pulls.rows.length + pulls.hidden.length + docs.rows.length + docs.hidden.length + shown > 0 };
 }
 
-/** Whether Crew has anything to show: an agent it started (or one deleted from it), or a subagent. */
-function crewHolds(agent: Agent, agents: readonly Agent[], fading?: Fading): boolean {
+/** Crew: the agents it started, and its subagents. */
+function crewHeld(agent: Agent, agents: readonly Agent[], fading?: Fading): Held {
   const crew = crewSection(agent, agents, fading);
-  return crew.rows.length + crew.hidden.length + subagentSection(agent).rows.length > 0;
-}
-
-/** How many Crew holds: the agents it started and its subagents. */
-function crewCount(agent: Agent, agents: readonly Agent[], fading?: Fading): number {
-  return live(crewSection(agent, agents, fading).rows) + subagentSection(agent).rows.length;
+  const subagents = subagentSection(agent).rows.length;
+  return { count: live(crew.rows) + subagents, holds: crew.rows.length + crew.hidden.length + subagents > 0 };
 }
 
 /**
@@ -91,14 +89,15 @@ export function pullRequestsToWatch(agent: Agent, fading?: Fading): PullRequestT
 }
 
 /**
- * The shelves that have a tab, in order: the page always, Made and Crew once they hold something, and Setup while it has
- * something to say: its technical rows, or its linked issue or its schedule, which are no technical detail.
+ * The shelves that have a tab, in order: the page always, Made and Crew once they hold something, and Setup always.
  */
-export function shelfTabs(agent: Agent, agents: readonly Agent[], shows: NeedsYouShows, { technical, fading }: { technical: boolean; fading?: Fading }): ShelfTab[] {
+export function shelfTabs(agent: Agent, agents: readonly Agent[], shows: NeedsYouShows, { fading }: { fading?: Fading } = {}): ShelfTab[] {
   const tabs: ShelfTab[] = [agent.page === null ? { id: 'page', label: 'Now' } : { id: 'page', label: agent.page.name, icon: agent.page.icon }];
-  if (madeHolds(agent, agents, fading)) tabs.push({ id: 'made', label: 'Made', count: madeCount(agent, fading, agents) });
-  if (crewHolds(agent, agents, fading)) tabs.push({ id: 'crew', label: 'Crew', count: crewCount(agent, agents, fading), ...(crewNeedingYou(agent, agents, shows).length > 0 ? { needsYou: true } : {}) });
-  if (technical || agent.issue !== null || agent.schedule !== null) tabs.push({ id: 'setup', label: 'Setup' });
+  const made = madeHeld(agent, agents, fading);
+  if (made.holds) tabs.push({ id: 'made', label: 'Made', count: made.count });
+  const crew = crewHeld(agent, agents, fading);
+  if (crew.holds) tabs.push({ id: 'crew', label: 'Crew', count: crew.count, ...(crewNeedingYou(agent, agents, shows).length > 0 ? { needsYou: true } : {}) });
+  tabs.push({ id: 'setup', label: 'Setup' });
   return tabs;
 }
 
@@ -128,9 +127,6 @@ export function gateWords(run: GateRun): string {
   if (run.status === 'failed') return `gate failed${gateBadge(run).replace(/^✗ gate/, '')}`;
   return gateBadge(run);
 }
-
-/** A line's first letter in capitals: what a row's name says of what a fact says in lower case. */
-export const sentenceCase = (line: string): string => `${line.charAt(0).toUpperCase()}${line.slice(1)}`;
 
 /** A subagent's state as the status its row says, as a crew member's at its prompt would be read. */
 export const subagentStatus = (state: SessionState): HumanStatus => HUMAN_STATUS_BY_STATE[state];

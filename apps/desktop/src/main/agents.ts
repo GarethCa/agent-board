@@ -1,12 +1,12 @@
-import { mkdirSync, writeFileSync } from 'node:fs';
-import { join } from 'node:path';
 import { app, BrowserWindow, ipcMain } from 'electron';
 import { DaemonRpcError, type DaemonLink } from '@agent-board/daemon/client';
 import { AGENT_ERROR, type AgentRecordKind, type Effort, type AskSelectionParams, type LaunchSettings, type PermissionDecision, type PromptAnswer, type ScheduleSpec, type SpawnAgentParams, type StartMasterParams, type HuddleBoardPlace, type HuddleWatchChange, type TileMove } from '@agent-board/daemon/protocol';
 import { revealWindow } from './background';
 import { AGENT_IPC, type AgentStartsResetEvent, type DeleteAgentResult, type RestartAgentResult, type SpawnAgentResult } from '../preload/api';
 import { forwardEvents, sendToAllWindows } from './broadcast';
-import { handImage } from './image-staging';
+import { handImage, stageImage } from './image-staging';
+import { scaledBox } from './interface-size';
+import { keptPicture } from './kept-picture';
 import { passthrough, passthroughVoid } from './passthrough';
 
 /**
@@ -40,13 +40,13 @@ export function registerAgentIpc(daemon: DaemonLink, dataDir: string): void {
   passthroughVoid(daemon, AGENT_IPC.retryStart, 'agent.retryStart', (sessionId: string, allowProjectCodexConfig: boolean) => ({ sessionId, allowProjectCodexConfig }));
   passthroughVoid(daemon, AGENT_IPC.dismissStart, 'agent.dismissStart', (sessionId: string) => ({ sessionId }));
   passthroughVoid(daemon, AGENT_IPC.updateStart, 'agent.updateStart', (sessionId: string, change: { name?: string; move?: TileMove }) => ({ sessionId, ...change }));
-  ipcMain.handle(AGENT_IPC.nextName, async () => (await daemon.call('agent.nextName')).name);
   passthrough(daemon, AGENT_IPC.answer, 'agent.answer', (sessionId: string, text: string, paste?: boolean) => ({ sessionId, text, paste }));
   ipcMain.handle(AGENT_IPC.pasteImage, async (_event, bytes: unknown) => (await handImage(dataDir, bytes, (path) => daemon.call('image.paste', { path }))).path);
+  ipcMain.handle(AGENT_IPC.keptPicture, (_event, name: unknown) => keptPicture(dataDir, name));
   ipcMain.handle(AGENT_IPC.captureSelection, async (event, rect: unknown, width: unknown) => {
     const window = BrowserWindow.fromWebContents(event.sender);
     if (window === null) throw new Error('no window to draw the selection from');
-    return stageCapture(dataDir, await window.webContents.capturePage(captureRect(rect)), captureWidth(width));
+    return stageCapture(dataDir, await window.webContents.capturePage(scaledBox(captureRect(rect), window.webContents.getZoomFactor())), captureWidth(width));
   });
   passthrough(daemon, AGENT_IPC.askSelection, 'selection.ask', (params: AskSelectionParams) => params);
   passthrough(daemon, AGENT_IPC.startMaster, 'master.start', (params: StartMasterParams) => params);
@@ -56,6 +56,7 @@ export function registerAgentIpc(daemon: DaemonLink, dataDir: string): void {
   passthrough(daemon, AGENT_IPC.transcript, 'agent.transcript', (sessionId: string, since: number, generation?: number) => ({ sessionId, since, generation }));
   passthrough(daemon, AGENT_IPC.subagentTranscript, 'agent.subagentTranscript', (sessionId: string, toolUseId: string, agentId?: string) => ({ sessionId, toolUseId, agentId }));
   passthrough(daemon, AGENT_IPC.shellOutput, 'agent.shellOutput', (sessionId: string, toolUseId: string) => ({ sessionId, toolUseId }));
+  passthrough(daemon, AGENT_IPC.workflow, 'agent.workflow', (sessionId: string, toolUseId: string) => ({ sessionId, toolUseId }));
   passthrough(daemon, AGENT_IPC.interrupt, 'agent.interrupt', (sessionId: string) => ({ sessionId }));
   passthrough(daemon, AGENT_IPC.continueOnCredits, 'agent.continueOnCredits', (sessionId: string) => ({ sessionId }));
   passthrough(daemon, AGENT_IPC.carryOn, 'agent.carryOn', (sessionId: string) => ({ sessionId }));
@@ -77,7 +78,7 @@ export function registerAgentIpc(daemon: DaemonLink, dataDir: string): void {
   });
   ipcMain.handle(AGENT_IPC.restart, (_event, sessionId: string, force: boolean) => wake(sessionId, force === true));
   ipcMain.handle(AGENT_IPC.restartWith, (_event, sessionId: string, launchSettings: LaunchSettings, keepEnv?: string[], force?: boolean) =>
-    wake(sessionId, force === true, { launchSettings, ...(keepEnv === undefined ? {} : { keepEnv }) }),
+    wake(sessionId, force === true, { launchSettings, keepEnv }),
   );
   passthroughVoid(daemon, AGENT_IPC.decidePermission, 'agent.decidePermission', (sessionId: string, requestId: string, decision: PermissionDecision) => ({ sessionId, requestId, ...decision }));
   passthrough(daemon, AGENT_IPC.decideRemove, 'removeAsk.decide', (sessionId: string, askId: string, allow: boolean, include: string[]) => ({ sessionId, askId, allow, include }));
@@ -111,14 +112,15 @@ export function registerAgentIpc(daemon: DaemonLink, dataDir: string): void {
     if (moveAnswerDelayMs > 0) await new Promise((resolve) => setTimeout(resolve, moveAnswerDelayMs));
     return moved;
   });
-  ipcMain.handle(AGENT_IPC.delete, async (_event, sessionId: string, force: boolean, keepWorktree: boolean, dropWhiteboards: string[]): Promise<DeleteAgentResult> => {
+  ipcMain.handle(AGENT_IPC.delete, async (_event, sessionId: string, force: boolean, keepWorktree: boolean, dropWhiteboards: string[], undoable: boolean): Promise<DeleteAgentResult> => {
     try {
-      await daemon.call('agent.delete', { sessionId, force, keepWorktree, dropWhiteboards });
-      return { status: 'deleted' };
+      const held = await daemon.call('agent.delete', { sessionId, force, keepWorktree, dropWhiteboards, undoable });
+      return { status: 'deleted', undo: held?.undo ?? null };
     } catch (error) {
       if (error instanceof DaemonRpcError && error.code === AGENT_ERROR.unsavedWork) {
         return { status: 'unsaved', message: error.message };
       }
+      if (error instanceof DaemonRpcError && error.code === AGENT_ERROR.shellBusy) return { status: 'busy', message: error.message };
       throw error;
     }
   });
@@ -192,12 +194,8 @@ function captureWidth(width: unknown): number {
  */
 function stageCapture(dataDir: string, image: Electron.NativeImage, width: number): string {
   if (image.isEmpty()) throw new Error('the window drew nothing to send: is it showing?');
-  const incoming = join(dataDir, 'images', 'incoming');
-  mkdirSync(incoming, { recursive: true, mode: 0o700 });
-  const staged = join(incoming, crypto.randomUUID());
   const drawn = image.getSize().width === width ? image : image.resize({ width, quality: 'best' });
-  writeFileSync(staged, drawn.toPNG(), { mode: 0o600 });
-  return staged;
+  return stageImage(dataDir, drawn.toPNG());
 }
 
 /**

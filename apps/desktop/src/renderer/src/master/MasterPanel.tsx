@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react';
 import { ChevronDown, ChevronRight, Crosshair, SquareArrowOutUpRight, X } from 'lucide-react';
 import { NEW_AGENT_SIZE } from '@agent-board/daemon/board-layout';
-import type { Agent, Board, BoardItem, Zone } from '@agent-board/daemon/protocol';
+import type { Agent, BoardItem, Zone } from '@agent-board/daemon/protocol';
 import { Button, ErrorText, StatusPill, Tag, ToolButton } from '../ui';
 import { useAction } from '../use-action';
 import { WAKE_HINT } from '../board/paused';
@@ -11,22 +11,18 @@ import { heldPrompts, needsYouEntries } from '../../../shared/needs-you';
 import { PermissionRow } from '../inbox/PermissionRow';
 import { useNow } from '../inbox/use-now';
 import { KIND_TAGS } from '../inbox/kind-tags';
-import { useChatStyle } from '../session/chat-style';
+import { useChatStyle, type ChatStyle } from '../session/chat-style';
 import { ChatView } from '../session/ChatView';
 import { ChatControls } from '../session/ChatControls';
 import { Composer } from '../session/Composer';
 import { Markdown } from '../session/Markdown';
+import { ShellTray } from '../session/ShellTray';
+import { useShellTray } from '../session/use-shell-tray';
 import { exitText, RestartAgent } from '../session/RestartAgent';
 import type { RunsChoice } from '../session/chat';
 import { clockTime } from '../board/items/agent-note';
 import { ToLookAtRows } from '../board/items/ToLookAtRows';
 import { askLine, boardMaster, captainRevival, latestDigest, watchRows } from './master-view';
-import { Captain } from '../board/Character';
-import { useSimplified } from '../design';
-import { Inbox } from '../inbox/Inbox';
-import type { NeedsYouHere } from '../inbox/needs-you-here';
-import { SinceYouLooked } from './SinceYouLooked';
-import type { PaneSide } from './use-master-panel';
 import { PanelHandle } from './PanelHandle';
 import { usePanelRoom } from './use-panel-room';
 import { tokenNumber } from '../theme';
@@ -49,15 +45,7 @@ import {
 interface MasterPanelProps {
   agents: readonly Agent[];
   zones: readonly Zone[];
-  /** Who needs you on the board shown, which its Needs-you list lists, and on the others, its Other boards. */
-  needs: NeedsYouHere;
-  /** Shows another board, from the list's Other boards. */
-  onOpenBoard(board: Board): void;
   items: readonly BoardItem[];
-  /** Under the Simplified design, which side of the one pane shows; Classic's panel is always the Captain's. */
-  side: PaneSide;
-  /** Opens the Settings window. */
-  onSettings(): void;
   /** Grows each time ⌘⇧M asks for the message box. */
   focusRequest: number;
   onClose(): void;
@@ -76,14 +64,11 @@ interface MasterPanelProps {
  * of two views of the master, beside its tile: closing it stops nothing. With no master yet it offers to start one,
  * which only this click does.
  */
-export function MasterPanel({ agents, zones, needs, onOpenBoard, items, side, focusRequest, onSettings, onClose, onShowAgent, onShowZone, onOpenAgent, onOpenPlan, onOpenLink }: MasterPanelProps) {
+export function MasterPanel({ agents, zones, items, focusRequest, onClose, onShowAgent, onShowZone, onOpenAgent, onOpenPlan, onOpenLink }: MasterPanelProps) {
   const master = boardMaster(agents);
-  // Under the Simplified design the one pane has two sides; Classic's has only the Captain's, with its sections.
-  const simplified = useSimplified();
   const look = useChatStyle();
   // Expand all and Collapse all, kept while the panel is open.
   const [runs, setRuns] = useState<RunsChoice>({ mode: 'auto', at: 0 });
-  const listSide = simplified && side === 'needs-you';
   const panel = useRef<HTMLElement>(null);
   // The board it sits on bounds its width and says whether it pushes the board or covers it; the width is the user's, kept across reloads.
   const chosen = usePanelWidth();
@@ -114,10 +99,10 @@ export function MasterPanel({ agents, zones, needs, onOpenBoard, items, side, fo
     if (focusRequest > 0 && master === undefined) panel.current?.querySelector<HTMLButtonElement>('[data-testid="master-start"]')?.focus();
   }, [focusRequest, master]);
   return (
-    <aside ref={panel} className="master-panel" data-testid="master-panel" aria-label={listSide ? 'Needs you' : 'Captain'} data-side={simplified ? side : undefined} data-mode={mode} style={{ width, '--controls-lift': `${bottom === 0 ? 0 : inset + bottom}px` } as CSSProperties} onKeyDown={onKeyDown}>
+    <aside ref={panel} className="master-panel" data-testid="master-panel" aria-label="Captain" data-mode={mode} style={{ width, '--controls-lift': `${bottom === 0 ? 0 : inset + bottom}px` } as CSSProperties} onKeyDown={onKeyDown}>
       <PanelHandle
         orientation="vertical"
-        label={listSide ? 'Resize the pane' : 'Resize the Captain’s panel'}
+        label="Resize the Captain’s panel"
         testId="master-panel-handle"
         value={width}
         min={Math.min(MIN_PANEL_WIDTH, widest)}
@@ -140,62 +125,54 @@ export function MasterPanel({ agents, zones, needs, onOpenBoard, items, side, fo
           onReset={() => setPanelBottom(bottom === 0 ? 'controls' : undefined)}
         />
       )}
-      {listSide ? (
-        <header className="master-panel-head">
-          <h2>Needs you</h2>
-          <span className="master-panel-actions">
-            <ToolButton size="sm" icon={<X />} label="Close" hint="Close the pane" onClick={onClose} />
-          </span>
-        </header>
-      ) : (
-        <header className="master-panel-head">
-          {simplified ? (
-            <Captain size="avatar" />
+      <header className="master-panel-head">
+        <span className="master-glyph" aria-hidden>
+          C
+        </span>
+        <h2>Captain</h2>
+        {/* Short of room, its model is cut. */}
+        <small className="master-panel-scope">
+          {master === undefined ? (
+            <span className="master-panel-scope-what">not started</span>
           ) : (
-            <span className="master-glyph" aria-hidden>
-              C
-            </span>
+            <span className="master-panel-scope-model">{master.model ?? master.harness}</span>
           )}
-          <h2>Captain</h2>
-          {/* Short of room, its model is cut. */}
-          <small className="master-panel-scope">
-            {master === undefined ? (
-              <span className="master-panel-scope-what">not started</span>
-            ) : (
-              <span className="master-panel-scope-model">{master.model ?? master.harness}</span>
-            )}
-          </small>
-          <span className="master-panel-actions">
-            {master !== undefined && <ChatControls captain sessionId={master.sessionId} widthPlace="board" runs={runs.mode} runsShow="always" onRuns={(mode) => setRuns((current) => ({ mode, at: current.at + 1 }))} />}
-            {master !== undefined && <ToolButton size="sm" icon={<Crosshair />} label="Show on board" onClick={() => onShowAgent(master.sessionId)} />}
-            {master !== undefined && <ToolButton size="sm" icon={<SquareArrowOutUpRight />} label="Open" onClick={() => onOpenAgent(master)} />}
-            <ToolButton size="sm" icon={<X />} label="Close" hint="Close the panel: the Captain keeps running" onClick={onClose} />
-          </span>
-        </header>
-      )}
-      {listSide ? (
-        <div className="master-panel-needs-you">
-          <ToLookAtRows items={items} agents={agents} />
-          <Inbox agents={needs.agents} zones={zones} elsewhere={needs.elsewhere} elsewhereCount={needs.elsewhereCount} onOpenBoard={onOpenBoard} onOpen={onOpenAgent} onSettings={onSettings} heading={false} />
-          <SinceYouLooked agents={agents} onOpenAgent={onOpenAgent} />
-        </div>
-      ) : master === undefined ? (
+        </small>
+        <span className="master-panel-actions">
+          {master !== undefined && <ChatControls captain sessionId={master.sessionId} widthPlace="board" runs={runs.mode} runsShow="always" onRuns={(mode) => setRuns((current) => ({ mode, at: current.at + 1 }))} />}
+          {master !== undefined && <ToolButton size="sm" icon={<Crosshair />} label="Show on board" onClick={() => onShowAgent(master.sessionId)} />}
+          {master !== undefined && <ToolButton size="sm" icon={<SquareArrowOutUpRight />} label="Open" onClick={() => onOpenAgent(master)} />}
+          <ToolButton size="sm" icon={<X />} label="Close" hint="Close the panel: the Captain keeps running" onClick={onClose} />
+        </span>
+      </header>
+      {master === undefined ? (
         <StartMaster />
       ) : (
         <>
-          {!simplified && <Watching agents={agents} zones={zones} onShowAgent={onShowAgent} onShowZone={onShowZone} />}
-          {!simplified && <ForYou panel={panel} agents={agents} zones={zones} items={items} master={master} onOpenAgent={onOpenAgent} onOpenLink={onOpenLink} />}
+          <Watching agents={agents} zones={zones} onShowAgent={onShowAgent} onShowZone={onShowZone} />
+          <ForYou panel={panel} agents={agents} zones={zones} items={items} master={master} onOpenAgent={onOpenAgent} onOpenLink={onOpenLink} />
           {/* The Captain's chat is part of the app's chrome, so it follows the app's theme (a session window's chat has its own). */}
           <section className="master-panel-chat" aria-label="Chat with the Captain">
             <CaptainRevive master={master} />
-            <div className="session-chat-view">
-              <ChatView agent={master} widthPlace="board" active onShowTerminal={() => onOpenAgent(master)} runs={runs} onOpenLink={onOpenLink} onOpenPlan={() => onOpenPlan(master)} />
-            </div>
-            <Composer agent={master} placeholder="Ask the Captain…" focusRequest={focusRequest} look={look} />
+            <CaptainChat key={master.sessionId} master={master} runs={runs} focusRequest={focusRequest} look={look} onOpenAgent={onOpenAgent} onOpenPlan={onOpenPlan} onOpenLink={onOpenLink} />
           </section>
         </>
       )}
     </aside>
+  );
+}
+
+/** The Captain's conversation, its shells, and the box to message it. */
+function CaptainChat({ master, runs, focusRequest, look, onOpenAgent, onOpenPlan, onOpenLink }: Pick<MasterPanelProps, 'focusRequest' | 'onOpenAgent' | 'onOpenPlan' | 'onOpenLink'> & { master: Agent; runs: RunsChoice; look: ChatStyle }) {
+  const shellTray = useShellTray(master.sessionId);
+  return (
+    <>
+      <div className="session-chat-view">
+        <ChatView agent={master} widthPlace="board" active onShowTerminal={() => onOpenAgent(master)} runs={runs} onOpenLink={onOpenLink} onOpenPlan={() => onOpenPlan(master)} shellTray={shellTray.chat} />
+      </div>
+      <ShellTray {...shellTray.tray} />
+      <Composer agent={master} placeholder="Ask the Captain…" focusRequest={focusRequest} look={look} />
+    </>
   );
 }
 

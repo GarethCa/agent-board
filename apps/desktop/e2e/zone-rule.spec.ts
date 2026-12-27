@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { agents, launch, listFinishedTurns, tile, tileAction, untilStarted, zoneNamed, zones } from './agent-helpers.ts';
+import { agents, launch, listFinishedTurns, spawnAt, tile, tileAction, untilStarted, zoneNamed, zones } from './agent-helpers.ts';
 import { centreOf, drag, settledBox, untilStill } from './board-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
@@ -21,13 +21,7 @@ test('a zone on Lanes by ticket lays its agents out by the rule; a tile dragged 
       ['Pick a cache', { x: 40, y: 520 }],
       ['Resize images', { x: 760, y: 140 }],
     ] as const) {
-      await page.evaluate(
-        async ({ zoneId, prompt, position }) => {
-          const result = await window.agentBoard.agents.spawn({ zoneId, prompt, position, cols: 100, rows: 30 });
-          if (result.status !== 'started') throw new Error(result.message);
-        },
-        { zoneId: zone!.id, prompt, position },
-      );
+      await spawnAt(page, { zoneId: zone!.id, prompt, position });
     }
     await untilStarted(page);
     await expect.poll(async () => (await agents(page)).length, { timeout: 30_000 }).toBe(2);
@@ -35,7 +29,7 @@ test('a zone on Lanes by ticket lays its agents out by the rule; a tile dragged 
     const scattered = await places(page);
 
     // The rule is picked in the same Layout list as the views.
-    await zoneNamed(page, 'monorepo').getByRole('button', { name: 'Clean up and spacing' }).click();
+    await zoneNamed(page, 'monorepo').getByRole('button', { name: 'Tidy settings' }).click();
     const menu = page.getByRole('menu');
     await expect(menu.getByRole('menuitemradio', { name: /^Free/ })).toHaveAttribute('aria-checked', 'true');
     await menu.getByRole('menuitemradio', { name: /Lanes by ticket/ }).click();
@@ -60,13 +54,7 @@ test('a zone on Lanes by ticket lays its agents out by the rule; a tile dragged 
     // A change to what the zone holds lays it out again, and still leaves the pinned tile where it is. A new agent is
     // that change: it leaves the place it was started at only once the zone has been laid out again.
     const startedAt = { x: 420, y: 330 };
-    await page.evaluate(
-      async ({ zoneId, position }) => {
-        const result = await window.agentBoard.agents.spawn({ zoneId, prompt: 'Trim the logs', position, cols: 100, rows: 30 });
-        if (result.status !== 'started') throw new Error(result.message);
-      },
-      { zoneId: zone!.id, position: startedAt },
-    );
+    await spawnAt(page, { zoneId: zone!.id, prompt: 'Trim the logs', position: startedAt });
     await untilStarted(page);
     await expect.poll(async () => (await agents(page)).length, { timeout: 30_000 }).toBe(3);
     const trim = async () => {
@@ -80,7 +68,7 @@ test('a zone on Lanes by ticket lays its agents out by the rule; a tile dragged 
     // Put back in place, it goes back into its lane and loses the pin.
     // From the tile's own menu, which is the same whatever else is selected.
     await settledBox(cache);
-    await tileAction(cache, 'Put back in place', 'Arrange');
+    await tileAction(cache, 'Put back in place', 'Board');
     await expect(cache.getByTestId('tile-hand-placed')).toHaveCount(0);
     await expect.poll(async () => (await zones(page))[0]!.handPlaced).toEqual([]);
     await expect.poll(async () => (await places(page))['Pick a cache']).not.toEqual(dropped);
@@ -94,7 +82,7 @@ test('a zone on Lanes by ticket lays its agents out by the rule; a tile dragged 
   }
 });
 
-test("a zone on Spine leaves the user's own agents where they are, even on a Clean up, until the user drags one in; then it lays them out as bands", async () => {
+test("a zone on Spine leaves the user's own agents where they are, even on a tidy, until the user drags one in; then it lays them out as bands", async () => {
   const { repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window: page } = await launch(dataDir, env);
@@ -108,28 +96,22 @@ test("a zone on Spine leaves the user's own agents where they are, even on a Cle
       ['Pick a cache', { x: 560, y: 260 }],
       ['Resize images', { x: 40, y: 140 }],
     ] as const) {
-      await page.evaluate(
-        async ({ zoneId, prompt, position }) => {
-          const result = await window.agentBoard.agents.spawn({ zoneId, prompt, position, cols: 100, rows: 30 });
-          if (result.status !== 'started') throw new Error(result.message);
-        },
-        { zoneId: zone!.id, prompt, position },
-      );
+      await spawnAt(page, { zoneId: zone!.id, prompt, position });
     }
     await untilStarted(page);
     await expect.poll(async () => (await agents(page)).length, { timeout: 30_000 }).toBe(2);
     await untilStill(async () => JSON.stringify(await places(page)));
     const started = await places(page);
 
-    await zoneNamed(page, 'monorepo').getByRole('button', { name: 'Clean up and spacing' }).click();
+    await zoneNamed(page, 'monorepo').getByRole('button', { name: 'Tidy settings' }).click();
     const menu = page.getByRole('menu');
     await menu.getByRole('menuitemradio', { name: /^Spine/ }).click();
     await expect(menu).toBeHidden();
     await expect.poll(async () => (await zones(page))[0]!.layoutRule).toBe('spine');
-    // The user started both, so neither picking Spine nor a Clean up moves them. Clean up is taken from ⋯, which always has it.
+    // The user started both, so neither picking Spine nor a tidy moves them. The tidy is taken from ⋯, which always has it.
     const tidy = async () => {
       await zoneNamed(page, 'monorepo').getByRole('button', { name: 'Zone options' }).click();
-      await page.getByRole('menu').getByRole('menuitem', { name: /^Clean up/ }).first().click();
+      await page.getByRole('menu').getByRole('menuitem', { name: /^Tidy this zone/ }).first().click();
       await untilStill(async () => JSON.stringify(await places(page)));
     };
     await untilStill(async () => JSON.stringify(await places(page)));
@@ -159,7 +141,7 @@ test("a zone on Spine leaves the user's own agents where they are, even on a Cle
     expect(laidOut['Resize images']).toEqual(first);
     expect(laidOut['Pick a cache']!.y).toBeGreaterThan(first.y);
     expect((await zones(page))[0]!.width).toBeLessThan(zone!.width);
-    // Joined, they are laid out afresh by a Clean up, in the order they started: the first started on top.
+    // Joined, they are laid out afresh by a tidy, in the order they started: the first started on top.
     await tidy();
     const tidied = await places(page);
     const at = (place: { x: number; y: number } | null | undefined) => ({ x: place!.x, y: place!.y });

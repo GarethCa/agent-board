@@ -1,11 +1,9 @@
 import { useEffect, useRef, useState } from 'react';
 import { ArrowLeft } from 'lucide-react';
-import { useSimplified } from '../design';
 import { Button } from '../ui';
-import { CaptainWelcomeStep, ClaudeReadyStep } from './CaptainSteps';
 import { ConnectStep } from './ConnectStep';
 import { FinishStep } from './FinishStep';
-import { ONBOARDING_STEPS, SIMPLIFIED_STEPS, STEP_LABELS, type OnboardingEnd, type OnboardingStep } from './first-run';
+import { ONBOARDING_STEPS, STEP_LABELS, type OnboardingEnd, type OnboardingStep } from './first-run';
 import { QuickTour } from './QuickTour';
 import { WelcomeStep } from './WelcomeStep';
 
@@ -30,8 +28,7 @@ export interface OnboardingProps {
 }
 
 /**
- * First-run onboarding (mocks X–AA): Welcome, Connect your tools, a quick tour of the board, then Finish. Under
- * the Simplified design it is two steps instead: the Captain says hello, then gets Claude ready. Every
+ * First-run onboarding (mocks X–AA): Welcome, Connect your tools, a quick tour of the board, then Finish. Every
  * step can be skipped, and Help › Getting started brings it back. While it is open the board's keys are its own: no
  * shortcut reaches the board under it. Signing in to a CLI sets it aside for the shell tile that runs the sign-in,
  * with a pill to come back by.
@@ -43,17 +40,14 @@ export function Onboarding({ showInMenu, onShowInMenu, onSignIn, onSignedIn, onO
   /** The sign-in's shell window, closed on coming back so the tour has the board to itself. */
   const signInWindow = useRef<string>(undefined);
   const [checked, setChecked] = useState(0);
-  const simplified = useSimplified();
-  const steps: readonly OnboardingStep[] = simplified ? SIMPLIFIED_STEPS : ONBOARDING_STEPS;
   const go = (to: OnboardingStep) => setStep(to);
-  const at = steps.indexOf(step);
-  const next = () => go(steps[at + 1] ?? 'finish');
-  const back = () => go(steps[Math.max(at - 1, 0)]!);
+  const at = ONBOARDING_STEPS.indexOf(step);
+  const next = () => go(ONBOARDING_STEPS[at + 1] ?? 'finish');
+  const back = () => go(ONBOARDING_STEPS[Math.max(at - 1, 0)]!);
   const escape = useRef<() => void>(() => {});
-  // Under the Simplified design every Esc ends it: it has no tour to skip, even when turned on mid-tour.
-  escape.current = step === 'tour' && !simplified ? () => go('finish') : () => onEnd('board');
-  /** Sets onboarding aside for a shell tile (a sign-in, or a terminal to install in); coming back checks again. */
-  const runInShell = (command?: string) => {
+  escape.current = step === 'tour' ? () => go('finish') : () => onEnd('board');
+  /** Sets onboarding aside for a shell tile (a sign-in); coming back checks again. */
+  const runInShell = (command: string) => {
     setAway(true);
     void onSignIn(command).then((id) => {
       signInWindow.current = id;
@@ -108,28 +102,6 @@ export function Onboarding({ showInMenu, onShowInMenu, onSignIn, onSignedIn, onO
     );
   }
 
-  if (simplified) {
-    // Turned on mid-tour: the Simplified steps have no tour or Finish, so it shows the last one it has.
-    const shown = (SIMPLIFIED_STEPS as readonly OnboardingStep[]).includes(step) ? step : 'connect';
-    return (
-      <div className="onboarding" data-testid="onboarding" data-onboarding-root>
-        <div className="onboarding-backdrop" aria-hidden />
-        {shown === 'welcome' && <CaptainWelcomeStep progress={<SetupProgress steps={steps} step="welcome" plain />} onSkip={() => onEnd('board')} onNext={next} />}
-        {shown === 'connect' && (
-          <ClaudeReadyStep
-            key={checked}
-            progress={<SetupProgress steps={steps} step="connect" plain />}
-            onTerminal={runInShell}
-            onOpenLink={onOpenLink}
-            onBack={back}
-            onSkip={() => onEnd('board')}
-            onNext={() => onEnd('board')}
-          />
-        )}
-      </div>
-    );
-  }
-
   if (step === 'tour') return <QuickTour progress={<SetupProgress step="tour" inline />} onBack={() => go('connect')} onDone={next} />;
 
   return (
@@ -159,13 +131,10 @@ export function Onboarding({ showInMenu, onShowInMenu, onSignIn, onSignedIn, onO
   );
 }
 
-/**
- * "Step 2 of 4 · Connect", over a bar per step: the done ones lighter, the current one solid. `plain` leaves the
- * step's name out ("Step 1 of 2"), as the Simplified design's steps say it.
- */
-function SetupProgress({ steps = ONBOARDING_STEPS, step, inline = false, plain = false }: { steps?: readonly OnboardingStep[]; step: OnboardingStep; inline?: boolean; plain?: boolean }) {
-  const at = steps.indexOf(step);
-  const label = `${inline ? 'Setup step' : 'Step'} ${at + 1} of ${steps.length}${plain ? '' : ` · ${STEP_LABELS[step]}`}`;
+/** "Step 2 of 4 · Connect", over a bar per step: the done ones lighter, the current one solid. */
+function SetupProgress({ step, inline = false }: { step: OnboardingStep; inline?: boolean }) {
+  const at = ONBOARDING_STEPS.indexOf(step);
+  const label = `${inline ? 'Setup step' : 'Step'} ${at + 1} of ${ONBOARDING_STEPS.length} · ${STEP_LABELS[step]}`;
   return (
     <div className="onboarding-progress" data-inline={inline || undefined}>
       <span className="onboarding-progress-label">{label}</span>
@@ -174,10 +143,10 @@ function SetupProgress({ steps = ONBOARDING_STEPS, step, inline = false, plain =
         role="progressbar"
         aria-label="Setup progress"
         aria-valuemin={1}
-        aria-valuemax={steps.length}
+        aria-valuemax={ONBOARDING_STEPS.length}
         aria-valuenow={at + 1}
       >
-        {steps.map((each, index) => (
+        {ONBOARDING_STEPS.map((each, index) => (
           <span key={each} className="onboarding-progress-bar" data-state={index < at ? 'done' : index === at ? 'current' : 'todo'} />
         ))}
       </div>

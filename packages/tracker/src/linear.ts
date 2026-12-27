@@ -123,14 +123,20 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
     ...(project === undefined ? {} : { project: { id: { eq: project } } }),
     ...(milestone === undefined ? {} : { projectMilestone: { id: { eq: milestone } } }),
   });
-  const openProjects = { status: { type: { nin: ['completed', 'canceled'] } } };
+  const open = { type: { nin: ['completed', 'canceled'] } };
+  // accessibleTeams is a collection filter: it takes `some` (or `every`) of the teams, not a team's fields.
+  const ofTeam = (scope: string) => ({ accessibleTeams: { some: { key: { eq: scope } } } });
   const projectsOf = async (scope: string, filter: Record<string, unknown>) => {
     const data = await request<unknown>(QUERIES.projects, {
-      // accessibleTeams is a collection filter: it takes `some` (or `every`) of the teams, not a team's fields.
-      filter: { accessibleTeams: { some: { key: { eq: scope } } }, ...filter },
+      filter: { ...ofTeam(scope), ...filter },
       first: MAX_PAGE,
     });
     return nodesOf(data, 'projects', SOURCE).map(toProject);
+  };
+
+  const unlessMissing = (error: unknown): undefined => {
+    if (error instanceof LinearGraphQlError && error.notFound) return undefined;
+    throw error;
   };
 
   return {
@@ -146,10 +152,10 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
       // Teams are few: one page of them holds every team.
       return (await this.scopes()).find((team) => team.key === key);
     },
-    projects: (scope) => projectsOf(scope, openProjects),
+    projects: (scope) => projectsOf(scope, { status: open }),
     async issueFilters(scope) {
       const data = await request<unknown>(QUERIES.issueFilters, {
-        filter: { accessibleTeams: { some: { key: { eq: scope } } }, ...openProjects },
+        filter: { ...ofTeam(scope), status: open },
         first: FILTER_PAGE,
       });
       const projects = nodesOf(data, 'projects', SOURCE).map((node) => {
@@ -169,7 +175,7 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
       return (await projectsOf(scope, { id: { eq: id } }))[0];
     },
     async listIssues(scope, { limit, ...only } = {}) {
-      const filter = { ...teamFilter(scope, only), state: { type: { nin: ['completed', 'canceled'] } } };
+      const filter = { ...teamFilter(scope, only), state: open };
       const data = await request<unknown>(QUERIES.issues, { filter, first: page(limit) });
       return nodesOf(data, 'issues', SOURCE).map(toIssue);
     },
@@ -182,22 +188,14 @@ export function createLinearTracker(options: LinearTrackerOptions): Tracker {
       return nodesOf(data, 'searchIssues', SOURCE).map(toIssue);
     },
     async getIssue(id) {
-      try {
-        return toIssue(objectOf(await request<unknown>(QUERIES.issue, { id }), 'the issue', SOURCE).issue);
-      } catch (error) {
-        if (error instanceof LinearGraphQlError && error.notFound) return undefined;
-        throw error;
-      }
+      const data = await request<unknown>(QUERIES.issue, { id }).catch(unlessMissing);
+      return data === undefined ? undefined : toIssue(objectOf(data, 'the issue', SOURCE).issue);
     },
     async issueLabels(id) {
-      try {
-        const data = objectOf(await request<unknown>(QUERIES.labels, { id }), 'the issue', SOURCE);
-        const labels = nodesOf(objectOf(data.issue, 'the issue', SOURCE), 'labels', SOURCE);
-        return labels.map((label) => stringOf(objectOf(label, 'a label', SOURCE), 'name', 'a label name', SOURCE));
-      } catch (error) {
-        if (error instanceof LinearGraphQlError && error.notFound) return undefined;
-        throw error;
-      }
+      const data = await request<unknown>(QUERIES.labels, { id }).catch(unlessMissing);
+      if (data === undefined) return undefined;
+      const labels = nodesOf(objectOf(objectOf(data, 'the issue', SOURCE).issue, 'the issue', SOURCE), 'labels', SOURCE);
+      return labels.map((label) => stringOf(objectOf(label, 'a label', SOURCE), 'name', 'a label name', SOURCE));
     },
     async comments(id) {
       const issue = objectOf(objectOf(await request<unknown>(QUERIES.comments, { id }), 'the issue', SOURCE).issue, 'the issue', SOURCE);

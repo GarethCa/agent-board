@@ -3,8 +3,8 @@ import type { Agent } from '@agent-board/daemon/protocol';
 import { reviewRound } from './tile-name';
 
 /**
- * A reviewer's mark, after its state word on a Simplified tile and after its name on a glance tile: a small eye in the
- * review ink, in every state, since its word says In review only while it waits on its builder, then the round it
+ * A reviewer's mark, after its name on a glance tile: a small eye in the review
+ * ink, in every state, since its word says In review only while it waits on its builder, then the round it
  * reviews ("r2"), which its name leaves off as Classic's subtitle does. Nothing for an agent that reviews nothing.
  */
 export function ReviewerMark({ agent, implementer }: { agent: Pick<Agent, 'reviewOf' | 'name'>; implementer?: Pick<Agent, 'name'> }) {

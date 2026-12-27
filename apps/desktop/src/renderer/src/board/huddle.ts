@@ -10,10 +10,10 @@ import { agentPill, TILE_STATE_LABELS } from '../states';
 import { FLAT_STATES, tileAbout, tileButton, tileNow, tileState, tileWord, type TileButton, type TileState } from './tile-headline';
 import { roundsIcon, watchIcons, watchLine, type WatchIcon } from './huddle-watch-view';
 import { asleep, frozenKind, type FrozenKind } from './paused';
+import { upperFirst } from '../upper-first';
 
 /** The one thing a huddle asks for, most urgent first: the first that holds is the one it shows. */
-export const HUDDLE_ASK_KINDS = ['needs-you', 'ready-to-merge', 'new-review', 'working'] as const;
-export type HuddleAskKind = (typeof HUDDLE_ASK_KINDS)[number];
+export type HuddleAskKind = 'needs-you' | 'ready-to-merge' | 'new-review' | 'working';
 
 /** What decides a huddle's ask. */
 export interface HuddleAskFacts {
@@ -58,7 +58,6 @@ export interface HelperIcon {
 }
 
 const HELPER_WORDS: Record<HelperState, string> = { you: 'needs you', working: 'working', done: 'done', failed: 'failed', sleep: 'idle' };
-const capitalised = (text: string) => text.charAt(0).toUpperCase() + text.slice(1);
 
 /** Its state on a tile, read through the pill its own tile would draw. */
 const stateOf = (agent: Agent, shows: NeedsYouShows): TileState => tileState(agent, shows, agentPill(agent, shows, TILE_STATE_LABELS).state);
@@ -77,7 +76,7 @@ export function helperIcon(agent: Agent, shows: NeedsYouShows): HelperIcon {
   const state = HELPER_STATES[tile];
   const frozen = frozenKind(agent, shows);
   // Exited on an error, or its clock waking it, its word says so: Exited, Scheduled.
-  const word = frozen === 'exited' || frozen === 'scheduled' ? tileWord(agent, tile) : capitalised(HELPER_WORDS[state]);
+  const word = frozen === 'exited' || frozen === 'scheduled' ? tileWord(agent, tile) : upperFirst(HELPER_WORDS[state]);
   return {
     sessionId: agent.sessionId,
     harness: agent.harness,
@@ -219,7 +218,7 @@ const chatSaysReady = (chat: Pick<Agent, 'workCategory' | 'workFinishedAt'>): bo
  * The huddle's face, from its chat and its helpers (in the order their icons go). A helper's question rolls up into
  * the huddle, as its permission prompts do; a helper's finished turn is its chat's to handle, as `needsYouKind` says.
  */
-export function huddleFace(chat: Agent, helpers: readonly Agent[], shows: NeedsYouShows, { simplified = false }: { simplified?: boolean } = {}): HuddleFace {
+export function huddleFace(chat: Agent, helpers: readonly Agent[], shows: NeedsYouShows): HuddleFace {
   const chatState = stateOf(chat, shows);
   const helperStates = helpers.map((helper) => stateOf(helper, shows));
   const icons = helpers.map((helper) => helperIcon(helper, shows));
@@ -253,12 +252,11 @@ export function huddleFace(chat: Agent, helpers: readonly Agent[], shows: NeedsY
   // Blue only while the tile offers Read: once merged, or while something else asks, its watches keep their own colour.
   // Its middle row is one line: the watches' words show only where the row has room for them beside its helpers, who
   // builds and its pull request; the builds mark keeps its word only with no watches on.
-  // Simplified hides its grey watches, so only what has something to say shows.
   // Its review round comes first, and keeps its number: that is all it says.
   const round = roundsIcon(huddleRounds([chat, ...helpers]));
   const withRound = (watched: WatchIcon[]) => (round === undefined ? watched : [round, ...watched]);
-  const labelled = withRound(watchIcons(chat.watch, news, { quiet: !simplified }));
-  const watches = midRowFits(labelled, icons.length, chatBuilds(chat), pr !== undefined) ? labelled : withRound(watchIcons(chat.watch, news, { room: false, quiet: !simplified }));
+  const labelled = withRound(watchIcons(chat.watch, news));
+  const watches = midRowFits(labelled, icons.length, chatBuilds(chat), pr !== undefined) ? labelled : withRound(watchIcons(chat.watch, news, { room: false }));
   return {
     ticketId: chat.issue === null ? undefined : shortIssueId(chat.issue),
     title: chat.issue?.title ?? chat.name,
@@ -331,7 +329,7 @@ export function helperLive(helper: Agent, chat: Agent, shows: NeedsYouShows): bo
   return frozenKind(helper, shows) === undefined && helperStatus(helper, chat, shows) !== 'paused';
 }
 
-/** A helper's status, as the Simplified design reads it: a reviewer's by the chat it reviews. */
+/** A helper's status: a reviewer's by the chat it reviews. */
 function helperStatus(helper: Agent, chat: Agent, shows: NeedsYouShows): HumanStatus {
   return humanStatus(helper, shows, helper.reviewOf === chat.sessionId ? chat : null).status;
 }
@@ -349,39 +347,20 @@ const HELPER_ROLES: Record<HelperKind, string> = { design: 'designer', build: 'b
 
 /** A member of a huddle by its role, capitalised: a helper's, else the chat's own (Builder when it builds, else Lead). */
 function memberRole(member: Agent, chat: Agent): string {
-  return capitalised(member === chat ? (chatBuilds(chat) ? 'builder' : 'lead') : HELPER_ROLES[helperKind(member)]);
+  return upperFirst(member === chat ? (chatBuilds(chat) ? 'builder' : 'lead') : HELPER_ROLES[helperKind(member)]);
 }
 
-export interface HuddleAsk {
+export interface HuddleAsk extends Pick<HuddleFace, 'word' | 'wordKind' | 'flat' | 'line' | 'button' | 'merged' | 'speaker' | 'speakerState' | 'crewWord' | 'helperAwake'> {
   /** Who asks: a helper the chat holds, or the chat itself for its watches' news and its merge. */
   asker: Agent;
-  /** Its state in a word: who needs you ("Reviewer needs you"), Ready to merge, New review, who works ("Reviewer working", "2 working"), or the chat's own while it only has news. */
-  word: string;
-  /** How its word is drawn: Ready to merge and New review take their own colours. */
-  wordKind: HuddleWordKind;
   /** A helper asks: the word has a dot before it. */
   dot: boolean;
-  /** It lies flat, with no shadow: only while it asks for nothing (its news alone, once merged). */
-  flat: boolean;
-  /** What its asker asks, as its word says who; what its speaker is on; or the news. */
-  line: string | undefined;
-  button: HuddleButton | undefined;
   /** Its pull request and the agent whose branch it is, which Merge opens. */
   pullRequest: { owner: Agent; pr: PullRequest } | undefined;
   /** A helper asks and has not been seen: the tile's needs-you look. */
   needsYouNow: boolean;
-  /** Its pull request merged: Done, whatever its chat does now. */
-  merged: boolean;
-  /** Whose line it shows and whose robot the tile draws: who asks, else the member that started working last, else a live helper while its chat sleeps, else the chat. */
-  speaker: Agent;
-  /** Its speaker's state, which the tile's pill and robot take. */
-  speakerState: TileState;
-  /** Its word and line are its crew's: someone works ("Reviewer working"), or a live helper speaks for its sleeping chat ("Reviewer idle"). */
-  crew: boolean;
-  /** Its speaker's status when a live helper speaks for its sleeping chat, which the Simplified, Porthole and Shelf tiles take. */
+  /** Its speaker's status when a live helper speaks for its sleeping chat, which the Porthole and Shelf tiles take. */
   status: HumanStatus | undefined;
-  /** A helper needs the user or is live: the tile reads live, unfrosted, however its chat rests. */
-  awake: boolean;
 }
 
 /**
@@ -395,7 +374,7 @@ export function huddleAsk(chat: Agent, helpers: readonly Agent[], shows: NeedsYo
   const face = huddleFace(chat, helpers, shows);
   const owner = face.pr === undefined ? undefined : [chat, ...helpers].find((each) => each.pullRequests.includes(face.pr!));
   const pullRequest = owner === undefined ? undefined : { owner, pr: face.pr! };
-  const said = { word: face.word, wordKind: face.wordKind, flat: face.flat, line: face.line, button: face.button, pullRequest, merged: face.merged, speaker: face.speaker, speakerState: face.speakerState, crew: face.crewWord, status: undefined, awake: face.helperAwake };
+  const said = { ...face, pullRequest, status: undefined };
   if (face.ask === 'needs-you' && face.asker !== chat) return { ...said, asker: face.asker, dot: true, needsYouNow: needsYouNow(face.asker, shows) };
   if (face.ask === 'working' && !face.news && !face.merged && !face.crewWord) return undefined;
   // A live helper speaking for its sleeping chat lends the tile its status too.
@@ -403,13 +382,13 @@ export function huddleAsk(chat: Agent, helpers: readonly Agent[], shows: NeedsYo
   return { ...said, asker: chat, dot: false, needsYouNow: false, status };
 }
 
-/** Ready to merge, New review or merged: the huddle's own ask that a Simplified, Porthole or Shelf tile shows in Classic's word. */
+/** Ready to merge, New review or merged: the huddle's own ask that a Porthole or Shelf tile shows in Classic's word. */
 export function huddleSaysDone(own: Pick<HuddleAsk, 'wordKind' | 'merged'>): boolean {
   return own.merged || own.wordKind === 'merge' || own.wordKind === 'new';
 }
 
 /**
- * The status a Simplified, Porthole or Shelf tile shows for its huddle's own ask (`huddleAsk` with no dot), from the
+ * The status a Porthole or Shelf tile shows for its huddle's own ask (`huddleAsk` with no dot), from the
  * chat's own: Ready to merge, New review and a merged Done take the done mark, never Needs you, a paused chat or a failed
  * one, so the tile asks only with its word and its button. News alone keeps the chat's own status, Needs you included,
  * save that a working chat reads working.

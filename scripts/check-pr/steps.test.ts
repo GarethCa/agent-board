@@ -23,7 +23,7 @@ describe('stepsFor', () => {
 
   it('runs every app spec when the plan says all e2e', () => {
     const e2e = stepsFor(plan({ e2eAll: true }), context).find((step) => step.name === 'e2e')!;
-    expect(e2e.argv).toEqual(['pnpm', '--filter', '@agent-board/desktop', 'exec', 'playwright', 'test', '--project=app', '--retries', '2', '--reporter', 'list,json', '--update-snapshots', 'none']);
+    expect(e2e.argv).toEqual(['pnpm', '--filter', '@agent-board/desktop', 'exec', 'playwright', 'test', '--project=app', '--retries', '2', '--reporter', 'list,json,../../scripts/e2e-progress/reporter.ts', '--update-snapshots', 'none']);
   });
 
   it('adds the perf project to the e2e run when the plan says so', () => {
@@ -46,7 +46,7 @@ describe('stepsFor', () => {
     expect(e2e).toMatchObject({ needsBuild: true, playwright: true });
     expect(e2e!.argv).toEqual([
       'pnpm', '--filter', '@agent-board/desktop', 'exec', 'playwright', 'test', '--project=app',
-      '--retries', '2', '--reporter', 'list,json', '--update-snapshots', 'none',
+      '--retries', '2', '--reporter', 'list,json,../../scripts/e2e-progress/reporter.ts', '--update-snapshots', 'none',
       'e2e/flow-edges.spec.ts',
     ]);
   });
@@ -56,7 +56,7 @@ describe('stepsFor', () => {
     expect(visual).toMatchObject({ needsBuild: true, playwright: true });
     expect(visual!.argv).toEqual([
       'pnpm', '--filter', '@agent-board/desktop', 'test:visual', '--output', 'test-results-visual',
-      '--retries', '2', '--reporter', 'list,json', '--update-snapshots', 'none',
+      '--retries', '2', '--reporter', 'list,json,../../scripts/e2e-progress/reporter.ts', '--update-snapshots', 'none',
     ]);
   });
 
@@ -111,6 +111,24 @@ describe('stepsFor, for a recheck', () => {
     expect(steps[0]!.name).toBe('build');
     expect(steps.find((step) => step.name === 'visual')!.argv.at(-1)).toBe('visual/chat.spec.ts');
     expect(stepsFor(plan({ visualFiles: ['visual/gone.spec.ts'] }), { ...context, exists: () => false }).some((step) => step.name === 'visual')).toBe(false);
+  });
+});
+
+describe('the perf benchmark without the whole e2e step', () => {
+  it('runs in a step of its own after the listed app tests, as beside them it would run every app spec first', () => {
+    const steps = stepsFor(plan({ e2e: ['chat.spec.ts:12'], perf: true }), { ...context, outputDir: '/logs' });
+    const argvOf = (name: string) => steps.find((step) => step.name === name)!.argv;
+    expect(argvOf('e2e').at(-1)).toBe('e2e/chat.spec.ts:12');
+    expect(argvOf('e2e')).not.toContain('--project=perf');
+    expect(argvOf('perf')).toEqual(expect.arrayContaining(['--project=perf', '--no-deps', '/logs/perf-results']));
+    expect(STAGES.at(-1)).toEqual(['perf']);
+  });
+
+  it('runs alone, after a build, when it is all that is left', () => {
+    const names = stepsFor(plan({ perf: true }), context).map((step) => step.name);
+    expect(names[0]).toBe('build');
+    expect(names).toContain('perf');
+    expect(names).not.toContain('e2e');
   });
 });
 

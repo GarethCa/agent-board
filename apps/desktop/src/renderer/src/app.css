@@ -114,11 +114,6 @@ kbd {
   background-image: radial-gradient(ellipse at center, transparent 45%, var(--desk-vignette) 100%);
 }
 
-/* The Simplified design's desk has no dots, whatever the pattern picked: only the lines (and the vignette) draw. */
-:root[data-design='simplified'] .board-backdrop:is([data-board-background='standard'], [data-board-background='fine-dots'], [data-board-background='large-dots'], [data-board-background='isometric']) {
-  background-image: none;
-}
-
 /* One choice in Settings' Board background: the pattern at half scale on the desk colour. */
 .board-backdrop-swatch[data-board-background] {
   /* More specific than the rules above, so it wins whatever their order: half scale, its dots at full size. */
@@ -278,7 +273,7 @@ kbd {
 }
 
 /*
- * The tab's tools, last on it. At rest they take no room, so the tab ends at its ⋯, and are see-through rather than gone: the
+ * The tab's tools, and ⋯ after them. At rest they take no room, so the tab ends at New agent, and are see-through rather than gone: the
  * keyboard still reaches them, and the pointer coming to where they sit shows them before a press. Shown, the tab widens round
  * them where they already are, so nothing on it moves. Unseen, they take the pointer only down to the zone's edge, half way
  * down the tab: a tile's header may lie under the rest.
@@ -297,7 +292,8 @@ kbd {
   opacity: 0;
 }
 
-/* Shown under the pointer, on keyboard focus, while a menu of the tab is open and while the zone is selected. */
+/* Shown under the pointer, on keyboard focus, while a menu of the tab is open and while the zone is selected.
+   A state added to the tab's here goes in the rule that lays the opened tab over the flow chip too, just below. */
 .zone-tab:is(:hover, :has(:focus-visible), :has([data-state='open'])) .zone-tab-tools,
 .react-flow__node.selected .zone-tab-tools {
   left: 0;
@@ -312,6 +308,21 @@ kbd {
 .zone-tab:has(.zone-tab-tools) {
   flex: none;
   max-width: none;
+}
+
+/* Opened by the pointer or the keyboard, it lies over the chip beside it (.zone-flow-chip), which keeps its place and its
+   words: pushed along, the chip would spring back as the pointer left the tab for it. What the tools add is taken off again
+   after it (see useZoneTabFold). On a selected zone they stay open, so the chip moves along and can be pressed. */
+@media (hover: hover) {
+  .zone-tab:is(:hover, :has(:focus-visible), :has([data-state='open'])) {
+    z-index: var(--layer-raised);
+    margin-right: calc(-1 * var(--zone-tab-tools-room, 0px));
+  }
+
+  .react-flow__node.selected .zone-tab {
+    z-index: auto;
+    margin-right: 0;
+  }
 }
 
 /* No pointer to hover with: they always show. */
@@ -345,7 +356,7 @@ kbd {
 }
 
 /*
- * New agent or Clean up and the ▾ of its menu, close enough to read as one control. What each gives up where they meet, its
+ * New agent or Tidy and the ▾ of its menu, close enough to read as one control. What each gives up where they meet, its
  * press area takes back on its other side, in the gap before the next chip.
  */
 .zone-tab-split {
@@ -1484,7 +1495,7 @@ kbd {
 }
 
 /* A huddle's Merge opens its pull request to merge it; where the gate beside it shows a Merge for the same one, that one does. */
-.agent-popup-work[data-gate-merges]:has(.gate-header-merge:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) .agent-popup-merge {
+.agent-popup-work[data-gate-merges]:has(.gate-header-merge) .agent-popup-merge {
   display: none;
 }
 
@@ -1492,8 +1503,7 @@ kbd {
   margin: 0 var(--space-0-5);
 }
 
-.agent-popup-work:not(:has(button)) + .ui-island-separator,
-:root[data-design='simplified']:not([data-technical]) .agent-popup-work:not(:has(button:not([data-technical-detail] *))) + .ui-island-separator {
+.agent-popup-work:not(:has(button)) + .ui-island-separator {
   display: none;
 }
 
@@ -1534,11 +1544,11 @@ kbd {
 
 /* Its state, and its place in its zone, are drawn whole or fold: never a cut word or a lone letter. Only a long zone name
    ends in an ellipsis. */
-.agent-popup-head :is(.session-window-head-status > .ui-pill, .session-nav-count, .session-window-zone, .session-window-zone-name) {
+.agent-popup-head :is(.session-window-head-status > .ui-pill, .session-nav-count) {
   flex: none;
 }
 
-.agent-popup-head :is(.session-nav-count-name, .session-window-zone-name) {
+.agent-popup-head .session-nav-count-name {
   max-width: 14cqi;
   overflow: hidden;
   text-overflow: ellipsis;
@@ -1565,7 +1575,7 @@ kbd {
 /* Short of room, the name needs it more than the count by the arrows that step through the zone, or the zone's name beside
    its dot. */
 @container (max-width: 950px) {
-  .agent-popup-head :is(.session-nav-count, .session-window-zone-name) {
+  .agent-popup-head .session-nav-count {
     display: none;
   }
 }
@@ -1579,18 +1589,6 @@ kbd {
   .agent-popup-head .session-window-head-fill {
     flex-basis: var(--space-6);
     min-width: 0;
-  }
-}
-
-/* Simplified's switch has three views, so its words go sooner than two do. */
-@container (max-width: 860px) {
-  :root[data-design='simplified'] .agent-popup-switch .ui-segmented-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 }
 
@@ -1633,7 +1631,7 @@ kbd {
 
 /* With a merge gate showing there is more to fit, so all of these go sooner. */
 @container (max-width: 1440px) {
-  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) .tile-frost-chip-when {
+  .agent-popup-head:has(.gate-controls button) .tile-frost-chip-when {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1644,13 +1642,13 @@ kbd {
 }
 
 @container (max-width: 1240px) {
-  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) :is(.session-nav-count, .session-window-zone-name) {
+  .agent-popup-head:has(.gate-controls button) .session-nav-count {
     display: none;
   }
 }
 
 @container (max-width: 1120px) {
-  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) :is(.agent-popup-switch .ui-segmented-label, .agent-popup-work-word) {
+  .agent-popup-head:has(.gate-controls button) :is(.agent-popup-switch .ui-segmented-label, .agent-popup-work-word) {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1691,7 +1689,7 @@ kbd {
     padding: 0;
   }
 
-  .agent-popup-head .session-window-head-status :is(.ui-pill-label, .ui-pill-time, .status-mark-word, .tile-frost-mark + .tile-frost-chip) {
+  .agent-popup-head .session-window-head-status :is(.ui-pill-label, .ui-pill-time, .tile-frost-mark + .tile-frost-chip) {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1704,17 +1702,17 @@ kbd {
 /* With a gate, what the name needs the room of goes sooner: ⋯ and the keys step through the zone, + still opens an agent
    beside (a split that is on keeps its button, to end it), and what only decorates goes. */
 @container (max-width: 840px) {
-  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) :is(.session-nav, .session-window-zone, .session-window-mark, .agent-popup-split[aria-pressed='false'], .agent-popup-work-word + svg) {
+  .agent-popup-head:has(.gate-controls button) :is(.session-nav, .session-window-mark, .agent-popup-split[aria-pressed='false'], .agent-popup-work-word + svg) {
     display: none;
   }
 
-  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) .session-window-head-status > .ui-pill {
+  .agent-popup-head:has(.gate-controls button) .session-window-head-status > .ui-pill {
     justify-content: center;
     width: var(--space-6);
     padding: 0;
   }
 
-  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) .session-window-head-status :is(.ui-pill-label, .ui-pill-time, .status-mark-word, .tile-frost-mark + .tile-frost-chip) {
+  .agent-popup-head:has(.gate-controls button) .session-window-head-status :is(.ui-pill-label, .ui-pill-time, .tile-frost-mark + .tile-frost-chip) {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1749,7 +1747,7 @@ kbd {
 }
 
 @container (max-width: 1440px) {
-  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) .chat-view-word {
+  .agent-popup-head:has(.gate-controls button) .chat-view-word {
     position: absolute;
     width: 1px;
     height: 1px;
@@ -1760,25 +1758,14 @@ kbd {
 }
 
 @container (max-width: 1120px) {
-  .agent-popup-head:has(.chat-controls) :is(.session-nav-count, .session-window-zone-name) {
+  .agent-popup-head:has(.chat-controls) .session-nav-count {
     display: none;
   }
 }
 
 @container (max-width: 1360px) {
-  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)):has(.chat-controls) :is(.session-nav-count, .session-window-zone-name) {
+  .agent-popup-head:has(.gate-controls button):has(.chat-controls) .session-nav-count {
     display: none;
-  }
-}
-
-@container (max-width: 950px) {
-  :root[data-design='simplified'] .agent-popup-head:has(.chat-controls) .agent-popup-switch:not([data-review]) .ui-segmented-label {
-    position: absolute;
-    width: 1px;
-    height: 1px;
-    overflow: hidden;
-    clip-path: inset(50%);
-    white-space: nowrap;
   }
 }
 
@@ -1790,14 +1777,22 @@ kbd {
 }
 
 @container (max-width: 760px) {
-  .agent-popup-head:has(.gate-controls button:not(:root[data-design='simplified']:not([data-technical]) [data-technical-detail] *)) .chat-controls {
+  .agent-popup-head:has(.gate-controls button) .chat-controls {
     display: none;
   }
 }
 
-/* An agent's name field, in place of its tab's label while it is renamed. */
-.agent-popup-tab-rename {
-  width: var(--size-tile-name);
+/* A tab's name field, in place of its label while it is renamed: as wide as its text, up to the label's longest. The plain name that stands in until the field opens has the same limits, so the tab doesn't jump. */
+.session-tab-rename {
+  min-width: var(--size-tile-name);
+  max-width: var(--size-tab-label);
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.session-tab-rename.ui-input {
+  field-sizing: content;
+  width: auto;
 }
 
 .agent-popup-tabs {
@@ -2064,8 +2059,8 @@ kbd {
 }
 
 /* The snowflake, by its name: in its state's ink, at the size of the head's other marks. */
-/* A reviewer's eye, with the round it reviews, shares its shape and size, in the review ink: after its state word on a
-   Simplified tile, after its name on a glance tile. */
+/* A reviewer's eye, with the round it reviews, shares its shape and size, in the review ink, after its name on a glance
+   tile. */
 :is(.tile-frost-mark, .tile-reviewer-mark) {
   display: inline-flex;
   flex: none;
@@ -2237,15 +2232,15 @@ kbd {
   opacity: 1;
 }
 
-/* The quiet tile's buttons, in Classic's corner and the calm tile's controls alike, show only on hover, focus, selection,
-   with a menu open, or while it needs you. At rest the name has the whole head: the buttons are laid over its end, on
+/* The quiet tile's buttons show only on hover, focus, selection, with a menu open, or while it needs you.
+   At rest the name has the whole head: the buttons are laid over its end, on
    the tile's own fill, so showing them moves nothing and resizes nothing. Hidden, they keep their hit areas and stay in
    the tab order (opacity only), so a pointer over them hovers the tile and Tab onto one shows them all. */
 .hybrid-tile[data-corner='hover'] .hybrid-tile-head {
   position: relative;
 }
 
-.hybrid-tile[data-corner='hover'] :is(.hybrid-tile-corner, .calm-tile-controls) {
+.hybrid-tile[data-corner='hover'] .hybrid-tile-corner {
   position: absolute;
   inset-block: 0;
   inset-inline-end: 0;
@@ -2257,9 +2252,9 @@ kbd {
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 
-.hybrid-tile[data-corner='hover']:is(:hover, :focus-within, [data-needs-you], [data-status='needs-you']) :is(.hybrid-tile-corner, .calm-tile-controls),
-.react-flow__node.selected .hybrid-tile[data-corner='hover'] :is(.hybrid-tile-corner, .calm-tile-controls),
-.hybrid-tile[data-corner='hover'] :is(.hybrid-tile-corner, .calm-tile-controls):has([data-state='open']) {
+.hybrid-tile[data-corner='hover']:is(:hover, :focus-within, [data-needs-you], [data-status='needs-you']) .hybrid-tile-corner,
+.react-flow__node.selected .hybrid-tile[data-corner='hover'] .hybrid-tile-corner,
+.hybrid-tile[data-corner='hover'] .hybrid-tile-corner:has([data-state='open']) {
   opacity: 1;
 }
 
@@ -2270,7 +2265,7 @@ kbd {
 /* While the tile needs you its buttons stay shown, so they sit beside its name, which ends in an ellipsis rather than
    under them; it is a change of state, not a hover, that moves them. The same on a screen with no hover (touch), where
    a tap must not land on a button it can't see. */
-.hybrid-tile[data-corner='hover']:is([data-needs-you], [data-status='needs-you']) :is(.hybrid-tile-corner, .calm-tile-controls) {
+.hybrid-tile[data-corner='hover']:is([data-needs-you], [data-status='needs-you']) .hybrid-tile-corner {
   position: static;
   padding-inline-start: 0;
   background: none;
@@ -2282,7 +2277,7 @@ kbd {
 }
 
 @media (hover: none) {
-  .hybrid-tile[data-corner='hover'] :is(.hybrid-tile-corner, .calm-tile-controls) {
+  .hybrid-tile[data-corner='hover'] .hybrid-tile-corner {
     position: static;
     padding-inline-start: 0;
     background: none;
@@ -2295,7 +2290,7 @@ kbd {
 }
 
 /* While its name is being typed, the buttons give the field the whole head, and take no clicks. */
-.hybrid-tile[data-corner='hover'] .hybrid-tile-head:has(.editable-name-field) :is(.hybrid-tile-corner, .calm-tile-controls) {
+.hybrid-tile[data-corner='hover'] .hybrid-tile-head:has(.editable-name-field) .hybrid-tile-corner {
   visibility: hidden;
 }
 
@@ -2452,7 +2447,7 @@ kbd {
 
 /* Tall enough for a "g" to show whole. A full foot leaves out what follows its word (see useFooterFold), and then
    the "+1" beside it. The word shortens last, and the tile's own state and time never do. */
-:is(.porthole-meta, .shelf-tile-band, .calm-tile-verdict) > .hybrid-tile-verdict .hybrid-tile-badge-text {
+:is(.porthole-meta, .shelf-tile-band) > .hybrid-tile-verdict .hybrid-tile-badge-text {
   line-height: var(--leading-snug);
 }
 
@@ -2463,29 +2458,6 @@ kbd {
 /* Its answer's cross in the failed colour, so it reads apart from the tick of one that worked. */
 .hybrid-tile-verdict-failed {
   color: var(--state-failed-ink);
-}
-
-/* On Calm it has a line of its own just above the foot, at the text's left edge, never wider than the tile. */
-.calm-tile-verdict {
-  display: flex;
-  flex: none;
-  min-width: 0;
-  margin-top: auto;
-}
-
-.calm-tile-verdict + .calm-tile-foot {
-  margin-top: 0;
-}
-
-.calm-tile-verdict > .ui-chip {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-/* The text above it gives up the lines the tile has no room for (see useFittedLines), never its last. */
-.calm-tile-line:has(+ .calm-tile-verdict) {
-  flex: 0 1 auto;
-  min-height: 1lh;
 }
 
 /* A pull request: its number in its state's colour, then its checks' mark. */
@@ -2679,9 +2651,7 @@ kbd {
 
 /* Exited on an error, frozen: red only in its word and its line, deepened to read on its clay frost. */
 .tile-frost-exited .hybrid-tile-mark .hybrid-tile-word,
-.tile-frost-exited .hybrid-tile-now[data-tone='fail'],
-.tile-frost-exited .calm-tile-line,
-.tile-frost-exited .calm-tile-foot .status-mark-word {
+.tile-frost-exited .hybrid-tile-now[data-tone='fail'] {
   color: var(--frost-exited-ink);
 }
 
@@ -2714,25 +2684,26 @@ kbd {
 }
 
 /* Asking, its footer keeps to one row: its button stays beside the state, whose time gives way to an ellipsis, so a
-   second row never takes the room of the line naming who asks. */
-.hybrid-tile-agent[data-huddle][data-tile-state='needs-you'] .hybrid-tile-footer {
+   second row never takes the room of the line saying why, nor runs past a small tile. With badges in
+   it, only a huddle's does: any other tile's takes a second row before it cuts its state. */
+.hybrid-tile-agent:is([data-huddle], :not(:has(> .hybrid-tile-footer > :is(.ui-chip, .ui-tag))))[data-tile-state='needs-you'] .hybrid-tile-footer {
   flex-wrap: nowrap;
 }
 
-.hybrid-tile-agent[data-huddle][data-tile-state='needs-you'] .hybrid-tile-footer > .hybrid-tile-act {
+.hybrid-tile-agent:is([data-huddle], :not(:has(> .hybrid-tile-footer > :is(.ui-chip, .ui-tag))))[data-tile-state='needs-you'] .hybrid-tile-footer > .hybrid-tile-act {
   flex: none;
 }
 
 /* Its word gives way the same way when it is long ("Reviewer needs you"), never running under the button, but only
    once its time has gone: the mark's hover says both whole. The time takes only the room left over, its gap with it, so a
    word that fits is never shortened to make room for it, and shows whole or not at all. */
-.hybrid-tile-agent[data-huddle][data-tile-state='needs-you'] :is(.hybrid-tile-word, .hybrid-tile-when) {
+.hybrid-tile-agent:is([data-huddle], :not(:has(> .hybrid-tile-footer > :is(.ui-chip, .ui-tag))))[data-tile-state='needs-you'] :is(.hybrid-tile-word, .hybrid-tile-when) {
   min-width: 0;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
-.hybrid-tile-agent[data-huddle][data-tile-state='needs-you'] .hybrid-tile-when {
+.hybrid-tile-agent:is([data-huddle], :not(:has(> .hybrid-tile-footer > :is(.ui-chip, .ui-tag))))[data-tile-state='needs-you'] .hybrid-tile-when {
   display: flex;
   flex: 1 1 0;
   flex-wrap: wrap;
@@ -2741,7 +2712,7 @@ kbd {
 }
 
 /* Its gap holds the first line, so a time that doesn't fit beside it drops to a second line nobody sees. */
-.hybrid-tile-agent[data-huddle][data-tile-state='needs-you'] .hybrid-tile-when::before {
+.hybrid-tile-agent:is([data-huddle], :not(:has(> .hybrid-tile-footer > :is(.ui-chip, .ui-tag))))[data-tile-state='needs-you'] .hybrid-tile-when::before {
   content: '';
   width: var(--space-1-25);
   height: 1lh;
@@ -2756,14 +2727,12 @@ kbd {
   color: var(--accent-ink);
 }
 
-/* The same on a Simplified, Porthole or Shelf huddle: its word in green to merge, in blue for a new review. */
-.status-mark[data-ask='merge'] .status-mark-word,
+/* The same on a Porthole or Shelf huddle: its word in green to merge, in blue for a new review. */
 .porthole-word[data-ask='merge'],
 .shelf-tile-word[data-ask='merge'] {
   color: var(--success);
 }
 
-.status-mark[data-ask='new'] .status-mark-word,
 .porthole-word[data-ask='new'],
 .shelf-tile-word[data-ask='new'] {
   color: var(--accent-ink);
@@ -3060,17 +3029,6 @@ kbd {
 }
 
 .huddle-state .hybrid-tile-when {
-  font-weight: var(--weight-medium);
-}
-
-/* Simplified: its id in plain grey, a lighter title and word, and its helpers' icons with no fill or working ring. */
-:root[data-design='simplified'] .huddle-id {
-  padding: 0;
-  background: transparent;
-  color: var(--muted);
-}
-
-:root[data-design='simplified'] .huddle-state {
   font-weight: var(--weight-medium);
 }
 
@@ -3430,7 +3388,6 @@ kbd {
 
 .huddle-board-composer .composer-field {
   min-height: 0;
-  padding-block: var(--space-0-5);
   border-color: var(--control-edge);
   background: var(--sunken);
 }
@@ -3442,12 +3399,72 @@ kbd {
 
 .huddle-board-composer .ui-input.composer-input,
 .huddle-board-composer .ui-input.composer-input:is(:hover, :focus) {
+  min-height: var(--space-6);
   max-height: var(--size-composer);
-  padding-block: var(--space-1);
+  padding-block: var(--space-0-5);
 }
 
-.huddle-board-composer :is(.composer-hint, .composer-key) {
+.huddle-board-composer .composer-row {
+  padding: var(--space-0-5);
+}
+
+.huddle-board-composer .ui-icon-button.composer-act {
+  width: var(--space-6);
+  height: var(--space-6);
+  border-radius: var(--radius-item);
+}
+
+.huddle-board-composer .ui-icon-button.composer-act svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+/* One line of small chips, which scrolls sideways: the tile has no room for more. */
+.huddle-board-composer .attachments {
+  flex-wrap: nowrap;
+  gap: var(--space-1-25);
+  padding: var(--space-1-25) var(--space-1-25) var(--space-0-5);
+  overflow: auto hidden;
+}
+
+.huddle-board-composer .attachment,
+.huddle-board-composer .attachment[data-kind='image'] {
+  flex: none;
+  gap: var(--space-1-25);
+  width: auto;
+  height: var(--control-sm);
+  padding: 0 var(--space-1);
+  border-radius: var(--radius-item);
+}
+
+.huddle-board-composer .attachment-picture,
+.huddle-board-composer .attachment-icon,
+.huddle-board-composer .attachment .ui-spinner {
+  position: static;
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+  margin: 0;
+  padding: 0;
+  border-radius: var(--radius-sm);
+}
+
+.huddle-board-composer .attachment-text {
+  flex-direction: row;
+  align-items: center;
+  gap: var(--space-1-5);
+}
+
+.huddle-board-composer .attachment-name {
+  font-size: var(--font-size-sm);
+}
+
+.huddle-board-composer .attachment:not([data-status='failed']) .attachment-detail {
   display: none;
+}
+
+.huddle-board-composer .ui-icon-button.attachment-remove {
+  position: static;
+  border-color: transparent;
 }
 
 .huddle-board-chat-foot {
@@ -3478,26 +3495,6 @@ kbd {
   font-size: var(--font-size-sm);
   -webkit-box-orient: vertical;
   -webkit-line-clamp: 2;
-}
-
-/* Simplified, a huddle's board: its chat on a plain edge with no accent or lift, and its issue's id in plain grey. */
-:root[data-design='simplified'] .huddle-board-chat:not([data-ask='needs-you'], [data-ask='ready-to-merge'], [data-ask='new-review'], [data-selected]) {
-  border-color: var(--border);
-}
-
-:root[data-design='simplified'] .huddle-board-tile {
-  box-shadow: none;
-}
-
-:root[data-design='simplified'] .huddle-board-crumb-here b {
-  color: var(--muted);
-  font-weight: var(--weight-medium);
-}
-
-/* Simplified: its helpers' cards on a soft fill with no edge (a selected one keeps its edge, to show it). */
-:root[data-design='simplified'] .huddle-helper-card:not([data-open], [data-ask], [data-selected]) {
-  border-color: transparent;
-  background: var(--hover);
 }
 
 /* A warning keeps its colour in a word too: a rate limit reads Waiting, in amber. */
@@ -3535,7 +3532,9 @@ kbd {
   flex: none;
   gap: var(--space-1-5);
   align-items: center;
+  box-sizing: border-box;
   min-width: 0;
+  height: var(--size-tile-command);
   padding: var(--space-0-5) var(--space-1-5);
   border-radius: var(--radius-sm);
   background: var(--state-on-command-soft);
@@ -3543,6 +3542,39 @@ kbd {
   font-family: var(--font-mono);
   font-size: var(--font-size-2xs);
   white-space: nowrap;
+}
+
+/* The row keeps its height above the footer however little room is left: the text over it gives way, its own first (no line
+   of it, no gap for it), then the name's second line, then what the tile is for, then its branch (`useTileRoom`). Why it
+   needs you keeps a line, and a question its chip: only where those still leave no room does the row go. */
+.hybrid-tile-said:has(> .hybrid-tile-said-text > .hybrid-tile-command) {
+  min-height: var(--size-tile-command);
+}
+
+/* A question's chip can't shrink either: its height and its margins. */
+.hybrid-tile-said:has(> .hybrid-tile-said-text > .quick-ask-row) {
+  min-height: calc(24px + var(--space-0-5) + var(--space-1));
+}
+
+.hybrid-tile-body[data-none-fits] ~ .hybrid-tile-command {
+  margin-top: calc(-1 * var(--space-1));
+}
+
+.hybrid-tile-agent[data-short-name] .hybrid-tile-name {
+  -webkit-line-clamp: 1;
+  line-clamp: 1;
+}
+
+.hybrid-tile-agent[data-no-about] > .hybrid-tile-about,
+.hybrid-tile-agent[data-no-branch] > .hybrid-tile-branch,
+.hybrid-tile-agent[data-no-command] .hybrid-tile-command {
+  display: none;
+}
+
+/* The time goes where its footer would take another row for it: the mark's hover still says it. Its badges fold as if it
+   showed, so none comes back into the room it leaves. */
+.hybrid-tile-agent[data-no-when] > .hybrid-tile-footer:not([data-fold-measuring]) .hybrid-tile-when {
+  display: none;
 }
 
 .hybrid-tile-command svg {
@@ -4091,7 +4123,7 @@ kbd {
   }
 }
 
-/* Every agent's one body colour: terracotta, under either design. */
+/* Every agent's one body colour: terracotta. */
 .character-body {
   fill: var(--figure-body);
 }
@@ -4350,6 +4382,34 @@ kbd {
   flex: 1;
   background: var(--window-bg);
 }
+/* The background shells' gallery (ShellsGallery.tsx): a session window's chat and message box, as many as fit in a row. */
+.shells-gallery-window {
+  display: flex;
+  overflow: hidden;
+  flex-direction: column;
+  width: 560px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-window);
+  background: var(--window-bg);
+}
+/* With the sidebar beside it, in one frame. */
+.shells-gallery-with-sidebar {
+  display: flex;
+  overflow: hidden;
+  width: 820px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-window);
+}
+.shells-gallery-with-sidebar > .agent-shelves {
+  max-width: none;
+}
+.shells-gallery-with-sidebar > .shells-gallery-window {
+  flex: 1;
+  width: auto;
+  min-width: 0;
+  border: 0;
+  border-radius: 0;
+}
 /* The review blocks' gallery: each block in a column the width of a review page's tab. */
 .review-blocks-gallery {
   display: flex;
@@ -4390,47 +4450,6 @@ kbd {
   background: var(--raised);
 }
 
-.character-gallery .captain {
-  margin-right: var(--space-3-5);
-  vertical-align: bottom;
-}
-
-/*
- * An agent's status, one of six, as the Simplified design draws it: a glyph or the orange character, and its word. Only
- * Needs you and Problem are coloured, orange and red; Done is green, Working in ink, Paused and Scheduled grey.
- */
-.status-mark {
-  display: inline-flex;
-  align-items: center;
-  gap: var(--space-1);
-  font-size: var(--font-size-sm);
-  font-weight: var(--weight-medium);
-  line-height: var(--leading-tight);
-  color: var(--text);
-  white-space: nowrap;
-}
-
-.status-mark-glyph {
-  flex: none;
-}
-
-.status-mark[data-status='needs-you'] {
-  color: var(--state-waiting-ink);
-}
-
-.status-mark[data-status='problem'] {
-  color: var(--state-failed-ink);
-}
-
-.status-mark[data-status='done'] .status-mark-glyph {
-  color: var(--state-done-ink);
-}
-
-.status-mark[data-status='paused'],
-.status-mark[data-status='scheduled'] {
-  color: var(--muted);
-}
-
 /* A card of the Characters setting: its live preview above its name. */
 .character-choice {
   flex-direction: column;
@@ -4469,381 +4488,6 @@ kbd {
 .quick-setting-characters .ui-choices {
   grid-template-columns: repeat(2, minmax(0, 1fr));
   grid-auto-flow: row;
-}
-
-.status-mark-gallery {
-  margin: var(--space-6);
-  border-collapse: collapse;
-  font-size: var(--font-size-sm);
-}
-
-.status-mark-gallery th,
-.status-mark-gallery td {
-  padding: var(--space-1-5) var(--space-3-5);
-  text-align: left;
-}
-
-.status-mark-gallery td {
-  background: var(--raised);
-}
-
-/*
- * An agent's calm tile under the Simplified design (CalmTile.tsx): its name beside its window controls, one grey line, its
- * status with at most one button, and the technical line Show technical details adds. Only the Simplified design draws
- * it, so none of this reaches Classic.
- */
-.calm-tile {
-  gap: var(--space-1);
-  padding: var(--space-2) var(--space-2) var(--space-2-5) var(--space-3);
-}
-
-/* Needs you rings it in orange, a problem in red; the rest sit plain. The ring follows its status, so an agent that asks
-   in its last words or has changes to review is ringed too, seen or not. An agent asleep (paused, or stopped by a
-   restart) keeps the frost every design shares, with no ring and none of Classic's stripes: below. */
-.calm-tile.hybrid-tile-agent.tile-frosted {
-  outline-style: solid;
-  outline-width: 2.5px;
-}
-
-/* As plain as Classic's own rules weigh, so a hand-off's ring and a tab drop's halo, later in this file, still show. */
-.calm-tile[data-status='needs-you'] {
-  outline-color: var(--state-waiting);
-}
-
-.calm-tile[data-status='problem'] {
-  outline-color: var(--state-failed);
-}
-
-/* Asleep, it takes no ring, even waiting on you: the frost says it. A hand-off's ring and a drop's halo, later, still show. */
-.calm-tile.tile-frosted {
-  outline-color: transparent;
-}
-
-/* A huddle's tile asks with its word and its button alone, as Classic's does: a helper's ask draws no outline. As light as
-   the needs-you rule, so a hand-off's ring and a drop's halo still show. */
-.calm-tile[data-huddle]:where([data-status='needs-you']) {
-  outline-color: transparent;
-}
-
-.calm-tile .hybrid-tile-name {
-  /* The controls are laid over the head, so the name has its width: a second line, then an ellipsis. */
-  min-width: var(--space-12);
-  font-size: var(--font-size-md);
-  font-weight: var(--weight-semibold);
-  letter-spacing: normal;
-}
-
-/* The window controls along the top edge, each a 24px target, at full strength when shown: on hover or focus, as the
-   quiet tile's corner is (above). */
-.calm-tile-controls {
-  display: flex;
-  flex: none;
-  align-items: center;
-  margin-inline-start: auto;
-}
-
-.calm-tile-controls .ui-icon-button[data-size='xs'] {
-  width: var(--space-6);
-  height: var(--space-6);
-  color: var(--muted);
-}
-
-.calm-tile-controls .ui-icon-button svg {
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-}
-
-.calm-tile-controls .ui-icon-button:disabled {
-  opacity: 0.4;
-}
-
-/* What it is doing or asks, in grey, on up to two lines. */
-.calm-tile-line {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--font-size-xs);
-  line-height: var(--leading-snug);
-  overflow-wrap: anywhere;
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-/* How long it has been in its state, and its next run, lead its grey line. */
-.calm-tile-times {
-  font-variant-numeric: tabular-nums;
-}
-
-.calm-tile-foot {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: var(--space-2);
-  min-height: var(--space-6);
-  margin-top: auto;
-}
-
-.calm-tile-action {
-  flex: none;
-}
-
-/* An intake flow's tile: an agent tile's frame, with its sources, today's counts and a health word. No stacked edge, as
-   it is one thing, and no outline: Review N, in soft amber, is its only call. */
-.flow-tile[data-flow-state='draft'] {
-  border-style: dashed;
-  border-color: var(--flow-draft-edge);
-}
-
-.flow-tile-mark {
-  display: grid;
-  flex: none;
-  place-items: center;
-  width: var(--space-5);
-  height: var(--space-5);
-  border-radius: var(--radius-md);
-  background: var(--flow-mark-soft);
-  box-shadow: var(--flow-mark-ring);
-  color: var(--flow-mark);
-}
-
-.flow-tile-mark svg {
-  width: var(--icon-xs);
-  height: var(--icon-xs);
-}
-
-.flow-tile .hybrid-tile-head {
-  gap: var(--space-1-5);
-}
-
-.flow-tile-sources {
-  display: flex;
-  flex: none;
-  gap: var(--space-1);
-  align-items: center;
-  min-width: 0;
-  overflow: hidden;
-}
-
-.flow-tile-source {
-  display: inline-flex;
-  flex: none;
-  gap: var(--space-1);
-  align-items: center;
-  padding: 0 var(--space-1-25);
-  border: 1px solid var(--control-edge);
-  border-radius: var(--radius-pill);
-  color: var(--text-soft);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-2xs);
-  font-weight: var(--weight-semibold);
-  white-space: nowrap;
-}
-
-.flow-tile-source[data-down] {
-  border-style: dashed;
-}
-
-.flow-tile-source[data-more] {
-  border-style: dotted;
-}
-
-.flow-tile-source-dot {
-  flex: none;
-  width: var(--size-flow-source-dot);
-  height: var(--size-flow-source-dot);
-  border-radius: var(--radius-pill);
-  background: var(--success);
-}
-
-.flow-tile-source[data-down] .flow-tile-source-dot {
-  background: var(--state-failed);
-}
-
-.flow-tile-counts {
-  display: grid;
-  flex: none;
-  grid-template-columns: repeat(4, 1fr);
-  gap: var(--space-1);
-}
-
-.flow-tile-count {
-  display: grid;
-  line-height: var(--leading-tight);
-}
-
-.flow-tile-count b {
-  font-size: var(--font-size-xl);
-  font-variant-numeric: tabular-nums;
-  font-weight: var(--weight-heavy);
-}
-
-.flow-tile-count span {
-  color: var(--muted);
-  font-size: var(--font-size-2xs);
-  font-weight: var(--weight-bold);
-}
-
-.flow-tile-count[data-tone='held'] b {
-  color: var(--warning-ink);
-}
-
-/* Muted: nought held, every drop, and every count of a paused flow. */
-.flow-tile-count[data-tone='quiet'] b,
-.flow-tile[data-flow-state='paused'] .flow-tile-count b {
-  color: var(--muted);
-}
-
-/* A draft's line, in the counts' place, on up to two lines. */
-.flow-tile-draft {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--text-soft);
-  font-size: var(--font-size-xs);
-  line-height: var(--leading-snug);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.flow-tile-footer {
-  flex-wrap: nowrap;
-  min-width: 0;
-}
-
-.flow-tile-word {
-  display: inline-flex;
-  flex: none;
-  gap: var(--space-1-25);
-  align-items: center;
-  font-size: var(--font-size-xs);
-  font-weight: var(--weight-heavy);
-  white-space: nowrap;
-}
-
-.flow-tile-word[data-tone='ok'] {
-  color: var(--success);
-}
-
-.flow-tile-word[data-tone='bad'] {
-  color: var(--state-failed-ink);
-}
-
-.flow-tile-word[data-tone='idle'] {
-  color: var(--state-idle-ink);
-}
-
-.flow-tile-word[data-tone='work'] {
-  color: var(--accent-ink);
-}
-
-.flow-tile-dot {
-  flex: none;
-  width: var(--size-dot-md);
-  height: var(--size-dot-md);
-  border-radius: var(--radius-pill);
-  background: currentcolor;
-}
-
-.flow-tile-when {
-  min-width: 0;
-  margin-right: auto;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--font-size-badge);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.flow-tile-action {
-  flex: none;
-}
-
-/* Review N: what it holds for the user's OK, in soft amber, where an agent's Answer sits. */
-.flow-tile .ui-button[data-held] {
-  border-color: var(--flow-held-edge);
-  background: var(--warning-soft);
-  color: var(--warning-ink);
-}
-
-.flow-tile-play {
-  width: var(--icon-xs);
-  height: var(--icon-xs);
-}
-
-/* Simplified's bar is this hour's ticket cap used, in green, as the design draws it. */
-.flow-tile-cap::after {
-  background: var(--success);
-}
-
-/* Its status and a reviewer's eye beside it, as one group. At the tile's narrowest the status word gives way (an
-   ellipsis) before the eye, the button and the crew's flags do. */
-.calm-tile-state {
-  display: inline-flex;
-  flex: 0 1 auto;
-  align-items: center;
-  gap: var(--space-1-25);
-  min-width: 0;
-}
-
-.calm-tile-state > .status-mark {
-  flex: 0 1 auto;
-  min-width: 0;
-}
-
-.calm-tile-foot .status-mark-word {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-}
-
-/* How many of its crew flag it for a look, waiting for its answer. */
-.calm-tile-more {
-  flex: none;
-  color: var(--muted);
-  font-size: var(--font-size-xs);
-  font-weight: var(--weight-semibold);
-}
-
-.calm-tile-crew-flags {
-  flex: none;
-  color: var(--muted);
-  font-size: var(--font-size-xs);
-}
-
-/* The repo it works in, outside its zones: after the status, giving way before it. */
-.calm-tile-repo {
-  flex: 0 1 auto;
-  min-width: 0;
-  margin-inline-end: auto;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--font-size-xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The technical layer: one mono line under a hairline, its harness's mark first. */
-.calm-tile-technical {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  min-width: 0;
-  padding-top: var(--space-1);
-  border-top: 0.5px solid var(--border);
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-2xs);
-}
-
-.calm-tile-technical svg {
-  flex: none;
-  width: var(--icon-xs);
-  height: var(--icon-xs);
-}
-
-.calm-tile-technical-text {
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 
 /*
@@ -5349,54 +4993,6 @@ kbd {
     opacity: 1;
     pointer-events: auto;
   }
-}
-
-/* The calm tile's other faces under the Simplified design: a shell's tile and a start's tile are the calm tile (CalmShellTile.tsx,
-   StartTile.tsx), so they take its rules above; what follows is only what they add. */
-.calm-tile .hybrid-tile-folder {
-  align-self: flex-start;
-  max-width: 100%;
-}
-
-.calm-tile[data-start] .hybrid-tile-step[data-state='done'] {
-  color: var(--muted);
-}
-
-/* The gallery's folded chips, stacked as they sit in a zone. */
-.calm-chip-gallery {
-  display: grid;
-  align-content: start;
-  gap: var(--space-2);
-  /* Room under the last chip, so its shot takes in the chip's shadow. */
-  padding-bottom: var(--space-2);
-}
-
-/* A folded chip (FoldedChip.tsx): its status drawn as the calm tile draws it, at full strength rather than dimmed. */
-.folded-chip.calm-chip {
-  opacity: 1;
-}
-
-.folded-chip.calm-chip .status-mark {
-  flex: none;
-  margin-left: auto;
-  font-size: var(--font-size-xs);
-}
-
-/* An expanded tile (ExpandedTile.tsx): a hairline around the session window, its header controls each
-   a 24px target, and the header's facts (branch, folder, panes, pull requests) the technical layer. */
-:root[data-design='simplified'] .expanded-tile {
-  border-width: 0.5px;
-  border-color: var(--border);
-  background: var(--raised);
-}
-
-:root[data-design='simplified'] .expanded-tile-head .ui-icon-button {
-  width: var(--space-6);
-  height: var(--space-6);
-}
-
-.expanded-tile-facts {
-  display: contents;
 }
 
 .zone[data-kind='unbound'] {
@@ -6885,7 +6481,8 @@ kbd {
 .session-window-main[hidden] {
   display: none;
 }
-.session-window-cover:focus {
+.session-window-cover:focus,
+.session-tab-view:focus {
   outline: none;
 }
 .session-window-cover {
@@ -7172,6 +6769,11 @@ kbd {
   opacity: 1;
 }
 
+/* Beside the name field it clears the field's edge and focus ring. */
+.session-tab .session-tab-rename ~ .session-tab-close {
+  margin-inline-start: 0;
+}
+
 .ui-button.session-tab-new {
   border: 1px dashed var(--window-edge);
 }
@@ -7245,55 +6847,6 @@ kbd {
 
 .session-tab-view[hidden] {
   display: none;
-}
-
-/*
- * The Simplified design's tabs: light and worded. A tab is a word in the system's face on the strip, the one showing a
- * raised page tab, its × always there but quiet. Only the look changes: the slot, the dragged tab's dim and its ghost
- * are the strip's own.
- */
-:root[data-design='simplified'] .session-tabs {
-  align-items: flex-end;
-  align-self: stretch;
-}
-
-:root[data-design='simplified'] .session-tabs-list {
-  gap: var(--space-0-5);
-  align-items: flex-end;
-}
-
-:root[data-design='simplified'] .session-tab {
-  align-self: flex-end;
-  height: calc(var(--control-sm) + var(--space-0-5));
-  border-radius: var(--radius-lg) var(--radius-lg) 0 0;
-}
-
-/* A session window's only: a pop-up's row sits on the app's own panel, so its tab on keeps the app's colours. */
-:root[data-design='simplified'] .session-tab[data-active]:where(:not(.agent-popup-tabs *)) {
-  background: var(--window-bg);
-  box-shadow: var(--shadow-window-tab-picked);
-}
-
-:root[data-design='simplified'] .session-tab-button {
-  font-family: var(--font-sans);
-  font-size: var(--font-size-sm);
-}
-
-:root[data-design='simplified'] .session-tab[data-active] .session-tab-button {
-  font-weight: var(--weight-semibold);
-}
-
-:root[data-design='simplified'] .session-tab .session-tab-close {
-  opacity: 0.55;
-}
-
-:root[data-design='simplified'] .session-tab:is(:hover, :focus-within, [data-active]) .session-tab-close {
-  opacity: 1;
-}
-
-:root[data-design='simplified'] .ui-button.session-tab-new {
-  align-self: center;
-  border-color: transparent;
 }
 
 /* Where a tab dragged over a pane would land: its strip from the middle, or a new pane at the nearest edge. */
@@ -8134,150 +7687,6 @@ kbd {
   white-space: pre-wrap;
 }
 
-/* An event opened beside the rail. */
-.chat-pop {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-25);
-  margin: 0;
-  padding: var(--space-1-75) var(--space-2-25);
-  border: 1px solid var(--window-edge);
-  border-radius: var(--radius-lg);
-  background: var(--window-raised);
-  color: var(--window-ink-soft);
-  font-size: var(--font-size-xs);
-  box-shadow: var(--shadow-chat-pop);
-}
-
-.chat-pop .chat-tool-io {
-  background: var(--window-bg);
-}
-
-/*
- * The Simplified design's Timeline view: each turn on one rail, the time down its side, every step a muted line with
- * its dot and the replies in full; what was said to the agent stays off the rail. The live line is its last step.
- */
-.timeline-rail {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2-25);
-}
-
-.timeline-turn {
-  display: grid;
-  /* Wide enough for an earlier day's "Thu 09:14", so every turn's rail lines up. */
-  grid-template-columns: var(--space-16) minmax(0, 1fr);
-  column-gap: var(--space-2-5);
-}
-
-.timeline-time {
-  padding-top: var(--space-0-5);
-  color: var(--window-ink-soft);
-  font-size: var(--font-size-xs);
-  font-variant-numeric: tabular-nums;
-  text-align: right;
-  white-space: nowrap;
-}
-
-.timeline-step {
-  position: relative;
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1);
-  min-width: 0;
-  padding: var(--space-0-5) 0 var(--space-1-5) var(--space-2-5);
-  border-left: 2px solid var(--window-line);
-}
-
-/* A step's dot on the rail, in its state's colour; a reply and the live line, which has its glyph, take none. */
-.timeline-step:not([data-tone='reply'], [data-live])::before {
-  position: absolute;
-  top: calc(var(--space-0-5) + 0.5lh - var(--space-1-5) / 2);
-  left: calc(-1 * var(--space-1));
-  width: var(--space-1-5);
-  height: var(--space-1-5);
-  border-radius: var(--radius-pill);
-  background: var(--window-ink-soft);
-  content: '';
-}
-
-.timeline-step[data-tone='think']::before {
-  background: var(--window-think);
-}
-
-.timeline-step[data-tone='danger']::before {
-  background: var(--window-danger);
-}
-
-.timeline-line {
-  display: flex;
-  align-items: baseline;
-  gap: var(--space-1-5);
-  min-width: 0;
-  margin: 0;
-  padding: 0;
-  border: 0;
-  background: none;
-  color: var(--window-ink-soft);
-  font: inherit;
-  font-size: var(--font-size-sm);
-  text-align: left;
-  overflow-wrap: anywhere;
-}
-
-button.timeline-line {
-  cursor: pointer;
-}
-
-button.timeline-line:hover {
-  color: var(--window-ink);
-}
-
-button.timeline-line:focus-visible {
-  border-radius: var(--radius-xs);
-  outline: var(--focus-ring-width) solid var(--focus);
-}
-
-.timeline-detail {
-  min-width: 0;
-  color: var(--window-ink-soft);
-}
-
-/* In the line while it is short; a long one is a box that scrolls, with the answers under it. */
-.timeline-asked {
-  display: inline-block;
-  max-width: 100%;
-  color: var(--window-ink-soft);
-  font: inherit;
-  vertical-align: top;
-}
-
-.timeline-step[data-tone='reply'] {
-  color: var(--window-ink);
-}
-
-/* The live line: its glyph and words in its state's colour. */
-.timeline-live {
-  align-items: center;
-  color: var(--window-ink);
-}
-
-.timeline-step[data-tone='think'] > .timeline-live {
-  color: var(--window-think);
-}
-
-.timeline-step[data-tone='wait'] > .timeline-live {
-  color: var(--window-warning);
-}
-
-.timeline-step[data-tone='limit'] > .timeline-live {
-  color: var(--window-limit);
-}
-
-.timeline-step[data-tone='danger'] > .timeline-live {
-  color: var(--window-danger);
-}
-
 @keyframes chat-ring {
   from {
     transform: scale(0.6);
@@ -8292,18 +7701,18 @@ button.timeline-line:focus-visible {
 
 @media (prefers-reduced-motion: reduce) {
   .chat-live-glyph,
+  .chat-pulse,
   .chat-tool-run-pulse {
     animation: none !important;
   }
 }
 
 .composer-field {
+  position: relative;
   display: flex;
-  align-items: flex-end;
-  gap: var(--space-2);
+  flex-direction: column;
   box-sizing: border-box;
   min-height: var(--size-composer);
-  padding: var(--space-1-25) var(--space-1-25) var(--space-1-25) var(--space-3);
   border: 1px solid var(--window-edge);
   border-radius: var(--radius-xl);
   background: var(--window-field);
@@ -8313,12 +7722,69 @@ button.timeline-line:focus-visible {
   box-shadow: var(--shadow-focus);
 }
 
-.composer-prompt {
-  align-self: flex-start;
-  margin-top: var(--space-1-5);
-  color: var(--harness-claude);
-  font-family: var(--font-mono);
-  line-height: var(--leading-body);
+/* Files dragged over it: what letting go does, over all that is in it. */
+.composer-field[data-over] {
+  border-color: var(--focus);
+  border-style: dashed;
+  box-shadow: var(--shadow-focus);
+}
+
+.composer-field[data-over]::after {
+  content: 'Drop to attach';
+  position: absolute;
+  inset: 0;
+  display: grid;
+  place-items: center;
+  border-radius: inherit;
+  background: color-mix(in srgb, var(--focus) 12%, var(--raised));
+  color: var(--focus);
+  font-size: var(--font-size-md-plus);
+  font-weight: var(--weight-bold);
+  pointer-events: none;
+}
+
+.composer-row {
+  display: flex;
+  align-items: flex-end;
+  gap: var(--space-1-5);
+  padding: var(--space-1-25);
+}
+
+/* The + and Send: two squares of one size. */
+.ui-icon-button.composer-act {
+  position: relative;
+  width: var(--space-7);
+  height: var(--space-7);
+}
+
+/* A press just over or under the square counts too. Not one past its sides, where the reach would make it scroll sideways. */
+.composer-act::after {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--space-1-25)) 0;
+}
+
+.ui-icon-button.composer-act svg {
+  width: var(--icon-md);
+  height: var(--icon-md);
+  transition: scale var(--motion-fast) var(--ease-out);
+}
+
+.ui-icon-button.composer-add svg {
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+}
+
+.composer-act:active:not([aria-disabled='true']) svg {
+  scale: 0.88;
+}
+
+/* Sending: still Send's blue, not greyed. */
+.ui-button.composer-send[aria-busy='true'] {
+  border-color: var(--primary-edge);
+  background: var(--primary);
+  color: var(--on-primary);
+  cursor: progress;
 }
 
 /* The message: one line high, growing with the lines typed up to its most, then scrolling. */
@@ -8327,10 +7793,11 @@ button.timeline-line:focus-visible {
   flex: 1;
   align-self: stretch;
   width: auto;
+  min-width: 0;
   height: auto;
-  min-height: 0;
+  min-height: var(--space-7);
   max-height: var(--size-composer-max);
-  padding: var(--space-1-5) 0;
+  padding: var(--space-1) 0;
   border: 0;
   background: transparent;
   box-shadow: none;
@@ -8340,15 +7807,151 @@ button.timeline-line:focus-visible {
   resize: none;
 }
 
-.composer-hint {
+/* The images and files that go with a message, above its words; and in the message once sent. */
+.attachments {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  max-height: var(--size-composer-max);
   margin: 0;
-  color: var(--muted);
-  font-size: var(--font-size-2xs);
+  padding: var(--space-2-25) var(--space-2-25) var(--space-1);
+  overflow-y: auto;
+  list-style: none;
 }
 
-.composer-key {
-  background: transparent;
-  color: inherit;
+.attachment {
+  position: relative;
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  box-sizing: border-box;
+  max-width: min(var(--size-attachment-max), 100%);
+  height: var(--size-attachment);
+  padding: 0 var(--space-2);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-xl);
+  background: var(--raised);
+  color: var(--text);
+}
+
+.attachment[data-kind='image'] {
+  justify-content: center;
+  width: var(--size-attachment);
+  padding: 0;
+}
+
+.attachment-picture {
+  display: block;
+  width: 100%;
+  height: 100%;
+  border-radius: var(--radius-lg);
+  object-fit: cover;
+}
+
+.attachment-icon {
+  flex: none;
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+  color: var(--muted);
+}
+
+.attachment[data-status='copying'] > :is(.attachment-picture, .attachment-icon) {
+  opacity: 0.35;
+}
+
+.attachment > .ui-spinner {
+  position: absolute;
+  inset: 0;
+  width: var(--icon-lg);
+  height: var(--icon-lg);
+  margin: auto;
+  color: var(--focus);
+}
+
+.attachment-text {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+}
+
+.attachment-name {
+  display: flex;
+  min-width: 0;
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-semibold);
+  white-space: pre;
+}
+
+.attachment-name > :last-child {
+  flex: none;
+}
+
+.attachment-detail {
+  margin: 0;
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+}
+
+/* One that failed says all of why, on as many lines as it takes. */
+.attachment[data-status='failed'] {
+  max-width: 100%;
+  height: auto;
+  min-height: var(--size-attachment);
+  border-color: var(--danger-edge);
+  background: var(--danger-soft);
+}
+
+.attachment[data-status='failed'] :is(.attachment-icon, .attachment-detail) {
+  color: var(--danger);
+}
+
+.attachment-again {
+  flex: none;
+  padding: var(--space-1);
+  border: 0;
+  background: none;
+  color: var(--focus);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-bold);
+  text-decoration: underline;
+  cursor: pointer;
+}
+
+.ui-icon-button.attachment-remove {
+  position: relative;
+  border-radius: var(--radius-pill);
+}
+
+.attachment-remove::after {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--space-1));
+}
+
+.attachment[data-kind='image'] .attachment-remove {
+  position: absolute;
+  top: var(--space-0-5);
+  right: var(--space-0-5);
+  border-color: var(--control-edge);
+  background: var(--raised);
+}
+
+.attachments[data-sent] {
+  gap: var(--space-1-5);
+  max-height: none;
+  padding: 0;
+}
+
+.attachments[data-sent] .attachment[data-kind='image'] {
+  width: auto;
+  height: var(--size-attachment-sent);
+  min-width: var(--size-attachment);
+}
+
+.attachments[data-sent] .attachment-picture {
+  width: auto;
+  max-width: 100%;
 }
 
 /* The dock: minimised and popped-out session windows, an island along the board's bottom edge, over a shown window. */
@@ -8478,7 +8081,7 @@ button.timeline-line:focus-visible {
 
   .hybrid-tile-agent,
   .hybrid-tile-actions,
-  .hybrid-tile[data-corner='hover'] :is(.hybrid-tile-corner, .calm-tile-controls) {
+  .hybrid-tile[data-corner='hover'] .hybrid-tile-corner {
     transition: none;
   }
 }
@@ -8487,21 +8090,6 @@ button.timeline-line:focus-visible {
 
 .hybrid-tile-external {
   border-style: dashed;
-}
-
-.hybrid-tile-status {
-  display: -webkit-box;
-  flex: 0 1 auto;
-  min-height: 0;
-  overflow: hidden;
-  font-size: var(--font-size-sm);
-  line-height: var(--leading-snug);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 2;
-}
-
-.hybrid-tile-status-state {
-  font-weight: var(--weight-semibold);
 }
 
 .hybrid-tile-docs {
@@ -8655,12 +8243,6 @@ button.timeline-line:focus-visible {
 .agent-note-bubble::after {
   left: calc(-1 * var(--agent-note-tail) + var(--space-px) / 2);
   border-right-color: var(--agent-note-fill);
-}
-
-/* Under Simplified the bubble keeps its edge, as a light pack's paper fill can be the board's own colour, and its face
-   is lifted by its shadow alone. */
-:root[data-design='simplified'] .agent-note-face {
-  box-shadow: var(--shadow-tile);
 }
 
 /* The bubble's first line: who wrote it, their role, and when. */
@@ -9256,21 +8838,21 @@ button.timeline-line:focus-visible {
   scrollbar-width: thin;
 }
 
-/* A list that scrolls inside its card fades out at each edge with rows past it: a short fade, so a row in view reads whole. */
-:is(.listcard-rows, .steps-rows, .todo-lines)[data-fade='bottom'] {
-  mask-image: linear-gradient(to bottom, var(--text) calc(100% - var(--space-3)), transparent);
+/* A list that scrolls inside its card, the board menu's sections above its last rows, or a menu's rows, fades out at each edge with rows past it: a short fade, so a row in view reads whole. */
+:is(.listcard-rows, .steps-rows, .todo-lines, .board-menu-sections, .ui-menu-rows)[data-fade='bottom'] {
+  mask-image: linear-gradient(to bottom, var(--text) calc(100% - var(--scroll-fade, var(--space-3))), transparent);
 }
 
-:is(.listcard-rows, .steps-rows, .todo-lines)[data-fade='top'] {
-  mask-image: linear-gradient(to top, var(--text) calc(100% - var(--space-3)), transparent);
+:is(.listcard-rows, .steps-rows, .todo-lines, .board-menu-sections, .ui-menu-rows)[data-fade='top'] {
+  mask-image: linear-gradient(to top, var(--text) calc(100% - var(--scroll-fade, var(--space-3))), transparent);
 }
 
-:is(.listcard-rows, .steps-rows, .todo-lines)[data-fade='both'] {
-  mask-image: linear-gradient(to bottom, transparent, var(--text) var(--space-3), var(--text) calc(100% - var(--space-3)), transparent);
+:is(.listcard-rows, .steps-rows, .todo-lines, .board-menu-sections, .ui-menu-rows)[data-fade='both'] {
+  mask-image: linear-gradient(to bottom, transparent, var(--text) var(--scroll-fade, var(--space-3)), var(--text) calc(100% - var(--scroll-fade, var(--space-3))), transparent);
 }
 
 /* Not while a line in it is being written, so the field and its key hints read whole. */
-:is(.listcard-rows, .steps-rows, .todo-lines):has(:is(input, textarea):focus) {
+:is(.listcard-rows, .steps-rows, .todo-lines, .board-menu-sections, .ui-menu-rows):has(:is(input, textarea):focus) {
   mask-image: none;
 }
 
@@ -10326,12 +9908,13 @@ h4) {
   max-width: var(--ticket-width);
 }
 
-/* Cut to a few letters it would name no flow: its icon alone (see useIconWhenCut). */
-.flow-link-chip[data-icon-only] {
+/* Cut to a few letters it would name no flow: its icon alone (see useIconWhenCut), as wide on every tile and zone. */
+.ui-chip.flow-link-chip[data-icon-only] {
   box-sizing: border-box;
   flex: none;
   justify-content: center;
   width: var(--size-chip);
+  min-width: var(--size-chip);
   padding: 0;
 }
 
@@ -10339,10 +9922,12 @@ h4) {
   display: none;
 }
 
-/* While a huddle's foot or band measures what fits, it counts as its icon, so no other chip folds to make room for its words. */
-:is(.porthole-meta, .shelf-tile-band)[data-fold-measuring] > .ui-chip.tile-flow-chip {
+/* While a foot, band or footer that keeps to one row measures what fits, it counts as its icon, so no other chip folds to
+   make room for its words. Not in a footer that wraps, where it doesn't shorten: its words would go on to a second line. */
+:is(.porthole-meta, .shelf-tile-band, .hybrid-tile-agent[data-huddle][data-tile-state='needs-you'] .hybrid-tile-footer)[data-fold-measuring] > .ui-chip.tile-flow-chip {
   box-sizing: border-box;
   width: var(--size-chip);
+  min-width: var(--size-chip);
 }
 
 .flow-link {
@@ -11933,6 +11518,11 @@ h4) {
   pointer-events: auto;
 }
 
+/* While the pointer is where they cross a zone's tab, they let it through to the tab's buttons (zone-tab-presses.ts). */
+.item-handles[data-over-tab] .react-flow__resize-control {
+  pointer-events: none;
+}
+
 .item-handles[data-rotated] .react-flow__resize-control {
   display: none;
 }
@@ -12439,42 +12029,6 @@ h4) {
   transition: width var(--motion-base) var(--ease-out);
 }
 
-/*
- * A project under the Simplified design: a well tinted from its colour as a zone's is, so the board keeps its colour.
- * It takes the zone's own fill and edge tokens, Classic's, so the colour, the fill picked in its ⋯ and the theme
- * (light, dark, any pack) all apply as in Classic, and the slider's percent is the paint's. Its hairline is one px, and its colour is
- * also in its heading's dot. A repo, a group or a clone all look the same, so these come after the zone's own rules.
- */
-.zone.project-well {
-  border-width: 1px;
-  /* A group's and a clone's dashes are the zone's own; here a dashed edge is the drop cue alone. */
-  border-style: solid;
-}
-
-/* A dragged tile or note would move into it: the edge takes the colour whole, and the fill is the resting one and more. */
-.zone.project-well[data-drop-target] {
-  border: 1.5px dashed var(--zone-color);
-  background: color-mix(in srgb, var(--zone-color) min(100%, max(var(--zone-drop-mix), calc(var(--zone-fill-mix) + var(--zone-drop-mix) / 2))), transparent);
-}
-
-/* Its heading, inside the well above its first row of tiles; pressed anywhere but ⋯, it drags the project. */
-.project-heading {
-  position: absolute;
-  top: var(--space-1-5);
-  right: var(--space-1-5);
-  left: var(--space-3);
-  display: flex;
-  gap: var(--space-1-75);
-  align-items: center;
-  height: var(--space-6);
-  padding: 0 var(--space-1-5) 0 var(--space-1);
-  border-radius: var(--radius-md);
-  /* The desk behind the text, so it keeps the theme's own contrast whatever fill the well has. */
-  background: color-mix(in srgb, var(--surface) var(--project-heading-backing), transparent);
-  color: var(--text);
-  white-space: nowrap;
-}
-
 .project-dot {
   flex: none;
   width: var(--size-dot-md);
@@ -12489,10 +12043,6 @@ h4) {
   font-size: var(--font-size-md);
   font-weight: var(--weight-semibold);
   text-overflow: ellipsis;
-}
-
-.project-heading .editable-name {
-  cursor: inherit;
 }
 
 .project-needs-you {
@@ -12511,19 +12061,6 @@ h4) {
   font-size: var(--font-size-xs);
 }
 
-.project-heading-gap {
-  flex: 1;
-}
-
-.project-folder {
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-2xs);
-  text-overflow: ellipsis;
-}
-
 .project-options {
   --chip: transparent;
   --chip-edge: transparent;
@@ -12532,7 +12069,7 @@ h4) {
 }
 
 /*
- * A zone folded to a chip, in either design: its colour's tint and edge as the zone's own, one row of dot, name, what
+ * A zone folded to a chip: its colour's tint and edge as the zone's own, one row of dot, name, what
  * needs the user, a count of the rest and its two controls. It is the chip's size (FOLDED_ZONE_SIZE), so the row never
  * wraps; the name and the count give way before the controls do.
  */
@@ -16199,308 +15736,10 @@ tr[data-status='running'] .gate-step-icon {
 }
 
 /*
- * Show technical details (technical.ts): under the Simplified design, a technical bit tagged `data-technical-detail` is
- * left out until the switch is on. Classic always shows it.
- */
-:root[data-design='simplified']:not([data-technical]) [data-technical-detail] {
-  display: none !important;
-}
-
-/* A session window's zone pop-up under the Simplified design (window-chrome.tsx), at its header's start, and its merge gate. */
-.session-window-zone {
-  flex: 0 1 auto;
-  min-width: calc-size(max-content, min(size, var(--size-header-chip-min)));
-  gap: var(--space-1-5);
-  font-weight: var(--weight-medium);
-}
-
-.session-window-zone-name {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.session-window-zone svg:last-child {
-  flex: none;
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  opacity: 0.6;
-}
-
-.session-window-gate {
-  display: contents;
-}
-
-/* The composer under the Simplified design: a "+" menu at the field's start, a round send button at its end, and the
-   system font in place of the prompt's mono. Classic keeps the prompt glyph, the Send label and the hint line. The
-   field keeps Classic's radius and its bottom alignment, as the chosen drawing has them: the buttons stay on the last line
-   of a tall draft. */
-:root[data-design='simplified'] .composer-field {
-  padding-left: var(--space-1-25);
-}
-
-:root[data-design='simplified'] .composer-plus,
-:root[data-design='simplified'] .composer-send {
-  flex: none;
-  border-radius: var(--radius-pill);
-}
-
-:root[data-design='simplified'] .composer-plus {
-  color: var(--muted);
-}
-
-:root[data-design='simplified'] .ui-input.composer-input,
-:root[data-design='simplified'] .ui-input.composer-input:is(:hover, :focus) {
-  font-family: inherit;
-}
-
-/*
- * The question or plan an agent waits on, above the composer under the Simplified design (PaneDecision.tsx): a card in
- * the composer's well, numbered choices or the plan's decision, the primary at the trailing edge and Decide later at the
- * leading one. Put off, it is one line there that brings it back.
- */
-.pane-decision,
-.pane-decision-later {
-  flex: none;
-  margin: 0;
-  padding: var(--space-2-5) var(--space-3-5) 0;
-  background: var(--window-composer);
-  color: var(--window-ink);
-  border-top: 1px solid var(--window-line);
-}
-
-.pane-decision {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-2);
-}
-
-/*
- * The card takes the keyboard as it shows: no ring for that, only when it is reached from the keyboard. It is as wide as
- * the window, so its focus is a line along its top, as Compact's message box has it: a ring round it all would shout.
- */
-.pane-decision:focus {
-  outline: none;
-}
-
-.pane-decision:focus-visible {
-  /* Seen only in forced colours, which draw no shadow. */
-  outline: var(--focus-ring-width) solid transparent;
-  outline-offset: calc(-1 * var(--focus-ring-width));
-  box-shadow: inset 0 var(--focus-ring-width) 0 var(--focus);
-}
-
-.pane-decision > * {
-  margin: 0;
-}
-
-.pane-decision-from {
-  color: var(--muted);
-  font-size: var(--font-size-xs);
-}
-
-.pane-decision-question {
-  font-size: var(--font-size-md-plus);
-  font-weight: var(--weight-semibold);
-}
-
-.pane-decision-choices {
-  display: flex;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-
-.pane-decision-choice {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-  min-height: var(--space-8);
-  padding: var(--space-1-5) var(--space-2-5);
-  border: 1px solid var(--window-edge);
-  border-radius: var(--radius-xl);
-  background: var(--window-field);
-  color: inherit;
-  font: inherit;
-  text-align: start;
-  cursor: pointer;
-}
-
-.pane-decision-choice:hover:not(:disabled) {
-  border-color: var(--focus);
-}
-
-.pane-decision-choice:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus);
-  outline-offset: var(--space-px);
-}
-
-.pane-decision-choice:disabled {
-  cursor: default;
-  opacity: 0.6;
-}
-
-.pane-decision-number {
-  flex: none;
-  padding: 0 var(--space-1-25);
-  border: 1px solid var(--window-edge);
-  border-radius: var(--radius-key);
-  color: var(--muted);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-2xs);
-}
-
-.pane-decision-choice-text {
-  font-weight: var(--weight-semibold);
-}
-
-.pane-decision-reply {
-  display: flex;
-  gap: var(--space-1-5);
-  align-items: center;
-}
-
-.pane-decision-reply .ui-input {
-  flex: 1;
-}
-
-/* Its send is the composer's round one. */
-:root[data-design='simplified'] .pane-decision-reply .ui-icon-button {
-  border-radius: var(--radius-pill);
-}
-
-.pane-decision-head {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: center;
-}
-
-.pane-decision-kind {
-  display: inline-flex;
-  gap: var(--space-1);
-  align-items: center;
-  color: var(--window-ink-soft);
-  font-size: var(--font-size-xs);
-  font-weight: var(--weight-semibold);
-}
-
-.pane-decision-kind svg,
-.pane-decision-later svg {
-  width: var(--space-3-5);
-  height: var(--space-3-5);
-}
-
-.pane-decision-title {
-  min-width: 0;
-  font-size: var(--font-size-md-plus);
-  font-weight: var(--weight-semibold);
-}
-
-.pane-decision-read {
-  margin-left: auto;
-}
-
-/* Reject at the leading edge, apart from Request changes and Approve. */
-.pane-decision .plan-decision-actions > :first-child {
-  margin-right: auto;
-}
-
-.pane-decision-foot {
-  display: flex;
-}
-
-.pane-decision-later-button kbd {
-  margin-left: var(--space-1);
-}
-
-.pane-decision-later {
-  display: flex;
-  gap: var(--space-2);
-  align-items: center;
-  padding-bottom: 0;
-  color: var(--window-warning);
-  font-size: var(--font-size-sm);
-}
-
-.pane-decision-later-text {
-  flex: 1;
-  min-width: 0;
-}
-
-/* A permission prompt's card: the call in mono under its sentence, the hold's countdown, and the buttons at the trailing edge. */
-.pane-decision-detail {
-  max-height: 12em;
-  flex-shrink: 0;
-  padding: var(--space-1-5) var(--space-2);
-  background: var(--window-field);
-  border-radius: var(--radius-sm);
-  font-family: var(--font-mono);
-  font-size: var(--font-size-sm);
-  line-height: var(--leading-body);
-}
-
-.pane-decision-countdown {
-  color: var(--muted);
-  font-size: var(--font-size-xs);
-}
-
-.pane-decision[data-destructive] .pane-decision-countdown {
-  color: var(--danger);
-}
-
-.pane-decision-actions {
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  align-items: center;
-  padding-bottom: var(--space-2-5);
-}
-
-/* "Allow" and "for this session" always show whole, the spaces round the rule theirs; only the rule shortens. */
-.ui-button.pane-decision-grant {
-  gap: 0;
-  max-width: min(24em, 100%);
-  white-space: pre;
-}
-
-.pane-decision-grant-rule {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-/* The whole of a rule its button has shortened. */
-.grant-rule {
-  display: flex;
-  flex-direction: column;
-  flex-shrink: 0;
-  gap: var(--space-1);
-  color: var(--muted);
-  font-size: var(--font-size-2xs);
-}
-
-.grant-rule .asked-input {
-  max-height: 6em;
-  color: var(--text);
-  font-family: var(--font-mono);
-}
-
-.pane-decision-actions > :first-child {
-  margin-right: auto;
-}
-
-/* Under a decision, the composer's well carries on: no second line between them. */
-:is(.pane-decision, .pane-decision-later) + .composer {
-  border-top: 0;
-}
-
-/*
- * An agent's shelves (AgentShelves.tsx), the Simplified design's sidebar and Classic's Shelves one: at the window's
- * leading edge, a row of icon tabs over the shelf shown; collapsed, a rail of the shelves' icons, each opening its shelf as
- * a peek over the terminal. Its width is the details strip's, dragged on the
- * handle after it. It reads role tokens only, so it takes each design's and theme's values; an agent's tones are the
- * shapes' palette, never the board's orange or red.
+ * An agent's shelves (AgentShelves.tsx), the sidebar when it is set to Shelves: at the window's leading edge, a row of
+ * icon tabs over the shelf shown; collapsed, a rail of the shelves' icons, each opening its shelf as a peek over the
+ * terminal. Its width is the details strip's, dragged on the handle after it. It reads role tokens only, so it takes each
+ * theme's values; an agent's tones are the shapes' palette, never the board's orange or red.
  */
 .agent-shelves {
   display: flex;
@@ -16524,21 +15763,6 @@ tr[data-status='running'] .gate-step-icon {
   padding: var(--space-0-5);
   border-radius: var(--radius-lg);
   background: var(--hover);
-}
-/* The page's name and icon, in place of the tab row when the page is the one shelf. */
-.agent-shelves-page-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1-5);
-  margin: var(--space-3) var(--space-3-5) 0;
-  font-size: inherit;
-  font-weight: var(--weight-semibold);
-}
-.agent-shelves-page-head > svg {
-  flex: none;
-  width: var(--icon-md);
-  height: var(--icon-md);
-  color: var(--accent-ink);
 }
 .agent-shelves-tab-slot {
   display: grid;
@@ -16575,12 +15799,6 @@ tr[data-status='running'] .gate-step-icon {
   background: var(--raised);
   box-shadow: var(--shadow-control);
   color: var(--text);
-}
-.agent-shelves-tab-label {
-  max-width: 100%;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
 }
 .agent-shelves-tab-count {
   position: absolute;
@@ -18040,26 +17258,6 @@ button.agent-shelves-row:hover {
   overflow-y: auto;
   padding: var(--space-1);
 }
-/* The Simplified agent view's header gives the name the room: it shrinks only when the header is narrow (its full text
-   is the tooltip). */
-:root[data-design='simplified'] .session-window-head {
-  position: relative;
-}
-
-:root[data-design='simplified'] .session-window-head .session-window-name {
-  flex: 0 1 auto;
-  max-width: none;
-}
-
-/*
- * The Simplified design's Needs-you list (GroupedInbox.tsx): a group per zone, its name and colour over a rounded card
- * of rows; each row a neutral kind tile, the agent's name and age on one line, then what it wants and its answers.
- */
-.inbox[data-grouped] {
-  gap: var(--space-1-5);
-  padding-bottom: var(--space-2);
-  overflow-y: auto;
-}
 
 .inbox-group {
   display: flex;
@@ -18097,7 +17295,7 @@ button.agent-shelves-row:hover {
   font-variant-numeric: tabular-nums;
 }
 
-/* The Classic list's sections by what a request takes: an icon, the name and count, and how long the oldest waits. */
+/* The list's sections by what a request takes: an icon, the name and count, and how long the oldest waits. */
 .inbox-effort + .inbox-effort {
   margin-top: var(--space-1);
   border-top: 1px solid var(--separator);
@@ -18236,143 +17434,11 @@ button.agent-shelves-row:hover {
   list-style: none;
 }
 
-.inbox[data-grouped] .inbox-items {
-  overflow: visible;
-  border-radius: var(--radius-lg);
-  background: var(--sunken);
-}
-
-.inbox-row {
-  display: grid;
-  grid-template-columns: var(--space-6) minmax(0, 1fr) auto;
-  gap: var(--space-0-5) var(--space-2);
-  align-items: start;
-  padding: var(--space-2) var(--space-2-5);
-}
-
-.inbox-row:focus {
-  outline: none;
-}
-
-.inbox-row:focus-visible {
-  border-radius: var(--radius-lg);
-  outline: var(--focus-ring-width) solid var(--focus);
-  outline-offset: calc(-1 * var(--focus-ring-width));
-}
-
-.inbox-row-kind {
-  display: grid;
-  grid-row: 1 / span 2;
-  place-items: center;
-  width: var(--space-6);
-  height: var(--space-6);
-  box-sizing: border-box;
-  border: 1px solid var(--border);
-  border-radius: var(--radius-md);
-  background: var(--raised);
-  color: var(--text);
-}
-
-.inbox-row-kind svg {
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-}
-
-/* The agent's name, then its zone's label: the zone's colour and name, quieter, cut first when the row is narrow. */
-.inbox-row-title {
-  display: flex;
-  gap: var(--space-1-5);
-  align-items: baseline;
-  min-width: 0;
-}
-
-.inbox-row-zone {
-  display: inline-flex;
-  flex: 0 1 auto;
-  gap: var(--space-1);
-  align-items: center;
-  min-width: 0;
-  overflow: hidden;
-  color: var(--muted);
-  font-size: var(--font-size-2xs);
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.inbox-row-zone-swatch {
-  flex: none;
-  width: var(--space-2);
-  height: var(--space-2);
-  border-radius: var(--radius-xs);
-  background: var(--zone-color);
-}
-
-.inbox-row-name {
-  flex: 0 1 auto;
-  min-width: 0;
-  padding: 0;
-  overflow: hidden;
-  border: 0;
-  background: none;
-  color: var(--text);
-  font: inherit;
-  font-size: var(--font-size-sm);
-  font-weight: var(--weight-semibold);
-  text-align: start;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-  cursor: pointer;
-}
-
-.inbox-row-name:hover {
-  text-decoration: underline;
-}
-
-.inbox-row[data-read='true'] .inbox-row-name {
-  font-weight: var(--weight-regular);
-}
-
-.inbox-row-age {
-  color: var(--muted);
-  font-size: var(--font-size-2xs);
-  white-space: nowrap;
-}
-
-.inbox-row-body {
-  display: flex;
-  grid-column: 2 / 4;
-  min-width: 0;
-  flex-direction: column;
-  gap: var(--space-1-5);
-}
-
 .inbox-row-what {
   margin: 0;
   color: var(--text);
   font-size: var(--font-size-sm);
   overflow-wrap: anywhere;
-}
-
-.inbox-row-message {
-  display: -webkit-box;
-  overflow: hidden;
-  color: var(--muted);
-  -webkit-box-orient: vertical;
-  -webkit-line-clamp: 3;
-}
-
-/* A destructive call's warning, on its own line above the timer rather than greyed into it. */
-.inbox-row-warning {
-  margin: 0;
-  color: var(--danger);
-  font-size: var(--font-size-2xs);
-  font-weight: var(--weight-semibold);
-}
-
-/* In the list the session's rule is a quiet button after Allow once, and a long rule shortens rather than overflows. */
-.inbox-row .ui-button.pane-decision-grant {
-  max-width: 100%;
-  padding-inline: 0;
 }
 
 /* Runs as one line of text that wraps where it must, the clock leading it and Skip trailing it. */
@@ -18392,43 +17458,6 @@ button.agent-shelves-row:hover {
   width: var(--icon-xs);
   height: var(--icon-xs);
   vertical-align: middle;
-}
-
-.inbox-row-reply {
-  display: flex;
-  gap: var(--space-1-5);
-  align-items: center;
-}
-
-.inbox-row-reply .ui-input {
-  flex: 1;
-}
-
-.inbox-row-reply .ui-icon-button {
-  border-radius: var(--radius-pill);
-}
-
-/* Answers lead, wrapping as the pane narrows; none is the default, as no agent-proposed answer weighs more. */
-.inbox[data-grouped] .inbox-item-actions {
-  flex-wrap: wrap;
-  justify-content: flex-start;
-}
-
-.inbox[data-grouped] .inbox-item-input {
-  font-size: var(--font-size-2xs);
-  background: var(--surface);
-}
-
-.inbox-row + .inbox-row {
-  border-top: 1px solid var(--separator);
-}
-
-.inbox[data-grouped] .inbox-item[data-read='false'] {
-  background: none;
-}
-
-.inbox[data-grouped] .inbox-foot {
-  margin-top: auto;
 }
 
 /* A steps card (StepsCard.tsx): its title and count, a bar, and the step that matters; selected, its rows. Pink is
@@ -20761,8 +19790,15 @@ button.steps-link-open:focus-visible {
   max-width: min(var(--size-menu-crew-max), var(--radix-dropdown-menu-content-available-width, 100%));
 }
 
-/* As tall as its row, so it stays centred while its count, in smaller text, shares its baseline. */
+/*
+ * As tall as its row, so it stays centred while its count, in smaller text, shares its baseline. It starts from no width,
+ * so a long name ends in an ellipsis: a row with words under it wraps, and would send its count to a line of its own.
+ * It grows no wider than itself, so a "new" badge stays beside it.
+ */
 .ui-menu-item > .crew-faces + .ui-menu-text {
+  flex: 1 1 0;
+  min-width: 0;
+  max-width: max-content;
   align-self: baseline;
   font-weight: var(--weight-semibold);
   line-height: var(--control-row);
@@ -20773,6 +19809,17 @@ button.steps-link-open:focus-visible {
   align-self: baseline;
   font-size: var(--font-size-sm);
   font-variant-numeric: tabular-nums;
+}
+
+/* With words under it, the row's own padding spaces it, as in any other menu. */
+.ui-menu-item[data-hinted='true'] > .crew-faces + .ui-menu-text {
+  line-height: normal;
+}
+
+/* Those words start under the name, past the faces and the gap after them. */
+.ui-menu-item > .crew-faces ~ .ui-menu-hint {
+  box-sizing: border-box;
+  padding-left: calc(var(--size-menu-crew-faces) + var(--space-2-25));
 }
 
 /* A running crew's card on the board (`CrewCardView`): its left rule says where its crew is. */
@@ -20948,12 +19995,6 @@ button.crew-card-row-body:focus-visible {
 
 .crew-card-row-body .crew-face {
   flex: none;
-}
-
-/* An agent's status as the Simplified design reads it, at the row's size. */
-.crew-card-row-body .status-mark {
-  flex: none;
-  font-size: var(--font-size-xs);
 }
 
 /* Where the crew has a member, not a state of its agent's: no dot that reads as one. */
@@ -21950,7 +20991,6 @@ button.tile-folded-row:is(:hover, :focus-visible) {
   text-align: center;
 }
 
-
 .todo-card {
   display: flex;
   flex-direction: column;
@@ -22919,7 +21959,7 @@ textarea.todo-board-card-text {
   font-size: var(--font-size-2xs);
 }
 
-/* A zone's Done line: the tickets a Clean up folded away, in one row. */
+/* A zone's Done line: the tickets a tidy folded away, in one row. */
 .done-line {
   display: flex;
   gap: var(--space-1-5);
@@ -23091,7 +22131,6 @@ textarea.todo-board-card-text {
 .inbox-question-options li,
 .inbox-remove-tiles li,
 .inbox-row-meta,
-.inbox-row-warning,
 .inbox-plan-title,
 .steps-wait-text,
 .steps-wait-on {

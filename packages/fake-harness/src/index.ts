@@ -117,6 +117,8 @@ export interface FakeHarnessEnvOptions {
    * Defaults to false.
    */
   personOnlyPermissions?: boolean;
+  /** Codex asks about an edit of files allowed for the session too, as it does to try again one its sandbox refused. */
+  patchAsksAgain?: boolean;
   /**
    * Take keys as they come rather than a line at a time, as the real TUIs do, so a line longer than a terminal's 1 KiB
    * line arrives; Claude then keeps only the bytes after the last whole KiB of a long line typed with no paste around it,
@@ -222,6 +224,7 @@ export function fakeHarnessEnv(options: FakeHarnessEnvOptions): NodeJS.ProcessEn
     FAKE_HARNESS_PROMPT_BOX: options.promptBox === 'spinner' ? 'spinner' : options.promptBox ? '1' : '0',
     FAKE_HARNESS_HANG_TOOL: options.hangTool ? '1' : '0',
     FAKE_HARNESS_TOOL_FAILS: options.toolFails ? '1' : '0',
+    FAKE_HARNESS_PATCH_ASKS_AGAIN: options.patchAsksAgain ? '1' : '0',
     FAKE_HARNESS_QUESTIONS_KEEP_DIALOG: options.questionsKeepDialog ? '1' : '0',
     FAKE_HARNESS_QUESTIONS_DROP_ANSWERS: options.questionsDropAnswers ? '1' : '0',
     ...(options.personOnlyPermissions ? { FAKE_HARNESS_PERMISSION_SUGGESTIONS: 'none' } : {}),

@@ -8,15 +8,21 @@ export interface Step {
   argv: string[];
   /** Steps that start only once the build has passed. */
   needsBuild?: boolean;
-  /** A Playwright run, given retries and a JSON report (`<name>.json` beside its log) to read its flaky tests from. */
+  /**
+   * A Playwright run, given retries, a JSON report (`<name>.json` beside its log) to read its flaky tests from, and a
+   * progress file (`<name>.progress`) that says how far it got if it is cut off.
+   */
   playwright?: boolean;
 }
+
+/** The reporter that writes the progress file, as seen from apps/desktop, where Playwright runs. */
+const PROGRESS_REPORTER = '../../scripts/e2e-progress/reporter.ts';
 
 /**
  * As in check-local.sh: a test that passes on a retry passes, and the table names it as flaky. No run writes a
  * screenshot baseline: Playwright's default writes a missing one, and the retry would then pass against it.
  */
-const PLAYWRIGHT_ARGS = ['--retries', '2', '--reporter', 'list,json', '--update-snapshots', 'none'];
+const PLAYWRIGHT_ARGS = ['--retries', '2', '--reporter', `list,json,${PROGRESS_REPORTER}`, '--update-snapshots', 'none'];
 
 /** The release's leak check on this branch (no pnpm install, no gate): a bare ticket ID in a changed file would stop the next release. */
 export const leakCheckStep: Step = { name: 'release-leaks', argv: ['pnpm', 'release:public', '0.0.0', '--dry-run', '--skip-verify', '--ref', 'HEAD'] };
@@ -40,6 +46,8 @@ export const STAGES: string[][] = [
   // The Electron runs hold the e2e lock; the native visual run goes first, then the e2e.
   ['visual'],
   ['e2e'],
+  // The frame-time benchmark, when it doesn't come with the whole e2e step: it needs the machine to itself.
+  ['perf'],
 ];
 
 export interface StepContext {
@@ -88,7 +96,9 @@ export function stepsFor(plan: Plan, { leakCheck, exists, headless: onVirtualDis
   // `pnpm test` (testAll) runs every project, the server suite's too.
   if (plan.server === true && plan.testAll !== true) steps.push({ name: 'server', argv: ['pnpm', 'exec', 'vitest', 'run', '--project', 'server'] });
   if (quick) return steps;
-  if (plan.e2e.length > 0 || plan.e2eAll || plan.visual || visualFiles.length > 0) steps.unshift({ name: 'build', argv: ['pnpm', 'build'] });
+  // The perf project depends on the app one: named beside a list of app specs, it would have Playwright run every app spec.
+  const perfAlone = plan.perf === true && plan.e2eAll !== true;
+  if (plan.e2e.length > 0 || plan.e2eAll || perfAlone || plan.visual || visualFiles.length > 0) steps.unshift({ name: 'build', argv: ['pnpm', 'build'] });
   if (plan.e2e.length > 0 || plan.e2eAll) {
     // Every app spec, or the listed ones: a list beside `e2eAll` would narrow the run to it.
     const specs = plan.e2eAll ? [] : plan.e2e.map((spec) => `e2e/${spec}`);
@@ -96,7 +106,15 @@ export function stepsFor(plan: Plan, { leakCheck, exists, headless: onVirtualDis
       name: 'e2e',
       needsBuild: true,
       playwright: true,
-      argv: [...headless, 'pnpm', '--filter', '@agent-board/desktop', 'exec', 'playwright', 'test', '--project=app', ...(plan.perf ? ['--project=perf'] : []), ...(outputDir === undefined ? [] : ['--output', `${outputDir}/e2e-results`]), ...PLAYWRIGHT_ARGS, ...specs],
+      argv: [...headless, 'pnpm', '--filter', '@agent-board/desktop', 'exec', 'playwright', 'test', '--project=app', ...(plan.perf && !perfAlone ? ['--project=perf'] : []), ...(outputDir === undefined ? [] : ['--output', `${outputDir}/e2e-results`]), ...PLAYWRIGHT_ARGS, ...specs],
+    });
+  }
+  if (perfAlone) {
+    steps.push({
+      name: 'perf',
+      needsBuild: true,
+      playwright: true,
+      argv: [...headless, 'pnpm', '--filter', '@agent-board/desktop', 'exec', 'playwright', 'test', '--project=perf', '--no-deps', ...(outputDir === undefined ? [] : ['--output', `${outputDir}/perf-results`]), ...PLAYWRIGHT_ARGS],
     });
   }
   if (plan.visual || visualFiles.length > 0) {

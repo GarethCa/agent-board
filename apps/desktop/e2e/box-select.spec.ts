@@ -2,7 +2,7 @@ import { expect, type Locator, type Page } from '@playwright/test';
 import { connectDaemon, type DaemonClient } from '@agent-board/daemon/client';
 import { daemonPaths } from '@agent-board/daemon/paths';
 import type { Shell } from '@agent-board/daemon/protocol';
-import { centreOf, drag, settledBox } from './board-helpers.ts';
+import { centreOf, drag, isSelected, settledBox } from './board-helpers.ts';
 import { SHELL_ENV } from './agent-helpers.ts';
 import { test, connectedDaemonPid, launchApp, removeDataDir, stopDaemon, tempDataDir } from './launch.ts';
 
@@ -15,10 +15,6 @@ const PLACES = [
   { x: 640, y: 60 },
   { x: 1040, y: 280 },
 ];
-
-/** Whether `node` (a React Flow node or edge, or something in one) is selected. */
-const isSelected = (node: Locator) =>
-  node.evaluate((element) => element.closest('.react-flow__node, .react-flow__edge')!.classList.contains('selected'));
 
 /** What the bare point `at` is: the zone's body, the board, or something else. */
 const underPoint = (page: Page, at: Point) =>

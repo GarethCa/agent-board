@@ -2,8 +2,8 @@ import { useEffect, useRef, useState, type CSSProperties } from 'react';
 import { MAX_BOARD_NAME, type Agent, type Board, type Shell, type Zone } from '@agent-board/daemon/protocol';
 import { ChevronDown, LayoutDashboard, LifeBuoy, Menu as MenuIcon, Pause, Plus, Search, Settings as SettingsIcon, LibraryBig } from 'lucide-react';
 import { DaemonStatus, type DaemonStatusValue } from '../DaemonStatus';
-import { useSimplified } from '../design';
-import { binding, chordText, isActive, keyText } from '../keys/registry';
+import { useScrollFade } from '../ui/scroll-fade';
+import { binding, chordText, isActive, isMac, keyText } from '../keys/registry';
 import { Sessions } from '../Sessions';
 import { Button, EditableName, EmptyState, Input, Island, IslandSeparator, Kbd, PanelRow, Popover, Section, Tag, ToolButton, Tooltip, useRenaming } from '../ui';
 import { useNowForSince } from '../inbox/use-now';
@@ -24,7 +24,7 @@ export const BOARD_MENU_SEARCH = 'Search boards, zones, agents';
 export type BoardMenuState = { open: false } | { open: true; at?: 'search'; asked?: number };
 
 /** Settings…'s key: the app menu's, which only macOS has. */
-const SETTINGS_KEY = navigator.platform.startsWith('Mac') ? chordText({ mod: 'command', key: ',' }) : undefined;
+const SETTINGS_KEY = isMac ? chordText({ mod: 'command', key: ',' }) : undefined;
 
 export interface BoardMenuProps {
   menu: BoardMenuState;
@@ -72,30 +72,22 @@ export interface BoardMenuProps {
   flowBoards?: ReadonlyMap<string, FlowBoardSummary>;
   /** Opens the Boards home, with every board; the app's mark opens it too. */
   onBoardsHome(): void;
-  /** The board's name pulses softly, once: the one-time hint that there can be more than one board is up. */
-  pulse?: boolean;
-  /** Renames the board in the island each time it changes: the hint's Rename this one. */
-  renameAsked?: number;
 }
 
 /**
  * The board menu, the top-left island (chrome C): the app's mark, the board shown (its colour, name and default repo),
  * which opens the menu too, the daemon's status, and a
- * panel with the zones, the agents and shells, and the Crew library and Settings… rows last. Its search field
+ * panel with the boards, the zones, and the agents and shells, which scroll, over the Crew library and Settings… rows,
+ * which stay in view. Its search field
  * (⌘\ opens the menu on it) narrows the zones and agents by name; Find opens the ⌘K switcher.
  */
-export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpenBoard, zones, agents, shells, onJump, onAddZone, onArrangeBoard, onCrewLibrary, onOpenAgent, onOpenShell, onGettingStarted, onFind, onSettings, onBoardSettings, onPauseBoard, onDeleteBoard, onNewBoard, onNewFlowBoard, flowBoards, onBoardsHome, pulse = false, renameAsked = 0 }: BoardMenuProps) {
+export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpenBoard, zones, agents, shells, onJump, onAddZone, onArrangeBoard, onCrewLibrary, onOpenAgent, onOpenShell, onGettingStarted, onFind, onSettings, onBoardSettings, onPauseBoard, onDeleteBoard, onNewBoard, onNewFlowBoard, flowBoards, onBoardsHome }: BoardMenuProps) {
   const [filter, setFilter] = useState('');
   // A rename that fails says so in a toast, as mute and reorder do; the name's tooltip still has it too.
   const { rename, mute, reorder } = useBoardActions();
   const islandRenaming = useRenaming(board?.name ?? '', (name) => (board === undefined ? undefined : rename(board, name)));
-  const startRenaming = useRef(islandRenaming.start);
-  startRenaming.current = islandRenaming.start;
-  useEffect(() => {
-    if (renameAsked > 0) startRenaming.current();
-  }, [renameAsked]);
   const search = useRef<HTMLInputElement>(null);
-  const simplified = useSimplified();
+  const fade = useScrollFade<HTMLDivElement>();
   const [zonesOpen, setZonesOpen] = useMenuSectionOpen('zones');
   const [sessionsOpen, setSessionsOpen] = useMenuSectionOpen('sessions');
   const [helpOpen, setHelpOpen] = useMenuSectionOpen('help');
@@ -138,7 +130,7 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
           onChange={(event) => setFilter(event.target.value)}
         />
       </div>
-      <div className="board-menu-sections">
+      <div ref={fade} className="board-menu-sections">
         <BoardsSection
           boards={boards}
           current={board}
@@ -233,7 +225,7 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
                   onArrangeBoard();
                 }}
               >
-                Arrange the board
+                Tidy the board
               </Button>
             </div>
           </Section>
@@ -257,30 +249,27 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
           </Section>
         )}
         <QuickSettings />
-        <div className="board-menu-actions board-menu-settings">
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<LibraryBig />}
-            onClick={() => {
-              close();
-              onCrewLibrary();
-            }}
-          >
-            Crew library
-          </Button>
-          <Button
-            size="sm"
-            variant="ghost"
-            icon={<SettingsIcon />}
-            onClick={() => {
-              close();
-              onSettings();
-            }}
-          >
-            Settings…{SETTINGS_KEY !== undefined && <Kbd>{SETTINGS_KEY}</Kbd>}
-          </Button>
-        </div>
+      </div>
+      <div className="board-menu-foot">
+        <PanelRow
+          as="button"
+          mark={<LibraryBig aria-hidden />}
+          name="Crew library"
+          onClick={() => {
+            close();
+            onCrewLibrary();
+          }}
+        />
+        <PanelRow
+          as="button"
+          mark={<SettingsIcon aria-hidden />}
+          name="Settings…"
+          end={SETTINGS_KEY === undefined ? undefined : <Kbd>{SETTINGS_KEY}</Kbd>}
+          onClick={() => {
+            close();
+            onSettings();
+          }}
+        />
       </div>
     </div>
   );
@@ -321,7 +310,6 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
           size="sm"
           variant="ghost"
           className="board-menu-board"
-          data-pulse={pulse || undefined}
           aria-label={`Board: ${board.name}`}
           aria-haspopup="dialog"
           aria-expanded={menu.open}
@@ -352,11 +340,10 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
         className="board-menu-find"
         icon={<Search />}
         aria-label="Find"
-        tooltip={simplified ? <>Jump to a session, zone or setting <Kbd>{keyText('move.spotlight')}</Kbd></> : 'Jump to a session, zone or setting'}
+        tooltip="Jump to a session, zone or setting"
         onClick={onFind}
       >
-        {/* The Simplified design's magnifier alone: its key is in the tooltip. */}
-        {!simplified && <Kbd>{keyText('move.spotlight')}</Kbd>}
+        <Kbd>{keyText('move.spotlight')}</Kbd>
       </Button>
     </Island>
   );

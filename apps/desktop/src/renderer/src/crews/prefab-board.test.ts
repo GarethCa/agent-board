@@ -290,24 +290,21 @@ describe('a prefab as its own board', () => {
     expect(loopSag(wider)).toBeCloseTo(sag + 0.75 * 0.15 * 400);
   });
 
+  /** The builder handing to two reviewers, each back to the loop gate. */
+  const trio: CrewPrefab = { ...pair, members: [...pair.members, member('design', 'reviewer', { name: 'Design' })] };
+  const twoReviewers = () => boardDraft({
+    ...trio,
+    ...pairGraph,
+    lines: [...pairGraph.lines!, { from: 'builder', to: 'design', carries: 'handoff' }, { from: 'design', to: 'loop', carries: 'review' }],
+  });
+
   it('needs no more room under a fan of two reviewers than under one, as only the deepest loop counts, and below the graph’s lowest node', () => {
     const one = loopSag(boardDraft({ ...pair, ...pairGraph }));
-    const trio: CrewPrefab = { ...pair, members: [...pair.members, member('design', 'reviewer', { name: 'Design' })] };
-    const fan = boardDraft({
-      ...trio,
-      ...pairGraph,
-      lines: [...pairGraph.lines!, { from: 'builder', to: 'design', carries: 'handoff' }, { from: 'design', to: 'loop', carries: 'review' }],
-    });
-    expect(loopSag(fan)).toBeLessThanOrEqual(one);
+    expect(loopSag(twoReviewers())).toBeLessThanOrEqual(one);
   });
 
   it('dips an again line under every node between its ends, clear of each', () => {
-    const trio: CrewPrefab = { ...pair, members: [...pair.members, member('design', 'reviewer', { name: 'Design' })] };
-    const fan = boardDraft({
-      ...trio,
-      ...pairGraph,
-      lines: [...pairGraph.lines!, { from: 'builder', to: 'design', carries: 'handoff' }, { from: 'design', to: 'loop', carries: 'review' }],
-    });
+    const fan = twoReviewers();
     const again = fan.lines.find((line) => line.way === 'again')!;
     const gate = fan.gates[0]!.place;
     const builder = fan.agents.find((agent) => agent.member.id === 'builder')!.place;

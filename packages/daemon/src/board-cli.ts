@@ -84,8 +84,9 @@ import {
   type BoardSession,
   type BoardView,
 } from './board-ops.ts';
-import { AGENT_FACES, AGENT_POSES, AGENT_PROPS, characterChoices, NO_POSE, parseCharacter, type CharacterSet } from './character.ts';
+import { AGENT_FACES, AGENT_POSES, AGENT_PROPS, characterChoices, NO_POSE, parseCharacter } from './character.ts';
 import { parseWorkCategorySet } from './work-category.ts';
+import { BOARD_MCP_TOOLS, ORCHESTRATOR_MCP_TOOLS, serveBoardMcp } from './board-mcp.ts';
 import { DaemonRpcError } from './client.ts';
 import { documentTitle } from './document-names.ts';
 import { addSchedule, checkOwnSchedule, checkSchedule, checkTemplate, listSchedules, listTemplates, removeSchedule, removeTemplate, saveTemplate, setOwnSchedule } from './clock-ops.ts';
@@ -256,249 +257,6 @@ TOPICS
   agent-board help environment   What the app sets in a session, and the CLI outside one.
 `;
 
-/** \`agent-board help commands\`: every command with its arguments, the long list \`--help\` only indexes. */
-const COMMANDS_TOPIC = `agent-board: every command. \`agent-board <command> --help\` says more about one.
-
-COMMANDS
-  identify              Who and where you are: your tile, its zone, your state and status.
-  tree                  Your zone with its tiles and items (--zone all: your whole board).
-  zones                 Every zone on your board (--all: on every board).
-  agents (or ls)        Every agent on your board: state, status (or task) and zone.
-  shells                Every shell tile on your board.
-  edges                 Every edge on your board: its agents, what it carries, when, how it stands.
-  boards                Every board: its id, name, agents and how many need the user.
-  show <ref>            Everything about one zone, agent, shell, edge, item or connector.
-  usage                 The 5-hour and weekly plan usage. See \`usage --help\`.
-  models                The models each harness offers, with the reasoning levels each takes.
-  status set <summary> [--progress <0-100>] [--done] [--pose <pose>]
-                        Set your own tile's status (agents only): what you are doing now, up
-                        to ${MAX_STATUS_LENGTH} characters, all shown on your tile. --done says
-                        your work is finished; --pose your character's pose. See \`status --help\`.
-  needs-you [--] <reason> [--via <ref>] [--run <command>] | --clear
-                        Ask for a look: blocked, ready for review, or a decision needed. A
-                        turn ending tells no one. See \`needs-you --help\`.
-  alert [--] <line> [--link <url>]
-                        Tell the user something is done: a banner and their inbox's Done
-                        list, asking nothing. See \`alert --help\`.
-  subscribe [<kind>… | all]
-                        Be woken by a message when a board event of a kind fires: a pull request
-                        approved or green, a review finished, the test slot free, a crew member
-                        done or stuck. No kind lists them. See \`subscribe --help\`.
-  unsubscribe [<kind>… | all]
-                        Stop those events waking you; all of them without a kind.
-  rest [--] <line>      Say you are done for now, waiting on someone else with nothing to do:
-                        the board pauses you as your turn ends, and a message wakes you.
-                        See \`rest --help\`.
-  open-pr               Open a draft pull request of your branch (agents only).
-  doc <path> [--title <text>] [--board] [--plan]
-                        Show the user a Markdown or HTML file of yours as a document: a Doc
-                        tab in your window (agents only). With --plan it is a plan for them
-                        to decide, and the command returns at once. See \`doc --help\`.
-  steps new [--title <text>] [--file <path>|-] [--] <line>...
-                        Put a steps card beside your tile (agents only): questions for the
-                        user to step through, answered together on Send and typed at your
-                        prompt, and to-dos ticked by whoever each names. \`steps ls|read|done|
-                        wait|add|answer|close\` work with cards. See \`steps --help\`.
-  remind "<text>"... | remind ls [--mine] | remind done|undo|rm <n>
-                        Add a to-do for the user to your to-do list, in your zone's top row
-                        (agents only): something only they can do. A tick tells you
-                        nothing; \`remind ls --mine\` shows which are done. See \`remind --help\`.
-  queue ls|read|add|take|drop|done|edit|rm|history|restore|new ...
-                        Jobs to take one at a time, and notes, for agents or for the user.
-                        A job you take goes back if your session ends. See \`queue --help\`.
-  whiteboard new|ls|read|change|undo|place|history ...
-                        A sheet to draw and write on with other agents and the user, in a tab of
-                        your huddle or on the board. See \`whiteboard --help\`.
-  record pr <url> | record doc <path> [--for orchestrator]
-                        Put a pull request you opened, or a hand-off doc you wrote, on your
-                        sidebar (agents only). See \`record --help\`.
-  pin <path|url> [--label <text>] | pin --note <text> --label <text>
-                        Pin a file, a link or a note you want the user to see on your
-                        sidebar (agents only); \`unpin\` takes it off. See \`pin --help\`.
-  page --file <path|-> [--name <text>] [--icon <icon>] | page --clear
-                        Write your page, the shelf your sidebar opens on, from blocks:
-                        a heading, figures, a checklist, a callout, links, a note (agents
-                        only). See \`page --help\`.
-  reviews <ref|#pr|branch> [--round <n>]
-                        The reviews the board kept of a pull request, by round, and the last one whole.
-  review --file <path|-> [--pr <ref>] | review --clear [--pr <ref>]
-                        Write your review page of a pull request: a verdict, and tabs of
-                        findings, code, files, a draft and more, with buttons (agents
-                        only). Nothing is posted to GitHub. See \`review --help\`.
-  handoff [--to <ref>] [--message <text>] [--handover <path>] [--data <json>]
-                        Hand your finished work to the next agent over your own outgoing
-                        edges, once it is ready, and say it is finished. See \`handoff --help\`.
-  schedule add '<cron>' --self [--after hibernate|idle] [--conversation carry-on|fresh] [--] <prompt>
-                        Add a clock of your own in your zone's top row, for a long watch: it
-                        messages you at each fire time (agents only). \`schedule set|stop\`
-                        change what it does with you after each run, or turn it off, saying
-                        why. See \`schedule --help\`.
-  schedule template save <name> --from <clock> | schedule template list | schedule template remove <name>
-                        Save a clock to start new ones from: \`schedule add --template <name>\`.
-  mcp                   Serve these as MCP tools on stdio, for a harness. Two are MCP tools
-                        alone, as they wait on the user longer than a shell command runs:
-                        ask (a question in the user's Needs you inbox) and show_doc with plan
-                        (a plan for them to approve, send back with changes, or reject),
-                        which holds your turn for the decision.
-                        From a shell, \`doc --plan\` presents a plan and returns at once, the
-                        decision coming to your prompt later. An agent an orchestrator started
-                        puts both to that orchestrator instead.
-  rpc <method> [json]   Call a daemon method directly and print its JSON result. In an agent's
-                        session, only the reads above, your own status and records (and, for an
-                        orchestrator, the orchestrator commands).
-
-  Read commands take --json. \`agent-board <command> --help\` says more about one.
-
-ORCHESTRATING
-  Any agent can start, message, watch and close other agents, as a lead does with workers,
-  in any zone: every agent, the ones the user started by hand too. The agents you start are
-  linked to you on the board, and may start their own, at any depth. In a shell, or a
-  terminal outside agent-board, these act for the user on any agent. Each start, message, interrupt, effort, pin, role, continue, restart, pause, wake and close
-  is logged for the user.
-  \`agent-board help orchestrate\` shows the loop.
-
-  new [options] [--] <prompt>
-                        Start an agent with <prompt> as its first message, in any zone; --repo
-                        <path> picks the repo it works in, task by task.
-  send <ref> [--] <message>
-                        Send an agent its next message, once its turn has ended. Also, from
-                        any agent, a reply to an agent that messaged it. --submit or --clear
-                        sends or clears a message left unsent at its prompt.
-  wait [<ref>...] [--crew] [--until finished]
-                        Wait until each agent's turn has ended: it is at its prompt, needs
-                        the user, or has stopped; or until it says its work is finished.
-  watch [<ref>...] [--crew]
-                        Print a line as each thing happens to your crew: a turn ended, it
-                        finished, needs the user, failed, was rate-limited, was paused, ended,
-                        or a pull request was opened. Each once.
-  read <ref> [<path>]   An agent's final message, or a file in its worktree.
-  interrupt <ref>       Stop an agent's turn; it waits at its prompt.
-  effort <ref> <level>  Change an agent's reasoning effort: low, medium, high, xhigh, max or ultra.
-  rename <ref> [<name>] [--description <text>]
-                        Rename any agent's tile (me for yours), or set what it is for.
-  expand <ref> --pin | --unpin
-                        Pin an agent's tile expanded: it stays open where it is, at its size,
-                        and nothing collapses or moves it. --unpin frees it again.
-  watches <ref> [<kind>=<mode>...] [next-round=on|off] [--every <minutes>]
-                        Show or change what a huddle watches on its pull request: reviews,
-                        approvals, merge, checks; each off, tile, chat or both. next-round=off
-                        stops a push starting its next review round.
-  new-agents-on <ref> [huddle|board]
-                        Show or set where a huddle's starts go: inside it, or on the main board.
-  role <ref> <role> [--send-template] | --clear
-                        Give a running agent a role, orchestrator among them, or none; only
-                        its role changes, and --send-template also sends it the role's
-                        template. \`role me orchestrator\` makes you your zone's.
-  continue <ref>        Continue on credits: resume a turn its usage limit stopped.
-  restart <ref> [--fresh [--] [<prompt>]]
-                        Start an ended agent again in its tile, worktree and branch, carrying
-                        on its conversation; --fresh starts a new one instead.
-  pause <ref>           Hibernate an idle agent to free its memory; a message wakes it.
-  wake <ref>            Start a paused agent again, carrying on its conversation.
-  close <ref> [--remove]
-                        End an agent's session and take its tile off the board; its worktree
-                        and branch stay only if they hold unsaved work. --remove deletes it
-                        with its worktree and branch, with nothing unsaved: one you did not
-                        start only once it is finished (any, from a shell).
-  close <ref…> --remove --ask [--timeout <duration>]
-                        Ask the user to remove agents you did not start and may not remove
-                        yourself: one Allow/Deny prompt for them all. Waits for the answer;
-                        nothing goes unless Allow.
-  edge add <from> <to> --carries message|handover|json
-                        Join two agents (or you) with an edge, marked as made by you.
-  edge list             Every edge (as \`edges\`).
-  edge remove <ref>     Remove an edge you, or an agent you started, made.
-
-  Laying out a zone, its tiles anywhere on the board (and you), on its grid, what is in
-  the way moving aside:
-  move <ref> [--to <zone ref>] [--at <x>,<y>] [--near <ref> [--side below|right|left|above]]
-                        Move a tile (an agent, a shell) or a note.
-  move <ref> --board <name|id>
-                        Move a zone, tile or note to another board, with its crew;
-                        move --undo <undo> puts it back.
-  arrange [<zone ref>] [--by issue|role|state] [--layout rows|columns|cards|grid|wrap|masonry|treemap] [--auto on|off]
-          [--place <kind>=cluster|sidebar|top|stay,…] [--once] [--all]
-                        Lay out your zone's tiles: you first, then a lane per issue, its
-                        implementer, reviewer and follow-up in columns, then its note.
-                        Its items too, each kind where --place puts it.
-                        --auto on arranges by itself as you start agents and add notes.
-                        arrange board lays out the whole board's zones and loose tiles;
-                        arrange huddle, a huddle's own board.
-  zone map [<zone ref>] [--boxes]
-                        Your zone as a table of its lanes and what is amiss, to check a
-                        layout; --boxes draws it in characters.
-  zone screenshot [<zone ref>] [--out <file>] [--style board|lofi]
-                        A PNG of your zone as the app draws it, terminals hidden.
-  zone layout free|spine|lanes|shelves|clusters [<zone ref>]
-                        How your zone lays out what it holds: free (as placed), spine (a
-                        band per ticket in columns, kept), lanes (a lane per ticket,
-                        kept), shelves (To do, Doing, Waiting, Done) or clusters. Only
-                        spine and lanes move tiles.
-  zone add --name <name> [--color <c>] [--at <x>,<y>] [--size <w>,<h>]
-                        Make a group beside your zone. \`zone rename|resize\` change any
-                        zone; \`zone remove\` a repo's or a set-up one only with --ask.
-  note add [--] <text> [--near <ref> [--side <s>]] [--color <c>] [--kind sticky|text]
-                        Put a note on the board: --near an agent, in its cluster.
-                        \`note edit|remove\` change any note.
-  delete <item ref> [--force] [--ask [--timeout <duration>]]
-                        Delete a board item as one step the user can undo: any note,
-                        link card or shape at once; a queue, to-do list or steps card
-                        you didn't make with --ask; --force one with open work.
-
-  Drawing a diagram, only when asked for one:
-  shape add <kind> [--] <text> [--attribute <line>]... [--method <line>]... [--near <ref>]
-                        Draw a shape with text: a class's attributes and methods under its
-                        name. \`shape edit|remove\` change yours.
-  connect <from ref> <to ref> [--relation <r>] [--label <t>] [--from-label <t>] [--to-label <t>]
-                        Join two items with a connector, from → to as the relation reads.
-                        \`connector edit|remove\` change yours.
-  diagram add [--file <path>|-] [--to <zone ref>] [--near <ref>] [--] <mermaid>
-                        Draw a Mermaid flowchart or class diagram as shapes and connectors.
-  diagram export [<zone or shape ref>...]
-                        Print shapes and the connectors between them as Mermaid.
-
-  Schedules, each a clock on the board:
-  schedule add '<cron>' (--to <ref> | --fresh [--role <r>]) [--] <prompt>
-                        Message an agent at each fire time, or start a fresh agent with the
-                        task, wait for its turn to end, keep its result and close it.
-                        \`schedule list\` lists them; \`schedule remove <ref>\` removes yours.
-
-  The app's default roles, for \`new --role <name>\` in any zone with no template of its own
-  for the name:
-  roles [list]          Each default role and its template's first line.
-  roles set <name> [--file <path>] [--] <template>
-                        Add or replace one. \`roles remove <name>\` removes one.
-
-  Crew prefabs, a saved crew shape, from one library for every board:
-  new --prefab <name> [--zone <ref>] [--issue <id>] [--] <prompt>
-                        Start a crew: its builder (or its lead) gets <prompt>.
-  prefab [ls]           Each prefab, built-ins first: its members and what it is for.
-  prefab show <name>    One prefab: its members in words, then its .crew.json file.
-  prefab export <name> [--out <path>]
-                        Write its .crew.json file, to share.
-  prefab import <file> [--add [--replace]]
-                        Show a .crew.json file whole; with --add, add it to the library.
-                        \`prefab remove <name>\` removes one you added.
-  prefab draft <file> [--assumed <line>]...
-                        Draft a prefab for the user from a .crew.json file, with what you assumed.
-  crew [ls]             The running crews: each one's round, whose turn it is, and its reviews.
-  crew show|stop|round <crew>
-                        One crew; stop its loop; or another round (or a failed start again).
-  wait <crew>           Until the crew stops: ready to merge, at its limit, or stopped.
-  intake [ls] [--board <ref>]
-                        The intake flows, which sort what comes in from outside into huddles and jobs.
-  intake show|items|log <flow>, intake trail <item>
-                        One flow whole; its items, quoted as data; its log; an item's steps.
-  intake draft <file> [--flow <flow>] [--assumed <line>]...
-                        Draft a flow for the user from a JSON file, or change one: a live one by proposal.
-  intake set <flow> --node <json|file> | --remove-node <id>
-                        Change one step or source of a flow, the same way.
-  intake test-fire <flow> --item <item> | --sample <file>
-                        Run one item through a flow, with nothing done: where it would end.
-
-FOR THE USER
-  activity [--of <ref>] What orchestrators did and tried, newest first.
-`;
 
 /** \`agent-board help environment\`: what the app sets in a session, and how the CLI finds the daemon outside one. */
 const ENVIRONMENT_TOPIC = `ENVIRONMENT
@@ -511,6 +269,17 @@ const ENVIRONMENT_TOPIC = `ENVIRONMENT
   Outside a session the CLI finds the daemon of $AGENT_BOARD_DATA_DIR, else the app's own,
   and reads the board as you, setting no status.
 `;
+
+/** `words` wrapped to lines of at most 96 characters, each starting with `indent`. */
+function wrapWords(words: string, indent: string): string {
+  const lines: string[] = [];
+  for (const word of words.split(' ')) {
+    const last = lines.length - 1;
+    if (last >= 0 && lines[last]!.length + word.length + 1 <= 96) lines[last] += ` ${word}`;
+    else lines.push(`${indent}${word}`);
+  }
+  return lines.join('\n');
+}
 
 interface CommandHelp {
   usage: string;
@@ -648,8 +417,7 @@ started you hears it once: typed at its prompt once your turn is over, unless it
 ends while your background work runs is not finished. Your next prompt clears it.
 
 As an orchestrator, --agent <ref> sets the line of an agent in your crew (the agents you started,
-and theirs) instead of your own, and its tile says who set it. Keep your crew's lines current: what
-each is doing now, from what you see of it. The latest write wins, its own or yours. An agent
+and theirs) instead of your own, and its tile says who set it. The latest write wins, its own or yours. An agent
 outside your crew is refused, but for --description alone: any agent may set any agent's
 description, as \`rename\` does, and its tile's hover card says who set it.
 
@@ -958,8 +726,8 @@ Your tile says "Resting" with your line, and as your turn ends the board pauses 
 message (\`agent-board send\`), a hand-off, your clock or the user's Wake wakes you.
 
 Refused, with nothing set, while the user's answer is pending (a permission prompt, a question,
-a plan or your needs-you flag), while a command you started in the background runs, or while a
-message waits at your prompt. With resting off in Settings, it only sets your tile line.
+a plan or your needs-you flag), while a command or a workflow you started in the background runs,
+or while a message waits at your prompt. With resting off in Settings, it only sets your tile line.
 
   --json           Print the agent as JSON.`,
   },
@@ -967,22 +735,10 @@ message waits at your prompt. With resting off in Settings, it only sets your ti
     usage: 'agent-board mcp',
     text: `Serves the board as MCP tools on stdio, the same tools the app serves its Claude agents over HTTP.
 Every session gets these:
-  whoami, board, boards, usage, connections, handoff, ask, show_doc, set_status, rest, needs_you, alert,
-  subscribe, unsubscribe,
-  open_pr, record_pr, record_doc, pin, unpin, steps_new, steps_read, steps_update, queue_new,
-  queue_read, queue_update, whiteboard_new, whiteboard_read, whiteboard_update, remind,
-  remind_read, remind_update, set_page, set_review, review_reply, reviews_read, clock_add,
-  clock_set,
-  save_clock_template, list_clock_templates and remove_clock_template.
+${wrapWords(BOARD_MCP_TOOLS.map((tool) => tool.name).join(', '), '  ')}
 An agent's own live session, and a shell on the board (acting for the user), get the ones that
 lead other agents and lay out the board too (\`agent-board help orchestrate\`):
-  new_agent, send, wait, read, interrupt, set_effort, rename, pin_expanded, huddle_watches,
-  new_agents_on, give_role, continue_on_credits, restart, pause, wake, add_edge, list_edges,
-  remove_edge, move, arrange, zone_layout, map, zone_screenshot, add_note, edit_note, remove_note,
-  delete_item, pass_note, add_shape, add_diagram, export_diagram, edit_shape, remove_shape,
-  connect, edit_connector, remove_connector, add_schedule, list_schedules, remove_schedule,
-  prefabs, prefab_draft, intake_read, intake_draft, intake_set, intake_test_fire, roles, set_role,
-  remove_role, close, ask_to_remove and handover.
+${wrapWords(ORCHESTRATOR_MCP_TOOLS.map((tool) => tool.name).join(', '), '  ')}
 Most are a command too: \`agent-board help <tool>\` prints its help. The app adds the server to the
 agents it starts; add it to another Claude with:
 
@@ -1231,14 +987,14 @@ it waits, saying why, until the flow is saved with a new one: never dropped.
       'agent-board prefab [ls] [--json] | prefab show <name> [--json] | prefab export <name> [--out <path>] | ' +
       'prefab import <file> [--add [--replace]] | prefab remove <name> | prefab draft <file> [--assumed <line>]...',
     text: `The app's crew prefabs: saved crew shapes, each its members (a role, harness, model and
-reasoning each), when each starts, and a round limit. One library for every board: the
+reasoning each), when each starts, and a round limit. One Crew library for every board: the
 built-ins (Plain agent, Implementer + reviewer, Implementer + code + design reviewers, Spike +
 reviewer, Lead and crew), then those added. \`agent-board new --prefab <name> -- <prompt>\`
 starts a crew from one.
 
 \`prefab\` (or \`prefab ls\`) lists them, and \`prefab show\` prints one: its members in words, then
 its .crew.json file. \`prefab export\` writes that file, to share; \`prefab import\` reads one and shows it whole,
-and adds it to the library only with --add. A file holds no prompt, issue, repo, branch, key or
+and adds it to the Crew library only with --add. A file holds no prompt, issue, repo, branch, key or
 token, and a field it doesn't know is refused. Only a named role's member carries a template of
 its own, checked as a prompt is. \`prefab remove\` removes one that was added; a built-in stays.
 
@@ -1253,7 +1009,7 @@ saved, started or changed until then.
 
   --out <path>    Where \`export\` writes the file: <name>.crew.json in a fresh temp folder without, never
                   the folder you run it in. Never over a file.
-  --add           Add the imported prefab to the library.
+  --add           Add the imported prefab to the Crew library.
   --replace       With --add, replace a prefab added before under the same name.
   --assumed <line>  With \`draft\`, one thing you assumed, as a line; give it once for each.
   --json          Print it as JSON.`,
@@ -1290,9 +1046,8 @@ agents as they are; \`agent-board wait <crew>\` waits until it stops.
   send: {
     usage: 'agent-board send <ref> [--file <path>] [--] <message> | send <ref> --submit | --clear',
     text: `Sends the agent <message> (or the text of --file) as its next message, as the user typing it
-would. Only once its turn has ended: wait for it first, or interrupt it. To an agent still
-starting it is queued until its session is up, after its first prompt. To an orchestrator
-mid-turn it is queued until that turn ends, then sent as a turn of its own, after any sent
+would. To an agent still starting it is queued until its session is up, after its first prompt.
+To one mid-turn it is queued until that turn ends, then sent as a turn of its own, after any sent
 before it, or behind any still waiting (its tile counts them; a \`wait\` on it, if you may
 wait on it, waits for that turn). Never to an agent
 that needs the user's permission, and never a harness command (a message starting with ! or
@@ -1723,7 +1478,7 @@ the zone over another zone is refused.
       'agent-board arrange [<zone ref>] [--by issue|role|state] [--layout rows|columns|cards|grid|wrap|masonry|treemap] [--auto on|off] [--place <kind>=<placement>,…] [--once] [--all] [--json] | ' +
       'arrange board [--json] | arrange huddle|<huddle chat ref> [--json]',
     text: `Lays out the tiles of your zone (or <zone ref>) that you may move, for an
-orchestrator: you first, then
+orchestrator. It puts you first, then
 
   --by issue   a lane per issue (the default), a row each, below you, the shells and your
                crew's clocks: its
@@ -1788,8 +1543,8 @@ top; stickies, shapes and text stay. An item the user dragged or turned stays wh
 is unless --all; one in the zone's free area (zone layout lanes), or on a stage board, always
 does. Sidebar and top lie in the area arrange lays out, never in the free area.
 --place notes=sidebar,clocks=stay sets kinds for the zone, kept for its next arrange, by
-anyone (the user picks them in the zone's menu, Arrange items); with --once, for this arrange
-only. The map says how many of each kind went where.
+anyone (the user picks them in the zone's menu, Tidy settings › Where each kind goes); with
+--once, for this arrange only. The map says how many of each kind went where.
 
 --by, --layout and --auto are kept as your settings: a bare arrange arranges as you last asked
 (by issue, in rows, until you ask otherwise). With --auto on, your zone is arranged by itself
@@ -2441,10 +2196,19 @@ To hand a crew, and what it made, to another orchestrator: \`agent-board orchest
 Every command named here, with its arguments: \`agent-board help commands\`.
 `;
 
+/** `agent-board help commands`: every command with its arguments and the first sentence of its own help, the long list `--help` only indexes. */
+function commandsTopic(): string {
+  const entries = Object.values(COMMAND_HELP).map(({ usage, text }) => {
+    const sentence = /^.*?(?:\.(?=\s|$)|(?=\n\n|\n {2}))/s.exec(text)![0];
+    return `${wrapWords(usage.replaceAll('agent-board ', ''), '      ').replace(/^ {4}/, '')}\n${wrapWords(sentence.replace(/\s+/g, ' ').replace(/:$/, '.'), '        ')}\n`;
+  });
+  return `agent-board: every command. \`agent-board <command> --help\` says more about one.\n\nCOMMANDS\n${entries.join('')}`;
+}
+
 /** What \`agent-board help <topic>\` prints: a page on a subject, where \`help <command>\` prints one command's help. */
 export const HELP_TOPICS: Record<string, string> = {
   orchestrate: ORCHESTRATE_TOPIC,
-  commands: COMMANDS_TOPIC,
+  commands: commandsTopic(),
   environment: ENVIRONMENT_TOPIC,
 };
 
@@ -2485,6 +2249,15 @@ export const BOARD_COMMANDS = new Set([...Object.keys(COMMAND_HELP), 'ls', 'help
 /** An exit code with a message for stderr. */
 class UsageError extends Error {}
 
+/** `check`'s result, with anything it throws given as a usage error: for a check of the arguments, before anything connects. */
+function checked<T>(check: () => T): T {
+  try {
+    return check();
+  } catch (error) {
+    throw new UsageError((error as Error).message);
+  }
+}
+
 /** `read`'s result, with a refusal of the shared parsers' (a `BoardError`) given as a usage error, as the CLI's own are. */
 function asUsage<T>(read: () => T): T {
   try {
@@ -2493,17 +2266,6 @@ function asUsage<T>(read: () => T): T {
     if (error instanceof BoardError) throw new UsageError(error.message);
     throw error;
   }
-}
-
-/** `words`, a comma-separated list, wrapped to lines of at most 96 characters, each starting with `indent`. */
-function wrapWords(words: string, indent: string): string {
-  const lines: string[] = [];
-  for (const word of words.split(' ')) {
-    const last = lines.length - 1;
-    if (last >= 0 && lines[last]!.length + word.length + 1 <= 96) lines[last] += ` ${word}`;
-    else lines.push(`${indent}${word}`);
-  }
-  return lines.join('\n');
 }
 
 /** `page --file`'s JSON as `board.setPage`'s page: an object of name, icon and blocks, or the blocks alone; `name` and `icon` win. */
@@ -2563,7 +2325,6 @@ export async function runBoardCommand(
     return 0;
   }
   if (command === 'mcp') {
-    const { serveBoardMcp } = await import('./board-mcp.ts');
     return serveBoardMcp({ env: io.env });
   }
   let session: BoardSession | undefined;
@@ -2773,14 +2534,7 @@ const STATUS_ONLY: ReadonlySet<Option> = new Set<Option>(['progress', 'done', 'a
 /** `--env` and `--settings` as launch settings: undefined when neither is given; the daemon checks what they hold. */
 function launchSettingsOptions(env: readonly string[] | undefined, settings: string | undefined): LaunchSettings | undefined {
   if (env === undefined && settings === undefined) return undefined;
-  let parsedEnv: Record<string, string> | undefined;
-  if (env !== undefined) {
-    try {
-      parsedEnv = parseEnvPairs(env);
-    } catch (error) {
-      throw new UsageError((error as Error).message);
-    }
-  }
+  const parsedEnv = env === undefined ? undefined : checked(() => parseEnvPairs(env));
   let parsedSettings: Record<string, unknown> | undefined;
   if (settings !== undefined) {
     let value: unknown;
@@ -2876,9 +2630,10 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
     return value;
   };
   const print = (view: BoardView) => (values.json ? JSON.stringify(view.json, null, 2) : view.text);
-  const noPositionals = () => {
-    if (positionals.length > 0) throw new UsageError(`unexpected ${positionals.join(' ')}`);
+  const noExtra = (list: readonly string[]) => {
+    if (list.length > 0) throw new UsageError(`unexpected ${list.join(' ')}`);
   };
+  const noPositionals = () => noExtra(positionals);
   /** A list of the caller's board, or with --all of every board; `count` is how many of its things a board holds. */
   const listed = (view: (refs: BoardRefs, session: BoardSession) => BoardView, count: (refs: BoardRefs) => number, bare = true) => {
     if (bare) noPositionals();
@@ -2887,14 +2642,14 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       return print(perBoard(new BoardRefs(board), { ...list, all: values.all === true }, (refs) => view(refs, session), count));
     };
   };
-  /** The text of --file, or else the positionals from `from` on, joined by spaces. */
+  /** The text of --file (- for stdin), or else the positionals from `from` on, joined by spaces. */
   const text = (from: number): string => {
     const file = string('file');
     if (file === undefined) return positionals.slice(from).join(' ');
     if (positionals.length > from) throw new UsageError('give the text or --file, not both');
     try {
       // A file's CRLF line ends are line breaks; a carriage return alone would be refused as a control character.
-      return readFileSync(file, 'utf8').replace(/\r\n?/g, '\n');
+      return readFileSync(file === '-' ? 0 : file, 'utf8').replace(/\r\n?/g, '\n');
     } catch (error) {
       throw new UsageError(`can't read ${file}: ${(error as Error).message}`);
     }
@@ -2903,14 +2658,6 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
   const oneRef = (usage = 'give one agent ref') => {
     if (positionals.length !== 1) throw new UsageError(usage);
     return positionals[0]!;
-  };
-  /** Runs a check of the arguments, its `BoardError` a usage error: checked before anything connects. */
-  const checked = <T,>(check: () => T): T => {
-    try {
-      return check();
-    } catch (error) {
-      throw new UsageError((error as Error).message);
-    }
   };
   /** `connect`'s and `connector edit`'s options, checked. */
   const connectorOptions = () => {
@@ -3020,12 +2767,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       if (kind === undefined && (string('label') !== undefined || string('on') !== undefined)) throw new UsageError('--label and --on go with a --category');
       const description = string('description');
       const progress = string('progress') === undefined ? undefined : Number(string('progress'));
-      let character: CharacterSet | undefined;
-      try {
-        character = pose === undefined ? undefined : parseCharacter({ pose, face: string('face'), prop: string('prop') });
-      } catch (error) {
-        throw new UsageError((error as Error).message);
-      }
+      const character = pose === undefined ? undefined : checked(() => parseCharacter({ pose, face: string('face'), prop: string('prop') }));
       const category = kind === undefined ? undefined : categoryOption(kind, string('label'), string('on'));
       const crewMember = string('agent');
       const set: StatusSet = {
@@ -3047,7 +2789,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
         return async (session) => print(await setOwnPage(session, null, process.cwd()));
       }
       if (string('file') === undefined) throw new UsageError('give the page with --file <path|->, or --clear');
-      const page = pageOfJson(string('file') === '-' ? readFileSync(0, 'utf8') : text(0), string('name'), string('icon'));
+      const page = pageOfJson(text(0), string('name'), string('icon'));
       return async (session) => print(await setOwnPage(session, page, process.cwd()));
     }
     case 'review': {
@@ -3067,7 +2809,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
         return async (session) => print(await setOwnReview(session, { ...(pr === undefined ? {} : { pr }), clear: true }, process.cwd()));
       }
       if (string('file') === undefined) throw new UsageError('give the review with --file <path|->, or --clear');
-      const review = reviewOfJson(string('file') === '-' ? readFileSync(0, 'utf8') : text(0), pr);
+      const review = reviewOfJson(text(0), pr);
       return async (session) => print(await setOwnReview(session, review, process.cwd()));
     }
     case 'alert': {
@@ -3359,7 +3101,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       if (sub !== 'add' && flags.length > 0) throw new UsageError(`--${flags[0]} is only for \`edge add\``);
       if (values.all === true && sub !== 'list') throw new UsageError('--all is only for `edge list`');
       if (sub === 'list') {
-        if (rest.length > 0) throw new UsageError(`unexpected ${rest.join(' ')}`);
+        noExtra(rest);
         return listed((refs) => edgesView(refs), (refs) => refs.board.edges.length, false);
       }
       if (sub === 'remove') {
@@ -3371,11 +3113,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       const [from, to] = rest as [string, string];
       const options = { from, to, carries: string('carries'), path: string('path'), trigger: string('trigger'), conditions: (values.condition as string[] | undefined) ?? [] };
       // Checked before it connects, as every command's arguments are.
-      try {
-        edgeRules(options);
-      } catch (error) {
-        throw new UsageError((error as Error).message);
-      }
+      checked(() => edgeRules(options));
       return async (session) => print(await addEdge(session, options));
     }
     case 'move': {
@@ -3410,7 +3148,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
     }
     case 'zone': {
       const [sub, ref, ...rest] = positionals;
-      const given = (['group', 'name', 'color', 'at', 'size', 'boxes', 'sections', 'style', 'out', 'ask', 'timeout'] as const).filter((option) => values[option] !== undefined);
+      const given = COMMAND_OPTIONS.zone!.filter((option) => values[option] !== undefined);
       const only = (allowed: readonly Option[]) => {
         const stray = given.find((option) => !allowed.includes(option));
         if (stray !== undefined) throw new UsageError(`--${stray} is not an option of \`zone ${sub}\``);
@@ -3563,8 +3301,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       if (sub === 'add') {
         const place = { to: string('to'), at: string('at'), near: string('near'), side: string('side') };
         checked(() => checkPlace(place));
-        const mermaid = string('file') === '-' ? (positionals.length > 1 ? undefined : readFileSync(0, 'utf8').replace(/\r\n?/g, '\n')) : text(1);
-        if (mermaid === undefined) throw new UsageError('give the text or --file, not both');
+        const mermaid = text(1);
         if (mermaid.trim() === '') throw new UsageError('give the Mermaid text after --, or --file');
         return async (session) => print(await addDiagram(session, mermaid, place));
       }
@@ -3652,7 +3389,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       const added = (['to', 'fresh', 'self', 'after', 'conversation', 'template', 'zone', 'harness', 'model', 'role', 'keep', 'result', 'handoff-to', 'file'] as const).find((option) => values[option] !== undefined);
       if (added !== undefined) throw new UsageError(`--${added} is only for \`schedule add\``);
       if (sub === 'list') {
-        if (rest.length > 0) throw new UsageError(`unexpected ${rest.join(' ')}`);
+        noExtra(rest);
         return async (session) => print(await listSchedules(session, values.full === true));
       }
       if (sub === 'remove') {
@@ -3693,7 +3430,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
           atMost(1, 'give the steps as one JSON list');
           const seen = change('seen', 0);
           if (string('file') !== undefined && after.length > 0) throw new UsageError('give the steps or --file, not both');
-          const given = string('file') === '-' ? readFileSync(0, 'utf8') : text(2);
+          const given = text(2);
           if (given.trim() === '') throw new UsageError('give the steps: a JSON list, or --file (- for stdin)');
           const steps = checked(() => JSON.parse(given) as unknown);
           if (!Array.isArray(steps)) throw new UsageError('the steps must be a JSON list: [{"op": "add", …}]');
@@ -3723,10 +3460,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       };
       /** The lines from `from` on, one a positional (or several to one, by line breaks), or the text of --file (- for stdin). */
       const lines = (from: number): string => {
-        if (string('file') === '-') {
-          if (rest.length > from) throw new UsageError('give the lines or --file, not both');
-          return readFileSync(0, 'utf8').replace(/\r\n?/g, '\n');
-        }
+        if (string('file') === '-' && rest.length > from) throw new UsageError('give the lines or --file, not both');
         return string('file') === undefined ? rest.slice(from).join('\n') : text(from + 1);
       };
       if (sub !== 'new') only('title', '`steps new`');
@@ -3746,7 +3480,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
           return async (session) => print(await newSteps(session, { title: string('title'), text: body }));
         }
         case 'ls':
-          if (rest.length > 0) throw new UsageError(`unexpected ${rest.join(' ')}`);
+          noExtra(rest);
           return async (session) => print(await listSteps(session, { mine: values.mine === true }));
         case 'read':
           if (rest.length !== 1) throw new UsageError('give one steps card’s ref');
@@ -3786,7 +3520,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       switch (sub) {
         case 'ls':
         case 'list':
-          if (rest.length > 0) throw new UsageError(`unexpected ${rest.join(' ')}`);
+          noExtra(rest);
           return async (session) => print(await readTodos(session, values.mine === true));
         case 'done':
         case 'undo':
@@ -3804,7 +3538,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
     case 'queue': {
       const [sub, ref, ...after] = positionals;
       const allowed: Record<string, readonly Option[]> = { ls: ['all'], read: ['done'], add: ['kind', 'front', 'link', 'file', 'body'], done: ['result'], edit: ['link'], new: ['for-user'], drain: ['most'] };
-      for (const option of ['all', 'kind', 'front', 'link', 'file', 'for-user', 'most', 'body', 'result', 'done'] as const) {
+      for (const option of COMMAND_OPTIONS.queue!) {
         if (values[option] !== undefined && !(allowed[sub ?? ''] ?? []).includes(option)) throw new UsageError(`--${option} is not for \`queue ${sub ?? ''}\``);
       }
       const needRef = () => {
@@ -3834,11 +3568,8 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
         }
         case 'add': {
           const headed = string('body');
-          let body: string;
-          if (string('file') === '-') {
-            if (after.length > 0) throw new UsageError('give the lines or --file, not both');
-            body = readFileSync(0, 'utf8').replace(/\r\n?/g, '\n');
-          } else body = string('file') === undefined ? after.join('\n') : text(2);
+          if (string('file') === '-' && after.length > 0) throw new UsageError('give the lines or --file, not both');
+          const body = string('file') === undefined ? after.join('\n') : text(2);
           return run({
             action: 'add',
             text: body,
@@ -3897,11 +3628,11 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       }
     }
     case 'usage': {
-      if (positionals.length > 0) throw new UsageError(`unexpected ${positionals.join(' ')}`);
+      noPositionals();
       return async (session) => print(await usageView(session));
     }
     case 'models': {
-      if (positionals.length > 0) throw new UsageError(`unexpected ${positionals.join(' ')}`);
+      noPositionals();
       return async (session) => print(await modelsView(session));
     }
     case 'roles': {
@@ -3909,7 +3640,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       if (sub !== 'set' && string('file') !== undefined) throw new UsageError('--file is only for `roles set`');
       if (sub === 'list' && string('zone') !== undefined) throw new UsageError('--zone is only for `roles set` and `roles remove`');
       if (sub === 'list') {
-        if (rest.length > 0) throw new UsageError(`unexpected ${rest.join(' ')}`);
+        noExtra(rest);
         return async (session) => print(await defaultRolesView(session));
       }
       if (sub === 'set') {
@@ -3934,7 +3665,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
         return rest.join(' ');
       };
       if (sub === 'ls' || sub === 'list') {
-        if (rest.length > 0) throw new UsageError(`unexpected ${rest.join(' ')}`);
+        noExtra(rest);
         return async (session) => print(await prefabsView(session));
       }
       if (sub === 'show') {
@@ -3991,7 +3722,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
       const version = wholeNumber('version', Number.MAX_SAFE_INTEGER);
       const limit = wholeNumber('limit', 200);
       if (sub === 'ls' || sub === 'list') {
-        if (rest.length > 0) throw new UsageError(`unexpected ${rest.join(' ')}`);
+        noExtra(rest);
         const where = { board: string('board'), zone: string('zone') };
         return async (session) => print(await listFlows(session, where));
       }
@@ -4035,7 +3766,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
     case 'crew': {
       const [sub = 'ls', ...rest] = positionals;
       if (sub === 'ls' || sub === 'list') {
-        if (rest.length > 0) throw new UsageError(`unexpected ${rest.join(' ')}`);
+        noExtra(rest);
         return async (session) => print(await crewsView(session));
       }
       if (rest.length !== 1) throw new UsageError('give one crew (crew:<id>): agent-board crew lists them');

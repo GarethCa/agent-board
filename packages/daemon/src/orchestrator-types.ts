@@ -7,6 +7,8 @@ import type { Agent, DaemonMethod, OrchestratorAction } from './protocol.ts';
 export interface BoardConnection {
   boardSession?: string;
   closed?: AbortSignal;
+  /** The daemon calling its own methods: with no token it acts as the user, but what it starts is not the user's choice. */
+  daemonItself?: true;
 }
 
 /**

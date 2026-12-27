@@ -3,7 +3,7 @@
 // rewrite by the agent is a new version. The user's edits to a Markdown document are written to the file, and the agent is told what
 // changed, typed at its prompt once it is ready for its next message, as a crew flag is (`crew-flags.ts`).
 import { createHash, randomUUID } from 'node:crypto';
-import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, rmSync, statSync, writeFileSync, type Stats } from 'node:fs';
 import { basename, isAbsolute, join, relative } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { boardCaller, isOwnLiveSession, type BoardCallerSources, type BoardConnection } from './board.ts';
@@ -24,7 +24,7 @@ import type { RpcHandlers } from './rpc.ts';
 import type { RunStart } from './schedules.ts';
 import { documentFormat, documentTitle } from './document-names.ts';
 import { lineDiff, toldDiff } from './text-diff.ts';
-import { isInside, realPath, whyNotWritable, withPlainFile, writeWhole } from './user-files.ts';
+import { isInside, realPath, rewriteWhole, whyNotWritable, withPlainFile } from './user-files.ts';
 import type { AgentHost } from './agent-types.ts';
 
 type DocumentMethods = Pick<DaemonMethods, 'board.showDoc' | 'doc.read' | 'doc.save' | 'doc.comment'>;
@@ -147,15 +147,23 @@ const FRESH_MS = 2_000;
 /** The file's text, or a reason it can't be shown. */
 function readText(path: string): { text: string } | { problem: string } {
   try {
-    return withPlainFile(path, (file, { size }) => {
-      if (size > MAX_PLAN_LENGTH * 4) return { problem: `it is too big to show (${size} bytes)` };
-      const text = readFileSync(file, 'utf8');
-      if (text.length > MAX_PLAN_LENGTH) return { problem: `it is too big to show (${text.length} characters, at most ${MAX_PLAN_LENGTH})` };
-      return { text };
-    });
+    return { text: withPlainFile(path, textIn) };
   } catch (error) {
     return { problem: `can't read it: ${(error as Error).message}` };
   }
+}
+
+/** The text of an open `file`; throws if it is too long to show. */
+function textIn(file: number, stat: Stats): string {
+  refuseTooBig(stat);
+  const text = readFileSync(file, 'utf8');
+  if (text.length > MAX_PLAN_LENGTH) throw new Error(`it is too big to show (${text.length} characters, at most ${MAX_PLAN_LENGTH})`);
+  return text;
+}
+
+/** Throws for a file too big to be read into memory: no text short enough to show takes as many bytes. */
+function refuseTooBig({ size }: Stats): void {
+  if (size > MAX_PLAN_LENGTH * 4) throw new Error(`it is too big to show (${size} bytes)`);
 }
 
 /**
@@ -319,17 +327,22 @@ export function createDocumentHost(options: DocumentHostOptions): DocumentHost {
         throw invalidParams(
           document.written_by === 'agent'
             ? `the agent wrote v${document.version} while you were editing v${baseVersion}: keep yours, or take theirs`
-            : `it was saved as v${document.version} since you began editing v${baseVersion}: open it again`,
+            : `you saved v${document.version} since you began editing v${baseVersion}: keep this edit, or take v${document.version}`,
         );
       }
-      const read = readText(document.path);
-      if (!('text' in read)) throw invalidParams(`can't save it: ${read.problem}`);
-      const before = read.text;
-      // Written back in the file's own line breaks.
-      const written = before.includes('\r\n') ? unixLines(text).replace(/\n/g, '\r\n') : unixLines(text);
-      writeWhole(document.path, written, statSync(document.path).mode);
-      const { mtimeMs, size } = statSync(document.path);
-      seenStat.set(document.id, `${mtimeMs}:${size}`);
+      let before = '';
+      let written = '';
+      try {
+        const { mtimeMs, size } = rewriteWhole(document.path, (file, stat) => {
+          before = textIn(file, stat);
+          // Written back in the file's own line breaks.
+          written = before.includes('\r\n') ? unixLines(text).replace(/\n/g, '\r\n') : unixLines(text);
+          return written;
+        });
+        seenStat.set(document.id, `${mtimeMs}:${size}`);
+      } catch (error) {
+        throw invalidParams(`can't save it: ${(error as Error).message}`);
+      }
       recordWrite(document, written, 'user');
       const saved = row(documentId);
       changed(saved.session_id);
@@ -398,7 +411,11 @@ export function createDocumentHost(options: DocumentHostOptions): DocumentHost {
         try {
           mkdirSync(folder, { recursive: true, mode: 0o700 });
           const path = join(realPath(folder), basename(document.path));
-          writeFileSync(path, withPlainFile(document.path, (file) => readFileSync(file)), { mode: 0o600 });
+          const kept = withPlainFile(document.path, (file, stat) => {
+            refuseTooBig(stat);
+            return readFileSync(file);
+          });
+          writeFileSync(path, kept, { mode: 0o600 });
           // One kept there before has the mode it had.
           chmodSync(path, 0o600);
           copies.push({ document, path });

@@ -2,18 +2,12 @@ import { truncateSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { McpClient } from '@agent-board/fake-harness';
-import { runBoardCommand } from '../src/board-cli.ts';
 import type { WhiteboardOp } from '../src/protocol.ts';
-import { tempDataDir, TEST_CLI_LAUNCHER } from './helpers.ts';
+import { tempDataDir, TEST_CLI_LAUNCHER, runCli } from './helpers.ts';
 import { whiteboardDaemon } from './whiteboard-daemon.ts';
 
 /** Runs `agent-board whiteboard <args>` with `env`: what it printed and its exit code. */
-async function cli(env: NodeJS.ProcessEnv, ...args: string[]) {
-  let out = '';
-  let err = '';
-  const code = await runBoardCommand('whiteboard', args, { out: (text) => (out += text), err: (text) => (err += text), env });
-  return { code, out, err };
-}
+const cli = (env: NodeJS.ProcessEnv, ...args: string[]) => runCli(['whiteboard', ...args], env);
 const mcpAs = (env: NodeJS.ProcessEnv) => new McpClient({ command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, ...env } }, tempDataDir());
 const ops = (...each: WhiteboardOp[]) => JSON.stringify(each);
 const short = (id: string) => id.slice(0, 8);

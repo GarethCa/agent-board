@@ -25,10 +25,13 @@ function heldBack(real: string, name: string, holds: string, after = false) {
   return { dir, path, goOn, asked: () => expect.poll(() => existsSync(asked), { timeout: 30_000 }).toBe(true) };
 }
 
-/** `git` on PATH, held back as it starts `git worktree <doing>`, or with `after` once it has done that. */
-function gitHeldAt(doing: 'move' | 'remove', after = false) {
+/** What git is asked as a worktree is moved, and in the look a removal takes right before it deletes anything. */
+const GIT_ASKED = { move: ' worktree move ', remove: ' status.showUntrackedFiles=normal status ' };
+
+/** `git` on PATH, held back as it starts what it is asked for `doing`, or with `after` once it has done that. */
+function gitHeldAt(doing: keyof typeof GIT_ASKED, after = false) {
   const real = process.env.PATH!.split(delimiter).map((dir) => join(dir, 'git')).find(existsSync)!;
-  const held = heldBack(real, 'git', `case " $* " in *' worktree ${doing} '*) true;; *) false;; esac`, after);
+  const held = heldBack(real, 'git', `case " $* " in *'${GIT_ASKED[doing]}'*) true;; *) false;; esac`, after);
   vi.stubEnv('PATH', `${held.dir}${delimiter}${process.env.PATH}`);
   onTestFinished(() => void vi.unstubAllEnvs());
   return held;
@@ -102,6 +105,16 @@ async function agentAtWork({ cleanUpWorktrees = true, showsDoc = false, holdsRec
     for (const suffix of ['', '-wal', '-shm']) if (existsSync(from + suffix)) copyFileSync(from + suffix, to + suffix);
     return connectTestClient(await startTestDaemon({ dataDir: again, worktreesDir, gh: github.gh, worktreeCleanupMs: 0 }));
   };
+  /** Where the worktree is moved to as it is removed. */
+  const moved = join(worktree, '..', '.removing', sessionId);
+  /** Merges its pull request and stops it, so it is cleaned up, with git held at `doing` as `gitHeldAt` says. */
+  const mergedAndHeld = async (doing: keyof typeof GIT_ASKED, after = false) => {
+    const gate = gitHeldAt(doing, after);
+    await pullRequest();
+    await client.call('agent.stop', { sessionId });
+    await gate.asked();
+    return gate;
+  };
   /** Records `path` as a document of an agent started with `pins`, as the agent does itself. */
   const pin = async (by: string, path: string) => {
     await client.call('session.attach', { sessionId: by });
@@ -111,7 +124,7 @@ async function agentAtWork({ cleanUpWorktrees = true, showsDoc = false, holdsRec
     await connection.call('board.identify', { token });
     await connection.call('board.record', { token, kind: 'doc', path });
   };
-  return { client, github, pin, held, logged, dataDir, repo, zone, agent, sessionId, worktree, updated, pullRequest, get, usage, severalLooks, ignore, startedAgain };
+  return { client, github, pin, held, logged, dataDir, repo, zone, agent, sessionId, worktree, updated, pullRequest, get, usage, severalLooks, ignore, startedAgain, moved, mergedAndHeld };
 }
 
 describe('the worktree of an agent whose pull request merged', () => {
@@ -296,7 +309,7 @@ describe('the worktree of an agent whose pull request merged', () => {
     await expect(client.call('agent.resume', { sessionId })).rejects.toThrow('its worktree was cleaned up once its pull request merged');
     const { kept, cleaned } = await usage();
     expect(cleaned).toMatchObject([{ sessionId, keptIn: null }]);
-    expect(kept).toMatchObject([{ sessionId, why: expect.stringMatching(/^the rest of it could not be deleted: .*failed to delete/s) }]);
+    expect(kept).toMatchObject([{ sessionId, why: expect.stringMatching(/^the rest of it could not be deleted: .*EACCES: permission denied/s) }]);
     const left = kept[0]!.worktree;
     onTestFinished(() => {
       if (existsSync(left)) chmodSync(join(left, 'node_modules', 'pkg'), 0o755);
@@ -314,14 +327,11 @@ describe('the worktree of an agent whose pull request merged', () => {
   });
 
   it('is known to be cleaned up, handover and all, by a daemon killed as its files were being deleted', async () => {
-    const { client, repo, sessionId, worktree, updated, pullRequest, ignore, startedAgain } = await agentAtWork();
+    const { repo, sessionId, worktree, updated, ignore, startedAgain, mergedAndHeld, moved } = await agentAtWork();
     mkdirSync(join(worktree, '.agent-board'), { recursive: true });
     writeFileSync(join(worktree, '.agent-board', 'handover.md'), '# Handover\n');
     ignore('.agent-board/');
-    const held = gitHeldAt('remove');
-    await pullRequest();
-    await client.call('agent.stop', { sessionId });
-    await held.asked();
+    const held = await mergedAndHeld('remove');
     const next = await startedAgain();
     const agent = (await next.call('agent.list')).find((each) => each.sessionId === sessionId)!;
     expect(agent.cleanedUp).toBeDefined();
@@ -329,17 +339,14 @@ describe('the worktree of an agent whose pull request merged', () => {
     await expect(next.call('agent.resume', { sessionId })).rejects.toThrow(/its worktree (was|is being) cleaned up/);
     // It finishes what the other had begun.
     await expect.poll(() => git(repo, 'worktree', 'list').trim().split('\n'), { timeout: 15_000 }).toHaveLength(1);
-    expect(existsSync(join(worktree, '..', '.removing', sessionId))).toBe(false);
+    expect(existsSync(moved)).toBe(false);
     held.goOn();
     await updated((each) => each.cleanedUp !== undefined);
   });
 
   it('is not taken for cleaned up by a daemon killed before it was moved', async () => {
-    const { client, sessionId, worktree, updated, pullRequest, startedAgain } = await agentAtWork();
-    const held = gitHeldAt('move');
-    await pullRequest();
-    await client.call('agent.stop', { sessionId });
-    await held.asked();
+    const { sessionId, worktree, updated, startedAgain, mergedAndHeld } = await agentAtWork();
+    const held = await mergedAndHeld('move');
     const next = await startedAgain();
     expect((await next.call('agent.list')).find((each) => each.sessionId === sessionId)!.cleanedUp).toBeUndefined();
     expect(existsSync(join(worktree, 'login.ts'))).toBe(true);
@@ -348,11 +355,8 @@ describe('the worktree of an agent whose pull request merged', () => {
   });
 
   it('is put back by a daemon started after one killed once it had moved, before it was checked there', async () => {
-    const { client, sessionId, worktree, pullRequest, startedAgain, repo } = await agentAtWork();
-    const held = gitHeldAt('move', true);
-    await pullRequest();
-    await client.call('agent.stop', { sessionId });
-    await held.asked();
+    const { sessionId, worktree, startedAgain, repo, mergedAndHeld } = await agentAtWork();
+    await mergedAndHeld('move', true);
     expect(existsSync(worktree)).toBe(false);
     // Only the first daemon's git is held: the next one runs git itself.
     vi.unstubAllEnvs();
@@ -363,71 +367,57 @@ describe('the worktree of an agent whose pull request merged', () => {
   });
 
   it('is still known, whole, to a daemon started after one killed as it had moved, when something is at its old path', async () => {
-    const { client, sessionId, worktree, pullRequest, startedAgain } = await agentAtWork();
-    const held = gitHeldAt('move', true);
-    await pullRequest();
-    await client.call('agent.stop', { sessionId });
-    await held.asked();
+    const { sessionId, worktree, startedAgain, mergedAndHeld, moved } = await agentAtWork();
+    await mergedAndHeld('move', true);
     mkdirSync(worktree);
     writeFileSync(join(worktree, 'log.txt'), 'a tool wrote here\n');
     vi.unstubAllEnvs();
     const next = await startedAgain();
-    const left = join(worktree, '..', '.removing', sessionId);
     // Waits for the look at start to end; the disk use, once measured, is kept a while.
     await expect(next.call('agent.delete', { sessionId })).rejects.toThrow('is there already');
     await expect
       .poll(async () => (await next.call('worktree.usage')).kept, { timeout: 15_000 })
-      .toMatchObject([{ sessionId, worktree: left, why: expect.stringMatching(/^it could not be put back: .*is there already/) }]);
+      .toMatchObject([{ sessionId, worktree: moved, why: expect.stringMatching(/^it could not be put back: .*is there already/) }]);
     await expect(next.call('agent.resume', { sessionId })).rejects.toThrow('its worktree was cleaned up');
-    expect(existsSync(join(left, 'login.ts'))).toBe(true);
+    expect(existsSync(join(moved, 'login.ts'))).toBe(true);
   });
 
   it('is deleted with its tile only when forced, when what was written to it as it moved could not go back', async () => {
-    const { client, repo, sessionId, worktree, pullRequest, usage, ignore, updated } = await agentAtWork();
+    const { client, repo, sessionId, worktree, usage, ignore, updated, mergedAndHeld, moved } = await agentAtWork();
     ignore('out/');
-    const held = gitHeldAt('move', true);
-    await pullRequest();
-    await client.call('agent.stop', { sessionId });
-    await held.asked();
-    const left = join(worktree, '..', '.removing', sessionId);
-    mkdirSync(join(left, 'out'));
-    writeFileSync(join(left, 'out', 'film.mp4'), 'the only take');
+    const held = await mergedAndHeld('move', true);
+    mkdirSync(join(moved, 'out'));
+    writeFileSync(join(moved, 'out', 'film.mp4'), 'the only take');
     mkdirSync(worktree);
     held.goOn();
     await updated((each) => each.cleanedUp !== undefined);
     await expect.poll(async () => (await usage()).kept[0]?.why, { timeout: 15_000 }).toMatch(/^it could not be put back: it has files git ignores .*film\.mp4/);
     await expect(client.call('agent.delete', { sessionId })).rejects.toThrow('out/film.mp4');
-    expect(existsSync(join(left, 'out', 'film.mp4'))).toBe(true);
+    expect(existsSync(join(moved, 'out', 'film.mp4'))).toBe(true);
     await client.call('agent.delete', { sessionId, force: true });
-    expect(existsSync(left)).toBe(false);
+    expect(existsSync(moved)).toBe(false);
     expect(git(repo, 'worktree', 'list').trim().split('\n')).toHaveLength(1);
   });
 
   it('keeps a review written once its handover files were copied, as it moved', async () => {
-    const { client, dataDir, sessionId, worktree, pullRequest, ignore, updated } = await agentAtWork();
+    const { dataDir, sessionId, worktree, ignore, updated, mergedAndHeld, moved } = await agentAtWork();
     ignore('.agent-board/');
     mkdirSync(join(worktree, '.agent-board'), { recursive: true });
     writeFileSync(join(worktree, '.agent-board', 'handover.md'), '# Handover\n');
-    const held = gitHeldAt('move', true);
-    await pullRequest();
-    await client.call('agent.stop', { sessionId });
-    await held.asked();
-    writeFileSync(join(worktree, '..', '.removing', sessionId, '.agent-board', 'review.md'), '# Review\n');
+    const held = await mergedAndHeld('move', true);
+    writeFileSync(join(moved, '.agent-board', 'review.md'), '# Review\n');
     held.goOn();
     await updated((each) => each.cleanedUp !== undefined);
     const kept = join(dataDir, 'cleaned-worktrees', sessionId, '.agent-board');
-    await expect.poll(() => existsSync(join(worktree, '..', '.removing', sessionId)), { timeout: 15_000 }).toBe(false);
+    await expect.poll(() => existsSync(moved), { timeout: 15_000 }).toBe(false);
     expect([existsSync(join(kept, 'handover.md')), existsSync(join(kept, 'review.md'))]).toEqual([true, true]);
   });
 
   describe('goes back where it was when, as it is moved,', () => {
     it('a program starts in it', async () => {
-      const { client, logged, sessionId, worktree, pullRequest, get } = await agentAtWork();
-      const held = gitHeldAt('move', true);
-      await pullRequest();
-      await client.call('agent.stop', { sessionId });
-      await held.asked();
-      const program = spawn('sleep', ['60'], { cwd: join(worktree, '..', '.removing', sessionId), stdio: 'ignore' });
+      const { logged, sessionId, worktree, get, mergedAndHeld, moved } = await agentAtWork();
+      const held = await mergedAndHeld('move', true);
+      const program = spawn('sleep', ['60'], { cwd: moved, stdio: 'ignore' });
       onTestFinished(() => void program.kill());
       held.goOn();
       await expect.poll(() => logged, { timeout: 15_000 }).toContain(`kept the worktree of ${sessionId}: a terminal or another program is using it`);
@@ -436,12 +426,8 @@ describe('the worktree of an agent whose pull request merged', () => {
     });
 
     it('a commit is made there that only its own history names', async () => {
-      const { client, logged, sessionId, worktree, agent, pullRequest, get } = await agentAtWork();
-      const held = gitHeldAt('move', true);
-      await pullRequest();
-      await client.call('agent.stop', { sessionId });
-      await held.asked();
-      const moved = join(worktree, '..', '.removing', sessionId);
+      const { logged, sessionId, worktree, agent, get, mergedAndHeld, moved } = await agentAtWork();
+      const held = await mergedAndHeld('move', true);
       git(moved, 'checkout', '-q', '--detach');
       git(moved, 'commit', '-q', '--allow-empty', '-m', 'Only here');
       const lost = git(moved, 'rev-parse', 'HEAD').trim();
@@ -454,12 +440,9 @@ describe('the worktree of an agent whose pull request merged', () => {
   });
 
   it('goes back where it was when a file is written to it once it has moved', async () => {
-    const { client, logged, sessionId, worktree, pullRequest, get, usage } = await agentAtWork();
-    const held = gitHeldAt('remove');
-    await pullRequest();
-    await client.call('agent.stop', { sessionId });
-    await held.asked();
-    writeFileSync(join(worktree, '..', '.removing', sessionId, 'late.ts'), 'late\n');
+    const { logged, worktree, get, usage, mergedAndHeld, moved } = await agentAtWork();
+    const held = await mergedAndHeld('remove');
+    writeFileSync(join(moved, 'late.ts'), 'late\n');
     held.goOn();
     await expect.poll(() => logged.filter((message) => message.startsWith('could not clean up the worktree')), { timeout: 15_000 }).toHaveLength(1);
     expect(existsSync(join(worktree, 'late.ts'))).toBe(true);
@@ -470,12 +453,9 @@ describe('the worktree of an agent whose pull request merged', () => {
   });
 
   it('is not taken for cleaned up by a daemon started after one killed as it had put it back', async () => {
-    const { client, sessionId, worktree, pullRequest, startedAgain } = await agentAtWork();
-    const removal = gitHeldAt('remove');
-    await pullRequest();
-    await client.call('agent.stop', { sessionId });
-    await removal.asked();
-    writeFileSync(join(worktree, '..', '.removing', sessionId, 'late.ts'), 'late\n');
+    const { sessionId, worktree, startedAgain, mergedAndHeld, moved } = await agentAtWork();
+    const removal = await mergedAndHeld('remove');
+    writeFileSync(join(moved, 'late.ts'), 'late\n');
     const back = gitHeldAt('move', true);
     removal.goOn();
     await back.asked();

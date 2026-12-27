@@ -1,15 +1,14 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
-import { SelectionMode, useReactFlow, useStore, useStoreApi, type FinalConnectionState, type ReactFlowProps } from '@xyflow/react';
+import { SelectionMode, useNodesInitialized, useReactFlow, useStore, useStoreApi, type FinalConnectionState, type ReactFlowProps } from '@xyflow/react';
 import { MAX_WHITEBOARD_IMAGE_BYTES, type Agent, type ConnectorSide, type WhiteboardChange, type WhiteboardView } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
 import { ConnectionLine } from '../board/ConnectionLine';
 import { CONNECTOR_EDGE_PREFIX } from '../board/connectors/endpoints';
 import { setNearNode, useFindNear } from '../board/connectors/near';
-import { boundsOf } from '../board/editing/snap';
 import { SeveralSelectedContext } from '../board/items/items';
 import { imageBoardSize, imageProblem } from '../board/items/paste';
 import { DRAG_THRESHOLD } from '../board/use-tile-moves';
-import type { Point } from '../geometry';
+import { boundsOf, type Point } from '../geometry';
 import { useEscStep } from '../keys/esc-ladder';
 import { isTyping } from '../keys/typing';
 import { useToast } from '../ui';
@@ -23,9 +22,10 @@ import { SheetCanvas } from './SheetCanvas';
 import { SheetDraw } from './SheetDraw';
 import { SheetToolbar, type SheetTool } from './SheetToolbar';
 import { authorInks, inkOf, inSection, nextSectionAt, outlineOf, sectionTitleOf } from './sections';
+import { SheetStarts } from './SheetStarts';
 import { boxOp, chipOp, imageOp, lineOp, mermaidOp, SECTION_SIZE, type AddedOp } from './sheet-drawing';
-import { nodeIdOf } from './sheet-live';
-import { ringed, type SheetNode } from './sheet-nodes';
+import { hasDrawing, nodeIdOf, ringed, type SheetNode } from './sheet-nodes';
+import { takeStart, useAskedStart, type StartKind } from './sheet-starts';
 import { FIT_PRESENTED, isNarrow, LOOKED_AT_PRESENTED } from './sheet-view';
 import { itemOfNode, useSheetEditing, type SheetDrawing } from './use-sheet-editing';
 import { useHeldKeys, useSheetKeys } from './use-sheet-keys';
@@ -37,8 +37,17 @@ const edgeIdOf = (itemId: string): string => `${CONNECTOR_EDGE_PREFIX}${itemId}`
 /** How far apart several images added together are. */
 const APART = 24;
 
+interface DrawingSheetProps {
+  view: WhiteboardView;
+  agents: readonly Agent[];
+  /** The board it is on, for one in no huddle. */
+  boardId?: string | undefined;
+  onOpenAgent(agent: Agent): void;
+  root: RefObject<HTMLDivElement | null>;
+}
+
 /** A whiteboard drawn on: its paper, its sections, its tools, its history, its keys, and what is dropped or pasted on it. */
-export function DrawingSheet({ view, agents, onOpenAgent, root }: { view: WhiteboardView; agents: readonly Agent[]; onOpenAgent(agent: Agent): void; root: RefObject<HTMLDivElement | null> }) {
+export function DrawingSheet({ view, agents, boardId, onOpenAgent, root }: DrawingSheetProps) {
   const focus = useCallback(
     (lost?: 'lost') => {
       const sheet = root.current;
@@ -91,6 +100,14 @@ export function DrawingSheet({ view, agents, onOpenAgent, root }: { view: Whiteb
     const { x, y, width, height } = root.current!.getBoundingClientRect();
     return screenToFlowPosition({ x: x + width / 2, y: y + height / 2 });
   };
+  const startWith = (kind: StartKind) => {
+    setTool('select');
+    add(boxOp(kind, centre(), undefined, { shape: 'rectangle', items: drawing.items }), { type: true, select: true });
+  };
+  const drawn = hasDrawing(drawing.items);
+  useStartAsked(view.whiteboard.id, drawing.nodes.length === 0, (kind) => {
+    if (!drawn && !presenting) startWith(kind);
+  });
   const addImages = useAddImages(add);
   const joining = useJoining(drawing, add);
   const onImages = (files: File[], at?: Point) => {
@@ -160,7 +177,7 @@ export function DrawingSheet({ view, agents, onOpenAgent, root }: { view: Whiteb
     const items = [shown!, ...inShown];
     const ids = new Set(items.flatMap((item) => [nodeIdOf(item.id), edgeIdOf(item.id)]));
     const shownOf = <T extends { id: string }>(all: readonly T[]) => all.filter(({ id }) => ids.has(id)).map((each) => ({ ...each, selected: false }));
-    return { items, nodes: shownOf(drawing.nodes), edges: shownOf(drawing.edges), flow: LOOKED_AT_PRESENTED, fit: FIT_PRESENTED, tools: false, blank: undefined };
+    return { items, nodes: shownOf(drawing.nodes), edges: shownOf(drawing.edges), flow: LOOKED_AT_PRESENTED, fit: FIT_PRESENTED, tools: false };
   }, [presenting, shown, inShown, drawing.nodes, drawing.edges]);
 
   const addSection = () => {
@@ -202,11 +219,6 @@ export function DrawingSheet({ view, agents, onOpenAgent, root }: { view: Whiteb
           fit={on.fit}
           inks={inks}
           tools
-          blank={
-            <>
-              Draw with the tools below, or ask an agent{view.whiteboard.huddle === null ? '' : ' in this huddle'} to draw on <span className="whiteboard-says-title">“{view.whiteboard.title}”.</span>
-            </>
-          }
           {...slide}
         >
           {picked !== undefined && !presenting && <AuthorOutlines outlined={touchedBy(picked)} items={drawing.items} inks={inks} ink={inkOf(inks, picked.by)} />}
@@ -243,6 +255,7 @@ export function DrawingSheet({ view, agents, onOpenAgent, root }: { view: Whiteb
         <PresentBar on={on} onDone={focus} />
       ) : (
         <>
+          <SheetStarts whiteboard={view.whiteboard} agents={agents} boardId={boardId} drawn={drawn} busy={tool !== 'select' || !picks} onStart={startWith} />
           <SignatureCorner items={inShown} section={shown === undefined ? undefined : sectionTitleOf(shown)} inks={inks} picked={drawing.selected.length > 0} />
           <SectionTabs on={on} onAdd={addSection} onDone={focus} />
           {(!narrow || !historyShown) && (
@@ -298,6 +311,18 @@ export function DrawingSheet({ view, agents, onOpenAgent, root }: { view: Whiteb
       )}
     </SeveralSelectedContext>
   );
+}
+
+/** Starts the sheet as was asked before it opened, from its frame on the board: once, when what is on it has been fitted. */
+function useStartAsked(id: string, bare: boolean, start: (kind: StartKind) => void) {
+  const asked = useAskedStart();
+  const fitted = useNodesInitialized() || bare;
+  const latest = useRef(start);
+  latest.current = start;
+  useEffect(() => {
+    const kind = asked === undefined || !fitted ? undefined : takeStart(id);
+    if (kind !== undefined) latest.current(kind);
+  }, [asked, fitted, id]);
 }
 
 /** Puts image files on the sheet round a place, each once it is kept; one that can't be says why. */

@@ -1,5 +1,6 @@
 import { chmodSync, closeSync, lstatSync, openSync, readdirSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
+import { CONFIG_COPIES_DIR } from './config-copy.ts';
 import { PASTED_IMAGES_DIR, SIMULATOR_STILLS_FOLDER } from './protocol.ts';
 
 /** What group and others may do, in a file mode. */
@@ -7,13 +8,15 @@ const GROUP_AND_OTHERS = 0o077;
 
 /**
  * The files agent-board keeps at the top of the data dir, by name. `agent-board.db` comes with SQLite's own files and the
- * copies `schema-rollback.ts` makes; the app writes the `.json` files (one per setting) and `expanded-tiles.log`.
+ * copies `schema-rollback.ts` makes; the app writes the `.json` files (one per setting, and the
+ * notification channels it told the user of) and `expanded-tiles.log`.
  */
 const OUR_FILES = [
   /^agent-board\.db(-wal|-shm|-journal|\.v\d+\.(bak|bak\.partial|newer(\.\d+)?))?$/,
   /^search\.db(-wal|-shm|-journal)?$/,
   /^daemon\.(log|lock)$/,
   /^(appearance|design|dock|technical)\.json$/,
+  /^told-channels\.json$/,
   /^expanded-tiles\.log(\.\d+)?$/,
   /^removed-memories-.+\.md$/,
 ];
@@ -21,14 +24,17 @@ const OUR_FILES = [
 /** The folders agent-board makes at the top of the data dir. */
 const OUR_FOLDERS = new Set([
   'cleaned-worktrees',
+  'config-checkouts',
   'crews',
   'documents',
   'gates',
+  CONFIG_COPIES_DIR,
   'groups',
   'images',
   'launch-settings',
   'launch-settings-values',
   'master',
+  'notice-secrets',
   PASTED_IMAGES_DIR,
   'reviews',
   'scrollback',

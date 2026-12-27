@@ -9,6 +9,7 @@
 // (`takeBack`): crew-flags.ts says when.
 import type { DatabaseSync } from 'node:sqlite';
 import type { Clock } from './clock.ts';
+import { isOpenPullRequest } from './gate-rules.ts';
 import { flagLeadOf } from './huddles.ts';
 import { newDeliveryKey } from './outbox.ts';
 import { agentRefOf, BOARD_EVENT_KINDS, type Agent, type AgentState, type BoardEventKind, type GateRun, type PullRequest } from './protocol.ts';
@@ -26,8 +27,13 @@ const EVENTS_LISTED = 20;
 /** How long an event told is remembered, so it is not told again; one from longer ago is never taken for new. */
 const EVENTS_KEPT_MS = 30 * 24 * 60 * 60 * 1000;
 
-/** States of a live agent at its prompt, ready for a message; in any other, its events wait for its turn to end. */
-const AT_PROMPT: ReadonlySet<AgentState> = new Set<AgentState>(['idle', 'waiting', 'scheduled', 'on-command', 'failed']);
+/**
+ * States of a live agent at its prompt: only these are ready for a message, and in any other its events wait for its
+ * turn to end. `scheduled` is an agent with check-ins at its prompt between them; `on-command` one at its prompt with a
+ * command or a workflow left running; `failed` one whose last turn failed, left at its prompt (`whyNotReady` takes it
+ * unless a permission prompt is up).
+ */
+export const AT_PROMPT: ReadonlySet<AgentState> = new Set<AgentState>(['idle', 'waiting', 'scheduled', 'on-command', 'failed']);
 
 /** The kinds a crew member's own news is. */
 const CREW_KINDS: ReadonlySet<BoardEventKind> = new Set<BoardEventKind>(['crew-done', 'crew-stuck']);
@@ -142,7 +148,7 @@ function eventMessage(all: readonly EventRow[]): string {
 /** An agent's open pull requests, each once: its own, those it pushed to and those it recorded. */
 function openPullRequests(agent: Agent): PullRequest[] {
   const all = [...agent.pullRequests, ...agent.pushedPullRequests, ...agent.recordedPullRequests];
-  return [...new Map(all.map((pr) => [pr.url, pr])).values()].filter((pr) => pr.state === 'open' || pr.state === 'draft');
+  return [...new Map(all.map((pr) => [pr.url, pr])).values()].filter(isOpenPullRequest);
 }
 
 export function createEventSubscriptions(options: EventSubscriptionsOptions): EventSubscriptions {

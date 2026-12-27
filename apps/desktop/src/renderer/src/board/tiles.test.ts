@@ -313,7 +313,6 @@ describe('withTiles', () => {
     });
     const nodes = withTiles([zone('z'), item], [agent('a', 'z')], [], []);
 
-    expect(tile(nodes, 'agent:a').position).not.toEqual(tileSlot(0, 800));
     expect(tile(nodes, 'agent:a').position).toEqual(tileSlot(1, 800));
   });
 
@@ -380,11 +379,6 @@ describe('holdsTiles', () => {
   it('lets a zone with no tiles be resized freely', () => {
     expect(holdsTiles(undefined, now, { x: 300, y: 300, width: 10, height: 10 })).toBe(true);
   });
-});
-
-// The slot logic itself is layout.ts's; this only pins that withTiles uses it.
-it('uses freeTileSlot for new tiles', () => {
-  expect(tile(withTiles([zone('z')], [agent('a', 'z')], [], []), 'agent:a').position).toEqual(freeTileSlot(800, []));
 });
 
 describe('withTiles: folded chips', () => {
@@ -465,13 +459,7 @@ describe('withTiles: huddles', () => {
     expect(tiles(nodes).map((node) => node.id)).toEqual(['agent:chat', 'agent:other']);
     expect(tile(nodes, 'agent:chat').data.helpers).toEqual([builder, reviewer]);
     expect(tile(nodes, 'agent:other').data).not.toHaveProperty('helpers');
-  });
-
-  it('draws a huddle as one tile of an agent tile’s size, with no node for a helper it holds', () => {
-    const nodes = withTiles([zone('z')], [chat(), helper('builder'), helper('reviewer'), agent('other', 'z')], [], []);
-    expect(tiles(nodes).map((node) => node.id)).toEqual(['agent:chat', 'agent:other']);
-    expect(tile(nodes, 'agent:chat')).toMatchObject({ width: AGENT_TILE_SIZE.width, height: AGENT_TILE_SIZE.height });
-    expect(tile(nodes, 'agent:other')).toMatchObject({ width: AGENT_TILE_SIZE.width, height: AGENT_TILE_SIZE.height });
+    for (const id of ['agent:chat', 'agent:other']) expect(tile(nodes, id)).toMatchObject({ width: AGENT_TILE_SIZE.width, height: AGENT_TILE_SIZE.height });
   });
 
   it('gives a helper laid out away from its chat a tile of its own, as any agent', () => {

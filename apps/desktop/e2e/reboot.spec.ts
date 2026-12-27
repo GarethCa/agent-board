@@ -3,10 +3,9 @@ import type { Agent } from '@agent-board/daemon/protocol';
 import { rmSync } from 'node:fs';
 import { join } from 'node:path';
 import { setTimeout as sleep } from 'node:timers/promises';
-import { launch, screen, sessionWindow, SHELL_ENV, spawnAgent, tile, tileAction } from './agent-helpers.ts';
-import { test, connectedDaemonPid, runDesign, killHard, launchApp, pickFolderNext, removeDataDir, stopDaemon, tempDataDir, browseForZone, newShell } from './launch.ts';
+import { clickPopOut, launch, minimiseWindow, screen, sessionWindow, SHELL_ENV, spawnAgent, tile, tileAction } from './agent-helpers.ts';
+import { test, connectedDaemonPid, killHard, launchApp, pickFolderNext, removeDataDir, stopDaemon, tempDataDir, browseForZone, newShell } from './launch.ts';
 import { scratch } from './scratch.ts';
-import { clickPopOut } from './agent-helpers';
 
 const dockItem = (page: Page) => page.getByTestId('dock-item');
 const banner = (page: Page) => page.getByTestId('restart-banner');
@@ -49,7 +48,7 @@ test('the board looks the same after the app and daemon are killed hard, and res
     await window.keyboard.type('cd apps/web && echo here-$((40 + 2))');
     await window.keyboard.press('Enter');
     await expect(window.getByTestId('shell-pane')).toContainText('here-42');
-    await window.getByRole('button', { name: 'Minimise session window' }).click();
+    await minimiseWindow(window);
     await tile(window).dblclick();
     await expect(screen(window)).toContainText('Which database should I use');
 
@@ -115,35 +114,42 @@ test('the board looks the same after the app and daemon are killed hard, and res
   }
 });
 
+/** The tiles of the agents `rebootedWith` starts: one cut off at work, and one interrupted first. */
+const busy = (page: Page) => tile(page).filter({ hasText: 'busy' });
+const quiet = (page: Page) => tile(page).filter({ hasText: 'quiet' });
+
+/** Starts a working agent and an idle one, restarts the daemon, and opens the app again with `env`. Returns its window. */
+async function rebootedWith(env: Record<string, string>, { dataDir, repo, apps }: { dataDir: string; repo: string; apps: ElectronApplication[] }): Promise<Page> {
+  // Each turn's tool call never returns, so an agent stays at work until it is interrupted.
+  const first = await launch(dataDir, { ...env, FAKE_HARNESS_HANG_TOOL: '1' });
+  apps.push(first.app);
+  await pickFolderNext(first.app, repo);
+  await browseForZone(first.window);
+  await spawnAgent(first.window, 'monorepo', 'Run the tests', { name: 'busy' });
+  await spawnAgent(first.window, 'monorepo', 'Lint the docs', { name: 'quiet' });
+  await expect(busy(first.window)).toHaveAttribute('data-state', 'running');
+  await expect(quiet(first.window)).toHaveAttribute('data-state', 'running');
+  await first.window.evaluate(async () => {
+    const agent = (await self.agentBoard.agents.list()).find((a) => a.name === 'quiet')!;
+    await self.agentBoard.agents.interrupt(agent.sessionId);
+  });
+  await expect(quiet(first.window)).toHaveAttribute('data-state', 'idle');
+  await connectedDaemonPid(first.window);
+  await first.app.close();
+  // A restart, not a crash: the daemon shuts down, ending its sessions.
+  await stopDaemon(dataDir);
+
+  const second = await launch(dataDir, env);
+  apps.push(second.app);
+  return second.window;
+}
+
 test('Wake all after a daemon restart wakes only the agent that was working, told to carry on, and leaves an idle one asleep', async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const apps: ElectronApplication[] = [];
   try {
-    // Each turn's tool call never returns, so an agent stays at work until it is interrupted.
-    const first = await launch(dataDir, { ...env, FAKE_HARNESS_HANG_TOOL: '1' });
-    apps.push(first.app);
-    await pickFolderNext(first.app, repo);
-    await browseForZone(first.window);
-    await spawnAgent(first.window, 'monorepo', 'Run the tests', { name: 'busy' });
-    await spawnAgent(first.window, 'monorepo', 'Lint the docs', { name: 'quiet' });
-    const busy = (page: Page) => tile(page).filter({ hasText: 'busy' });
-    const quiet = (page: Page) => tile(page).filter({ hasText: 'quiet' });
-    await expect(busy(first.window)).toHaveAttribute('data-state', 'running');
-    await expect(quiet(first.window)).toHaveAttribute('data-state', 'running');
-    await first.window.evaluate(async () => {
-      const agent = (await self.agentBoard.agents.list()).find((a) => a.name === 'quiet')!;
-      await self.agentBoard.agents.interrupt(agent.sessionId);
-    });
-    await expect(quiet(first.window)).toHaveAttribute('data-state', 'idle');
-    await connectedDaemonPid(first.window);
-    await first.app.close();
-    // A restart, not a crash: the daemon shuts down, ending its sessions.
-    await stopDaemon(dataDir);
-
-    const second = await launch(dataDir, env);
-    apps.push(second.app);
-    const again = second.window;
+    const again = await rebootedWith(env, { dataDir, repo, apps });
     await expect(busy(again)).toHaveAttribute('data-state', 'stopped-by-restart');
     await expect(quiet(again)).toHaveAttribute('data-state', 'stopped-by-restart');
     await expect(banner(again)).toContainText('· 1 was working');
@@ -175,28 +181,7 @@ test('after a daemon restart every agent comes back by itself, typed nothing, an
   const apps: ElectronApplication[] = [];
   const resumeEnv = { ...env, AGENT_BOARD_RESUME_AFTER_RESTART: '1' };
   try {
-    const first = await launch(dataDir, { ...resumeEnv, FAKE_HARNESS_HANG_TOOL: '1' });
-    apps.push(first.app);
-    await pickFolderNext(first.app, repo);
-    await browseForZone(first.window);
-    await spawnAgent(first.window, 'monorepo', 'Run the tests', { name: 'busy' });
-    await spawnAgent(first.window, 'monorepo', 'Lint the docs', { name: 'quiet' });
-    const busy = (page: Page) => tile(page).filter({ hasText: 'busy' });
-    const quiet = (page: Page) => tile(page).filter({ hasText: 'quiet' });
-    await expect(busy(first.window)).toHaveAttribute('data-state', 'running');
-    await expect(quiet(first.window)).toHaveAttribute('data-state', 'running');
-    await first.window.evaluate(async () => {
-      const agent = (await self.agentBoard.agents.list()).find((a) => a.name === 'quiet')!;
-      await self.agentBoard.agents.interrupt(agent.sessionId);
-    });
-    await expect(quiet(first.window)).toHaveAttribute('data-state', 'idle');
-    await connectedDaemonPid(first.window);
-    await first.app.close();
-    await stopDaemon(dataDir);
-
-    const second = await launch(dataDir, resumeEnv);
-    apps.push(second.app);
-    const again = second.window;
+    const again = await rebootedWith(resumeEnv, { dataDir, repo, apps });
     // Both back in their conversations, the user having pressed nothing.
     await expect(busy(again)).not.toHaveAttribute('data-state', 'stopped-by-restart');
     await expect(quiet(again)).not.toHaveAttribute('data-state', 'stopped-by-restart');
@@ -282,10 +267,8 @@ test("a stopped agent's tile says a restart stopped it, and Wake in its ⋯ menu
     const window = await stoppedAgent(dir, repo, env, dataDir, apps);
     await expect(tile(window)).toHaveAttribute('data-state', 'stopped-by-restart');
     const now = tile(window).getByTestId('tile-description');
-    if (runDesign() !== 'simplified') {
-      await expect(now).toHaveText('Stopped by a restart · just now');
-      await expect(tile(window).getByTestId('tile-state-word')).toHaveText('Stopped');
-    }
+    await expect(now).toHaveText('Stopped by a restart · just now');
+    await expect(tile(window).getByTestId('tile-state-word')).toHaveText('Stopped');
     // Wake leads the menu of an agent a restart stopped, as it does a paused one's.
     await tileAction(tile(window), 'Wake');
     await expect(tile(window)).not.toHaveAttribute('data-state', 'stopped-by-restart');

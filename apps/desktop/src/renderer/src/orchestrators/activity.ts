@@ -9,7 +9,7 @@ import { DEFAULT_ACTIVITY_LIMIT, type OrchestratorAction, type OrchestratorActiv
 const VERBS: Record<OrchestratorAction, { done: string; tried: string; of?: string; after?: string; nothing?: string }> = {
   spawn: { done: 'started', tried: 'start' },
   send: { done: 'sent', tried: 'send' },
-  interrupt: { done: 'interrupted', tried: 'interrupt' },
+  interrupt: { done: 'stopped the turn of', tried: 'stop the turn of' },
   effort: { done: 'changed the reasoning effort of', tried: 'change the reasoning effort of' },
   'pin-expanded': { done: 'kept open', tried: 'keep open' },
   'unpin-expanded': { done: 'unpinned', tried: 'unpin' },
@@ -29,7 +29,7 @@ const VERBS: Record<OrchestratorAction, { done: string; tried: string; of?: stri
   arrange: { done: 'arranged', tried: 'arrange', nothing: 'a zone' },
   'arrange-board': { done: 'arranged', tried: 'arrange', nothing: 'the board' },
   'arrange-huddle': { done: 'arranged', tried: 'arrange', nothing: "a huddle's board" },
-  'add-zone': { done: 'made', tried: 'make', of: 'the group ', nothing: 'a group' },
+  'add-zone': { done: 'made', tried: 'make', of: 'the zone ', nothing: 'a zone' },
   'change-zone': { done: 'changed', tried: 'change', of: 'the zone ', nothing: 'a zone' },
   'remove-zone': { done: 'removed', tried: 'remove', of: 'the zone ', nothing: 'a zone' },
   'zone-layout': { done: 'set the layout of', tried: 'set the layout of', of: 'the zone ', nothing: 'a zone' },

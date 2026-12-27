@@ -19,12 +19,6 @@ describe("a tile's head row", () => {
     );
   });
 
-  it('holds the calm tile’s buttons in its controls, which a test and the hover rules find', () => {
-    expect(head('calm', 'More')).toBe(
-      '<div class="hybrid-tile-head calm-tile-head"><i>mark</i><b>Name</b><em>frost</em><span class="calm-tile-controls" data-testid="tile-controls"><button>More</button></span></div>',
-    );
-  });
-
   it('holds a glance design’s buttons in a tray at the end of the name’s row, after the marks', () => {
     expect(head('porthole', 'More')).toBe(
       '<div class="porthole-name"><i>mark</i><b>Name</b><em>frost</em><span class="glance-tools porthole-tools" data-testid="tile-controls"><button>More</button></span></div>',
@@ -36,7 +30,6 @@ describe("a tile's head row", () => {
 
   it('draws no empty corner for a head with no buttons', () => {
     expect(head('classic')).not.toContain('hybrid-tile-corner');
-    expect(head('calm')).not.toContain('calm-tile-controls');
     expect(head('porthole')).not.toContain('glance-tools');
     expect(head('shelf')).not.toContain('glance-tools');
   });

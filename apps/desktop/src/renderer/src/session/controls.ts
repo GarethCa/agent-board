@@ -2,6 +2,9 @@
 import { isMidTurn, type Agent } from '@agent-board/daemon/protocol';
 import { pauseControl, WAKE_ENDED_HINT, WAKE_NOW_HINT, wakeAct } from '../board/paused';
 
+/** What Stop this turn does, wherever it is offered. */
+export const STOP_TURN_HINT = 'Stops what it is doing; session and conversation stay';
+
 export type ControlId = 'interrupt' | 'pause' | 'wake' | 'stop';
 
 export interface Control {
@@ -37,23 +40,23 @@ export function sessionControls({ agent, live }: { agent?: Agent; live: boolean 
   return [
     {
       id: 'interrupt',
-      label: 'Interrupt',
+      label: agent === undefined ? 'Interrupt' : 'Stop this turn',
       enabled: running && midTurn,
-      hint: !running ? ended : midTurn ? 'Interrupt what it is doing (Ctrl-C)' : 'It has no turn under way to interrupt',
+      hint: !running ? ended : !midTurn ? 'It has no turn under way to stop' : agent === undefined ? 'Interrupt what it is doing (Ctrl-C)' : STOP_TURN_HINT,
     },
     ...paused,
     {
       id: 'stop',
-      label: 'Stop',
+      label: agent === undefined ? 'Stop' : 'End session',
       // A paused agent can be closed for good as it is, never woken.
       enabled: running || agent?.state === 'hibernated',
       hint:
         agent?.state === 'hibernated'
-          ? 'Close it as it is, no longer paused: its worktree and branch stay'
+          ? "Doesn't wake it; conversation, worktree and branch stay"
           : !running
             ? ended
             : agent
-              ? 'End its session; its worktree and branch stay'
+              ? 'Ends it now, even mid-turn; its conversation, worktree and branch stay'
               : 'End the session',
     },
   ];

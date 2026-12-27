@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { PaneLayout } from '@agent-board/daemon/pane-layout';
 import type { Agent, Shell, SimulatorDevice } from '@agent-board/daemon/protocol';
 import type { Surface } from '@agent-board/daemon/window-layout';
-import { isBesideOwn, liveShellCount, localServersOf, OWN_TAB, pullRequestChoices, sessionChoices, shellsChipLabel, surfaceAgentIds, tabAtDigit, tabKey, tabLiveShells, tabWindowTitle, todoChoice, windowShells, windowSurfaces, windowTabs, wordedTabLabel, type TabOwner } from './tabs';
+import { isBesideOwn, liveShellCount, localServersOf, OWN_TAB, pullRequestChoices, sessionChoices, surfaceAgentIds, tabAtDigit, tabKey, tabLiveShells, tabWindowTitle, todoChoice, windowShells, windowSurfaces, windowTabs, type TabOwner } from './tabs';
 
 const agent = { sessionId: 'agent-1', harness: 'claude' } as Agent;
 const byAgent: TabOwner = { kind: 'agent', agent };
@@ -49,6 +49,12 @@ describe("an agent's tabs", () => {
     const made = shell('made', pane('p3'), { tabOrder: 3 });
 
     expect(windowTabs(byAgent, [moved, made, old]).map((tab) => tab.id)).toEqual([OWN_TAB, 'old', 'made', 'moved']);
+  });
+
+  it("names a shell tab of one pane by the name its pane was given, and a split one by the tab's own", () => {
+    const named = shell('zsh', pane('p1', 'logs'));
+    const divided = shell('zsh 2', split(pane('p2', 'server'), pane('p3')));
+    expect(windowTabs(byAgent, [named, divided]).map((tab) => tab.label)).toEqual(['claude', 'logs', 'zsh 2']);
   });
 
   it('names a split own tab after every pane in it, the agent first', () => {
@@ -112,10 +118,6 @@ describe("an agent's shells", () => {
   it('counts the ones still running in one tab: what closing it ends, and asks about first', () => {
     const [, ended, live] = windowTabs(byAgent, [shell('zsh', split(pane('p1'), pane('p2')), { endedPanes: ['p1', 'p2'] }), shell('dev', split(pane('p3'), pane('p4')), { endedPanes: ['p4'] })]);
     expect([tabLiveShells(ended!), tabLiveShells(live!)]).toEqual([0, 1]);
-  });
-
-  it('counts them on the chip, one in the singular', () => {
-    expect([shellsChipLabel(1), shellsChipLabel(3)]).toEqual(['1 shell', '3 shells']);
   });
 });
 
@@ -187,13 +189,25 @@ describe("a window's surfaces", () => {
     ]);
   });
 
-  it("shows an agent's to-do list as To do in its own window, after its agent elsewhere, and none once the agent has gone", () => {
-    const shown: Surface[] = [{ kind: 'todo', sessionId: agent.sessionId }, { kind: 'todo', sessionId: 'agent-2' }, { kind: 'todo', sessionId: 'gone' }];
+  it.each<{ tab: string; surface: (sessionId: string) => Surface; keys: string[]; labels: string[] }>([
+    { tab: 'to-do list', surface: (sessionId) => ({ kind: 'todo', sessionId }), keys: [`todo:${agent.sessionId}`, 'todo:agent-2'], labels: ['To do', 'To do · impl-auth'] },
+    {
+      tab: 'review page',
+      surface: (sessionId) => ({ kind: 'review-page', sessionId, repo: 'acme/app', number: 41 }),
+      keys: ['review-page:agent-1:acme/app#41', 'review-page:agent-2:acme/app#41'],
+      labels: ['Review #41', 'Review #41 · impl-auth'],
+    },
+    { tab: 'review rounds', surface: (sessionId) => ({ kind: 'review', sessionId }), keys: [`review:${agent.sessionId}`, 'review:agent-2'], labels: ['Review', 'Review · impl-auth'] },
+  ])("shows an agent's $tab in its own window, after its agent elsewhere, and none once the agent has gone", ({ surface, keys, labels }) => {
+    const shown = [surface(agent.sessionId), surface('agent-2'), surface('gone')];
+    const kind = shown[0]!.kind;
     expect(windowSurfaces(byAgent, [], shown, targets).map((each) => [each.key, each.label, each.kind])).toEqual([
       ['own', 'claude', 'tab'],
-      [`todo:${agent.sessionId}`, 'To do', 'todo'],
-      ['todo:agent-2', 'To do · impl-auth', 'todo'],
+      [keys[0], labels[0], kind],
+      [keys[1], labels[1], kind],
     ]);
+    expect(surfaceAgentIds(byAgent, [surface('agent-2')])).toEqual(['agent-1', 'agent-2']);
+    expect(tabWindowTitle(surface('agent-2'))).toBe(labels[0]);
   });
 
   it('names two simulators of one name by their iOS versions too, while both have a tab and are on', () => {
@@ -241,29 +255,6 @@ describe("a window's surfaces", () => {
     ]);
   });
 
-  it("shows an agent's review page as Review and its pull request's number, after its agent elsewhere, and none once the agent has gone", () => {
-    const page = (sessionId: string): Surface => ({ kind: 'review-page', sessionId, repo: 'acme/app', number: 41 });
-    const surfaces = windowSurfaces(byAgent, [], [page(agent.sessionId), page('agent-2'), page('gone')], targets);
-    expect(surfaces.map((each) => [each.key, each.label, each.kind])).toEqual([
-      ['own', 'claude', 'tab'],
-      ['review-page:agent-1:acme/app#41', 'Review #41', 'review-page'],
-      ['review-page:agent-2:acme/app#41', 'Review #41 · impl-auth', 'review-page'],
-    ]);
-    expect(surfaceAgentIds(byAgent, [page('agent-2')])).toEqual(['agent-1', 'agent-2']);
-    expect(tabWindowTitle(page('agent-2'))).toBe('Review #41');
-  });
-
-  it("shows an implementer's review rounds as Review in its own window, after its agent elsewhere, and none once the agent has gone", () => {
-    const shown: Surface[] = [{ kind: 'review', sessionId: agent.sessionId }, { kind: 'review', sessionId: 'agent-2' }, { kind: 'review', sessionId: 'gone' }];
-    expect(windowSurfaces(byAgent, [], shown, targets).map((each) => [each.key, each.label, each.kind])).toEqual([
-      ['own', 'claude', 'tab'],
-      [`review:${agent.sessionId}`, 'Review', 'review'],
-      ['review:agent-2', 'Review · impl-auth', 'review'],
-    ]);
-    expect(surfaceAgentIds(byAgent, [{ kind: 'review', sessionId: 'agent-2' }])).toEqual(['agent-1', 'agent-2']);
-    expect(tabWindowTitle({ kind: 'review', sessionId: 'agent-2' })).toBe('Review');
-  });
-
   it("offers its agent's to-do list until it is shown, and none in a tab window", () => {
     expect(todoChoice(byAgent, [])).toEqual({ kind: 'todo', sessionId: agent.sessionId });
     expect(todoChoice(byAgent, [{ kind: 'todo', sessionId: 'agent-2' }])).toEqual({ kind: 'todo', sessionId: agent.sessionId });
@@ -280,6 +271,13 @@ describe("a window's surfaces", () => {
       ['web:w1', 'localhost:5173', 'web'],
       ['pr:acme/app#41', 'PR #41', 'pr'],
     ]);
+  });
+
+  it("names a web page's tab, and a window popped out with it, by the name the tab was given, whatever page it is on", () => {
+    const web: Surface = { kind: 'web', id: 'w1', url: 'http://localhost:5173/app', name: 'Preview' };
+    expect(windowSurfaces(byAgent, [], [web], targets)[1]!.label).toBe('Preview');
+    expect(tabWindowTitle(web)).toBe('Preview');
+    expect(tabWindowTitle({ kind: 'web', id: 'w1', url: 'http://localhost:5173/app' })).toBe('localhost:5173');
   });
 
   it("offers the agent's pull requests not shown yet, newest first, as their number and title", () => {
@@ -317,43 +315,6 @@ describe("a window's surfaces", () => {
       ['impl-auth', session('agent', 'agent-2')],
       ['Shell 3', session('shell', 'more')],
     ]);
-  });
-});
-
-describe('worded tab labels', () => {
-  const surfaces = (shown: Surface[] = []) => windowSurfaces(byAgent, [shell('zsh', pane('p1'))], shown, { agents: [], tiles: [] });
-  const labels = (shown?: Surface[]) => surfaces(shown).map((surface) => wordedTabLabel(surface, agent));
-
-  it("names the agent's own tab Chat, never for the command it runs", () => {
-    expect(labels()[0]).toBe('Chat');
-  });
-
-  it('keeps the names of the panes split beside the own tab', () => {
-    const own = shell('own', split(pane('agent-1'), pane('p4', 'tests')), { name: 'zsh 2' });
-    const [first] = windowSurfaces(byAgent, [own], [], { agents: [], tiles: [] });
-    expect(first!.label).toBe('claude │ tests');
-    expect(wordedTabLabel(first!, agent)).toBe('Chat │ tests');
-  });
-
-  it("leaves a shell tile's own tab to the name it has", () => {
-    const tile = shell('build', pane('x'), { owner: null });
-    const [first] = windowSurfaces({ kind: 'shell', shell: tile }, [], [], { agents: [], tiles: [] });
-    expect(wordedTabLabel(first!, undefined)).toBe('build');
-  });
-
-  it('leaves a shell tab to the name it has', () => {
-    expect(labels()[1]).toBe('zsh');
-  });
-
-  it('spells a pull request out', () => {
-    const shown: Surface[] = [{ kind: 'pr', repo: 'acme/web', number: 214 } as Surface];
-    expect(labels(shown)).toEqual(['Chat', 'zsh', 'Pull request #214']);
-  });
-
-  it("leaves a codex agent's own tab as worded as a claude one's", () => {
-    const codex = { sessionId: 'agent-1', harness: 'codex' } as Agent;
-    const [first] = windowSurfaces({ kind: 'agent', agent: codex }, [], [], { agents: [], tiles: [] });
-    expect(wordedTabLabel(first!, codex)).toBe('Chat');
   });
 });
 

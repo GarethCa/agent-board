@@ -1,30 +1,14 @@
 import { createElement } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
-import type { Agent, Board, IntakeFlow } from '@agent-board/daemon/protocol';
+import type { Agent, IntakeFlow } from '@agent-board/daemon/protocol';
+import { boardFixture as board } from '../../../shared/board-fixture';
 import { ToastProvider } from '../ui';
 import { BoardsHome, type BoardsHomeProps } from './BoardsHome';
 
 // The frame reads the focus as it opens, to give it back on closing; drawn here there is none.
 vi.stubGlobal('document', { activeElement: null });
 vi.stubGlobal('HTMLElement', class {});
-
-const board = (id: string, position: number, extra: Partial<Board> = {}): Board => ({
-  kind: 'board',
-  id,
-  name: id,
-  icon: null,
-  color: '#4f7cff',
-  defaultRepo: null,
-  defaultFolder: null,
-  position,
-  pausedAt: null,
-  createdAt: '2026-12-01T00:00:00.000Z',
-  lastOpenedAt: null,
-  owner: 'install-1',
-  muted: false,
-  ...extra,
-});
 
 /** An agent waiting on you, loose on `boardId`. */
 const asking = (sessionId: string, boardId: string): Agent =>

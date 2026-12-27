@@ -1,4 +1,4 @@
-// What every tile design shows that Classic does: the Captain's badge, a muted agent's bell, and a reviewer's name
+// What the glance designs show that Classic does: the Captain's badge, a muted agent's bell, and a reviewer's name
 // without its round, which its mark says instead.
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
@@ -6,15 +6,13 @@ import { createElement, type FunctionComponent } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { CalmTile } from './CalmTile';
 import { PortholeTile } from './PortholeTile';
 import { ShelfTile } from './ShelfTile';
 import { galleryAgent } from './TileGallery';
 
 type TileProps = { id: string; selected: boolean; agent: Agent; implementer?: Agent };
-// Each design, and the row its head draws in: a reviewer's mark is in it on a glance design, which has no reviewer's outline.
+// Each design, and the row its head draws in: a reviewer's mark is in it, as these designs have no reviewer's outline.
 const DESIGNS: [string, FunctionComponent<TileProps>, string][] = [
-  ['Simplified', CalmTile as FunctionComponent<TileProps>, 'hybrid-tile-head calm-tile-head'],
   ['Porthole', PortholeTile as FunctionComponent<TileProps>, 'porthole-name'],
   ['Shelf', ShelfTile as FunctionComponent<TileProps>, 'shelf-tile-head'],
 ];
@@ -33,32 +31,25 @@ describe.each(DESIGNS)('an agent’s tile in %s', (design, Tile, head) => {
     expect(draw(Tile, agent({ muted: false }))).not.toContain('data-testid="tile-muted"');
   });
 
-  it('names a reviewer by its builder’s work, with its round on its mark', () => {
-    const builder = agent({ sessionId: 'builder', name: 'Fix login redirect' });
-    const html = draw(Tile, agent({ sessionId: 'reviewer', name: 'Fix login redirect · review r2', reviewOf: 'builder' }), builder);
-    expect(html).toMatch(/class="[^"]*hybrid-tile-name[^"]*"[^>]*>Fix login redirect</);
-    expect(html).not.toMatch(/>Fix login redirect · review r2</);
-    expect(html).toContain('data-testid="tile-reviewer-mark"');
-    expect(html).toContain('>r2</span>');
-  });
-
-  it('puts a reviewer’s mark after its name on a glance design, and in its foot on Simplified', () => {
+  it('names a reviewer by its builder’s work, with its round on its mark after the name', () => {
     const builder = agent({ sessionId: 'builder', name: 'Fix login redirect' });
     const html = draw(Tile, agent({ sessionId: 'reviewer', name: 'Fix login redirect · review r2', reviewOf: 'builder' }), builder);
     // Its head row holds no div of its own, so it ends at the first div that closes after it starts.
     const start = html.indexOf(`class="${head}"`);
     const headRow = html.slice(start, html.indexOf('</div>', start));
     expect(headRow).toContain('>Fix login redirect<');
-    expect(headRow.includes('data-testid="tile-reviewer-mark"'), design).toBe(design !== 'Simplified');
+    expect(html).toMatch(/class="[^"]*hybrid-tile-name[^"]*"[^>]*>Fix login redirect</);
+    expect(html).not.toMatch(/>Fix login redirect · review r2</);
+    expect(html).toContain('>r2</span>');
+    expect(headRow).toContain('data-testid="tile-reviewer-mark"');
     expect(html.match(/data-testid="tile-reviewer-mark"/g)).toHaveLength(1);
   });
 });
 
 const ISSUE = { provider: 'linear', id: 'ACME-726', title: 'Watch settings for a zone', url: '' } as const;
 const PULL: Agent['pullRequests'][number] = { number: 648, title: 'Watch settings', url: '', state: 'open', checks: 'passing' };
-const GLANCE = DESIGNS.filter(([design]) => design !== 'Simplified');
 
-describe.each(GLANCE)('a %s tile’s foot', (_design, Tile) => {
+describe.each(DESIGNS)('a %s tile’s foot', (_design, Tile) => {
   it('leaves out the ticket its name already is, and keeps its pull request', () => {
     const html = draw(Tile, agent({ name: 'ACME-726', issue: ISSUE, pullRequests: [PULL] }));
     expect(html).not.toContain('data-testid="tile-issue"');

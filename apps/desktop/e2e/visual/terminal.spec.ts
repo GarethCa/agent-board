@@ -58,7 +58,7 @@ for (const { renderer, env, args, match } of RENDERERS) {
       await setClickOpens(window, 'Expand in place');
       await newShell(window);
       await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-      await window.getByRole('button', { name: 'Close session window' }).click();
+      await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
       await window.getByTestId('shell-tile').dblclick();
       const tile = window.getByTestId('expanded-tile');
       const terminal = tile.getByTestId('session-terminal');
@@ -118,7 +118,7 @@ test('at a device pixel ratio of 2 rows coloured to the full width reach the rig
     await setClickOpens(window, 'Expand in place');
     await newShell(window);
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await window.getByTestId('shell-tile').dblclick();
     const tile = window.getByTestId('expanded-tile');
     const terminal = tile.getByTestId('session-terminal');
@@ -221,7 +221,7 @@ test('a shell expanded in place, its terminal drawn by WebGL at a device pixel r
     expect.soft(await shoot(app, inWindow, { width: 480, height: 100 })).toMatchSnapshot(`${shots[0]}.png`, match);
     await restorePointer();
 
-    await window.getByRole('button', { name: 'Close session window' }).click();
+    await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await setClickOpens(window, 'Expand in place');
     await window.getByTestId('shell-tile').dblclick();
     const tile = window.getByTestId('expanded-tile');

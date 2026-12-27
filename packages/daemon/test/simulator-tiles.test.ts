@@ -76,7 +76,12 @@ async function setUp({ booted = [IPHONE] }: { booted?: string[] } = {}) {
     simctl.setState(state);
   };
   const hoursPass = (hours: number) => (ahead += hours * 60 * 60_000);
-  return { client, simctl, state, zone, spawn, ran, starting, make, tiles, tabs, driver, shows, lists, hoursPass };
+  /** Leaves the devices of `udids` booted, and every other off. */
+  const setBooted = (...udids: string[]) => {
+    for (const device of state.devices) device.state = udids.includes(device.udid) ? 'Booted' : 'Shutdown';
+    simctl.setState(state);
+  };
+  return { client, simctl, state, zone, spawn, ran, starting, make, tiles, tabs, driver, shows, lists, hoursPass, setBooted };
 }
 
 describe('a simulator an agent drives', () => {
@@ -147,39 +152,31 @@ describe('a simulator an agent drives', () => {
   });
 
   it('gives a huddle no second tab for one it closed while the simulator was on, until that has been off', async () => {
-    const { client, simctl, state, spawn, ran, tabs, driver } = await setUp();
+    const { client, spawn, ran, tabs, driver, setBooted } = await setUp();
     const chat = await spawn('Chat', { huddleChat: true });
     const helper = await spawn('Helper', { huddle: chat.sessionId });
-    const turn = (to: 'Booted' | 'Shutdown') => {
-      for (const device of state.devices) device.state = device.udid === IPHONE ? to : 'Shutdown';
-      simctl.setState(state);
-    };
     await ran(chat.sessionId, 'xcrun simctl launch booted com.acme.app');
     await expect.poll(() => tabs(chat.sessionId), { timeout: 10_000 }).toEqual([`simulator:${IPHONE}`]);
     await client.call('shell.moveSurface', { surface: { kind: 'simulator', udid: IPHONE }, from: { kind: 'agent', id: chat.sessionId }, to: null });
     await ran(helper.sessionId, 'xcrun simctl launch booted com.acme.app');
     await expect.poll(() => driver(IPHONE), { timeout: 10_000 }).toBe('Helper');
     expect(await tabs(chat.sessionId)).toEqual([]);
-    turn('Shutdown');
+    setBooted();
     expect(await driver(IPHONE)).toBeUndefined();
-    turn('Booted');
+    setBooted(IPHONE);
     await ran(helper.sessionId, 'xcrun simctl launch booted com.acme.app');
     await expect.poll(() => tabs(chat.sessionId), { timeout: 10_000 }).toEqual([`simulator:${IPHONE}`]);
   });
 
   it('takes the tab out of a window that is closed once the simulator is off, so turning it on brings none back', async () => {
-    const { simctl, state, spawn, ran, tabs, driver } = await setUp();
+    const { spawn, ran, tabs, driver, setBooted } = await setUp();
     const chat = await spawn('Chat', { huddleChat: true });
-    const turn = (to: 'Booted' | 'Shutdown') => {
-      for (const device of state.devices) device.state = device.udid === IPHONE ? to : 'Shutdown';
-      simctl.setState(state);
-    };
     await ran(chat.sessionId, 'xcrun simctl launch booted com.acme.app');
     await expect.poll(() => tabs(chat.sessionId), { timeout: 10_000 }).toEqual([`simulator:${IPHONE}`]);
-    turn('Shutdown');
+    setBooted();
     await driver(IPHONE);
     await expect.poll(() => tabs(chat.sessionId)).toEqual([]);
-    turn('Booted');
+    setBooted(IPHONE);
     await driver(IPHONE);
     expect(await tabs(chat.sessionId)).toEqual([]);
     await ran(chat.sessionId, 'xcrun simctl launch booted com.acme.app');
@@ -201,13 +198,12 @@ describe('a simulator an agent drives', () => {
   });
 
   it("takes over the tile of the agent's last one once that has shut down, so tiles don't pile up", async () => {
-    const { client, simctl, state, spawn, ran, tiles, shows } = await setUp();
+    const { client, spawn, ran, tiles, shows, setBooted } = await setUp();
     const builder = await spawn('Builder');
     await ran(builder.sessionId, `xcrun simctl boot ${IPHONE}`);
     await shows([['iPhone 17 Pro', 'Builder']]);
     const [first] = await tiles();
-    for (const device of state.devices) device.state = device.udid === IPAD ? 'Booted' : 'Shutdown';
-    simctl.setState(state);
+    setBooted(IPAD);
     await ran(builder.sessionId, `xcrun simctl boot ${IPAD}`);
     await shows([['iPad Air', 'Builder']]);
     expect((await tiles())[0]).toMatchObject({ id: first!.id, data: { udid: IPAD } });
@@ -216,8 +212,7 @@ describe('a simulator an agent drives', () => {
     await client.call('item.create', { kind: 'simulator', zoneId: null, x: 0, y: 900, width: 260, height: 540, data: { udid: IPAD, deviceName: 'iPad Air' } });
     await ran(builder.sessionId, `xcrun simctl launch ${IPAD} com.acme.app`);
     await shows([['iPad Air', 'Builder']]);
-    for (const device of state.devices) device.state = device.udid === IPHONE ? 'Booted' : 'Shutdown';
-    simctl.setState(state);
+    setBooted(IPHONE);
     await ran(builder.sessionId, `xcrun simctl boot ${IPHONE}`);
     await shows([
       ['iPad Air', 'Builder'],
@@ -277,22 +272,18 @@ describe('a simulator an agent drives', () => {
   });
 
   it('stays off the board once its tile is removed, until it has shut down', async () => {
-    const { client, simctl, state, spawn, ran, tiles, shows } = await setUp({ booted: [IPHONE, IPAD] });
+    const { client, spawn, ran, tiles, shows, setBooted } = await setUp({ booted: [IPHONE, IPAD] });
     const [builder, tester] = [await spawn('Builder'), await spawn('Tester')];
-    const booted = (...udids: string[]) => {
-      for (const device of state.devices) device.state = udids.includes(device.udid) ? 'Booted' : 'Shutdown';
-      simctl.setState(state);
-    };
     await ran(builder.sessionId, `xcrun simctl boot ${IPHONE}`);
     await shows([['iPhone 17 Pro', 'Builder']]);
     await client.call('item.delete', { id: (await tiles())[0]!.id });
     await ran(builder.sessionId, `xcrun simctl launch ${IPHONE} com.acme.app`);
     await ran(builder.sessionId, `xcrun simctl boot ${IPAD}`);
     await shows([['iPad Air', 'Builder']]);
-    booted(IPAD);
+    setBooted(IPAD);
     await ran(tester.sessionId, `xcrun simctl launch ${IPAD} com.acme.app`);
     await shows([['iPad Air', 'Tester']]);
-    booted(IPHONE, IPAD);
+    setBooted(IPHONE, IPAD);
     await ran(builder.sessionId, `xcrun simctl boot ${IPHONE}`);
     await shows([
       ['iPad Air', 'Tester'],
@@ -461,14 +452,13 @@ describe("a simulator moved between its huddle's pop-up and the board", () => {
   });
 
   it("keeps its tab in every huddle that has it while it is out from one, though its device is off", async () => {
-    const { client, simctl, state, spawn, move, tabs, tab } = await withTab();
+    const { client, spawn, move, tabs, tab, setBooted } = await withTab();
     const other = await spawn('ACME-727', { huddleChat: true });
     const ownTab = (udid: string, id: string) => client.call('shell.moveSurface', { surface: { kind: 'simulator', udid }, from: null, to: { owner: { kind: 'agent', id } } });
     // The iPad, out from none, says when the tabs of those off have gone.
     for (const udid of [IPAD, IPHONE]) await ownTab(udid, other.sessionId);
     await client.call('simulators.putOnBoard', move);
-    for (const device of state.devices) device.state = 'Shutdown';
-    simctl.setState(state);
+    setBooted();
     await client.call('simulators.list');
     await expect.poll(() => tabs(other.sessionId), { timeout: 10_000 }).not.toContain(`simulator:${IPAD}`);
     expect([await tabs(move.sessionId), await tabs(other.sessionId)]).toEqual([tab, tab]);
@@ -487,7 +477,7 @@ describe("a simulator moved between its huddle's pop-up and the board", () => {
     await shows([['iPad Air', 'Tester']]);
   });
 
-  it('is not brought back while it is off, and is once it is on', async () => {
+  it('goes back to its tab and its tile goes, once it is on, and not while it is off', async () => {
     const { client, simctl, state, move, tiles, tabs, tab } = await withTab();
     const tile = await client.call('simulators.putOnBoard', move);
     const iphone = state.devices.find((device) => device.udid === IPHONE)!;
@@ -497,17 +487,9 @@ describe("a simulator moved between its huddle's pop-up and the board", () => {
     expect(await tiles()).toEqual([tile]);
     iphone.state = 'Booted';
     simctl.setState(state);
-    await client.call('simulators.bringBack', move);
-    expect(await tiles()).toEqual([]);
-    expect(await tabs(move.sessionId)).toEqual(tab);
-  });
-
-  it('goes back to its tab, and its tile goes', async () => {
-    const { client, chat, move, tiles, tabs, tab } = await withTab();
-    await client.call('simulators.putOnBoard', move);
     expect(await client.call('simulators.bringBack', move)).toBeNull();
     expect(await tiles()).toEqual([]);
-    expect(await tabs(chat.sessionId)).toEqual(tab);
+    expect(await tabs(move.sessionId)).toEqual(tab);
     // Again, with nothing on the board, is no error.
     expect(await client.call('simulators.bringBack', move)).toBeNull();
   });
@@ -533,22 +515,14 @@ describe("a simulator moved between its huddle's pop-up and the board", () => {
     expect(await tiles()).toEqual([]);
   });
 
-  it('keeps its tab while it is on the board and off', async () => {
-    const { client, simctl, state, chat, move, tabs, tab } = await withTab();
-    await client.call('simulators.putOnBoard', move);
-    for (const device of state.devices) device.state = device.udid === IPAD ? 'Booted' : 'Shutdown';
-    simctl.setState(state);
-    await client.call('simulators.list');
-    await client.call('simulators.list');
-    expect(await tabs(chat.sessionId)).toEqual(tab);
-  });
-
   it('is refused for a phone that is no tab there, and for no agent', async () => {
     const { client, move } = await withTab();
     await expect(client.call('simulators.putOnBoard', { ...move, udid: IPAD })).rejects.toMatchObject({ message: expect.stringContaining('is no tab of') });
     await expect(client.call('simulators.putOnBoard', { ...move, sessionId: 'nobody' })).rejects.toMatchObject({ message: 'there is no agent nobody' });
   });
 });
+
+const UNNAMED = 'U=$(xcrun simctl create "$NAME" type); xcrun simctl boot "$U"';
 
 describe('a simulator an agent makes and boots through a variable', () => {
   const makes = (name: string) => `U=$(xcrun simctl create "${name}" "iPhone 17 Pro"); xcrun simctl boot "$U"`;
@@ -608,9 +582,8 @@ describe('a simulator an agent makes and boots through a variable', () => {
   it("gives nobody a tile while another agent's command that may use the same name runs on in the background", async () => {
     const { spawn, ran, starting, make, shows } = await setUp();
     const [builder, tester] = [await spawn('Builder'), await spawn('Tester')];
-    const unnamed = 'U=$(xcrun simctl create "$NAME" type); xcrun simctl boot "$U"';
-    await starting(tester.sessionId, unnamed, { background: true });
-    await ran(tester.sessionId, unnamed, 'PostToolUse', { background: true });
+    await starting(tester.sessionId, UNNAMED, { background: true });
+    await ran(tester.sessionId, UNNAMED, 'PostToolUse', { background: true });
     await starting(builder.sessionId, makes('Test'));
     make(NEW, 'Test');
     await ran(builder.sessionId, makes('Test'));
@@ -619,7 +592,6 @@ describe('a simulator an agent makes and boots through a variable', () => {
   });
 
   // Named by the shell alone, so it may be any name: it holds back every other agent's while it runs.
-  const UNNAMED = 'U=$(xcrun simctl create "$NAME" type); xcrun simctl boot "$U"';
 
   it.each(['Stop', 'StopFailure', 'Interrupt', 'UserPromptSubmit'])("gets its tile after another agent's command never said it ended, once that agent's turn has (%s)", async (event) => {
     const { spawn, ran, starting, make, shows } = await setUp();

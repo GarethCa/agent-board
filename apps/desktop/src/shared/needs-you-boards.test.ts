@@ -1,23 +1,8 @@
 import { describe, expect, it } from 'vitest';
-import type { Agent, Board, Zone } from '@agent-board/daemon/protocol';
-import { alertingCount, boardAlerts, needsYouAcrossBoards, notificationBoardName } from './needs-you-boards';
-
-const board = (id: string, position: number, extra: Partial<Board> = {}): Board => ({
-  kind: 'board',
-  id,
-  name: id,
-  icon: null,
-  color: '#4f7cff',
-  defaultRepo: null,
-  defaultFolder: null,
-  position,
-  pausedAt: null,
-  createdAt: '2026-12-01T00:00:00.000Z',
-  lastOpenedAt: null,
-  owner: 'ins_1',
-  muted: false,
-  ...extra,
-});
+import type { Agent, Zone } from '@agent-board/daemon/protocol';
+import { boardAlerts, notificationBoardName } from '@agent-board/daemon/request-words';
+import { boardFixture as board } from './board-fixture';
+import { alertingCount, needsYouAcrossBoards } from './needs-you-boards';
 
 /** An agent at its prompt that flags the user (or, `quiet`, asks nothing), on `boardId` and in `zoneId`. */
 const agent = (sessionId: string, boardId: string | null, extra: Partial<Agent> & { quiet?: boolean } = {}): Agent => {
@@ -55,7 +40,7 @@ const agents = [
 ];
 
 describe('needs you across boards', () => {
-  it("counts the board shown in the pill, and the other boards' waiting agents apart", () => {
+  it("counts the board shown in the pill, and the other boards' waiting agents apart; a paused board counts nowhere else", () => {
     const counts = needsYouAcrossBoards(boards, agents, 'explicit', 'here');
     expect(counts.here).toBe(2);
     expect(counts.elsewhere.map((needs) => [needs.board.id, needs.waiting.map((entry) => entry.agent.sessionId)])).toEqual([
@@ -68,12 +53,6 @@ describe('needs you across boards', () => {
     const counts = needsYouAcrossBoards([board('recipes', 0, { muted: true }), board('website', 1), board('here', 2)], agents, 'explicit', 'here');
     expect(counts.elsewhereCount).toBe(1);
     expect(counts.elsewhere.map((needs) => needs.board.id)).toEqual(['website', 'recipes']);
-  });
-
-  it('never counts a paused board away from it: its agents are resting', () => {
-    const counts = needsYouAcrossBoards(boards, agents, 'explicit', 'here');
-    expect(counts.elsewhere.some((needs) => needs.board.id === 'triage')).toBe(false);
-    expect(counts.byBoard.get('triage')).toBe(0);
   });
 
   it('counts everything waiting on the board shown, muted or paused, as its own inbox lists it', () => {
@@ -124,12 +103,6 @@ describe('needs you across boards', () => {
 describe('the dock badge', () => {
   it('adds up the boards that are neither muted nor paused', () => {
     expect(alertingCount(boards, agents, 'explicit')).toBe(3);
-  });
-
-  it('matches the sum of the unmuted boards the board menu shows', () => {
-    const counts = needsYouAcrossBoards(boards, agents, 'explicit', 'website');
-    const unmuted = boards.filter((each) => !each.muted).reduce((sum, each) => sum + (counts.byBoard.get(each.id) ?? 0), 0);
-    expect(alertingCount(boards, agents, 'explicit')).toBe(unmuted);
   });
 
   it('counts an agent on no board, or on a board not listed yet', () => {

@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AGENT_STATES } from '@agent-board/daemon/protocol';
-import { askInTerminal, composerBlock, composerPlaceholder, wakesAtText } from './composer-block';
+import { askInTerminal, composerBlock, wakesAtText } from './composer-block';
 
 const live = { endedAt: null, state: 'idle', reviewOf: null } as const;
 
@@ -76,12 +76,11 @@ describe('wakesAtText', () => {
 
   it('says when its clock wakes it, and that a message wakes it now', () => {
     expect(wakesAtText({ state: 'scheduled', endedAt: null, schedule: clock })).toBe('Wakes at 22:30. A message wakes it now.');
-    expect(composerPlaceholder({ ...live, state: 'scheduled', queuedUntilUp: 0, schedule: clock })).toBe('Wakes at 22:30. A message wakes it now.');
   });
 
   it('says so of one its clock pauses between runs, or starts again once it has ended', () => {
-    const paused = { ...live, state: 'hibernated' as const, endedAt: '2026-10-11T06:34:00', queuedUntilUp: 0, schedule: { ...clock, hibernates: true } };
-    expect(composerPlaceholder(paused)).toBe('Wakes at 22:30. A message wakes it now.');
+    const paused = { ...live, state: 'hibernated' as const, endedAt: '2026-10-11T06:34:00', schedule: { ...clock, hibernates: true } };
+    expect(wakesAtText(paused)).toBe('Wakes at 22:30. A message wakes it now.');
     const done = { ...live, state: 'done' as const, endedAt: '2026-10-11T06:34:00', schedule: clock };
     expect(composerBlock(done)).toEqual({ reason: 'Wakes at 22:30. A message wakes it now.', action: 'restart' });
   });
@@ -89,31 +88,5 @@ describe('wakesAtText', () => {
   it('says nothing once its clock is off', () => {
     expect(wakesAtText({ state: 'scheduled', endedAt: null, schedule: { ...clock, enabled: false } })).toBeUndefined();
     expect(wakesAtText({ state: 'idle', endedAt: null, schedule: clock })).toBeUndefined();
-  });
-});
-
-describe('composerPlaceholder', () => {
-  const agent = (more: Partial<Parameters<typeof composerPlaceholder>[0]> = {}) => ({ ...live, queuedUntilUp: 0, ...more });
-
-  it('invites a message, or a reply once the agent is waiting on the user', () => {
-    expect(composerPlaceholder(agent({ state: 'running' }))).toBe('Message this agent…');
-    expect(composerPlaceholder(agent({ state: 'waiting' }))).toBe('Reply…');
-  });
-
-  it("keeps a placeholder the caller gave while the agent can take a message, as the Captain's does", () => {
-    expect(composerPlaceholder(agent(), 'Ask the Captain…')).toBe('Ask the Captain…');
-    expect(composerPlaceholder(agent({ state: 'waiting' }), 'Ask the Captain…')).toBe('Ask the Captain…');
-  });
-
-  it('says in a sentence what each state the field cannot simply take a message in is', () => {
-    expect(composerPlaceholder(agent({ endedAt: '2026-10-11T10:00:00Z', state: 'hibernated' }))).toBe('Paused: sending wakes it');
-    expect(composerPlaceholder(agent({ state: 'rate-limited' }))).toBe('Rate-limited: your message will wait');
-    expect(composerPlaceholder(agent({ state: 'starting', queuedUntilUp: 1 }))).toBe('1 message queued until it is up');
-    expect(composerPlaceholder(agent({ state: 'starting', queuedUntilUp: 3 }))).toBe('3 messages queued until it is up');
-  });
-
-  it('gives the reason a blocked field is off, over a placeholder the caller gave', () => {
-    expect(composerPlaceholder(agent({ state: 'needs-permission' }), 'Ask the Captain…')).toBe('Waiting on a permission prompt');
-    expect(composerPlaceholder(agent({ endedAt: '2026-10-11T10:00:00Z', state: 'done', reviewOf: 'impl-1' }))).toBe('The agent has ended');
   });
 });

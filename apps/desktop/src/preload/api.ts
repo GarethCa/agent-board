@@ -50,6 +50,7 @@ import type {
   ClockPlace,
   ClockStatus,
   HistoryVersion,
+  TileDeleteRefusedEvent,
   TodoChange,
   QueueChange,
   QueueJob,
@@ -156,6 +157,7 @@ import type {
   NewZoneParams,
   CheckedFolder,
   RecentFolder,
+  WorkflowRun,
   Zone,
   ZoneBinding,
   ZoneLayout,
@@ -178,6 +180,7 @@ import type {
   GateRun,
   GateStatus,
   GateUpdatedEvent,
+  HeldDelete,
   AskAnswer,
   Plan,
   PlanOutcome,
@@ -189,11 +192,15 @@ import type {
   HuddleChatKind,
   NewAgentsOn,
   WorktreeUsage,
+  NoticesUpdatedEvent,
+  NoticesView,
+  NoticeTestResult,
+  QuietHours,
 } from '@agent-board/daemon/protocol';
 import type { Placement, Surface, WindowLayout } from '@agent-board/daemon/window-layout';
 import type { Appearance } from '../shared/appearance';
-import type { Design } from '../shared/design';
 import type { DockMode } from '../shared/dock';
+import type { InterfaceSize } from '../shared/interface-size';
 import type { MenuBarCommand, MenuBarState } from '../shared/menu-bar';
 import type { MermaidDrawing, MermaidLook } from '../shared/mermaid';
 
@@ -268,13 +275,6 @@ export interface SessionsApi {
   onExited(listener: (event: SessionExitedEvent) => void): () => void;
 }
 
-/** The outcome of asking the user for a folder and adding it as a zone. */
-export type AddZoneResult =
-  | { status: 'added'; zone: Zone }
-  | { status: 'cancelled' }
-  /** The picked folder can't be a zone (e.g. it is not in a git repo); `message` says why. */
-  | { status: 'rejected'; message: string };
-
 /** The outcome of the daemon looking at a folder the user picked. */
 export type CheckFolderResult =
   | { status: 'ok'; folder: CheckedFolder }
@@ -302,7 +302,6 @@ export type ZoneChange = ZoneUpdatedEvent | ZoneRemovedEvent;
 /** The zone IPC channels between the preload and main. */
 export const ZONE_IPC = {
   list: 'zone:list',
-  add: 'zone:add',
   addFolder: 'zone:addFolder',
   addUnbound: 'zone:addUnbound',
   clone: 'zone:clone',
@@ -341,11 +340,9 @@ export const ZONE_IPC = {
 export interface ZonesApi {
   list(): Promise<Zone[]>;
   /**
-   * Shows a folder picker ("Browse…") and adds the picked folder as a zone: a repo zone for a git root, a folder zone
-   * for a folder inside a repo. Its name defaults to the folder's.
+   * Adds a zone for a folder: a repo zone for a git root, a folder zone for a folder inside a repo. Its name defaults to
+   * the folder's.
    */
-  add(params: NewZoneParams): Promise<AddZoneResult>;
-  /** Adds a zone for a folder known already (a recent one, a local clone), with no picker. */
   addFolder(path: string, params: NewZoneParams): Promise<AddFolderResult>;
   /** Adds an unbound zone, with a name and a colour. */
   addUnbound(params: { name: string } & NewZoneParams): Promise<Zone>;
@@ -387,7 +384,7 @@ export interface ZonesApi {
   followRule(id: string, tiles: string[], reflow?: boolean): Promise<Zone>;
   /** Cleans a Spine zone up: notes and docs to their agents' bands, finished tickets to its Done line. */
   cleanUp(id: string): Promise<CleanUpResult>;
-  /** Puts a Clean up back as it was. */
+  /** Puts a zone's tidy back as it was. */
   undoCleanUp(id: string, undo: CleanUpUndo): Promise<Zone>;
   /** Puts a ticket on a zone's Done line (its key) back on the board. */
   putBackDone(id: string, key: string): Promise<Zone>;
@@ -444,6 +441,9 @@ export const BOARD_IPC = {
   undoMove: 'board:undoMove',
   delete: 'board:delete',
   undoDelete: 'board:undoDelete',
+  undoTileDelete: 'board:undoTileDelete',
+  /** main → renderer: `(TileDeleteRefusedEvent)`, once an undoable delete's time was up and it was refused. */
+  tileDeleteRefused: 'board:tileDeleteRefused',
   /** main → renderer: `(BoardsChangedEvent)`, the whole list, after any board changes or is opened. */
   changed: 'board:changed',
 } as const;
@@ -488,6 +488,10 @@ export interface BoardsApi {
   delete(params: DeleteBoardParams): Promise<DeleteBoardResult>;
   /** Puts back a board an undoable delete hid, by the `undo` it returned. */
   undoDelete(undo: string): Promise<Board>;
+  /** Puts back an agent or shell an undoable delete took off the board, by the `undo` it returned. */
+  undoTileDelete(undo: string): Promise<void>;
+  /** Calls `listener` when an undoable delete was refused once its time was up. Returns the unsubscribe function. */
+  onTileDeleteRefused(listener: (refused: TileDeleteRefusedEvent) => void): () => void;
   /** Calls `listener` with the whole list after any board changes or is opened. Returns the unsubscribe function. */
   onChanged(listener: (change: BoardsChangedEvent) => void): () => void;
 }
@@ -733,6 +737,41 @@ export const FLOW_EDGE_IPC = {
   /** main → renderer: `(SettingsUpdatedEvent)` whenever a daemon setting changes. */
   settingsChanged: 'flow-edge:settingsChanged',
 } as const;
+
+export const NOTICE_IPC = {
+  get: 'notices:get',
+  setEvent: 'notices:setEvent',
+  setQuietHours: 'notices:setQuietHours',
+  retry: 'notices:retry',
+  drop: 'notices:drop',
+  addChannel: 'notices:addChannel',
+  updateChannel: 'notices:updateChannel',
+  removeChannel: 'notices:removeChannel',
+  test: 'notices:test',
+  /** main → renderer: `(NoticesUpdatedEvent)` whenever where notifications go, or what waits, changes. */
+  changed: 'notices:changed',
+} as const;
+
+/** Where the daemon sends notifications, its quiet hours, and what waits to be sent. */
+export interface NoticesApi {
+  get(): Promise<NoticesView>;
+  /** Where an event goes, and whether it waits for quiet hours to end: only what is given changes. */
+  setEvent(params: DaemonMethods['notices.setEvent']['params']): Promise<NoticesView>;
+  setQuietHours(change: Partial<QuietHours>): Promise<NoticesView>;
+  /** Tries a channel again now. */
+  retry(channelId: string): Promise<NoticesView>;
+  /** Drops what waits for a channel: all of it, or the one with `id`. */
+  drop(channelId: string, id?: string): Promise<NoticesView>;
+  /** Adds a channel, for the events given. Its token goes to the keychain, and is never given back. */
+  addChannel(params: DaemonMethods['notices.addChannel']['params']): Promise<NoticesView>;
+  /** Changes only what is given. A new server needs the topic and token given again. */
+  updateChannel(params: DaemonMethods['notices.updateChannel']['params']): Promise<NoticesView>;
+  removeChannel(channelId: string): Promise<NoticesView>;
+  /** Sends a few fixed words to what is typed, or to a saved channel, saving nothing. */
+  test(params: DaemonMethods['notices.test']['params']): Promise<NoticeTestResult>;
+  /** Calls `listener` whenever any of it changes. Returns the unsubscribe function. */
+  onChanged(listener: (change: NoticesUpdatedEvent) => void): () => void;
+}
 
 export interface FlowEdgesApi {
   list(): Promise<FlowEdge[]>;
@@ -1192,6 +1231,7 @@ export const ITEM_IPC = {
   update: 'item:update',
   delete: 'item:delete',
   importImage: 'item:import-image',
+  paste: 'item:paste',
   clocks: 'item:clocks',
   runClock: 'item:run-clock',
   addClock: 'item:add-clock',
@@ -1221,6 +1261,8 @@ export interface ItemsApi {
    * reference for an image item. Rejects for anything else.
    */
   importImage(bytes: ArrayBuffer): Promise<ImageRef>;
+  /** Pastes the clipboard into this window, as Edit ▸ Paste does: it gets a `paste` event where its focus is. */
+  paste(): Promise<void>;
   /** Calls `listener` whenever an item changes or is deleted, from any window. Returns the unsubscribe function. */
   onChanged(listener: (change: ItemChange) => void): () => void;
   /** Every clock's next run and latest runs. */
@@ -1249,9 +1291,12 @@ export interface ItemsApi {
 
 /** The outcome of deleting an agent. */
 export type DeleteAgentResult =
-  | { status: 'deleted' }
+  /** `undo` puts it back while its time runs, if the delete was asked for with an Undo and it had nothing running. */
+  | { status: 'deleted'; undo: string | null }
   /** Deleting would lose work (`message` says what); ask the user, then delete again with `force`. */
-  | { status: 'unsaved'; message: string };
+  | { status: 'unsaved'; message: string }
+  /** Asked for with an Undo, but a terminal that goes with it is running a command (`message` says whose and what); ask, then delete without one. */
+  | { status: 'busy'; message: string };
 
 /** The outcome of restarting an ended agent. */
 export type RestartAgentResult =
@@ -1286,10 +1331,10 @@ export const AGENT_IPC = {
   retryStart: 'agent:retryStart',
   dismissStart: 'agent:dismissStart',
   updateStart: 'agent:updateStart',
-  nextName: 'agent:nextName',
   delete: 'agent:delete',
   answer: 'agent:answer',
   pasteImage: 'agent:pasteImage',
+  keptPicture: 'agent:keptPicture',
   captureSelection: 'agent:captureSelection',
   askSelection: 'agent:askSelection',
   startMaster: 'agent:startMaster',
@@ -1299,6 +1344,7 @@ export const AGENT_IPC = {
   worktreeUsage: 'agent:worktreeUsage',
   subagentTranscript: 'agent:subagentTranscript',
   shellOutput: 'agent:shellOutput',
+  workflow: 'agent:workflow',
   interrupt: 'agent:interrupt',
   continueOnCredits: 'agent:continueOnCredits',
   carryOn: 'agent:carryOn',
@@ -1366,10 +1412,8 @@ export interface AgentsApi {
   dismissStart(sessionId: string): Promise<void>;
   /** Renames or moves a start's tile while it starts; once it is an agent, the agent's. */
   updateStart(sessionId: string, change: { name?: string; move?: TileMove }): Promise<void>;
-  /** The name an agent started now with no task would get (`new-agent-N`), as the daemon picks it. */
-  nextName(): Promise<string>;
   /** Ends the agent and removes its worktree and branch (or keeps them); without `force`, stops short of losing work. `dropWhiteboards`, by id, go with it instead of on the board. */
-  delete(sessionId: string, force?: boolean, keepWorktree?: boolean, dropWhiteboards?: string[]): Promise<DeleteAgentResult>;
+  delete(sessionId: string, force?: boolean, keepWorktree?: boolean, dropWhiteboards?: string[], undoable?: boolean): Promise<DeleteAgentResult>;
   /**
    * Sends `text` to the agent as the user's next message, its line breaks kept; `paste` pastes it even as one line, as
    * a terminal pastes a dropped file's path.
@@ -1380,6 +1424,13 @@ export interface AgentsApi {
    * with its path. Rejects for anything else.
    */
   pasteImage(bytes: ArrayBuffer): Promise<string>;
+  /** The bytes of the copy `pasteImage` kept, by its file's name; null for one that is gone, or any other name. */
+  keptPicture(name: string): Promise<Uint8Array<ArrayBuffer> | null>;
+  /**
+   * Where the user's own file is, for one they picked, dropped or pasted; '' for data with no file behind it. Only a
+   * `File` the user handed the page has a path: one the page makes has none.
+   */
+  pathOfFile(file: File): string;
   /**
    * Draws what the window shows in `rect` (CSS px, in the window) as a PNG `width` px wide, for Ask Claude, and leaves
    * it where the daemon takes pictures from; resolves with where.
@@ -1401,6 +1452,8 @@ export interface AgentsApi {
   subagentTranscript(sessionId: string, toolUseId: string, agentId?: string): Promise<TranscriptChunk>;
   /** The last lines of the shell the agent's call `toolUseId` left running, for a person who opened it (`agent.shellOutput`). */
   shellOutput(sessionId: string, toolUseId: string): Promise<ShellOutput>;
+  /** What the workflow the agent's call `toolUseId` launched is at, for a person who opened it (`agent.workflow`). */
+  workflow(sessionId: string, toolUseId: string): Promise<WorkflowRun>;
   /** Interrupts the agent's turn, as Ctrl-C in its terminal would; resolves with it idle at its prompt. */
   interrupt(sessionId: string): Promise<Agent>;
   /** Resumes the rate-limited agent's turn on usage credits, as its harness offers; resolves with it once its turn starts. */
@@ -1621,7 +1674,7 @@ export interface ShellsApi {
   /** Labels a pane, shown in its header in place of the tile's name; null takes the label off. */
   setPaneName(shellId: string, sessionId: string, name: string | null): Promise<Shell>;
   /** Ends every pane and removes the tile. */
-  delete(shellId: string): Promise<void>;
+  delete(shellId: string, undoable?: boolean): Promise<HeldDelete | null>;
   /** Calls `listener` whenever a shell tile changes or is removed. Returns the unsubscribe function. */
   onChanged(listener: (change: ShellChange) => void): () => void;
 }
@@ -1744,8 +1797,8 @@ export interface WindowTarget {
  * and `title` open the board with that window shown.
  */
 /**
- * A renderer window's query: what it shows, and the Appearance, Simplified design and Show technical details settings
- * it opens in (`appearance`, `design`, `technical`).
+ * A renderer window's query: what it shows, and the Appearance setting it opens in
+ * (`appearance`).
  */
 export const WINDOW_QUERY = {
   popOut: 'popOut',
@@ -1756,8 +1809,6 @@ export const WINDOW_QUERY = {
   kind: 'kind',
   title: 'title',
   appearance: 'appearance',
-  design: 'design',
-  technical: 'technical',
   dock: 'dock',
   demo: 'demo',
 } as const;
@@ -1798,7 +1849,7 @@ export const WINDOW_IPC = {
   /** main → the board: a `BoardRequest` waits; take it with `takeBoardRequest`. */
   boardRequested: 'window:boardRequested',
   takeBoardRequest: 'window:takeBoardRequest',
-  /** From the board: `(id, tab?)` asks the popped-out agent's window to open its Review view, or its `tab`, bringing it forward. */
+  /** From the board: `(id, tab?, start?)` asks the popped-out agent's window to open its Review view, or its `tab`, bringing it forward. */
   askReview: 'window:askReview',
   /** A popped-out window to main: the IDs of the windows popped out now. */
   poppedOut: 'window:poppedOut',
@@ -1813,14 +1864,16 @@ export const WINDOW_IPC = {
  */
 export type BoardRequest =
   | { kind: 'zone'; zoneId: string }
+  /** The board last opened, from Settings › Intake › Flow boards: whatever covers it in the window is left. */
+  | { kind: 'board' }
   /** An item on the board to go to: the simulator a popped-out huddle has there. */
   | { kind: 'item'; id: string }
   | { kind: 'newAgent'; name: string; zoneId: string | null }
   /** A crew's prompt box, the library with no prefab, or with `describe`, Describe a crew. */
   | { kind: 'crew'; prefab: string | null; zoneId: string | null; describe?: boolean }
-  /** A prefab on its own board, from Settings › Prefabs: `replaces` the name it saves over, or `null` to save it as new. */
+  /** A prefab on its own board, from Settings › Crew library: `replaces` the name it saves over, or `null` to save it as new. */
   | { kind: 'prefab'; prefab: CrewPrefab & { places?: PrefabPlaces }; replaces: string | null }
-  /** A draft an agent made, by its id, opened on its prefab's board, from Settings › Prefabs › Drafts. */
+  /** A draft an agent made, by its id, opened on its prefab's board, from Settings › Crew library › Drafts. */
   | { kind: 'prefabDraft'; id: string }
   | { kind: 'open'; target: WindowTarget }
   /** A row of an agent's menu in its popped-out window that the board does: one that asks first, or opens a dialog. */
@@ -1923,6 +1976,9 @@ export interface TabDragsApi {
   onReplay(listener: (action: 'undo' | 'redo') => void): () => void;
 }
 
+/** The cards a blank whiteboard is started with. */
+export type WhiteboardStart = 'mermaid' | 'markdown';
+
 export interface WindowsApi {
   /**
    * Opens the window in its own OS window, or brings it forward if it is already out. With `reveal: false` (the board
@@ -1944,12 +2000,12 @@ export interface WindowsApi {
   requestBoard(request: BoardRequest): Promise<void>;
   /** In the board: calls `listener` with each request a popped-out window made of it. Returns the unsubscribe function. */
   onBoardRequested(listener: (request: BoardRequest) => void): () => void;
-  /** From the board: asks the agent's popped-out window, if it is out, to open its Review view (or its tab `tab`, a whiteboard's), and brings it forward. */
-  askReview(id: string, tab?: string): Promise<void>;
+  /** From the board: asks the agent's popped-out window, if it is out, to open its Review view (or its tab `tab`, a whiteboard's, with a card of kind `start` put on it if it is blank), and brings it forward. */
+  askReview(id: string, tab?: string, start?: WhiteboardStart): Promise<void>;
   /** The IDs of the sessions popped out into windows of their own now. */
   poppedOut(): Promise<string[]>;
   /** In a popped-out agent's window: calls `listener` when the board asks it to open its Review view, or the tab it names. Returns the unsubscribe function. */
-  onReviewAsked(listener: (tab?: string) => void): () => void;
+  onReviewAsked(listener: (tab?: string, start?: WhiteboardStart) => void): () => void;
   /** How this window is framed. */
   chrome: WindowChrome;
   /** How long Accept changes waits for Undo before it merges, in ms: 10 s, shorter only where a test sets `AGENT_BOARD_ACCEPT_AFTER_MS` (`shared/accept.ts`). */
@@ -2000,56 +2056,22 @@ export interface ViewApi {
   measured(report: LayoutMeasured): Promise<void>;
 }
 
+/** A setting every window follows at once. */
+export interface SettingApi<T> {
+  /** The setting as this window opened (its query), so its first paint is right. */
+  initial: T;
+  get(): Promise<T>;
+  set(value: T): Promise<void>;
+  /** Calls `listener` whenever any window picks another. Returns the unsubscribe function. */
+  onChanged(listener: (value: T) => void): () => void;
+}
+
 export const APPEARANCE_IPC = {
   get: 'appearance:get',
   set: 'appearance:set',
   /** main → renderer: `(Appearance)` whenever any window picks one. */
   changed: 'appearance:changed',
 } as const;
-
-/** The Appearance setting: a mode (Light, Dark or System) and a theme choice. Every window follows it at once. */
-export interface AppearanceApi {
-  /** The setting as this window opened (`WINDOW_QUERY.appearance`), so its first paint is in the right theme. */
-  initial: Appearance;
-  get(): Promise<Appearance>;
-  set(appearance: Appearance): Promise<void>;
-  /** Calls `listener` whenever any window picks one. Returns the unsubscribe function. */
-  onChanged(listener: (appearance: Appearance) => void): () => void;
-}
-
-export const DESIGN_IPC = {
-  get: 'design:get',
-  set: 'design:set',
-  /** main → renderer: `(Design)` whenever any window picks one. */
-  changed: 'design:changed',
-} as const;
-
-/** The Simplified design setting: Classic (today's design) or Simplified. Every window follows it at once. */
-export interface DesignApi {
-  /** The setting as this window opened (`WINDOW_QUERY.design`), so its first paint is in the right design. */
-  initial: Design;
-  get(): Promise<Design>;
-  set(design: Design): Promise<void>;
-  /** Calls `listener` whenever any window picks one. Returns the unsubscribe function. */
-  onChanged(listener: (design: Design) => void): () => void;
-}
-
-export const TECHNICAL_IPC = {
-  get: 'technical:get',
-  set: 'technical:set',
-  /** main → renderer: `(boolean)` whenever any window or the View menu turns it on or off. */
-  changed: 'technical:changed',
-} as const;
-
-/** The Show technical details switch, which adds the technical layer back under the Simplified design. Every window follows it at once. */
-export interface TechnicalApi {
-  /** The switch as this window opened (`WINDOW_QUERY.technical`), so its first paint shows the right layer. */
-  initial: boolean;
-  get(): Promise<boolean>;
-  set(technical: boolean): Promise<void>;
-  /** Calls `listener` whenever it is turned on or off. Returns the unsubscribe function. */
-  onChanged(listener: (technical: boolean) => void): () => void;
-}
 
 export const DOCK_IPC = {
   get: 'dock:get',
@@ -2058,29 +2080,20 @@ export const DOCK_IPC = {
   changed: 'dock:changed',
 } as const;
 
-/** The Dock setting: what the dock holds. Every window follows it at once. */
-export interface DockApi {
-  /** The setting as this window opened (`WINDOW_QUERY.dock`), so its first paint shows the right dock. */
-  initial: DockMode;
-  get(): Promise<DockMode>;
-  set(dock: DockMode): Promise<void>;
-  /** Calls `listener` whenever any window picks a mode. Returns the unsubscribe function. */
-  onChanged(listener: (dock: DockMode) => void): () => void;
-}
+export const INTERFACE_SIZE_IPC = {
+  get: 'interface-size:get',
+  set: 'interface-size:set',
+  /** main → renderer: `(InterfaceSize)` whenever any window picks one. */
+  changed: 'interface-size:changed',
+} as const;
 
 /** The windows minimised to the dock, as the Window menu lists them. */
 export const MINIMISED_IPC = {
-  /** renderer → main: `(MinimisedWindow[])`, the board's minimised windows, whenever they change. */
+  /** renderer → main: `(WindowTarget[])`, the board's minimised windows, whenever they change. */
   report: 'minimised:report',
   /** main → renderer: `(id)`, the Window menu's pick: restore that window (with no board open, main opens one showing it instead). */
   restore: 'minimised:restore',
 } as const;
-
-export interface MinimisedWindow {
-  kind: WindowTarget['kind'];
-  id: string;
-  title: string;
-}
 
 /** The menu bar (`main/app-menu.ts`): what the focused window can do, and the item picked in it. */
 export const MENU_BAR_IPC = {
@@ -2162,6 +2175,7 @@ export interface AgentBoardApi {
   items: ItemsApi;
   connectors: ConnectorsApi;
   flowEdges: FlowEdgesApi;
+  notices: NoticesApi;
   whiteboards: WhiteboardsApi;
   mermaid: MermaidApi;
   intake: IntakeApi;
@@ -2179,13 +2193,15 @@ export interface AgentBoardApi {
   windows: WindowsApi;
   tabDrags: TabDragsApi;
   view: ViewApi;
-  appearance: AppearanceApi;
-  design: DesignApi;
-  technical: TechnicalApi;
-  dock: DockApi;
+  /** A mode (Light, Dark or System) and a theme choice. */
+  appearance: SettingApi<Appearance>;
+  /** What the dock holds. */
+  dock: SettingApi<DockMode>;
+  /** How large every window is drawn. Main draws it, so a page needs no value as it opens. */
+  interfaceSize: Omit<SettingApi<InterfaceSize>, 'initial'>;
   minimised: {
     /** Tells the Window menu which windows are minimised. */
-    report(windows: readonly MinimisedWindow[]): void;
+    report(windows: readonly WindowTarget[]): void;
     /** Calls `listener` with the id of the window the Window menu picked. Returns the unsubscribe function. */
     onRestore(listener: (id: string) => void): () => void;
   };
@@ -2259,6 +2275,7 @@ export const CAPTURE_READS: ReadonlySet<string> = new Set([
   CONNECTOR_IPC.list,
   FLOW_EDGE_IPC.list,
   FLOW_EDGE_IPC.settings,
+  NOTICE_IPC.get,
   WHITEBOARD_IPC.list,
   WHITEBOARD_IPC.read,
   INTAKE_IPC.list,
@@ -2283,9 +2300,8 @@ export const CAPTURE_READS: ReadonlySet<string> = new Set([
   WINDOW_IPC.isFullScreen,
   VIEW_IPC.get,
   APPEARANCE_IPC.get,
-  DESIGN_IPC.get,
-  TECHNICAL_IPC.get,
   DOCK_IPC.get,
+  INTERFACE_SIZE_IPC.get,
 ]);
 
 export interface CaptureApi {

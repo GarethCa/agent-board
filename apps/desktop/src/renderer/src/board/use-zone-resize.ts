@@ -160,7 +160,7 @@ export function resizeStep(state: Resizing, next: ZoneLayout): { width?: number;
 const most = (one: number | undefined, other: number | undefined) => (one === undefined ? other : other === undefined ? one : Math.max(one, other));
 
 /** What a zone on `grid` must cover to hold tiles at `places` (board coordinates) with its padding round them. */
-function coversOf(places: readonly { x: number; y: number; width: number; height: number }[], { gaps }: ZoneGrid) {
+function coversOf(places: readonly Rect[], { gaps }: ZoneGrid) {
   return places.length === 0
     ? undefined
     : {

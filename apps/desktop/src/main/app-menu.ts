@@ -1,7 +1,7 @@
 import type { MenuItemConstructorOptions } from 'electron';
 import { menuBarItems, NO_MENU_BAR, selectionMenu, type MenuBar } from './menu-bar-items';
 import type { MenuBarCommand, MenuBarState } from '../shared/menu-bar';
-import { viewMenu, type TechnicalItem } from './view-menu';
+import { viewMenu } from './view-menu';
 import { acceleratorOf } from '../renderer/src/keys/menu-bar';
 import { binding, chordsOf, type KeyId } from '../renderer/src/keys/registry';
 
@@ -77,6 +77,8 @@ function fileMenu(mac: boolean, keys: MenuBarKeys): MenuItemConstructorOptions {
       keys.key('Find a Shape…', 'make.insert'),
       { type: 'separator' },
       keys.key('New Shell Tab', 'window.newTab'),
+      // Its click presses its key, and it has none off macOS: a tab's own menu has it there.
+      ...(mac ? [keys.key('Reopen Closed Tab', 'window.reopenTab')] : []),
       keys.key('Save Document', 'window.saveDoc'),
       { type: 'separator' },
       closeTab,
@@ -88,8 +90,8 @@ function fileMenu(mac: boolean, keys: MenuBarKeys): MenuItemConstructorOptions {
 }
 
 /**
- * Edit: the roles, so copy and paste work in every field, with the board's own actions beside them. Duplicate and
- * Order own ⌘D and ⌘[ ⌘]; Window's session items show them as a grey line. Undo and Redo step the board's history while
+ * Edit: the roles, so copy and paste work in every field, with the board's own actions beside them. Duplicate
+ * owns ⌘D; Window's split item, which has it too, shows it as a grey line. Undo and Redo step the board's history while
  * the focused window says they do (`keyAvailable`), and are the roles, the text's own, while the user types or no board is shown.
  */
 function editMenu(keys: MenuBarKeys, mac: boolean, state: MenuBarState): MenuItemConstructorOptions {
@@ -187,7 +189,6 @@ export interface MenuActions extends AppMenuActions {
 export function menuTemplate(
   options: { mac: boolean; packaged: boolean; name: string },
   actions: MenuActions,
-  technical: TechnicalItem,
   minimised: readonly MinimisedItem[] = [],
   bar: MenuBar = NO_MENU_BAR,
 ): MenuItemConstructorOptions[] {
@@ -195,11 +196,11 @@ export function menuTemplate(
   // Built in the bar's order, so the first menu to ask for a shared chord holds it.
   const file = fileMenu(options.mac, keys);
   const edit = editMenu(keys, options.mac, bar.state);
-  const view = viewMenu(options.packaged, technical, keys);
+  const view = viewMenu(options.packaged, keys);
   const agent: MenuItemConstructorOptions = { label: 'Agent', submenu: selectionMenu(bar, 'agent', 'Select an agent on the board') };
   const project: MenuItemConstructorOptions = {
     label: 'Project',
-    submenu: [...selectionMenu(bar, 'project', 'Select a project on the board'), { type: 'separator' }, keys.key('Arrange the Board', 'edit.arrangeBoard')],
+    submenu: [...selectionMenu(bar, 'project', 'Select a project on the board'), { type: 'separator' }, keys.key('Tidy the Board', 'edit.arrangeBoard')],
   };
   const window = windowMenu(options.mac, actions.overview, minimised, keys);
   const help: MenuItemConstructorOptions = {

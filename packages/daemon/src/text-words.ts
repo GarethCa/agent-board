@@ -1,9 +1,22 @@
-// The small words the daemon, the app and the CLI all write the same way: a count with its noun, how long ago, a
-// text cut short, and a path with the home folder as `~`. Pure, no Node APIs, so the app's windows can load it.
+// The small words the daemon, the app and the CLI all write the same way: a count with its noun, a list of names, how long ago, a
+// text cut short, the marks that turn text round, and a path with the home folder as `~`. Pure, no Node APIs, so the app's windows can load it.
+
+/**
+ * The bidi controls: unseen characters that turn round what is drawn after them. Real right-to-left writing needs none of
+ * them to read properly, and the joiners that make some emoji are not among them.
+ */
+export const DIRECTION_MARKS = /[\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069]/gu;
+
+export const withoutDirectionMarks = (text: string): string => text.replace(DIRECTION_MARKS, '');
 
 /** `n` with its noun: `1 task`, `2 tasks`; `many` for an irregular plural (`1 entry`, `2 entries`). */
 export function plural(n: number, one: string, many = `${one}s`): string {
   return `${n} ${n === 1 ? one : many}`;
+}
+
+/** `names` as a list in words: `a`, `a and b`, `a, b and c`. */
+export function listed(names: readonly string[]): string {
+  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`;
 }
 
 /**
@@ -45,4 +58,28 @@ export function tildify(path: string, home: string | undefined): string {
   if (home === undefined) return path;
   if (path === home) return '~';
   return path.startsWith(`${home}/`) ? `~${path.slice(home.length)}` : path;
+}
+
+/** What a caught `error` says: an error's message, or the value thrown in words. */
+export const errorMessage = (error: unknown): string => (error instanceof Error ? error.message : String(error));
+
+/** `text` with only its A to Z lower-cased, as SQLite's NOCASE compares names. */
+export const asciiFolded = (text: string): string => text.replace(/[A-Z]/g, (letter) => letter.toLowerCase());
+
+/** `text` on one line: each run of white space in it made one space, and none left at its ends. */
+export const oneLine = (text: string): string => text.replace(/\s+/g, ' ').trim();
+
+/** The first line of `text` with words on it, trimmed; '' for none. */
+export const firstLine = (text: string): string => text.split('\n').find((line) => line.trim() !== '')?.trim() ?? '';
+
+/** The last line of `text` with words on it, trimmed; '' for none. */
+export const lastLine = (text: string): string => text.split('\n').findLast((line) => line.trim() !== '')?.trim() ?? '';
+
+/** `text` as it goes in a line of a log or a message: quoted and escaped if it holds a control character, so it can never write a line of its own. */
+export function inLine(text: string): string {
+  // eslint-disable-next-line no-control-regex -- finding control characters is the point
+  if (!/[\u0000-\u001f\u007f-\u009f\u2028\u2029]/.test(text)) return text;
+  // JSON.stringify leaves DEL, the C1 controls (U+0085 among them) and U+2028/2029 as they are; a log reader may take
+  // some of them for a line break.
+  return JSON.stringify(text).replace(/[\u007f-\u009f\u2028\u2029]/g, (char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, '0')}`);
 }

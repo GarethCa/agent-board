@@ -25,7 +25,7 @@ export function ChatCode({ node, children }: { node?: Element; children?: ReactN
 }
 
 /** The language after the fence, whether or not the app can highlight it. */
-function fenceLanguage(code: Element | undefined): string | undefined {
+export function fenceLanguage(code: Element | undefined): string | undefined {
   const classes = code?.properties.className;
   const named = Array.isArray(classes) ? classes.find((name) => String(name).startsWith('language-')) : undefined;
   return named === undefined ? undefined : String(named).slice('language-'.length);

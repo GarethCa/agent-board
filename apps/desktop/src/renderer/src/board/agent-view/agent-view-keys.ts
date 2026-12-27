@@ -1,10 +1,8 @@
 import { useEffect, useRef, type RefObject } from 'react';
-import { pressed } from '../../keys/registry';
+import { isMac as mac, pressed } from '../../keys/registry';
 import { isRunGateKey } from '../../session/window-keys';
 
 type KeyPress = Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'code'>;
-
-const mac = navigator.platform.startsWith('Mac');
 
 /** What a key press asks of an open agent's view: ⌘I its details shown or hidden, ⌘⇧G its gate run, for an agent that has one; ⌥⌘W a new whiteboard, in a huddle. */
 export function agentViewKey(event: KeyPress, { gated, huddle = false, isMac = mac }: { gated: boolean; huddle?: boolean; isMac?: boolean }): 'details' | 'run-gate' | 'new-whiteboard' | undefined {

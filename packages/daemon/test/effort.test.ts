@@ -3,7 +3,7 @@
 import { execFileSync } from 'node:child_process';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { RPC_ERROR, type Agent, type AgentUpdatedEvent, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
+import { RPC_ERROR, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
 import { codexModel, connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, writeCodexModels } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
@@ -24,15 +24,12 @@ type Setup = Awaited<ReturnType<typeof effortDaemon>>;
 const hook = (setup: Setup, sessionId: string, event: string) =>
   setup.recorder.waitFor((e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === sessionId && e.event === event);
 
-const untilAgent = async (setup: Setup, sessionId: string, match: (agent: Agent) => boolean) =>
-  (await setup.recorder.waitFor((e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent))).agent;
-
 /** Starts an agent on `Run the tests` and resolves once its turn has ended, at its prompt. */
 async function idleAgent(setup: Setup, harness: Harness = 'claude') {
   const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, harness, prompt: 'Run the tests', ...SIZE });
   await setup.client.call('session.attach', { sessionId: agent.sessionId });
   await hook(setup, agent.sessionId, 'Stop');
-  return untilAgent(setup, agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
+  return setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
 }
 
 /**
@@ -92,7 +89,7 @@ describe("changing a running agent's reasoning effort", () => {
     await setup.recorder.waitForText(agent.sessionId, 'Set effort level to low');
     const screen = setup.recorder.screenText(agent.sessionId);
     expect(screen.indexOf('Done: Run the tests')).toBeLessThan(screen.indexOf('Set effort level to low'));
-    await untilAgent(setup, agent.sessionId, (seen) => seen.effortPending === null);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.effortPending === null);
   });
 
   it('keeps a Codex agent’s for its next start, typing nothing, as Codex has no command to change it', async () => {

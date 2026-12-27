@@ -51,8 +51,10 @@ import { onBoardLine, SimulatorOnBoardChip } from './items/SimulatorOnBoardChip'
 import { useSimulatorsOnBoard } from './items/simulators-on-board';
 import { useHuddleWhiteboards, WhiteboardChip, WhiteboardStoreContext } from '../whiteboard/whiteboards';
 import { badgeLine, EXTRA_FOLD_RANK, foldRanking, isStarting, setupText, tileFooter } from './tile-footer';
+import { useTileRoom } from './use-tile-room';
 import { useFooterFold } from './use-footer-fold';
-import { STATE_LABELS, TILE_STATE_LABELS } from '../states';
+import { runningWorkflows, STATE_LABELS, stateLabel, TILE_STATE_LABELS } from '../states';
+import { WorkflowIcon } from '../workflow-icon';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { SubagentPerch } from './SubagentPerch';
 import { HandPlacedMark } from './HandPlacedMark';
@@ -63,7 +65,7 @@ import { useFittedLines } from './use-fitted-lines';
 import { splitReviewerName } from './tile-name';
 import { ClickOpensContext, TileActionsContext, type TileData, type TileProps } from './tile';
 import { agentTileTip, answerHuddle, openAgentTile } from './click-opens';
-import { panesLabel } from '../session/panes';
+import { plural } from '@agent-board/daemon/text-words';
 import { canRestartLive, endedShellLabel } from '../session/RestartAgent';
 import { useReviews } from '../review/ReviewsProvider';
 import { roundsOf } from '../review/reviews';
@@ -73,15 +75,12 @@ import { frostedClasses, pausedLine, shellWakeLabel, WAKE_ENDED_HINT, WAKE_HINT,
 import { FrostMark } from './FrostMark';
 import { externalMenu, shellMenu } from './menu-model';
 import { useAgentTileMenu } from './agent-tile-menu';
-import { CalmShellTile } from './CalmShellTile';
-import { CalmTile } from './CalmTile';
 import { ShelfTile } from './ShelfTile';
 import { huddleHead, huddleAsk } from './huddle';
 import { useHuddleTileMenu } from './use-huddle-chat-menu';
 import { OneButton as HuddleOneButton } from './huddle-parts';
 import { WakeButton } from './WakeButton';
 import { ShellFolderChip } from './shell-parts';
-import { useSimplified } from '../design';
 import { quickAskOf, tileDialogOf } from './quick-ask';
 import { TileQuickAsk } from './TileQuickAsk';
 import { TileDialogAsk } from './DialogQuickAsk';
@@ -105,21 +104,16 @@ const MARK_CHARACTER_HEIGHT = 24;
  */
 export const HybridTile = memo(function HybridTile({ id, tile, selected = false }: TileProps) {
   const harness = tile.harness ?? 'shell';
-  const simplified = useSimplified();
   const design = useTileDesign();
   if (tile.start !== undefined) return <StartTile id={id} start={tile.start} />;
-  // A glance design, chosen in Settings, draws every agent's tile, under either look.
-  if (tile.agent !== undefined && design === 'porthole') {
-    return <PortholeTile id={id} selected={selected} agent={tile.agent} repo={tile.repo} from={tile.from} crew={tile.crew} crewFlags={tile.crewFlags} implementer={tile.implementer} helpers={tile.helpers} />;
+  // The design chosen in Settings draws every agent's tile.
+  if (tile.agent !== undefined) {
+    const { agent, repo, from, crew, crewFlags, implementer, helpers } = tile;
+    const shown = { id, selected, agent, repo, from, crew, crewFlags, implementer, helpers };
+    if (design === 'porthole') return <PortholeTile {...shown} />;
+    if (design === 'shelf') return <ShelfTile {...shown} />;
+    return <AgentTile {...shown} tabs={tile.tabs} />;
   }
-  if (tile.agent !== undefined && design === 'shelf') {
-    return <ShelfTile id={id} selected={selected} agent={tile.agent} repo={tile.repo} from={tile.from} crew={tile.crew} crewFlags={tile.crewFlags} implementer={tile.implementer} helpers={tile.helpers} />;
-  }
-  if (tile.agent !== undefined && simplified) {
-    return <CalmTile id={id} selected={selected} agent={tile.agent} repo={tile.repo} from={tile.from} crew={tile.crew} crewFlags={tile.crewFlags} implementer={tile.implementer} helpers={tile.helpers} />;
-  }
-  if (tile.agent !== undefined) return <AgentTile id={id} selected={selected} agent={tile.agent} repo={tile.repo} from={tile.from} crew={tile.crew} crewFlags={tile.crewFlags} tabs={tile.tabs} implementer={tile.implementer} helpers={tile.helpers} />;
-  if (tile.shell !== undefined && simplified) return <CalmShellTile id={id} shell={tile.shell} selected={selected} />;
   if (tile.shell !== undefined) return <ShellTile id={id} shell={tile.shell} selected={selected} />;
   if (tile.external !== undefined) return <ExternalTile id={id} session={tile.external} />;
   return (
@@ -179,6 +173,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const quick = quickAskOf(agent);
   // Claude's own question dialog, answered from the same chip.
   const dialog = quick === undefined ? tileDialogOf(agent) : undefined;
+  const runsCommand = agent.commands.length > 0 || runningWorkflows(agent).length > 0;
   // An orchestrator in the repo's own checkout says when that checkout is dirty or off its default branch, until it is not.
   // With no worktree of its own (a folder outside git, or a repo with no commits on a git too old for a worktree), it
   // shares where it works; an orchestrator in the main checkout chose that, and its Checkout row said so.
@@ -206,14 +201,14 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const speakerNow = useNowForSince(speaker.stateSince);
   const pillFace = speaks ? tileMark(speaker, shows, false, false).pill : mark.pill;
   // It frosts for its chat's sleep only while none of its helpers is live or asks.
-  const frosts = rolled?.awake !== true;
+  const frosts = rolled?.helperAwake !== true;
   // How long it has been in its state, on its pill: re-read at each whole minute of it.
   const stateNow = useNowForSince(agent.stateSince);
   const waitNow = useNowForSince(agent.messageWait?.since ?? agent.stateSince);
   const age = !look.stateTime || sending || !pillShowsAge(pillFace.state) ? undefined : speaks ? stateAge(speaker.stateSince, speakerNow) : stateAge(agent.stateSince, stateNow);
-  const tState = rolled?.dot === true ? 'needs-you' : rolled?.crew === true ? rolled.speakerState : mark.state;
+  const tState = rolled?.dot === true ? 'needs-you' : rolled?.crewWord === true ? rolled.speakerState : mark.state;
   // Its pill's hover says the state and time of whoever it speaks for.
-  const pillLabel = STATE_LABELS[speaks ? speaker.state : state];
+  const pillLabel = speaks ? stateLabel(speaker) : stateLabel(agent, STATE_LABELS, state);
   // Speaking for a helper, its mark's hover says the word that names it whole ("Reviewer needs you"), which a narrow tile
   // may cut short.
   const markLabel = speaks && rolled !== undefined ? rolled.word : pillLabel;
@@ -225,6 +220,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const pickedStyle = useCharacterStyle();
   // A row with a button of its own needs the tile's width more than the tile needs its character: its pill still says.
   const rowWithButton = agent.undelivered.length > 0 || agent.trustFolder !== null || agent.untypedPrompt !== null || agent.unsent !== null || agent.hooksSilent;
+  const saidText = useTileRoom(runsCommand || quick !== undefined || dialog !== undefined || rowWithButton);
   // Beside what it said while its bubble shows; else in its bottom row, by its state's word, where a row's button needs no room.
   const characterStyle = rowWithButton || !look.bubble ? 'off' : pickedStyle;
   const markCharacter = look.bubble ? 'off' : pickedStyle;
@@ -430,6 +426,12 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       ])
     : hoverCardContent(lastMessage, details);
   const setBy = agent.status?.setBy ?? null;
+  // Who set it is in the hover card; a mark says one did.
+  const setByMark = !look.setBy && setBy !== null && (
+    <span className="hybrid-tile-set-by-mark" data-testid="tile-set-by-mark" aria-label={`Set by ${setBy}:`}>
+      ◎{' '}
+    </span>
+  );
   const progress = tileProgress(agent, look);
   return (
     <HoverCard label={card?.label ?? 'Details'} content={hoverCard}>
@@ -547,7 +549,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       )}
       <div className="hybrid-tile-said" data-character={characterStyle === 'off' ? undefined : characterStyle}>
         {characterStyle !== 'off' && <TileCharacter harness={speaker.harness} {...lookShown(poseOfPill(pillFace.state), speaker)} style={characterStyle} height={TILE_CHARACTER_HEIGHT} />}
-        <div className="hybrid-tile-said-text">
+        <div ref={saidText} className="hybrid-tile-said-text">
           {agent.undelivered.length > 0 ? (
             // Before all else: its sender heard it was queued, and nothing else says it never went.
             <UndeliveredRow
@@ -629,12 +631,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
               title={hoverCard !== undefined ? undefined : agent.status === null ? agent.description : `${statusLine(agent.status)}\n\nTask: ${agent.description}`}
             >
               <span className="hybrid-tile-text">
-                {/* Who set it is in the hover card; a mark says one did. */}
-                {!look.setBy && setBy !== null && (
-                  <span className="hybrid-tile-set-by-mark" data-testid="tile-set-by-mark" aria-label={`Set by ${setBy}:`}>
-                    ◎{' '}
-                  </span>
-                )}
+                {setByMark}
                 {agent.status === null ? agent.description || 'No task yet' : statusLine(agent.status)}
               </span>
             </span>
@@ -648,11 +645,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
               title={hoverCard !== undefined ? undefined : agent.status === null || agent.description === '' ? nowLine : `${statusLine(agent.status)}\n\nTask: ${agent.description}`}
             >
               <span className="hybrid-tile-text">
-                {!look.setBy && setBy !== null && agent.status !== null && nowLine === statusLine(agent.status) && (
-                  <span className="hybrid-tile-set-by-mark" data-testid="tile-set-by-mark" aria-label={`Set by ${setBy}:`}>
-                    ◎{' '}
-                  </span>
-                )}
+                {agent.status !== null && nowLine === statusLine(agent.status) && setByMark}
                 {nowLine}
               </span>
             </span>
@@ -666,7 +659,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
           )}
           {look.bubble && agent.hibernated !== null && <PausedLine hibernated={agent.hibernated} />}
           {agent.cleanedUp !== undefined && <CleanedUpLine at={agent.cleanedUp.at} />}
-          {agent.commands.length > 0 && <CommandRow agent={agent} />}
+          {runsCommand && <CommandRow agent={agent} />}
         </div>
       </div>
       {startup?.failed === true ? (
@@ -883,7 +876,7 @@ function ShellTile({ id, shell, selected }: { id: string; shell: Shell; selected
       <ShellFolderChip shell={shell} />
       <span className="hybrid-tile-footer">
         <Tag className="hybrid-tile-state" data-testid="shell-tile-panes">
-          {panesLabel(panes)}
+          {plural(panes, 'pane')}
           {live < panes && ` · ${live} live`}
         </Tag>
         {/* Panes a restart stopped: the board's Wake, as an asleep agent's, reading Resume. */}
@@ -962,17 +955,14 @@ function OneTileButton({ button, onOpen, onReview, onWake }: { button: OneButton
 }
 
 /**
- * A session started outside the app, reported by the global hooks: its folder's name (or the worker's issue and role),
- * branch, first prompt and state, and what its worker's status file says. It has no terminal here: it can be resumed
- * in agent-board, becoming an agent, or dismissed.
+ * A session started outside the app, reported by the global hooks: its folder's name, branch, first prompt and state.
+ * It has no terminal here: it can be resumed in agent-board, becoming an agent, or dismissed.
  */
 function ExternalTile({ id, session }: { id: string; session: ExternalSession }) {
   const tileActions = useContext(TileActionsContext);
   const { expand } = tileActions;
-  const { status } = session;
   const fitted = useFittedLines();
   const look = useTileShows();
-  const docs = [status?.handover && `handover ${status.handover}`, status?.reviewDoc && `review ${status.reviewDoc}`].filter(Boolean);
   return (
     <div
       className="hybrid-tile hybrid-tile-agent hybrid-tile-external"
@@ -999,20 +989,9 @@ function ExternalTile({ id, session }: { id: string; session: ExternalSession })
       <span className="hybrid-tile-branch" title={session.worktree ?? session.cwd}>
         {session.branch ?? session.cwd}
       </span>
-      {status !== null ? (
-        <span ref={fitted} className="hybrid-tile-status" data-testid="tile-status" data-status-state={status.state} title={status.summary}>
-          <span className="hybrid-tile-status-state">{status.state}</span> {status.summary}
-        </span>
-      ) : (
-        <span ref={fitted} className="hybrid-tile-body hybrid-tile-description" title={session.description}>
-          {session.description}
-        </span>
-      )}
-      {docs.length > 0 && (
-        <span className="hybrid-tile-docs" data-testid="tile-docs" title={docs.join('\n')}>
-          {docs.join(' · ')}
-        </span>
-      )}
+      <span ref={fitted} className="hybrid-tile-body hybrid-tile-description" title={session.description}>
+        {session.description}
+      </span>
       <span className="hybrid-tile-footer">
         <Tag>external</Tag>
         <StatusPill state={session.state} label={TILE_STATE_LABELS[session.state]} title={STATE_LABELS[session.state]} />
@@ -1023,18 +1002,17 @@ function ExternalTile({ id, session }: { id: string; session: ExternalSession })
 }
 
 /**
- * What an agent left running, in a row of its own under its status: the longest-running command, how many more
- * run beside it, and how long it has run.
+ * What an agent left running, in a row of its own under its status: its longest-running workflow or command,
+ * how many more run beside it, and how long it has run.
  */
 function CommandRow({ agent }: { agent: Agent }) {
   const now = useNow(true);
   const line = commandLine(agent, now);
   if (line === undefined) return null;
-  const all = agent.commands.map((each) => each.command).join('\n');
   return (
-    <span className="hybrid-tile-command" data-testid="tile-command" title={`Running in the background:\n${all}`}>
-      <Timer aria-hidden />
-      <span className="hybrid-tile-command-text">{line.command}</span>
+    <span className="hybrid-tile-command" data-testid="tile-command" title={`Running in the background:\n${line.all.join('\n')}`}>
+      {line.workflow ? <WorkflowIcon aria-hidden /> : <Timer aria-hidden />}
+      <span className="hybrid-tile-command-text">{line.text}</span>
       {line.more > 0 && <span className="hybrid-tile-command-more">+{line.more}</span>}
       <b className="hybrid-tile-command-time">{line.elapsed}</b>
     </span>

@@ -1,7 +1,7 @@
 import { expect } from '@playwright/test';
 import { appendFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { CHAT_LOOKS, ENVELOPE, launch, pickChatLook, sessionWindow, spawnAgent, tile, transcriptIn, TURN_MS } from './agent-helpers.ts';
+import { CHAT_LOOKS, ENVELOPE, launch, openChat, pickChatLook, sessionWindow, spawnAgent, transcriptIn, TURN_MS } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { STICK_DISTANCE } from '../src/renderer/src/session/chat-follow.ts';
@@ -23,8 +23,7 @@ test('Thread and Hover set each run of actions on a rule, and Hover shows a run 
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Find the TODOs');
-    await tile(window).dblclick();
-    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    await openChat(window);
     const chat = sessionWindow(window).getByTestId('chat-frame');
     const answer = chat.getByTestId('chat-assistant').last();
     await expect(answer).toContainText('Found one TODO', { timeout: TURN_MS });
@@ -102,8 +101,8 @@ test('Thread and Hover set each run of actions on a rule, and Hover shows a run 
     for (const look of OPENING) {
       await pickChatLook(sessionWindow(window), look);
       await expect.poll(toEnd, look).toBeLessThanOrEqual(2);
-      const folds = look === 'Column' ? [chat.getByTestId('chat-tool-run').last().locator('.chat-fold')] : [];
-      for (const fold of folds) {
+      const fold = look === 'Column' ? chat.getByTestId('chat-tool-run').last().locator('.chat-fold') : null;
+      if (fold) {
         expect(await press(fold), `${look}: a fold, opened`).toBeLessThanOrEqual(2);
         await expect(fold).toHaveAttribute('aria-expanded', 'true');
       }
@@ -121,7 +120,7 @@ test('Thread and Hover set each run of actions on a rule, and Hover shows a run 
       expect(Math.abs((await line.boundingBox())!.y - lineTop), `${look}: a call, as a message arrives`).toBeLessThanOrEqual(2);
       expect(await press(line), `${look}: a call, closed`).toBeLessThanOrEqual(2);
       await expect(line).toHaveAttribute('aria-expanded', 'false');
-      for (const fold of folds.reverse()) await fold.click();
+      if (fold) await fold.click();
       await log.evaluate((each) => void (each.scrollTop = each.scrollHeight));
     }
   } finally {
@@ -141,8 +140,7 @@ test('a long message of yours folds until Show all, and a prompt scrolled out of
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Get ready');
-    await tile(window).dblclick();
-    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    await openChat(window);
     const chat = sessionWindow(window).getByTestId('chat-frame');
     const live = chat.getByTestId('chat-live');
     await expect(live).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
@@ -225,8 +223,7 @@ test("an action's line is quieter than the prose, and the message box spans the 
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Find the TODOs');
-    await tile(window).dblclick();
-    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    await openChat(window);
     const chat = sessionWindow(window).getByTestId('chat-frame');
     await expect(chat.getByTestId('chat-assistant').last()).toContainText('Found one TODO', { timeout: TURN_MS });
 
@@ -262,8 +259,7 @@ test('Chips opens one chip of a row at a time, by click and by key, and Folded o
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Find the TODOs');
-    await tile(window).dblclick();
-    await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
+    await openChat(window);
     const chat = sessionWindow(window).getByTestId('chat-frame');
     await expect(chat.getByTestId('chat-assistant').last()).toContainText('Found one TODO', { timeout: TURN_MS });
 
@@ -311,6 +307,32 @@ test('Chips opens one chip of a row at a time, by click and by key, and Folded o
     await expect(steps).toBeVisible();
     await window.keyboard.press('Space');
     await expect(steps).toHaveCount(0);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the message box has its Send label, with a hint in the Column look and a prompt in Cards', async () => {
+  const { dir, repo, env } = scratch('waiting');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, env);
+  try {
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await spawnAgent(window, 'monorepo', 'Pick a database');
+    await openChat(window);
+    const composer = sessionWindow(window).locator('.composer');
+    await expect(composer.getByRole('button', { name: /^Send/ })).toBeVisible();
+    await expect(composer.getByLabel('Message to the agent')).toHaveAttribute('placeholder', /^Message /);
+
+    // The same box in Column, what a chat starts as, and in Cards: the + at its left, one size with Send.
+    const add = composer.getByRole('button', { name: 'Add images or files' });
+    await expect(add).toBeVisible();
+    await pickChatLook(sessionWindow(window), 'Cards');
+    await expect(add).toBeVisible();
+    await expect(composer.getByRole('button', { name: /^Send/ })).toBeVisible();
   } finally {
     await app.close();
     await removeDataDir(dataDir);

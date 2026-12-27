@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it } from 'vitest';
-import { MIGRATIONS_DIR, migrationProblems, preflight } from './preflight.ts';
+import { MIGRATIONS_DIR, migrationProblems, preflight, rosettaWarnings } from './preflight.ts';
 
 describe('migrationProblems', () => {
   it('passes migrations numbered 1..n, once each', () => {
@@ -23,6 +23,38 @@ describe('migrationProblems', () => {
 
   it('names a file that is not NNNN_name.sql, and ignores files that are not SQL', () => {
     expect(migrationProblems(['0001_a.sql', 'second.sql', 'README.md'])).toEqual(['migration second.sql is not named NNNN_name.sql']);
+  });
+});
+
+describe('rosettaWarnings', () => {
+  let dir: string | undefined;
+  afterEach(() => {
+    if (dir !== undefined) rmSync(dir, { recursive: true, force: true });
+    dir = undefined;
+  });
+  /** A file with the header of a 64-bit Mach-O program built for one CPU type. */
+  const program = (cpuType: number): string => {
+    dir = mkdtempSync(join(tmpdir(), 'ab-preflight-git-'));
+    const header = Buffer.alloc(32);
+    header.writeUInt32LE(0xfeedfacf, 0);
+    header.writeInt32LE(cpuType, 4);
+    writeFileSync(join(dir, 'git'), header);
+    return join(dir, 'git');
+  };
+  const [INTEL, ARM] = [0x01000007, 0x0100000c];
+
+  it('says nothing of a native run with a native git, or with none on PATH', () => {
+    expect(rosettaWarnings('arm64', program(ARM))).toEqual([]);
+    expect(rosettaWarnings('arm64', '')).toEqual([]);
+  });
+
+  it('names an Intel-only git and the fix', () => {
+    const git = program(INTEL);
+    expect(rosettaWarnings('arm64', git)).toEqual([`${git} is Intel-only, so it runs under Rosetta: put a native git first on PATH, such as Xcode's (xcrun -f git)`]);
+  });
+
+  it('names a run under Rosetta and the fix', () => {
+    expect(rosettaWarnings('i386', program(ARM))).toEqual(["this run is under Rosetta: start it with arch -arm64 /bin/zsh -c '<command>'"]);
   });
 });
 

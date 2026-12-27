@@ -1,21 +1,9 @@
-// An agent's ⋯ menu, for each place it is drawn: one function picks the rows each place has, from the builders in
-// `menu-model` and `huddle-chat-menu`, so a row added to an agent's menu reaches every place that shows it.
-import { agentMenu, agentTileMenu, popUpAgentMenu, pullRequestEntries, startedEntries, stateTileMenu, type AgentMenuInput, type AgentTileMenuInput, type ModelEntry, type PopUpAgentMenuInput } from './menu-model';
+// An agent's ⋯ menu, for each place it is drawn: one shape, `agentMenu`, with how the agent opens from that place and what
+// makes no sense there; and a huddle's rows round its chat's. A row added to an agent's menu reaches every place.
+import { agentMenu, agentOpen, besideEntries, popOutEntry, startedEntries, type AgentMenuInput, type BesideInput, type ModelEntry } from './menu-model';
+import { openAgentTile } from './click-opens';
 import { tileMenuEntries, type HuddleChatMenuInput } from './huddle-chat-menu';
 import { AppWindow } from 'lucide-react';
-import type { TileActions } from './tile';
-
-/**
- * The rows of an agent's menu its pop-up has of its own: Open is the pop-up itself, Expand and Pop out are in its
- * header, and its name renames on a double-click or its pencil.
- */
-const POP_UP_OWN = new Set(['open', 'expand', 'pop-out', 'rename']);
-
-/**
- * The rows of an agent's menu a member's tile on its huddle's board leaves out: Open and Expand are its own (Open in its
- * window, its corner's Expand), and Rename and Fold are the main board's tile's.
- */
-const HUDDLE_BOARD_OWN = new Set(['open', 'open-window', 'expand', 'rename', 'fold']);
 
 /** The row that opens a member of a huddle's board in its session window, as the board's ⋯ and its expanded tile's have it. */
 export function openInItsWindow(open: () => void): ModelEntry {
@@ -24,20 +12,18 @@ export function openInItsWindow(open: () => void): ModelEntry {
 
 /** Where an agent's ⋯ menu is drawn, with what that place's menu is drawn from. */
 export type AgentMenuPlace =
-  /** Its tab's ⋯ in a pop-up, and a right-click on the tab: `popUpAgentMenu`. */
-  | { place: 'pop-up-tab'; input: PopUpAgentMenuInput }
-  /** A lone agent's pop-up header ⋯: its pull requests with their checks, then the same rows as its tab's ⋯. */
-  | { place: 'pop-up-header'; input: PopUpAgentMenuInput & { actions: Pick<TileActions, 'openPullRequest'> } }
-  /** A huddle's pop-up, its chat's own rows: the agent's menu less the rows the pop-up has of its own. */
+  /** Its tile's ⋯ and a right-click on the tile. */
+  | { place: 'tile'; input: AgentMenuInput }
+  /** Open, in a pop-up, a window or its expanded tile: a lone agent's header ⋯, its tab's, and a right-click on the tab. */
+  | { place: 'pop-up'; input: AgentMenuInput & BesideInput }
+  /** A huddle's, open: its chat's own rows, for the `huddle` place, which names the chat when it needs to. */
   | { place: 'huddle-pop-up'; input: AgentMenuInput }
-  /** Its tile's ⋯ and a right-click on the tile: Simplified's menu, or Classic's. */
-  | { place: 'tile'; simplified: boolean; input: AgentTileMenuInput }
   /**
    * A huddle's chat ⋯: the huddle's rows around the chat's own (`own`), which this place doesn't build: they come from
    * the `tile` place on a tile, or `huddle-pop-up` in a pop-up. A plain agent (`helpers` undefined) has `own` alone.
    */
   | { place: 'huddle'; input: HuddleChatMenuInput }
-  /** A member's tile on its huddle's board, the ⋯ beside its Expand: Open in its window, then the agent's menu less its own rows. */
+  /** A member's tile on its huddle's board, the ⋯ beside its Expand: Rename and Board are the main board's tile's. */
   | { place: 'huddle-board'; input: AgentMenuInput };
 
 /**
@@ -53,20 +39,18 @@ export function agentMenuEntries(at: AgentMenuPlace): ModelEntry[] {
 }
 
 function rowsIn(at: Exclude<AgentMenuPlace, { place: 'huddle' }>): ModelEntry[] {
+  const { input } = at;
+  const { nodeId, agent, clickOpens, actions } = input;
   switch (at.place) {
-    case 'pop-up-tab':
-      return popUpAgentMenu(at.input);
-    case 'pop-up-header': {
-      const prs = pullRequestEntries(at.input.agent, at.input.actions);
-      return [...prs, ...(prs.length > 0 ? ['separator' as const] : []), ...popUpAgentMenu(at.input)];
-    }
-    case 'huddle-pop-up':
-      return agentMenu(at.input).filter((entry) => entry === 'separator' || !('id' in entry) || !POP_UP_OWN.has(entry.id));
     case 'tile':
-      return (at.simplified ? agentTileMenu : stateTileMenu)(at.input);
+      return agentMenu(input, { opening: [agentOpen(input), popOutEntry(input)], open: () => openAgentTile(clickOpens, actions, nodeId, agent), onTile: true });
+    case 'pop-up':
+      return [{ heading: agent.name }, ...agentMenu(input, { opening: [popOutEntry(input), ...besideEntries(at.input)] })];
+    case 'huddle-pop-up':
+      return agentMenu(input, { opening: [popOutEntry(input)] });
     case 'huddle-board': {
-      const { agent, actions } = at.input;
-      return [openInItsWindow(() => actions.openAgent(agent)), ...agentMenu(at.input).filter((entry) => entry === 'separator' || !('id' in entry) || !HUDDLE_BOARD_OWN.has(entry.id))];
+      const open = () => actions.openAgent(agent);
+      return agentMenu(input, { opening: [openInItsWindow(open), popOutEntry(input)], open, leavesOut: ['open', 'watch', 'rename', 'board'] });
     }
   }
 }

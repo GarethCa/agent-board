@@ -20,7 +20,9 @@ import {
 import { AGENT_TILE_SIZE } from '@agent-board/daemon/board-layout';
 import { ReactFlowProvider, type NodeProps } from '@xyflow/react';
 import { HybridTile } from './HybridTile';
+import { ask, dialogPrompt } from './QuickAskGallery';
 import { galleryAgent, JUST_NOW, SHELL } from './TileGallery';
+import { TILE_MIN_SIZE } from './tile-size';
 import { TileShowsOverride } from './view-settings';
 import { EMOJI, LONG_PATH, LONG_SENTENCE, LONG_URL, NO_SPACES, OTHER_SCRIPTS } from './long-text';
 import { TodoCardView, TodoPillView, type TodoCardActions } from './items/TodoCard';
@@ -39,11 +41,19 @@ import { ClockBoardContext, ClockNode } from './items/ClockNode';
 import { LINK_CARD_SIZE, LinkNode } from './items/LinkNode';
 
 const AT = '2026-01-01T00:00:00.000Z';
+
+/** When its commands began: a long time, and the same one whenever its picture is taken. */
+const LONG_RUNNING = new Date(Date.now() - (8632 * 60 + 23) * 60_000 - 5_000).toISOString();
 const noop = () => {};
 const ZONE = ZONE_COLORS[0];
 
 /** Every tile line at once, so a long string in any of them shows. */
 const CHIPS_SHOWN = { chips: true } as const;
+/** The least size a tile can be, with its branch row on: the least room its lines share. */
+const BRANCH_SHOWN = { branchAlways: true } as const;
+
+/** Both: the fullest a tile gets. */
+const ALL_SHOWN = { ...CHIPS_SHOWN, ...BRANCH_SHOWN } as const;
 
 /** An agent whose every field is `text`. */
 export const longAgent = (key: string, text: string): Agent => ({
@@ -91,7 +101,7 @@ export const longAgent = (key: string, text: string): Agent => ({
       result: null,
     },
   ],
-  commands: [{ command: text, startedAt: AT }],
+  commands: [{ command: text, startedAt: LONG_RUNNING }],
   lastMessage: text,
 });
 
@@ -110,6 +120,25 @@ const AGENTS: Agent[] = [
   },
   { ...longAgent('failed', NO_SPACES), state: 'failed', notice: NO_SPACES },
 ];
+
+/** At the least size, running a workflow: its row takes the same room as a command's. */
+const LEAST: Agent = {
+  ...longAgent('least', LONG_SENTENCE),
+  issue: { provider: 'linear', id: 'ACME-212', title: LONG_SENTENCE, url: LONG_URL },
+  commands: [],
+  workflows: [{ toolUseId: null, name: LONG_SENTENCE, startedAt: LONG_RUNNING }],
+};
+
+/** Running a command while it needs you, one per way it says why: each keeps its reason, or its question's chip. */
+const NEEDS_YOU: Agent[] = [
+  { key: 'question', fields: { ask: ask([{ question: LONG_SENTENCE, options: ['Yes', 'No'], freeText: false }], [null]) } },
+  {
+    key: 'dialog',
+    fields: { permissions: [dialogPrompt([{ question: LONG_SENTENCE, header: 'Cache', options: [{ label: 'Yes', description: '' }, { label: 'No', description: '' }], multiSelect: false }])] },
+  },
+  { key: 'flag', fields: { flag: { id: 1, reason: LONG_SENTENCE, at: JUST_NOW, to: 'user' as const, via: null } } },
+  { key: 'unsent', fields: { unsent: 'Your answer' } },
+].map(({ key, fields }) => ({ ...longAgent(`needs-${key}`, LONG_SENTENCE), issue: LEAST.issue, state: 'waiting', finishedAt: JUST_NOW, permissions: [], ask: null, ...fields }));
 
 const LONG_SHELL = {
   ...SHELL,
@@ -323,8 +352,31 @@ export function LongTextGallery() {
               }}
             />
           </div>
+          <div className="long-text-box" style={TILE_MIN_SIZE} data-testid="long-text-box">
+            <TileShowsOverride value={BRANCH_SHOWN}>
+              <HybridTile id={LEAST.sessionId} tile={{ label: LEAST.name, harness: LEAST.harness, agent: LEAST }} />
+            </TileShowsOverride>
+          </div>
         </div>
+        {[AGENT_TILE_SIZE, TILE_MIN_SIZE].map((size) => (
+          <div key={size.height} className="long-text-gallery-row">
+            {NEEDS_YOU.map((agent) => (
+              <div key={agent.sessionId} className="long-text-box" style={size} data-testid="long-text-box">
+                <TileShowsOverride value={size === TILE_MIN_SIZE ? BRANCH_SHOWN : CHIPS_SHOWN}>
+                  <HybridTile id={`${agent.sessionId}-${size.height}`} tile={{ label: agent.name, harness: agent.harness, agent }} />
+                </TileShowsOverride>
+              </div>
+            ))}
+          </div>
+        ))}
         <div className="long-text-gallery-row">
+          {NEEDS_YOU.slice(0, 1).map((agent) => (
+            <div key={agent.sessionId} className="long-text-box" style={AGENT_TILE_SIZE} data-testid="long-text-box">
+              <TileShowsOverride value={ALL_SHOWN}>
+                <HybridTile id={`${agent.sessionId}-full`} tile={{ label: agent.name, harness: agent.harness, agent }} />
+              </TileShowsOverride>
+            </div>
+          ))}
           <div className="long-text-box" style={TODO_CARD_SIZE} data-testid="long-text-box">
             <TodoCardView data={TODO} lookup={TODO_LOOKUP} zoneName={NO_SPACES} steppedIn={false} actions={TODO_ACTIONS} />
           </div>
@@ -372,7 +424,7 @@ export function LongTextGallery() {
             <CrewCardView
               title={CREW.title}
               icon={CREW.icon}
-              model={crewCardModel(CREW, CREW_AGENTS, 'explicit', true)}
+              model={crewCardModel(CREW, CREW_AGENTS, 'explicit')}
               onAction={noop}
               onOpenAgent={noop}
               onOpenPullRequest={noop}

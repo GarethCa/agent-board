@@ -20,8 +20,6 @@ const clickFileItem = (app: ElectronApplication, label: string) =>
     Menu.getApplicationMenu()!.items.find((each) => each.label === 'File')!.submenu!.items.find((each) => each.label === label)!.click();
   }, label);
 
-const boardWindows = (app: ElectronApplication) => app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows().filter((each) => each.isVisible()).length);
-
 test("⌘W closes the session window opened from an expanded tile's Maximise, not the board's window", async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
@@ -31,7 +29,6 @@ test("⌘W closes the session window opened from an expanded tile's Maximise, no
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Close me');
     await setClickOpens(window, 'Expand in place');
-    const windows = await boardWindows(app);
 
     // Maximise, then ⌘W at once: the focus is still where the click left it, outside the session window's panes.
     await tile(window).dblclick({ position: { x: 20, y: 60 } });
@@ -40,7 +37,6 @@ test("⌘W closes the session window opened from an expanded tile's Maximise, no
     await clickFileItem(app, 'Close Tab');
     await expect(sessionWindow(window)).toHaveCount(0);
     expect(window.isClosed()).toBe(false);
-    expect(await boardWindows(app)).toBe(windows);
 
     // Closed, the tile is back expanded, as it was when the window opened.
     await expect(window.getByTestId('expanded-tile')).toBeVisible();

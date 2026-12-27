@@ -11,15 +11,20 @@ const COMMON_FIELDS = ['session_id', 'transcript_path', 'cwd', 'hook_event_name'
 const TRUST = '--dangerously-bypass-hook-trust';
 
 
-/** Installs a ~/.codex/hooks.json that logs every event (Codex hooks are command hooks only), then runs the fake. */
-async function runWithHooks(options: RunFakeOptions & { codexDir?: (home: string) => string; extraHooks?: object }) {
-  const home = options.home ?? tempDir('fake-home-');
+/** Writes a hooks.json that logs every event (Codex hooks are command hooks only), and gives the log's path. */
+function installHooks(codexDir: string, extraHooks?: object): string {
   const log = join(tempDir('hook-log-'), 'events.jsonl');
-  const codexDir = options.codexDir?.(home) ?? join(home, '.codex');
   mkdirSync(codexDir, { recursive: true });
   const config = codexHooksJson(`{ cat; echo; } >> '${log}'`);
-  Object.assign(config.hooks, options.extraHooks);
+  Object.assign(config.hooks, extraHooks);
   writeFileSync(join(codexDir, 'hooks.json'), JSON.stringify(config));
+  return log;
+}
+
+/** Installs those hooks in ~/.codex, then runs the fake. */
+async function runWithHooks(options: RunFakeOptions & { codexDir?: (home: string) => string; extraHooks?: object }) {
+  const home = options.home ?? tempDir('fake-home-');
+  const log = installHooks(options.codexDir?.(home) ?? join(home, '.codex'), options.extraHooks);
   const result = await runFake('codex', { ...options, home });
   let events: Record<string, unknown>[] = [];
   try {
@@ -56,7 +61,12 @@ describe('fake codex', () => {
     expect(result.code).toBe(0);
     expect(result.stdout).toContain('All tests pass.');
     expect(result.names).toEqual(['SessionStart', 'UserPromptSubmit', 'PreToolUse', 'PostToolUse', 'Stop', 'SessionEnd']);
-    for (const event of result.events) for (const field of COMMON_FIELDS) expect(event).toHaveProperty(field);
+    for (const event of result.events) {
+      for (const field of COMMON_FIELDS) expect(event).toHaveProperty(field);
+      // Codex documents permission_mode for every event but SessionEnd.
+      if (event.hook_event_name === 'SessionEnd') expect(event).not.toHaveProperty('permission_mode');
+      else expect(event).toHaveProperty('permission_mode');
+    }
     const [start, prompt, pre, post, stop, end] = result.events;
     expect(start).toMatchObject({ source: 'startup' });
     expect(start).not.toHaveProperty('turn_id');
@@ -87,15 +97,20 @@ describe('fake codex', () => {
     expect(lines).toContainEqual(expect.objectContaining({ type: 'event_msg', payload: { type: 'agent_message', message: 'All tests pass.' } }));
   });
 
-  it('writes the plan usage it is given in its rollout as a turn ends', async () => {
+  it('writes the plan usage it is given in its rollout, after a tool call\'s result and as a turn ends, as Codex does', async () => {
     const limits = { limit_id: 'codex', primary: { used_percent: 12, window_minutes: 43200, resets_at: 1794087033 }, secondary: null, rate_limit_reached_type: null };
     const result = await runWithHooks({ scenario: 'output', args: [TRUST, 'go'], env: { FAKE_HARNESS_CODEX_RATE_LIMITS: JSON.stringify(limits) } });
 
-    expect(readJsonl(result.events[0]!.transcript_path as string)).toContainEqual({
+    const lines = readJsonl(result.events[0]!.transcript_path as string);
+    expect(lines).toContainEqual({
       timestamp: expect.any(String),
       type: 'event_msg',
       payload: { type: 'token_count', info: null, rate_limits: limits },
     });
+    const types = lines.map((line) => (line.payload as { type?: string }).type);
+    const output = types.indexOf('custom_tool_call_output');
+    expect(types.slice(output - 1, output + 2)).toEqual(['custom_tool_call', 'custom_tool_call_output', 'token_count']);
+    expect(types.slice(-2)).toEqual(['token_count', 'task_complete']);
   });
 
   it('says on each turn of its rollout who answers its approvals: the user, or the reviewer it is given', async () => {
@@ -105,16 +120,6 @@ describe('fake codex', () => {
     };
     expect(await reviewer({})).toEqual(['user']);
     expect(await reviewer({ FAKE_HARNESS_CODEX_APPROVALS_REVIEWER: 'auto_review' })).toEqual(['auto_review']);
-  });
-
-  it("writes a tool call's usage after the call's result, as Codex does", async () => {
-    const limits = { limit_id: 'codex', primary: { used_percent: 12, window_minutes: 43200, resets_at: 1794087033 }, secondary: null, rate_limit_reached_type: null };
-    const result = await runWithHooks({ scenario: 'output', args: [TRUST, 'go'], env: { FAKE_HARNESS_CODEX_RATE_LIMITS: JSON.stringify(limits) } });
-
-    const types = readJsonl(result.events[0]!.transcript_path as string).map((line) => (line.payload as { type?: string }).type);
-    const output = types.indexOf('custom_tool_call_output');
-    expect(types.slice(output - 1, output + 2)).toEqual(['custom_tool_call', 'custom_tool_call_output', 'token_count']);
-    expect(types.slice(-2)).toEqual(['token_count', 'task_complete']);
   });
 
   it('names the limit that stopped a turn in its rollout, and fires no hook for it', async () => {
@@ -211,6 +216,24 @@ describe('fake codex', () => {
     expect(result.events[3]).toMatchObject({ tool_name: 'Bash', tool_input: { command: 'rm -rf dist' }, turn_id: expect.any(String) });
   });
 
+  it("patch-permission: asks over an edit with Codex's three choices, and one key answers", async () => {
+    // Allowed once, then for the session, then refused: each is asked about, as no edit's files were allowed before it.
+    const result = await runWithHooks({ scenario: 'patch-permission', args: [TRUST, 'edit'], input: ['y', 'a', 'n'] });
+
+    expect(result.stdout.split('Would you like to make the following edits?')).toHaveLength(4);
+    expect(result.stdout).toContain("  2. Yes, and don't ask again for these files (a)");
+    expect(result.stdout).toMatch(/^ {2}Destination: \/.+\/src\/deploy\.ts$/m);
+    expect(result.stdout).toContain('Edits made: 2 of 3.');
+  });
+
+  it('patch-permission: does not ask again about files allowed for the session, though its hook still fires', async () => {
+    const result = await runWithHooks({ scenario: 'patch-permission', args: [TRUST, 'edit'], input: ['a', 'n'] });
+
+    expect(result.stdout.split('Would you like to make the following edits?')).toHaveLength(3);
+    expect(result.stdout).toContain('Edits made: 2 of 3.');
+    expect(result.names.filter((name) => name === 'PermissionRequest')).toHaveLength(3);
+  });
+
   it('subagent: fires SubagentStart and SubagentStop with agent_id and agent_type', async () => {
     const result = await runWithHooks({ scenario: 'subagent', args: [TRUST, 'map the code'] });
 
@@ -227,15 +250,6 @@ describe('fake codex', () => {
     expect(result.names).toEqual(['SessionStart', 'UserPromptSubmit']);
   });
 
-  it('sends permission_mode only on the events Codex documents it for (not SessionEnd)', async () => {
-    const result = await runWithHooks({ scenario: 'output', args: [TRUST, 'go'] });
-
-    for (const event of result.events) {
-      if (event.hook_event_name === 'SessionEnd') expect(event).not.toHaveProperty('permission_mode');
-      else expect(event).toHaveProperty('permission_mode');
-    }
-  });
-
   it('interactive: keeps taking turns from stdin until EOF; exec exits after one turn', async () => {
     const interactive = await runWithHooks({ scenario: 'output', args: [TRUST, 'go'], input: ['more'] });
     expect(interactive.names).toEqual([
@@ -249,9 +263,7 @@ describe('fake codex', () => {
   it('fires no hook before its first prompt, as the real TUI fires SessionStart only with it, and draws its composer with its status line', async () => {
     const home = tempDir('fake-home-');
     const cwd = tempDir('fake-cwd-');
-    const log = join(tempDir('hook-log-'), 'events.jsonl');
-    mkdirSync(join(home, '.codex'), { recursive: true });
-    writeFileSync(join(home, '.codex', 'hooks.json'), JSON.stringify(codexHooksJson(`{ cat; echo; } >> '${log}'`)));
+    const log = installHooks(join(home, '.codex'));
     const { child, done } = startFake('codex', { scenario: 'output', args: [TRUST, '-m', 'gpt-5.5'], home, cwd });
 
     await untilStdout(child, `gpt-5.5 default · ${cwd}`);
@@ -313,9 +325,7 @@ describe('fake codex', () => {
 
   it('SIGINT (Ctrl-C) interrupts the turn: an Interrupt hook and no Stop, then the next prompt', async () => {
     const home = tempDir('fake-home-');
-    const log = join(tempDir('hook-log-'), 'events.jsonl');
-    mkdirSync(join(home, '.codex'), { recursive: true });
-    writeFileSync(join(home, '.codex', 'hooks.json'), JSON.stringify(codexHooksJson(`{ cat; echo; } >> '${log}'`)));
+    const log = installHooks(join(home, '.codex'));
     const names = () => {
       try {
         return readJsonl(log).map((event) => event.hook_event_name);
@@ -384,6 +394,7 @@ describe('fake codex', () => {
     const resumed = await runWithHooks({ scenario: 'output', home, cwd, args: ['resume', sessionId, TRUST], input: ['and the docs'] });
 
     // As the Codex TUI redraws it: each past prompt after its composer's glyph, each reply after a bullet.
+    expect(resumed.stdout).toContain('› fix the tests');
     expect(resumed.stdout.indexOf('› fix the tests')).toBeLessThan(resumed.stdout.indexOf('• All tests pass.'));
     expect(resumed.stdout).toContain('Done: and the docs.');
     expect(resumed.names).toEqual(['SessionStart', 'UserPromptSubmit', 'Stop', 'SessionEnd']);

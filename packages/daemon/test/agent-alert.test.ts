@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
-import { ALERT_INTERVAL_MS, MAX_ALERT_LENGTH, needsYouKind, type Agent, type AgentUpdatedEvent, type DaemonEvent } from '../src/protocol.ts';
+import { ALERT_INTERVAL_MS, MAX_ALERT_LENGTH, needsYouKind } from '../src/protocol.ts';
 import { runBoardCommand } from '../src/board-cli.ts';
 import { BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from '../src/board-env.ts';
 import { connectTestClient, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
@@ -35,9 +35,6 @@ async function agentOf(setup: Setup, harness: 'claude' | 'codex' = 'claude') {
   return { agent, token, connection };
 }
 
-const untilAgent = async (setup: Setup, sessionId: string, match: (agent: Agent) => boolean) =>
-  (await setup.recorder.waitFor((e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === sessionId && match(e.agent))).agent;
-
 describe('an agent alerting the user', () => {
   it('tells the user with a line and a link, asking nothing of them', async () => {
     const setup = await alertDaemon();
@@ -49,7 +46,7 @@ describe('an agent alerting the user', () => {
     // Not a request: no flag, nothing in Needs you.
     expect(alerted.flag).toBeNull();
     expect(needsYouKind(alerted, 'explicit')).toBeNull();
-    expect((await untilAgent(setup, agent.sessionId, (a) => a.alert !== undefined)).alert?.line).toBe('PR #12 is merged.');
+    expect((await setup.recorder.waitForAgent(agent.sessionId, (a) => a.alert !== undefined)).alert?.line).toBe('PR #12 is merged.');
   });
 
   it('refuses a blank line, a line too long and a link that is not https', async () => {
@@ -95,7 +92,7 @@ describe('an agent alerting the user', () => {
   it("alerts from the agent's own MCP call, as the fake harness's `Alert:` prompt makes it", async () => {
     const setup = await alertDaemon();
     const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, harness: 'claude', prompt: 'Alert: Docs are written | https://example.com/docs', ...SIZE });
-    expect((await untilAgent(setup, agent.sessionId, (a) => a.alert !== undefined)).alert).toMatchObject({ line: 'Docs are written', link: 'https://example.com/docs', banner: true });
+    expect((await setup.recorder.waitForAgent(agent.sessionId, (a) => a.alert !== undefined)).alert).toMatchObject({ line: 'Docs are written', link: 'https://example.com/docs', banner: true });
   });
 
   it('alerts over the CLI', async () => {
@@ -123,6 +120,6 @@ describe('an agent alerting the user', () => {
       tempDataDir(),
     );
     expect(await mcp.callTool('alert', { line: 'The migration ran' })).toMatchObject({ text: expect.stringContaining('with a banner') });
-    expect((await untilAgent(setup, agent.sessionId, (a) => a.alert !== undefined)).alert).toMatchObject({ line: 'The migration ran', banner: true });
+    expect((await setup.recorder.waitForAgent(agent.sessionId, (a) => a.alert !== undefined)).alert).toMatchObject({ line: 'The migration ran', banner: true });
   });
 });

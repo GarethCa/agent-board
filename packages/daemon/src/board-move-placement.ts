@@ -1,4 +1,4 @@
-import { AGENT_TILE_SIZE, freeTileSlot, freeZoneSpot, ZONE_GAP, zoneGrid, type Point, type Rect } from './board-layout.ts';
+import { AGENT_TILE_SIZE, boundsOf, freeTileSlot, freeZoneSpot, grown, type Point, type Rect, ZONE_GAP, zoneGrid } from './board-layout.ts';
 import type { ArrangeSpacing } from './protocol.ts';
 import { folderPath } from './repo-zone.ts';
 
@@ -36,15 +36,6 @@ export interface MovePlacement {
   loose: Map<string, { zoneId: string | null; x: number; y: number }>;
 }
 
-/** `rect` grown by `by` on every side. */
-const grown = (rect: Rect, by: number): Rect => ({ x: rect.x - by, y: rect.y - by, width: rect.width + 2 * by, height: rect.height + 2 * by });
-
-function bounds(rects: readonly Rect[]): Rect {
-  const x = Math.min(...rects.map((rect) => rect.x));
-  const y = Math.min(...rects.map((rect) => rect.y));
-  return { x, y, width: Math.max(...rects.map((rect) => rect.x + rect.width)) - x, height: Math.max(...rects.map((rect) => rect.y + rect.height)) - y };
-}
-
 /** Whether `path` is `folder` or in it: the board keeps paths absolute and `/`-separated, as `repo-zone.ts` does. */
 const inside = (path: string, folder: string) => path === folder || path.startsWith(folder.endsWith('/') ? folder : `${folder}/`);
 
@@ -61,7 +52,7 @@ function zoneFor(zones: readonly TargetZone[], path: string): TargetZone | undef
 /** Moves the group of `rects` (by its bounds) to the first free spot from where it is, clear of `taken` by a zone's gap. */
 function groupShift(rects: readonly Rect[], taken: readonly Rect[]): Point {
   if (rects.length === 0) return { x: 0, y: 0 };
-  const box = bounds(rects);
+  const box = boundsOf(rects)!;
   const spot = freeZoneSpot(box, box, taken.map((rect) => grown(rect, ZONE_GAP)));
   return { x: spot.x - box.x, y: spot.y - box.y };
 }

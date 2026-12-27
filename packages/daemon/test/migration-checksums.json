@@ -138,5 +138,9 @@
   "0137_intake_held_back": "fba31c8516cb7bf2ceb14b28fa605a555084d2bf84253f4c15bcfd35e814cc6c",
   "0138_agent_cleaned_up": "2b5e83b7e352cafc5f47b9568fc17e7184b92e3e81b8f0ad179806d0b3d0966c",
   "0139_event_subscriptions": "689d79ae1663300932b0ef7f731fae4a098a1a78a5b77b8182c77f771ce5087d",
-  "0140_agent_project_config": "49bad4152f5364bb493ae33b676e33ea61f1b903aa13938605e00e5f53f6f0f4"
+  "0140_agent_project_config": "49bad4152f5364bb493ae33b676e33ea61f1b903aa13938605e00e5f53f6f0f4",
+  "0141_notices": "f2458d60df75999cca9aee6707225f792aafc2c0fda183c51e2e4f1e05e59e41",
+  "0142_chosen_repos": "fbafd3add423f3c0e002f1c8f7a7b38be9caad95bd682adddb5cc1912e7c0e99",
+  "0143_notice_seen": "140ef81356f4eeb7ae52745ff82a76f4541c6aed3866d6176eb46d5750752582",
+  "0144_gone_crew_records": "5ce3968dbd0673791ef9cb05cacc7e26ec5c7940e59de1be8bb4f28643d8234a"
 }

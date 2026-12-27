@@ -4,22 +4,9 @@ import { describe, expect, it } from 'vitest';
 import type { Board } from '@agent-board/daemon/protocol';
 import type { FlowBoardSummary } from '../flowboard/flow-board-data';
 import { BoardsSection } from './BoardsSection';
+import { boardFixture } from '../../../shared/board-fixture';
 
-const board = (id: string, name: string, position: number): Board => ({
-  kind: 'board',
-  id,
-  name,
-  icon: null,
-  color: '#4f7cff',
-  defaultRepo: null,
-  defaultFolder: null,
-  position,
-  pausedAt: null,
-  createdAt: '2026-12-01T00:00:00.000Z',
-  lastOpenedAt: null,
-  owner: 'install-1',
-  muted: false,
-});
+const board = (id: string, name: string, position: number): Board => boardFixture(id, position, { name });
 
 const BOARDS = [board('a', 'Work', 0), board('b', 'Side projects', 1), board('c', 'Home', 2)];
 const FLOWS: Board = { ...board('f', 'Intake', 3), kind: 'flow' };

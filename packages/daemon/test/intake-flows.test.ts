@@ -5,7 +5,7 @@ import { withInstructionCheck } from '../src/intake-nodes.ts';
 import { MIGRATIONS, migrate } from '../src/migrate.ts';
 import type { DaemonEvent, IntakeGraph, IntakeLimitConfig } from '../src/protocol.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
-import { insertFlowBoard } from './helpers.ts';
+import { insertFlowBoard, flowDb } from './helpers.ts';
 import { pinTimeZone } from './pin-time-zone.ts';
 
 pinTimeZone('Europe/London');
@@ -21,6 +21,14 @@ const GRAPH: IntakeGraph = {
 };
 
 const clone = (graph: IntakeGraph): IntakeGraph => JSON.parse(JSON.stringify(graph)) as IntakeGraph;
+
+/** GRAPH with a limit, `config`, between its rule and Your approval. */
+const limited = (config: unknown, name = 'Two at a time'): IntakeGraph & Record<string, unknown> => {
+  const graph = clone(GRAPH);
+  (graph.nodes[0] as { next: Record<string, string> }).next.no = 'slots';
+  graph.nodes.push({ id: 'slots', kind: 'limit', name, config: config as IntakeLimitConfig, next: 'hold' });
+  return graph as IntakeGraph & Record<string, unknown>;
+};
 const ITEM = { title: 'Login fails', body: 'It says 500.', from: 'sam@example.com', link: null, fields: {} };
 
 describe('parseIntakeGraph', () => {
@@ -60,14 +68,6 @@ describe('parseIntakeGraph', () => {
     (graph.nodes[0] as { next: Record<string, string> }).next.maybe = 'again';
     expect(() => parseIntakeGraph(graph)).toThrow('the flow loops: spam → again → spam');
   });
-
-  /** GRAPH with a limit, `config`, between its rule and Your approval. */
-  const limited = (config: unknown): IntakeGraph & Record<string, unknown> => {
-    const graph = clone(GRAPH);
-    (graph.nodes[0] as { next: Record<string, string> }).next.no = 'slots';
-    graph.nodes.push({ id: 'slots', kind: 'limit', name: 'Two at a time', config: config as IntakeLimitConfig, next: 'hold' });
-    return graph as IntakeGraph & Record<string, unknown>;
-  };
 
   it('keeps a limit, freeing its slots as the agent finishes unless it says otherwise', () => {
     expect(parseIntakeGraph(limited({ atATime: 2 })).nodes[3]).toEqual({ id: 'slots', kind: 'limit', name: 'Two at a time', config: { atATime: 2, freesWhen: 'finished' }, next: 'hold' });
@@ -135,11 +135,9 @@ describe('the intake store and its methods', () => {
     (await (handlers[method] as (params: unknown, context: undefined) => unknown)(params, undefined)) as ReturnType<(typeof handlers)[M]>;
 
   beforeEach(() => {
-    db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    migrate(db);
-    db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards))");
-    insertFlowBoard(db);
+    db = flowDb((db) => {
+      db.exec("INSERT INTO zones (id, repo_root, name, color, x, y, width, height, board_id) VALUES ('z', '/repo', 'repo', '#fff', 0, 0, 1, 1, (SELECT id FROM boards))");
+    });
     clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
     store = createIntakeStore(db, clock);
     events = [];
@@ -348,9 +346,7 @@ describe('the intake store and its methods', () => {
   });
 
   it("reports each limit's slots, the items waiting at it and what it let through in the last hour and day", async () => {
-    const graph = clone(GRAPH);
-    (graph.nodes[0] as { next: Record<string, string> }).next.no = 'slots';
-    graph.nodes.push({ id: 'slots', kind: 'limit', name: 'One at a time', config: { atATime: 1, perHour: 5 }, next: 'hold' });
+    const graph = limited({ atATime: 1, perHour: 5 }, 'One at a time');
     const flow = store.create('fb', 'Inbox', graph, { kind: 'user' });
     const node = flow.graph.nodes.find((each) => each.id === 'slots')!;
     if (node.kind !== 'limit') throw new Error('no limit');
@@ -385,9 +381,7 @@ describe('the intake store and its methods', () => {
   });
 
   it('sends an item waiting at a limit on, and refuses one that is not, or on a paused flow', async () => {
-    const graph = clone(GRAPH);
-    (graph.nodes[0] as { next: Record<string, string> }).next.no = 'slots';
-    graph.nodes.push({ id: 'slots', kind: 'limit', name: 'One at a time', config: { atATime: 1 }, next: 'hold' });
+    const graph = limited({ atATime: 1 }, 'One at a time');
     const flow = store.create('fb', 'Inbox', graph, { kind: 'user' });
     const waits = store.addItem(flow.id, 'hook', { ...ITEM, title: 'Waits' });
     store.startItem(waits.id, 1, 'slots');
@@ -426,9 +420,7 @@ describe('the intake store and its methods', () => {
       `INSERT INTO sessions (id, harness, hook_token_sha256) VALUES ('session-a', 'claude', 'x');
        INSERT INTO agents (session_id, name, description, branch, worktree, state, repo_root, codex_bypass_hook_trust, board_id) VALUES ('session-a', 'A', '', 'main', '/repo', 'idle', '/repo', 0, 'fb');`,
     );
-    const graph = clone(GRAPH);
-    (graph.nodes[0] as { next: Record<string, string> }).next.no = 'slots';
-    graph.nodes.push({ id: 'slots', kind: 'limit', name: 'Slots', config: { atATime: 5 }, next: 'hold' });
+    const graph = limited({ atATime: 5 }, 'Slots');
     const flow = store.create('fb', 'Inbox', graph, { kind: 'user' });
     const node = flow.graph.nodes.find((each) => each.id === 'slots')!;
     if (node.kind !== 'limit') throw new Error('no limit');
@@ -542,9 +534,7 @@ describe('the intake store and its methods', () => {
   });
 
   it('keeps a routed item past 30 days while its agent still holds a slot of a limit, and lets it go once that frees', () => {
-    const graph = clone(GRAPH);
-    (graph.nodes[0] as { next: Record<string, string> }).next.no = 'slots';
-    graph.nodes.push({ id: 'slots', kind: 'limit', name: 'Slots', config: { atATime: 5, freesWhen: 'huddleClosed' }, next: 'hold' });
+    const graph = limited({ atATime: 5, freesWhen: 'huddleClosed' }, 'Slots');
     const flow = store.create('fb', 'Inbox', graph, { kind: 'user' });
     const node = flow.graph.nodes.find((each) => each.id === 'slots')!;
     if (node.kind !== 'limit') throw new Error('no limit');

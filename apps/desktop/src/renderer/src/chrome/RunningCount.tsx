@@ -3,7 +3,9 @@ import type { Agent } from '@agent-board/daemon/protocol';
 import { SquareArrowOutUpRight, Timer } from 'lucide-react';
 import { commandLine } from '../board/command-row';
 import { useNow } from '../inbox/use-now';
+import { runningWorkflows } from '../states';
 import { Button, Popover } from '../ui';
+import { WorkflowIcon } from '../workflow-icon';
 
 export interface RunningCountProps {
   agents: readonly Agent[];
@@ -11,14 +13,21 @@ export interface RunningCountProps {
   onOpen(agent: Agent): void;
 }
 
-/** The live agents waiting on a command they left running, in board order. */
+/** The live agents waiting on a command or a workflow they left running, in board order. */
 function onCommand(agents: readonly Agent[]): Agent[] {
   return agents.filter((agent) => agent.endedAt === null && agent.state === 'on-command');
 }
 
+/** What they all wait on: a command, a workflow, or some of each. */
+function headingOf(running: readonly Agent[]): string {
+  const onWorkflow = running.filter((agent) => runningWorkflows(agent).length > 0).length;
+  if (onWorkflow === 0) return 'On a command';
+  return onWorkflow === running.length ? 'On a workflow' : 'On a command or a workflow';
+}
+
 /**
- * The quiet count beside the Needs-you pill: how many agents wait on a command they left running, which Needs you leaves
- * out. It opens a list of them, each with its command and how long it has run. Nothing shows while none does.
+ * The quiet count beside the Needs-you pill: how many agents wait on a command or a workflow they left running, which
+ * Needs you leaves out. It opens a list of them, each with what it runs and how long it has run. Nothing shows while none does.
  */
 export function RunningCount({ agents, onOpen }: RunningCountProps) {
   const [open, setOpen] = useState(false);
@@ -35,7 +44,7 @@ export function RunningCount({ agents, onOpen }: RunningCountProps) {
       content={
         <section className="running-list" data-testid="running-list" aria-label="Running in the background">
           <header className="running-list-head">
-            <h2>On a command</h2>
+            <h2>{headingOf(running)}</h2>
           </header>
           <ul>
             {running.map((agent) => {
@@ -57,7 +66,8 @@ export function RunningCount({ agents, onOpen }: RunningCountProps) {
                   </Button>
                   {line !== undefined && (
                     <span className="running-item-command">
-                      <span className="running-item-text">{line.command}</span>
+                      {line.workflow && <WorkflowIcon aria-label="Workflow" />}
+                      <span className="running-item-text">{line.text}</span>
                       {line.more > 0 && <span>+{line.more}</span>}
                       <b>{line.elapsed}</b>
                     </span>

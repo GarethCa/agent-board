@@ -40,7 +40,7 @@ describe("an action's line in the chat", () => {
 describe("the chat's message box", () => {
   it('spans the whole pane in every look, inset as every look keeps it, not the width of the words', () => {
     const roomy = ".composer[data-chat-look]:where(:not([data-chat-look='cards']))";
-    expect(looks).toContain(`${roomy},\n:is(.pane-decision, .pane-decision-later):has(~ ${roomy}) {\n  --chat-side: var(--space-3-5);\n}`);
+    expect(looks).toContain(`${roomy} {\n  --chat-side: var(--space-3-5);\n}`);
     // Nothing sizes it to the words: no look's measure reaches it.
     expect(looks).not.toMatch(/data-chat-look[^{]*\{\n {2}--chat-measure/);
   });

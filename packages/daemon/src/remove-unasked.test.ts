@@ -17,6 +17,7 @@ const agent = (patch: Partial<Agent> = {}): Agent =>
     schedule: null,
     commands: [],
     shells: [],
+    workflows: [],
     ...patch,
   }) as Agent;
 
@@ -64,6 +65,10 @@ describe('whether an agent is finished, for a remove that asks no one', () => {
     expect(unfinishedWhy(agent({ state: 'on-command' }), resting)).toBe('a command it left running still runs');
     const commands = [{ command: 'pnpm dev', startedAt: ended }];
     expect(unfinishedWhy(agent({ state: 'idle', commands }), resting)).toBe('a command it left running still runs');
+    const workflows = [{ toolUseId: 't1', name: 'review', startedAt: ended }];
+    expect(unfinishedWhy(agent({ state: 'on-command', workflows }), resting)).toBe('a workflow it launched still runs');
+    expect(unfinishedWhy(agent({ state: 'failed', workflows }), resting)).toBe('a workflow it launched still runs');
+    expect(unfinishedWhy(agent({ state: 'running', workflows }), resting)).toBe('a workflow it launched still runs');
     expect(unfinishedWhy(agent({ state: 'rate-limited' }), resting)).toBe('it is waiting out its usage limit');
     expect(unfinishedWhy(agent({ state: 'needs-permission' }), resting)).toBe('it is waiting on the user');
     expect(unfinishedWhy(agent({ permissions: [permission] }), resting)).toBe('it is waiting on the user');

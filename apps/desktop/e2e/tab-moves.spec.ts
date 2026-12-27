@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { agents, expectShellsHeldBy, launch, sessionWindow, setClickOpens, SHELL_ENV, showTerminalView, spawnAgent, TURN_MS, windowKey } from './agent-helpers.ts';
-import { browseForZone, connectedDaemonPid, launchApp, pickFolderNext, removeDataDir, tempDataDir, test, tabText, newShellInZone } from './launch.ts';
+import { agents, expectShellsHeldBy, launch, sessionWindow, setClickOpens, SHELL_ENV, spawnAgent, tabNamedIn, TURN_MS, windowKey } from './agent-helpers.ts';
+import { browseForZone, connectedDaemonPid, launchApp, pickFolderNext, removeDataDir, tempDataDir, test, newShellInZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 
 const undoKey = `${process.platform === 'darwin' ? 'Meta' : 'Control'}+z`;
@@ -9,7 +9,6 @@ const undoKey = `${process.platform === 'darwin' ? 'Meta' : 'Control'}+z`;
 const agentTile = (page: Page, id: string) => page.locator(`[data-testid="agent-tile"][data-session-id="${id}"]`);
 const expandedAgent = (page: Page, id: string) => page.locator(`[data-testid="expanded-tile"][data-session-id="${id}"]`);
 const tabsOf = (scope: Locator) => scope.getByTestId('session-tab');
-const tabNamed = (scope: Locator, name: string) => tabsOf(scope).filter({ has: scope.page().getByRole('tab', { name, exact: true }) });
 /** Its shell tabs: in an expanded tile's tab row, which shows its one shell as "Shell", and in its panes' strips. */
 const shellTabsOf = (scope: Locator) => scope.locator('[data-testid="session-tab"][data-tab^="shell:"]');
 const shellTiles = (page: Page) => page.getByTestId('shell-tile');
@@ -31,9 +30,11 @@ const shells = (page: Page) => page.evaluate(() => window.agentBoard.shells.list
  */
 const showSession = async (win: Locator, name: string) => {
   const plus = win.getByRole('button', { name: 'New tab' });
+  const list = win.page().getByRole('menuitem', { name: /^Show a session/ });
   const row = win.page().getByRole('menuitem', { name });
   await expect(async () => {
     if ((await plus.getAttribute('aria-expanded')) !== 'true') await plus.click();
+    await list.click({ timeout: 2_000 });
     await expect(row).toBeVisible({ timeout: 2_000 });
   }).toPass({ timeout: 10_000 });
   await row.click();
@@ -133,6 +134,18 @@ const middleOf = async (element: Locator) => {
   return { x: box.x + box.width / 2, y: box.y + box.height / 2 };
 };
 
+/** Starts two agents in the one zone, an implementer and its reviewer, and returns them in that order. */
+async function twoAgents(window: Page) {
+  await spawnAgent(window, 'monorepo', 'Wire the fallback');
+  await expect(window.getByTestId('agent-tile')).toHaveCount(1, { timeout: TURN_MS });
+  await spawnAgent(window, 'monorepo', 'Review the fallback');
+  await expect(window.getByTestId('agent-tile')).toHaveCount(2, { timeout: TURN_MS });
+  return agents(window);
+}
+
+/** The session in the first pane of `tab`. */
+const layoutSession = (tab: { layout: unknown }): string => JSON.stringify(tab.layout).match(/"sessionId":"([^"]+)"/)![1]!;
+
 test("a shell tab drags onto another agent's tile, the board and another window's tabs, a shell tile onto an agent, and each move undoes with ⌘Z, the shell never restarting", async () => {
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
@@ -141,11 +154,7 @@ test("a shell tab drags onto another agent's tile, the board and another window'
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await setClickOpens(window, 'Expand in place');
-    await spawnAgent(window, 'monorepo', 'Wire the fallback');
-    await expect(window.getByTestId('agent-tile')).toHaveCount(1, { timeout: TURN_MS });
-    await spawnAgent(window, 'monorepo', 'Review the fallback');
-    await expect(window.getByTestId('agent-tile')).toHaveCount(2, { timeout: TURN_MS });
-    const [impl, review] = await agents(window);
+    const [impl, review] = await twoAgents(window);
 
     // A shell tab in the implementer's window, with output of its own.
     await agentTile(window, impl!.sessionId).dblclick();
@@ -159,7 +168,7 @@ test("a shell tab drags onto another agent's tile, the board and another window'
     await window.keyboard.press('Enter');
     await expect(implWindow.locator('[data-testid="session-tab-view"]:not([hidden]) .xterm-rows')).toContainText('moved-42');
     const tab = (await shells(window)).find((shell) => shell.owner?.id === impl!.sessionId)!;
-    const pane = JSON.stringify(tab.layout).match(/"sessionId":"([^"]+)"/)![1]!;
+    const pane = layoutSession(tab);
     await zoomOutTo(window, implWindow, agentTile(window, review!.sessionId));
 
     // Onto the reviewer's tile: one of its tabs now, the same shell running.
@@ -231,7 +240,7 @@ test("a pane of a shell tile's split drags out onto the board as a shell tile of
     await setClickOpens(window, 'Expand in place');
     await newShellInZone(window);
     await expect(shellTiles(window)).toHaveCount(1);
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await shellTiles(window).dblclick();
     const tileWindow = window.getByTestId('expanded-tile');
     // Its own panes split from its details, tmux-style.
@@ -274,17 +283,16 @@ test("a shell tab drags out of an agent's session window onto the board beside i
     await agentTile(window, impl!.sessionId).dblclick();
     const implWindow = sessionWindow(window);
     await expect(implWindow).toBeVisible();
-    await showTerminalView(window);
     await window.keyboard.press(windowKey('t'));
     await expect(tabsOf(implWindow)).toHaveCount(2);
     const tab = (await shells(window)).find((shell) => shell.owner?.id === impl!.sessionId)!;
-    const pane = JSON.stringify(tab.layout).match(/"sessionId":"([^"]+)"/)![1]!;
+    const pane = layoutSession(tab);
 
     // Onto the board beside the window: a tile there, the window left open.
     // Not zoomed out to make room: a click on the board's chrome would minimise the window.
     const beside = await bareBoardInView(window, { x: 20, y: 12 });
     expect(beside).toBeDefined();
-    await dragTo(tabNamed(implWindow, 'Shell'), beside!);
+    await dragTo(tabNamedIn(implWindow, 'Shell'), beside!);
     await expect(shellTiles(window)).toHaveCount(1);
     // Alone again, the agent has no row.
     await expect(tabsOf(implWindow)).toHaveCount(0);
@@ -310,11 +318,7 @@ test("a window's tabs drag onto a pane's edge to split it and onto another pane'
   try {
     await pickFolderNext(app, repo);
     await browseForZone(window);
-    await spawnAgent(window, 'monorepo', 'Wire the fallback');
-    await expect(window.getByTestId('agent-tile')).toHaveCount(1, { timeout: TURN_MS });
-    await spawnAgent(window, 'monorepo', 'Review the fallback');
-    await expect(window.getByTestId('agent-tile')).toHaveCount(2, { timeout: TURN_MS });
-    const [impl, review] = await agents(window);
+    const [impl, review] = await twoAgents(window);
     await agentTile(window, impl!.sessionId).dblclick();
     const win = sessionWindow(window);
     const agentView = win.locator('[data-testid="session-tab-view"][data-tab="own"]');
@@ -327,47 +331,47 @@ test("a window's tabs drag onto a pane's edge to split it and onto another pane'
     await window.keyboard.press(windowKey('t'));
     await expect(tabsOf(win)).toHaveText(['Terminal', 'sh', 'sh 2']);
     // A tab dropped back where it is stays: let go on its own strip or in the middle of its pane.
-    await dragTo(tabNamed(win, 'sh 2'), await middleOf(shownViews(win)));
+    await dragTo(tabNamedIn(win, 'sh 2'), await middleOf(shownViews(win)));
     await expect(tabsOf(win)).toHaveText(['Terminal', 'sh', 'sh 2']);
     // The agent's own tab has no ×; every other does.
-    await expect(tabNamed(win, 'Terminal').getByRole('button', { name: 'Close Terminal' })).toHaveCount(0);
+    await expect(tabNamedIn(win, 'Terminal').getByRole('button', { name: 'Close Terminal' })).toHaveCount(0);
 
     // Onto the right edge of its pane: a new pane there, holding and showing it.
-    await dragTo(tabNamed(win, 'sh 2'), await nearEdge(shownViews(win), 'right'));
+    await dragTo(tabNamedIn(win, 'sh 2'), await nearEdge(shownViews(win), 'right'));
     await expect(panesOf(win)).toHaveCount(2);
-    await expect(panesOf(win).nth(0).getByTestId('session-tab')).toHaveText([tabText('claude'), 'sh']);
+    await expect(panesOf(win).nth(0).getByTestId('session-tab')).toHaveText(['claude', 'sh']);
     await expect(panesOf(win).nth(1).getByTestId('session-tab')).toHaveText(['sh 2']);
     // A pane's only tab let go on its own strip, or in the middle of its own pane, leaves the pane as it is.
-    await dragTo(tabNamed(win, 'sh 2'), await middleOf(panesOf(win).nth(1).getByTestId('session-tabs')));
+    await dragTo(tabNamedIn(win, 'sh 2'), await middleOf(panesOf(win).nth(1).getByTestId('session-tabs')));
     await expect(panesOf(win)).toHaveCount(2);
     await expect(panesOf(win).nth(1).getByTestId('session-tab')).toHaveText(['sh 2']);
-    await dragTo(tabNamed(win, 'sh 2'), await middleOf(win.locator('[data-testid="session-tab-view"][data-pane]:not([hidden])').nth(1)));
+    await dragTo(tabNamedIn(win, 'sh 2'), await middleOf(win.locator('[data-testid="session-tab-view"][data-pane]:not([hidden])').nth(1)));
     await expect(panesOf(win)).toHaveCount(2);
     await expect(panesOf(win).nth(1).getByTestId('session-tab')).toHaveText(['sh 2']);
 
     // Onto the other pane's strip, after its tab; then the agent's own too, and the pane it leaves closes.
-    await dragTo(tabNamed(win, 'sh'), await middleOf(panesOf(win).nth(1).getByTestId('session-tabs')));
-    await expect(panesOf(win).nth(0).getByTestId('session-tab')).toHaveText([tabText('claude')]);
+    await dragTo(tabNamedIn(win, 'sh'), await middleOf(panesOf(win).nth(1).getByTestId('session-tabs')));
+    await expect(panesOf(win).nth(0).getByTestId('session-tab')).toHaveText(['claude']);
     await expect(panesOf(win).nth(1).getByTestId('session-tab')).toHaveText(['sh 2', 'sh']);
-    await dragTo(tabNamed(win, tabText('claude')), await middleOf(panesOf(win).nth(1).getByTestId('session-tabs')));
+    await dragTo(tabNamedIn(win, 'claude'), await middleOf(panesOf(win).nth(1).getByTestId('session-tabs')));
     // One pane again, its tabs are the row's: the agent's own first, as a row has it, then its shells as the pane holds them.
     await expect(panesOf(win)).toHaveCount(0);
     await expect(tabsOf(win)).toHaveText(['Terminal', 'sh 2', 'sh']);
-    await expect(tabNamed(win, 'Terminal')).toHaveAttribute('data-active', 'true');
+    await expect(tabNamedIn(win, 'Terminal')).toHaveAttribute('data-active', 'true');
     await expect(agentView.locator('.xterm[data-kept="yes"]')).toHaveCount(1);
 
     // + shows another agent's session as a tab, its own still: × only takes the tab away.
     await showSession(win, review!.name);
-    await expect(tabNamed(win, review!.name)).toHaveAttribute('data-active', 'true');
+    await expect(tabNamedIn(win, review!.name)).toHaveAttribute('data-active', 'true');
     const reviewView = win.locator(`[data-testid="session-tab-view"][data-tab="session:agent:${review!.sessionId}"]`);
     await expect(reviewView).toContainText('Which database should I use', { timeout: TURN_MS });
-    await tabNamed(win, review!.name).getByRole('button', { name: `Close ${review!.name}` }).click();
+    await tabNamedIn(win, review!.name).getByRole('button', { name: `Close ${review!.name}` }).click();
     await expect(tabsOf(win)).toHaveCount(3);
     expect(await running(window, review!.sessionId)).toBe(true);
 
     // Shown again, below the rest: the window is kept as it is laid out, across a restart.
     await showSession(win, review!.name);
-    await dragTo(tabNamed(win, review!.name), await nearEdge(shownViews(win), 'bottom'));
+    await dragTo(tabNamedIn(win, review!.name), await nearEdge(shownViews(win), 'bottom'));
     await expect(panesOf(win)).toHaveCount(2);
     await expect(panesOf(win).nth(1).getByTestId('session-tab')).toHaveText([review!.name]);
     // No shell is lost, restarted or doubled by the restart: the same rows, the same live sessions.
@@ -382,7 +386,7 @@ test("a window's tabs drag onto a pane's edge to split it and onto another pane'
     expect((await shells(again)).map((shell) => shell.id).sort()).toEqual(shellsBefore);
     expect(await sessionsNow(again)).toEqual(sessionsBefore);
     await expect(panesOf(winAgain)).toHaveCount(2);
-    await expect(panesOf(winAgain).nth(0).getByTestId('session-tab')).toHaveText(['sh 2', 'sh', tabText('claude')]);
+    await expect(panesOf(winAgain).nth(0).getByTestId('session-tab')).toHaveText(['sh 2', 'sh', 'claude']);
     await expect(panesOf(winAgain).nth(1).getByTestId('session-tab')).toHaveText([review!.name]);
   } finally {
     await (relaunched ?? app).close().catch(() => {});
@@ -399,11 +403,7 @@ test("a tab dropped on the edge of a pane in another agent's window splits it th
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await setClickOpens(window, 'Expand in place');
-    await spawnAgent(window, 'monorepo', 'Wire the fallback');
-    await expect(window.getByTestId('agent-tile')).toHaveCount(1, { timeout: TURN_MS });
-    await spawnAgent(window, 'monorepo', 'Review the fallback');
-    await expect(window.getByTestId('agent-tile')).toHaveCount(2, { timeout: TURN_MS });
-    const [impl, review] = await agents(window);
+    const [impl, review] = await twoAgents(window);
 
     // The implementer's window: the agent, and a pane beside it with two shell tabs.
     await agentTile(window, impl!.sessionId).dblclick();
@@ -414,7 +414,7 @@ test("a tab dropped on the edge of a pane in another agent's window splits it th
     await window.keyboard.press(windowKey('t'));
     await expect(panesOf(implWindow).nth(1).getByTestId('session-tab')).toHaveText(['sh', 'sh 2']);
     const moved = (await shells(window)).find((shell) => shell.owner?.id === impl!.sessionId && shell.name === 'sh')!;
-    const pane = JSON.stringify(moved.layout).match(/"sessionId":"([^"]+)"/)![1]!;
+    const pane = layoutSession(moved);
 
     // The implementer's window pushes the reviewer's tile off the bottom of the screen: zoom out to it first, as a hand
     // would, rather than have the double-click scroll the board to reach it.
@@ -426,7 +426,7 @@ test("a tab dropped on the edge of a pane in another agent's window splits it th
 
     // Onto the right edge of the reviewer's pane: a pane of its own there, the same shell running.
     // Dragged from its pane's strip: split, the tile's tab row lists it too.
-    await dragTo(tabNamed(panesOf(implWindow).nth(1), 'sh'), await nearEdge(shownViews(reviewWindow), 'right'));
+    await dragTo(tabNamedIn(panesOf(implWindow).nth(1), 'sh'), await nearEdge(shownViews(reviewWindow), 'right'));
     await expect(panesOf(reviewWindow)).toHaveCount(2);
     await expect(panesOf(reviewWindow).nth(1).getByTestId('session-tab')).toHaveText(['sh']);
     await expect(panesOf(implWindow).nth(1).getByTestId('session-tab')).toHaveText(['sh 2']);
@@ -458,12 +458,11 @@ test("a window whose shells can't be listed, or whose layout can't be read, says
     await agentTile(window, impl!.sessionId).dblclick();
     const win = sessionWindow(window);
     await expect(win.locator('[data-testid="session-tab-view"][data-tab="own"]')).toContainText('Which database should I use', { timeout: TURN_MS });
-    await showTerminalView(window);
     await window.keyboard.press(windowKey('t'));
     await expect(tabsOf(win)).toHaveCount(2);
     await window.keyboard.press(windowKey('d'));
     await expect(panesOf(win)).toHaveCount(2);
-    await win.getByRole('button', { name: 'Close session window' }).click();
+    await win.getByRole('button', { name: 'Back to its tile' }).click();
     const owner = { kind: 'agent', id: impl!.sessionId } as const;
     const kept = await window.evaluate((owner) => globalThis.window.agentBoard.shells.windowLayout(owner), owner);
     expect(kept).not.toBeNull();
@@ -487,7 +486,7 @@ test("a window whose shells can't be listed, or whose layout can't be read, says
     await window.waitForTimeout(1500);
     expect(await saves()).toBe(0);
     await expect(win.getByTestId('session-window-status')).toContainText('could not list the shells');
-    await win.getByRole('button', { name: 'Close session window' }).click();
+    await win.getByRole('button', { name: 'Back to its tile' }).click();
 
     // Its layout can't be read either: it says so, and still saves nothing.
     await app.evaluate(({ ipcMain }) => {
@@ -514,11 +513,7 @@ test("another agent shown as a tab in the background neither resizes its termina
   try {
     await pickFolderNext(app, repo);
     await browseForZone(window);
-    await spawnAgent(window, 'monorepo', 'Wire the fallback');
-    await expect(window.getByTestId('agent-tile')).toHaveCount(1, { timeout: TURN_MS });
-    await spawnAgent(window, 'monorepo', 'Review the fallback');
-    await expect(window.getByTestId('agent-tile')).toHaveCount(2, { timeout: TURN_MS });
-    const [impl, review] = await agents(window);
+    const [impl, review] = await twoAgents(window);
     const sizeOf = async (sessionId: string) => {
       const session = (await window.evaluate(() => globalThis.window.agentBoard.sessions.list())).find((each) => each.id === sessionId)!;
       return { cols: session.cols, rows: session.rows };
@@ -542,14 +537,14 @@ test("another agent shown as a tab in the background neither resizes its termina
     );
     await agentTile(window, impl!.sessionId).dblclick();
     const win = sessionWindow(window);
-    await expect(tabNamed(win, review!.name)).toBeVisible();
+    await expect(tabNamedIn(win, review!.name)).toBeVisible();
     await expect(win.locator(`[data-testid="session-tab-view"][data-tab="session:agent:${review!.sessionId}"]`)).toBeHidden();
     await window.waitForTimeout(1500);
     expect(await sizeOf(review!.sessionId)).toEqual(size);
     expect(await seen(review!.sessionId)).toBe(false);
 
     // Shown, it is seen.
-    await tabNamed(win, review!.name).getByRole('tab').click();
+    await tabNamedIn(win, review!.name).getByRole('tab').click();
     await expect.poll(() => seen(review!.sessionId)).toBe(true);
   } finally {
     await app.close();
@@ -579,7 +574,7 @@ test("a tab split inside itself before windows had panes is laid out as panes as
     await agentTile(window, impl!.sessionId).dblclick();
     const win = sessionWindow(window);
     await expect(panesOf(win)).toHaveCount(2);
-    await expect(panesOf(win).nth(0).getByTestId('session-tab')).toHaveText([tabText('claude')]);
+    await expect(panesOf(win).nth(0).getByTestId('session-tab')).toHaveText(['claude']);
     await expect(panesOf(win).nth(1).getByTestId('session-tab')).toHaveText(['sh']);
     expect((await holderOf(window, shellPane))?.owner).toEqual({ kind: 'agent', id: impl!.sessionId });
     expect(await running(window, shellPane)).toBe(true);

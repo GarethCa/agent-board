@@ -279,6 +279,15 @@ export interface DeleteBoardResult {
 /** How long an undoable delete keeps the board hidden before it removes it: as long as its toast's Undo is there. */
 export const BOARD_DELETE_UNDO_MS = 10_000;
 
+/** How long an undoable delete holds an ended agent or shell before it removes it: as long as a board's, as one toast shows both. */
+export const TILE_DELETE_UNDO_MS = 10_000;
+
+/** An agent or shell an undoable delete holds: off the board, and not yet removed. */
+export interface HeldDelete {
+  /** What `tile.undoDelete` takes to put it back. */
+  undo: string;
+}
+
 /**
  * The board used last other than `except`: the one opened latest, else the first in order (a board never opened has
  * no `lastOpenedAt`). Where the app goes when the board shown is deleted, and where a delete's move goes by default.
@@ -525,26 +534,6 @@ export type ZoneKind = 'repo' | 'folder' | 'unbound';
  */
 export type ZoneBinding = 'repo' | 'project';
 
-/** Zone tints, handed out least-used first so neighbouring zones differ. The first eight are the original palette. */
-export const ZONE_COLORS = [
-  '#4c6ef5',
-  '#12b886',
-  '#f59f00',
-  '#e64980',
-  '#7950f2',
-  '#15aabf',
-  '#fa5252',
-  '#82c91e',
-  '#fd7e14',
-  '#40c057',
-  '#be4bdb',
-  '#fcc419',
-  '#339af0',
-  '#a0785a',
-  '#748ffc',
-  '#495057',
-];
-
 /** What each of `ZONE_COLORS` is called, for people who pick one by name, such as with a screen reader. */
 export const ZONE_COLOR_NAMES: Readonly<Record<string, string>> = {
   '#4c6ef5': 'Blue',
@@ -564,6 +553,9 @@ export const ZONE_COLOR_NAMES: Readonly<Record<string, string>> = {
   '#748ffc': 'Periwinkle',
   '#495057': 'Graphite',
 };
+
+/** Zone tints, handed out least-used first so neighbouring zones differ. The first eight are the original palette. */
+export const ZONE_COLORS = Object.keys(ZONE_COLOR_NAMES);
 
 /** The fill opacity a zone's slider offers, in percent: 0 is outline only. */
 export const ZONE_FILL_OPACITY = { min: 0, max: 40, step: 2 } as const;
@@ -1059,7 +1051,7 @@ export interface Whiteboard {
   huddle: string | null;
   /** Its object on the board, if it has one. */
   itemId: string | null;
-  /** How many items it holds, connectors included. */
+  /** How many items are drawn on it, connectors included: not a Mermaid block that shapes stand in for, or a line to it. */
   items: number;
   /** Its last change's number; 0 for none yet. */
   change: number;
@@ -2149,6 +2141,12 @@ export interface DaemonSettings {
   /** How every zone in clusters draws them (`ClusterStyle`). Islands by default. */
   clusterLayout: ClusterStyle;
   /**
+   * Whether the clocks, queues and to-do lists in zones' top rows are folded, so the rows stay short. Off by default.
+   * Turning it on folds those open in a row, once, and one an agent adds to a row then starts folded; one the user opens
+   * stays open until they fold it. Turning it off unfolds nothing.
+   */
+  foldRowCards: boolean;
+  /**
    * Whether web tabs share one session kept on disk, so their logins, cookies and storage outlast closing the tab and
    * restarting the app, as a browser's do. On by default. Off, each web tab opened afterwards is private: its own session,
    * in memory, forgotten as it closes.
@@ -2277,6 +2275,227 @@ export type NotificationSettings = Pick<DaemonSettings, 'needsYouShows' | 'notif
 
 /** The notification settings until they are changed: explicit requests only, notified, but not while the app is in front; alerts with banners. */
 export const NOTIFICATION_DEFAULTS: NotificationSettings = { needsYouShows: 'explicit', notifications: true, notifyInFront: false, alertBanners: true };
+
+/** An OS notification about one agent. Clicking it opens that agent. */
+export interface AgentNotification {
+  sessionId: string;
+  /** Why the agent is in the needs-you inbox; or what asks nothing: its alert that something is `done`, that it is `stuck`, or that a pull request of its `merged`. */
+  kind: NeedsYouKind | 'done' | 'stuck' | 'merged';
+  /** The agent's name. */
+  name: string;
+  /** Its board's name, when the user has several and it isn't the one they last opened: the title leads with it. */
+  board?: string;
+  title: string;
+  body: string;
+  /** For a question, which it is and the answers it offers, so a banner can list them. */
+  ask?: { askId: string; question: string; options: string[] };
+  /** For a permission prompt, its tool's name: all that a channel outside this Mac may say of what it asks to do. */
+  tool?: string;
+  /** For a merged pull request, its address. */
+  url?: string;
+}
+
+/** A notification about an intake flow with a step that is stuck. Clicking it opens the flow's board. */
+export interface FlowNotification {
+  flowId: string;
+  /** The flow board it is on. */
+  boardId: string;
+  /** That board's name, when the title leads with it (`AgentNotification.board`). */
+  board?: string;
+  title: string;
+  body: string;
+}
+
+/** A notification about where notifications go, not about an agent: a channel added, changed or stopped. The app makes the first two itself. */
+export interface ChannelNotification {
+  title: string;
+  body: string;
+  /** The channel it is about, for a click to open it in Settings. No channel but the banners is sent it. */
+  channelId?: string;
+}
+
+/**
+ * What the daemon can tell the user of: an agent asking for them (`needs-you`), one saying that a task is done
+ * (`finished`), an agent or a flow step that stopped moving (`stuck`), and an agent's pull request merging (`merged`).
+ */
+export const NOTICE_EVENTS = ['needs-you', 'finished', 'stuck', 'merged'] as const;
+export type NoticeEvent = (typeof NOTICE_EVENTS)[number];
+
+/** Any of the notifications: an agent's has a `sessionId`, a flow's a `flowId`, and a channel's neither. */
+export type AnyNotification = AgentNotification | FlowNotification | ChannelNotification;
+
+/** What it tells them of the channels themselves: that one stopped sending. No route turns it off. */
+export type ChannelNews = 'channel-stopped';
+
+/** The channel of this Mac's own banners, which the app draws: always there. */
+export const BANNERS_CHANNEL = 'banners';
+
+/** Ends the message that refuses a channel's address only for want of its `ownNetwork`. The app offers the tick on it. */
+export const UNLESS_OWN_NETWORK = 'unless it is on your own network';
+
+export const QUIET_DAYS = ['every-day', 'weekdays', 'weekends'] as const;
+export type QuietDays = (typeof QUIET_DAYS)[number];
+
+/**
+ * When notifications wait: from one time of day to another ("22:00", local time), over midnight if `until` is the
+ * earlier. `days` are the days they start on, so a weekday night lasts into Saturday morning.
+ */
+export interface QuietHours {
+  on: boolean;
+  from: string;
+  until: string;
+  days: QuietDays;
+}
+
+/**
+ * Why a channel couldn't send, from a fixed list: never what a server or the network said. `refused` is its token or
+ * password, `not-found` the address, `not-accepted` the message itself, `redirected` an answer that sends it elsewhere,
+ * which is never followed, `address-not-allowed` an address the daemon sends nothing to, and `no-secret` a keychain
+ * that didn't give, or no longer has, what the channel sends with.
+ */
+export const NOTICE_REASONS = [
+  'no-connection',
+  'timed-out',
+  'server-error',
+  'too-many-requests',
+  'refused',
+  'not-found',
+  'not-accepted',
+  'redirected',
+  'address-not-allowed',
+  'no-secret',
+  'failed',
+] as const;
+export type NoticeReason = (typeof NOTICE_REASONS)[number];
+
+/** `ok`; `trying`, its last send failed and the daemon tries again by itself; or `refused`, stopped until the user acts. */
+export type NoticeChannelState = 'ok' | 'trying' | 'refused';
+
+/** A notification that waits to be sent. */
+export interface WaitingNotice {
+  id: string;
+  event: NoticeEvent | ChannelNews;
+  title: string;
+  /** When what it tells of happened. */
+  at: string;
+  /** The end of the quiet hours it waits for; null when it only waits its turn. */
+  heldUntil: string | null;
+}
+
+/** What an ntfy channel is set to that is no secret. */
+export interface NtfySettings {
+  /** The server's address, without the topic: `https://ntfy.sh`. */
+  server: string;
+  /** The user ticked that it is on their own network. */
+  ownNetwork: boolean;
+  /** Whether it has an access token; what that is, nothing says. */
+  tokenSaved: boolean;
+}
+
+/** What a webhook's body is written for. */
+export const WEBHOOK_FORMATS = ['slack', 'discord', 'json'] as const;
+export type WebhookFormat = (typeof WEBHOOK_FORMATS)[number];
+
+/** What a webhook channel is set to that is no secret. Its address is one, host and all, so nothing gives it back. */
+export interface WebhookSettings {
+  sends: WebhookFormat;
+  /** The user ticked that it is on their own network. */
+  ownNetwork: boolean;
+}
+
+/** Somewhere notifications go. */
+export interface NoticeChannel {
+  id: string;
+  kind: 'banners' | 'ntfy' | 'webhook';
+  name: string;
+  /** For an ntfy channel. Its topic is as secret as a token, so it is only in the answer of `notices.get`, once the keychain gave it. */
+  ntfy?: NtfySettings & { topic?: string };
+  /** For a webhook channel. */
+  webhook?: WebhookSettings;
+  /** Another at random after each change of it, so that one of its secrets shows too, without saying what they are. None for the banners. */
+  revision?: string;
+  state: NoticeChannelState;
+  /** Why its last send failed; null while `ok`. */
+  reason: NoticeReason | null;
+  lastSentAt: string | null;
+  /** When it is next tried, while `trying`. */
+  nextTryAt: string | null;
+  /** What waits for it, oldest first. */
+  waiting: WaitingNotice[];
+}
+
+/**
+ * A banner for the app to draw, sent only to a connection that asked for them (`notices.get`). The app still keeps one
+ * back while it is in front (`notifyInFront`).
+ */
+export interface NoticeShowEvent {
+  type: 'notice.show';
+  /** Its own for good: one that comes twice is the same notification. */
+  id: string;
+  notification: AnyNotification;
+}
+
+/** The notifications' channels, routes or what waits changed. */
+export interface NoticesUpdatedEvent {
+  type: 'notices.updated';
+  notices: NoticesView;
+}
+
+/** Where one event's notifications go, and whether they wait for quiet hours to end. */
+export interface NoticeRoute {
+  event: NoticeEvent;
+  /** Channel ids; empty for nowhere. */
+  channels: string[];
+  inQuietHours: 'send' | 'wait';
+}
+
+/** The notifications the daemon can send, where each goes, and what waits. */
+export interface NoticesView {
+  events: NoticeRoute[];
+  channels: NoticeChannel[];
+  quietHours: QuietHours;
+}
+
+/** What the user typed for a new ntfy channel. */
+export interface NewNtfyChannel {
+  kind: 'ntfy';
+  /** "ntfy" without one. */
+  name?: string;
+  server: string;
+  topic: string;
+  token?: string;
+  ownNetwork?: boolean;
+}
+
+/** What the user typed for a new webhook channel. */
+export interface NewWebhookChannel {
+  kind: 'webhook';
+  /** "Webhook" without one. */
+  name?: string;
+  /** The whole address, path and all. */
+  url: string;
+  sends: WebhookFormat;
+  ownNetwork?: boolean;
+}
+
+export type NewNoticeChannel = NewNtfyChannel | NewWebhookChannel;
+
+/**
+ * A change to a channel: what is left out stays as saved. `server`, `topic` and `token` are ntfy's: a null `token` takes
+ * it away, and another server needs both again. `url` and `sends` are a webhook's.
+ */
+export interface NoticeChannelChange {
+  name?: string;
+  server?: string;
+  topic?: string;
+  token?: string | null;
+  url?: string;
+  sends?: WebhookFormat;
+  ownNetwork?: boolean;
+}
+
+/** How a test went: `reason` is why it wasn't sent. */
+export type NoticeTestResult = { sent: true } | { sent: false; reason: NoticeReason };
 
 /** What an edge would carry if its `from` agent handed off now: its name (`plan.md`) and text, or why it can't. */
 export type FlowPayloadPreview = { name: string; text: string; bytes: number } | { name: string; problem: string };
@@ -2533,8 +2752,8 @@ export type SessionState = (typeof SESSION_STATES)[number];
  * its hooks say, until every delivery has landed.
  * `starting` is a live agent started with a first prompt whose session has sent no hook yet: its turn has not begun, so
  * it is neither `idle` (it would take a message) nor mid-turn. `on-command` is a live agent at its prompt, asking
- * nothing, while a command it left running in the background still runs (`Agent.commands`): its work goes on, so it
- * neither looks finished nor waits for you. `hibernated` is an ended agent someone paused (`Agent.hibernated`) to free
+ * nothing, while a command or a workflow it left running in the background still runs (`Agent.commands`,
+ * `Agent.workflows`): its work goes on, so it neither looks finished nor waits for you. `hibernated` is an ended agent someone paused (`Agent.hibernated`) to free
  * what its harness held, until it is woken: by `agent.resume`, a message, a hand-off or a scheduled run, each of which
  * carries on its conversation. It wins over `scheduled` and `stopped-by-restart`.
  */
@@ -2565,24 +2784,29 @@ export function isWaitingOnYou(agent: Pick<Agent, 'state' | 'ask' | 'removeAsk' 
   return agent.state === 'needs-permission' || agent.permissions.length > 0 || waitsOnUser(agent) || asksToRemove(agent) || planPending(agent);
 }
 
-/** Whether a command the agent left in the background still runs: `on-command`, or beside a turn that failed or ended on a question. */
-export function runsCommand(agent: Pick<Agent, 'state' | 'commands'>): boolean {
-  return agent.state === 'on-command' || agent.commands.length > 0;
+/**
+ * What the agent left in the background still runs, as a reason not to end it, or undefined: a command or a workflow,
+ * while it is `on-command`, or beside a turn that failed or ended on a question.
+ */
+export function backgroundRefusal(agent: Pick<Agent, 'state' | 'commands' | 'workflows'>): string | undefined {
+  // A record from an older daemon has no workflows at all.
+  const workflows = (agent.workflows as Agent['workflows'] | undefined)?.length ?? 0;
+  if (agent.commands.length > 0 || (agent.state === 'on-command' && workflows === 0)) return 'a command it left running still runs';
+  return workflows > 0 ? 'a workflow it launched still runs' : undefined;
 }
 
 /**
  * Why the agent can't be paused (hibernated) now, or undefined if it can: only a live agent between turns, asking the
  * user nothing, pauses. The daemon checks its prompt too (the user typing there, a message never sent).
  */
-export function pauseRefusal(agent: Pick<Agent, 'endedAt' | 'state' | 'ask' | 'removeAsk' | 'plan' | 'permissions' | 'commands'>): string | undefined {
+export function pauseRefusal(agent: Pick<Agent, 'endedAt' | 'state' | 'ask' | 'removeAsk' | 'plan' | 'permissions' | 'commands' | 'workflows'>): string | undefined {
   if (agent.state === 'hibernated') return 'it is already paused';
   if (agent.endedAt !== null) return 'it has ended';
   if (isWaitingOnYou(agent)) return 'it is waiting on you';
   if (agent.state === 'rate-limited') return 'it is rate-limited';
-  // A pause would end the command with its session.
-  if (runsCommand(agent)) return 'a command it left running still runs';
-  if (!PAUSABLE_STATES.has(agent.state)) return 'it is mid-turn: finish its turn first';
-  return undefined;
+  if (!PAUSABLE_STATES.has(agent.state) && agent.state !== 'on-command') return 'it is mid-turn: finish its turn first';
+  // A pause would end it with its session.
+  return backgroundRefusal(agent);
 }
 
 /** States an agent is mid-turn in, which `agent.interrupt` accepts; as does an agent waiting on the user mid-call (`isMidTurn`). */
@@ -3040,6 +3264,11 @@ export interface Agent {
   commands: BackgroundCommand[];
   /** The shells a Claude agent left running, oldest first, while it works too; empty for Codex. They say nothing of its state. */
   shells: AgentShell[];
+  /**
+   * The workflows a Claude agent runs in the background, oldest first, while it works too; empty for Codex. At its prompt
+   * with one running it is `on-command`, as with a command.
+   */
+  workflows: AgentWorkflow[];
   /**
    * What it last said to the user, the context for answering it: its final message from the turn it last finished
    * (`Stop`), or the message of a mid-turn request for input. Null before then, and from each new prompt until then.
@@ -3797,7 +4026,8 @@ export interface PermissionPrompt {
   untilAnswered?: true;
   /**
    * What an allow for the session would grant, in words ("npm run:*", "all edits"): the rule the harness suggested with
-   * the request (Claude does). Null where it suggested none, or none that can be worded; then it can't be offered.
+   * the request (Claude does), or the files of an edit Codex's own prompt offers not to ask about again. Null where
+   * there is neither, or none that can be worded; then it can't be offered.
    */
   sessionGrant: string | null;
   /**
@@ -3876,7 +4106,8 @@ export function permissionPrompt(agent: Pick<Agent, 'permissions'>): PermissionP
 
 /**
  * The user's answer to a permission prompt. A deny's `message` tells the agent why. An allow with `scope: 'session'`
- * also grants what the harness suggested for the rest of the session; only for a prompt with a `sessionGrant`.
+ * also grants the prompt's `sessionGrant` for the rest of the session; only for a prompt with one. For a Codex edit that is
+ * picked in Codex's own prompt, so the call answers once it shows, or fails, nothing typed, if it doesn't.
  */
 export interface PermissionDecision {
   behavior: 'allow' | 'deny';
@@ -4226,8 +4457,10 @@ export const MAX_STEP_TEXT = 500;
 /** The least choices a pick-one, pick-any or put-in-order question offers. */
 export const MIN_STEP_CHOICES = 2;
 
-/** Who does a step, made a set or answers its questions: the user, or an agent, by its session and its name then. */
-export type StepsWho = { kind: 'user' } | { kind: 'agent'; sessionId: string; name: string };
+/** Who did something, or is to do it: the user, or an agent, by its session and its name then. */
+export type Who = { kind: 'user' } | { kind: 'agent'; sessionId: string; name: string };
+/** Who does a step, made a set or answers its questions. */
+export type StepsWho = Who;
 
 /**
  * An answer to a question step, by its kind: `one` the index of the choice picked, `any` those picked (none is an
@@ -4633,6 +4866,19 @@ export interface BackgroundCommand {
   startedAt: string;
 }
 
+/**
+ * A workflow a Claude agent runs in the background, known from its launch until Claude says it ended or the agent's
+ * process goes, while the agent works too. What it is at comes from `agent.workflow`.
+ */
+export interface AgentWorkflow {
+  /** The tool call that launched it, whose badge it is in the chat; null when the hook named none. */
+  toolUseId: string | null;
+  /** As its script names it. */
+  name: string;
+  /** When it was launched. */
+  startedAt: string;
+}
+
 /** A shell a Claude agent left running, known while the agent works too. Not what makes it `on-command`: see `commands`. */
 export interface AgentShell {
   /** The tool call that started it, whose badge it is in the chat; null when the hook named none. */
@@ -4697,9 +4943,17 @@ export type ChatEntry = (
   | { kind: 'tool-call'; id: string; name: string; input: unknown }
   /**
    * `agentId` names the subagent a Claude Agent call ran, whose own transcript `agent.subagentTranscript` reads.
-   * `background` is there when the call left its shell running, by Claude's id for it.
+   * `background` is there when the call left its shell running, by Claude's id for it; `workflow`, when it launched one.
    */
-  | { kind: 'tool-result'; id: string; output: string; isError: boolean; agentId?: string; background?: { taskId: string } }
+  | {
+      kind: 'tool-result';
+      id: string;
+      output: string;
+      isError: boolean;
+      agentId?: string;
+      background?: { taskId: string };
+      workflow?: { taskId: string; name: string };
+    }
   /** A message between Codex agents: a task handed to a subagent (its text is encrypted, so empty) or its answer. */
   | { kind: 'subagent-message'; from: string; to: string; text: string }
   /**
@@ -4709,9 +4963,10 @@ export type ChatEntry = (
   | { kind: 'notice'; text: string; forToolUse?: true }
   /**
    * A background task's report reached the model, a prompt the user didn't type and the chat doesn't show: it can start a
-   * turn, or come in the middle of one. `shell` is there when it says how a shell the agent left running ended.
+   * turn, or come in the middle of one. `shell` is there when it says how a shell the agent left running ended,
+   * `workflow` when it says how a workflow did.
    */
-  | { kind: 'notified'; shell?: ShellEnd }
+  | { kind: 'notified'; shell?: ShellEnd; workflow?: WorkflowEnd }
   /** The turn ended, after `ms`, from its prompt to its last reply, as Claude counts it. */
   | { kind: 'turn-ended'; ms: number }
 ) & {
@@ -4726,6 +4981,21 @@ export interface ShellEnd {
   outcome: 'finished' | 'failed' | 'stopped';
   /** What its command exited with, when the notice says. */
   exitCode?: number;
+}
+
+/** How a workflow a Claude agent ran ended, as Claude's notice of it says, with the counts that notice gives. */
+export interface WorkflowEnd {
+  /** The tool call that launched it. */
+  toolUseId: string;
+  /** `ended` when Claude says it in a word the daemon doesn't know. */
+  outcome: 'finished' | 'failed' | 'stopped' | 'ended';
+  /** How many agents it ran, and how many of them failed. */
+  agents?: number;
+  failed?: number;
+  /** The tokens its agents used. */
+  tokens?: number;
+  /** How long it ran. */
+  ms?: number;
 }
 
 /**
@@ -4755,6 +5025,36 @@ export interface TranscriptChunk {
  * its output file, `unreadable` when the daemon knows no file for the call, or won't open the one it names.
  */
 export type ShellOutput = { status: 'ok'; lines: string[] } | { status: 'gone' } | { status: 'unreadable' };
+
+/** One phase of a workflow's run, and how many of its agents stand how: none of any for one not reached. */
+export interface WorkflowPhase {
+  title: string;
+  /** None once the workflow has ended, as `Agent.workflows` has it: up to about a second after the transcript does. */
+  running: number;
+  done: number;
+  /** Those with no result though the workflow has ended: they failed or were cut off. None while it runs. */
+  unfinished: number;
+}
+
+/** One agent of a workflow's run. */
+export interface WorkflowAgent {
+  /** What the workflow's script calls it. */
+  label: string;
+  /** Whether it has given its result yet. One that never did, in a run that is over, failed or was cut off. */
+  done: boolean;
+  /** When it started, for one still running; null when its own record doesn't say. */
+  startedAt: string | null;
+  /** Its latest tool call, for one still running, its arguments cut short; null before its first, or when it can't be read. */
+  call: { name: string; input: Record<string, string> } | null;
+}
+
+/**
+ * What `agent.workflow` read of a workflow's run, from Claude's own record of it: its phases in order, those its script
+ * plans first, and its agents as they started: at most 500, the running ones before the rest, though its phases count
+ * them all. How many agents it will run, and whether a planned phase will, nobody knows. `unreadable` when there is no
+ * such run, or its record isn't one the daemon can read or will open.
+ */
+export type WorkflowRun = { status: 'ok'; phases: WorkflowPhase[]; agents: WorkflowAgent[] } | { status: 'unreadable' };
 
 /** One message of an agent's conversation that a chat search matched: the words around the match, not the message. */
 export interface ChatSearchHit {
@@ -4800,7 +5100,7 @@ export interface ExternalSession {
    * again once the zone it was put in is removed. A tile in a zone that has no place yet is slotted by the board.
    */
   position: TilePosition | null;
-  /** The worker's issue and role from its status file, else its worktree's (or folder's) name. */
+  /** Its worktree's (or folder's) name. */
   name: string;
   /** The folder it started in. */
   cwd: string;
@@ -4811,11 +5111,6 @@ export interface ExternalSession {
   /** Its first prompt, if a hook has shown it. */
   description: string;
   state: SessionState;
-  /**
-   * Its worktree's status file (`.agent-board/status.json`), or null if there is none, or the file names another
-   * session (`session_id`): several sessions may share a worktree, and only the one writing the file is its worker.
-   */
-  status: StatusFile | null;
   createdAt: string;
   /** When its last hook arrived. */
   lastEventAt: string;
@@ -6017,22 +6312,6 @@ export interface OrchestratorReadResult {
 /** Longest name a user can give an agent tile, a shell tile or a shell pane. */
 export const MAX_NAME_LENGTH = 60;
 
-/** A status file (`.agent-board/status.json`, written by a worker's hooks): the contract with its supervisor. */
-export interface StatusFile {
-  /** As the worker reports it: `running`, `waiting`, `done`, `blocked`, `failed`…; not an `AgentState`. */
-  state: string;
-  summary: string;
-  issue: string | null;
-  role: string | null;
-  /** The handover doc and review doc paths it named, relative to its worktree or absolute. */
-  handover: string | null;
-  reviewDoc: string | null;
-  updatedAt: string | null;
-  /** The session whose hooks write it, and that session's harness, when the file says. */
-  sessionId: string | null;
-  harness: string | null;
-}
-
 /** Whether the opt-in global hooks that report external sessions are installed, per harness. */
 export interface ExternalHooksStatus {
   /** Installed for every harness. */
@@ -6434,8 +6713,8 @@ export const MAX_ASSUMPTION_LENGTH = 300;
 /** The longest description of a crew the user may give a drafter. */
 export const MAX_CREW_DESCRIPTION_LENGTH = 4000;
 
-/** One thing a drafter assumed that the user didn't say, in a line, and the id of what in the prefab it is about (a member, input or loop gate), if one. */
-export interface PrefabAssumption {
+/** One thing a drafter assumed that the user didn't say, in a line, and the id of what in the prefab or flow it is about (a member, input or loop gate; a step or source), if one. */
+export interface Assumption {
   text: string;
   about: string | null;
 }
@@ -6447,7 +6726,7 @@ export interface PrefabAssumption {
 export interface PrefabDraft {
   id: string;
   prefab: CrewPrefab;
-  assumptions: PrefabAssumption[];
+  assumptions: Assumption[];
   /** Who drafted it: its tile and its name then. */
   drafter: { tileId: string; name: string };
   /** Whether opening it closes its drafter: an agent started only to draft (`prefabDraft.describe`). */
@@ -6841,6 +7120,22 @@ export type IntakeSourceKind = (typeof INTAKE_SOURCE_KINDS)[number];
 export const INTAKE_DECIDER_KINDS = ['rule', 'function', 'quickAgent', 'router'] as const;
 export type IntakeDeciderKind = (typeof INTAKE_DECIDER_KINDS)[number];
 
+/** The ways a rule tests a field, in the order its sheet lists them. Every comparison ignores case. */
+export const INTAKE_RULE_TESTS = ['is', 'isAnyOf', 'has', 'hasAnyOf', 'matches', 'endsWith', 'exists'] as const;
+export type IntakeRuleTest = (typeof INTAKE_RULE_TESTS)[number];
+
+/**
+ * One test of one field: `field` is `title`, `body`, `from`, `link`, `text` (title and body), `source` (the kind of
+ * source it came from) or a path into the item's fields (`labels`, `monitor.name`). `value` is one text or a list;
+ * `matches` takes a pattern where `*` stands for any run of characters. `not` turns the answer round.
+ */
+export interface IntakeFieldTest {
+  field: string;
+  test: IntakeRuleTest;
+  value?: string | string[];
+  not?: boolean;
+}
+
 /** The Claude models a quick agent step may ask: the same few a flow drafter runs on. */
 export const QUICK_AGENT_MODELS: readonly QuickAgentModel[] = [...FLOW_DRAFTER_MODELS];
 export type QuickAgentModel = FlowDrafterModel;
@@ -6953,9 +7248,6 @@ export interface IntakeGraph {
   nodes: IntakeNode[];
 }
 
-/** Who changed a flow: the user, or an agent. */
-export type IntakeWho = { kind: 'user' } | { kind: 'agent'; sessionId: string; name: string };
-
 /** Where a node or source sits on its flow board, in board units. */
 export interface IntakePlace {
   x: number;
@@ -6980,7 +7272,7 @@ export interface IntakeFlow {
   createdAt: string;
   updatedAt: string;
   /** Who saved this version, and when. */
-  savedBy: IntakeWho;
+  savedBy: Who;
   savedAt: string;
   /** Set while the flow is a draft an agent made for the user: it runs nothing and takes no items until kept. */
   draft: IntakeDraft | null;
@@ -6997,15 +7289,9 @@ export interface IntakeLoose {
   places: Record<string, IntakePlace>;
 }
 
-/** One thing a drafter chose that the user didn't say, numbered by its place, and the step or source it is about, by id. */
-export interface IntakeAssumption {
-  text: string;
-  about: string | null;
-}
-
 /** What makes a flow a draft (`board.draftIntake`): who drafted it from the user's words, and what it assumed. */
 export interface IntakeDraft {
-  assumptions: IntakeAssumption[];
+  assumptions: Assumption[];
   /** Who drafted it: its tile and its name then. */
   drafter: { tileId: string; name: string };
   /** Whether keeping or discarding it closes its drafter: an agent started only to draft it (`intake.describe`). */
@@ -7112,7 +7398,7 @@ export interface IntakeProposal {
   graph: IntakeGraph;
   /** The agent's line on what the change does. */
   why: string;
-  by: IntakeWho;
+  by: Who;
   replay: IntakeReplay;
   createdAt: string;
 }
@@ -7132,8 +7418,8 @@ export interface IntakeItemInput {
  * Waiting its turn in its flow, running through its steps, ended as routed, held or dropped, or stuck: its step's
  * destination (a zone, a queue, an agent) is gone, so it waits where it was sent from until the flow is saved again.
  */
-export type IntakeItemStatus = 'waiting' | 'running' | 'stuck' | 'routed' | 'held' | 'dropped';
-export const INTAKE_ITEM_STATUSES: readonly IntakeItemStatus[] = ['waiting', 'running', 'stuck', 'routed', 'held', 'dropped'];
+export const INTAKE_ITEM_STATUSES = ['waiting', 'running', 'stuck', 'routed', 'held', 'dropped'] as const;
+export type IntakeItemStatus = (typeof INTAKE_ITEM_STATUSES)[number];
 
 /** An item as the flow's log lists it: no body or fields (`intake.trail` has them). */
 export interface IntakeItemSummary {
@@ -7332,7 +7618,7 @@ export interface IntakeLogLine {
   id: number;
   at: string;
   kind: IntakeLogKind;
-  by: IntakeWho | null;
+  by: Who | null;
   detail: string;
 }
 
@@ -7566,8 +7852,17 @@ export interface DaemonMethods {
   /**
    * Ends every pane's session and removes the tile, with its tabs, or the tab. Fails with `invalidParams` for the agent's
    * own tab.
+   *
+   * With `undoable`, a shell with no pane running, in it or its tabs, leaves the board at once and is removed once
+   * `TILE_DELETE_UNDO_MS` has gone, unless `tile.undoDelete` puts it back first; the result is null for any other,
+   * which went at once.
    */
-  'shell.delete': { params: { shellId: string }; result: null };
+  'shell.delete': { params: { shellId: string; undoable?: boolean }; result: HeldDelete | null };
+  /**
+   * Puts back the agent or shell an undoable delete holds, with its tabs and what else went with it, where they were.
+   * Fails with `invalidParams` once it is gone.
+   */
+  'tile.undoDelete': { params: { undo: string }; result: null };
   /**
    * Moves the shell, all its panes, to `to`: into the owner's tabs, after its others (at `order`, as an
    * undo puts one back, if given), or onto the board as a shell tile. Its processes, their output and folders are
@@ -7821,8 +8116,6 @@ export interface DaemonMethods {
    * daemon doesn't know (it restarted since) is told over all the same.
    */
   'agent.dismissStart': { params: { sessionId: string }; result: null };
-  /** The name an agent started now with no task would get, the lowest free `new-agent-N`, for a picker to show. */
-  'agent.nextName': { params: undefined; result: { name: string } };
   /** Every agent, running or ended, oldest first, with its current state. */
   'agent.list': { params: undefined; result: Agent[] };
   /** Re-reads the branch of every live agent's worktree, so the next `agent.list` shows renames and checkouts. */
@@ -7834,8 +8127,14 @@ export interface DaemonMethods {
    * `force`: before any agent goes, and once more just before the agent itself goes. With `keepWorktree` it leaves every
    * worktree and branch as they are (and so never stops short for unsaved work). Its huddle's whiteboards that are only
    * its tabs go on the board, but for `dropWhiteboards`, by id, which are left in no place once the agent has gone.
+   *
+   * With `undoable`, an ended agent that owns no worktree, with nothing running that goes with it, leaves the board at
+   * once and is removed once `TILE_DELETE_UNDO_MS` has gone, unless `tile.undoDelete` puts it back first; unsaved work
+   * refuses it at once, as ever. While the shell that its pane, or that of an agent going with it, dropped into runs
+   * something, it fails with `AGENT_ERROR.shellBusy`, saying whose and what, with nothing changed: ask the user, then
+   * delete without `undoable`. The result is null for any other, which went at once.
    */
-  'agent.delete': { params: SessionRef & { force?: boolean; keepWorktree?: boolean; dropWhiteboards?: string[] }; result: null };
+  'agent.delete': { params: SessionRef & { force?: boolean; keepWorktree?: boolean; dropWhiteboards?: string[]; undoable?: boolean }; result: HeldDelete | null };
   /**
    * Sends `text` to the agent as the user's next message and submits it. One line is typed at its prompt; text of
    * several lines, or one line with `paste` (the composer sets it for a pasted image's path, as a dropped file is
@@ -7865,6 +8164,11 @@ export interface DaemonMethods {
    * unknown agent.
    */
   'agent.shellOutput': { params: SessionRef & { toolUseId: string }; result: ShellOutput };
+  /**
+   * The phases and agents of the workflow the agent's Claude call `toolUseId` launched, while it runs or since. Fails
+   * with `invalidParams` for an unknown agent.
+   */
+  'agent.workflow': { params: SessionRef & { toolUseId: string }; result: WorkflowRun };
   /**
    * Interrupts the agent's turn, as Ctrl-C in its terminal would, and resolves with it `idle` at its prompt, its
    * permission prompts released. Fails with `invalidParams` for an unknown or ended agent, or one with no turn under
@@ -8698,8 +9002,8 @@ export interface DaemonMethods {
    * its tile line becomes `RESTING_PREFIX` and the line, and as its turn ends it is paused as `agent.pause` pauses it,
    * by itself, so anything that wakes a paused agent wakes it. With `DaemonSettings.agentsRest` off, only the line is
    * set (`pauses` false). Refuses, setting nothing, while the user's answer is pending (a permission prompt, a
-   * question, a plan or its needs-you flag), while a command it started in the background runs, or while a message
-   * waits at its prompt; the error's `reason` says which. Fails with `invalidParams` for a caller that isn't a live
+   * question, a plan or its needs-you flag), while a command or a workflow it started in the background runs, or
+   * while a message waits at its prompt; the error's `reason` says which. Fails with `invalidParams` for a caller that isn't a live
    * agent's own session.
    */
   'board.rest': { params: { token: string; line: string }; result: RestResult };
@@ -9128,6 +9432,30 @@ export interface DaemonMethods {
   'worktree.usage': { params: undefined; result: WorktreeUsage };
   /** Changes the settings given. Keeping only paths drops the copies held now. */
   'settings.set': { params: SettingsChange; result: DaemonSettings };
+  /**
+   * Where notifications go and what waits. With `banners`, the calling connection draws this Mac's banners from now on:
+   * it is sent `notice.show` for the events that go to them. Asking again changes nothing.
+   */
+  'notices.get': { params: { banners?: 'by-switch' } | undefined; result: NoticesView };
+  /** Where an event goes, by channel id, and whether it waits for quiet hours to end: only what is given changes. */
+  'notices.setEvent': { params: { event: NoticeEvent; channels?: string[]; inQuietHours?: NoticeRoute['inQuietHours'] }; result: NoticesView };
+  /** Sets quiet hours: only what is given changes. What waits goes out as they end, or as they are turned off. */
+  'notices.setQuietHours': { params: Partial<QuietHours>; result: NoticesView };
+  /** Tries a channel again now, one that was refused too. Fails with `invalidParams` for an unknown channel. */
+  'notices.retry': { params: { channelId: string }; result: NoticesView };
+  /** Drops everything that waits for a channel, or the one with `id`. Fails with `invalidParams` for an unknown channel. */
+  'notices.drop': { params: { channelId: string; id?: string }; result: NoticesView };
+  /** Adds a channel, and sends it the `events`, all at once. The user is told of it by a banner whatever their settings. */
+  'notices.addChannel': { params: { channel: NewNoticeChannel; events: NoticeEvent[] }; result: NoticesView };
+  /**
+   * Changes a channel, which the user is told of too. `events` says of each event it names whether the channel is sent it,
+   * saved with the rest or not at all: no other event, channel or switch changes, as they can with `notices.setEvent`.
+   */
+  'notices.updateChannel': { params: { channelId: string; events?: Partial<Record<NoticeEvent, boolean>> } & NoticeChannelChange; result: NoticesView };
+  /** Removes a channel with its secret, what waits for it, and its place in every event. */
+  'notices.removeChannel': { params: { channelId: string }; result: NoticesView };
+  /** Sends a few fixed words, to try what is typed (`channel`), or a saved channel with what is typed over it. Nothing is saved. */
+  'notices.test': { params: { channel: NewNoticeChannel } | ({ channelId: string } & NoticeChannelChange); result: NoticeTestResult };
   /** The newest plan usage reading. */
   'usage.get': { params: { token?: string } | undefined; result: UsageReading };
   /**
@@ -9374,7 +9702,7 @@ export const AGENT_ERROR = {
   projectCodexConfig: -32011,
   /** The permission prompt was settled elsewhere or timed out; the agent's terminal may still ask. */
   permissionGone: -32012,
-  /** The shell an ended agent's pane dropped into is running something; ask the user, then retry with `force`. */
+  /** The shell an ended agent's pane dropped into is running something; ask the user, then retry with `force` (a delete: without `undoable`). */
   shellBusy: -32013,
   /** The external session may still be running in another terminal; ask the user, then retry with `force`. */
   liveElsewhere: -32014,
@@ -9780,11 +10108,6 @@ export interface SimulatorDevice {
    * not reach it. Read only, never repaired. Null when unknown: not booted, or a runtime that doesn't say.
    */
   deviceHub: boolean | null;
-  /**
-   * Whether this daemon booted it (and it hasn't been shut down since): false for one booted by Xcode, a script or
-   * another app, which a tile may want to leave running.
-   */
-  bootedHere: boolean;
   /** The agent that drove it last since it came on, as far as the daemon saw since it started; an older daemon doesn't say. */
   lastDriver?: SimulatorDriver;
 }
@@ -9832,7 +10155,7 @@ export interface OrchestratorActivityEvent {
   entry: OrchestratorActivity;
 }
 
-/** Sent to every client when an external session first reports, or changes: its state, status file or end. */
+/** Sent to every client when an external session first reports, or changes: its state or end. */
 export interface ExternalUpdatedEvent {
   type: 'external.updated';
   session: ExternalSession;
@@ -10099,6 +10422,16 @@ export interface ShellRemovedEvent {
   boardId: string;
 }
 
+/**
+ * An undoable delete (`agent.delete`, `shell.delete`) was refused once its time was up: the agent or shell `id` is back
+ * on the board, as its update just before this one said, and `reason` is why.
+ */
+export interface TileDeleteRefusedEvent {
+  type: 'tile.deleteRefused';
+  id: string;
+  name: string;
+  reason: string;
+}
 
 /**
  * The tiles `ids` were moved by the board's own layout (an agent's arrange): their overlaps and put-down marks are gone
@@ -10116,6 +10449,8 @@ export interface BoardsChangedEvent {
 }
 
 export type DaemonEvent =
+  | NoticeShowEvent
+  | NoticesUpdatedEvent
   | BoardsChangedEvent
   | ZoneUpdatedEvent
   | ZoneRemovedEvent
@@ -10136,6 +10471,7 @@ export type DaemonEvent =
   | GateUpdatedEvent
   | ShellUpdatedEvent
   | ShellRemovedEvent
+  | TileDeleteRefusedEvent
   | WindowLayoutEvent
   | ExternalUpdatedEvent
   | ExternalRemovedEvent

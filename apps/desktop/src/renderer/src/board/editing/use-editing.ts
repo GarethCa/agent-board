@@ -303,10 +303,7 @@ export function useEditing(options: EditingOptions) {
       if (step !== undefined) run(() => history[step]());
       else if (pressed('edit.selectAll', event)) run(selectAll);
       else if (pressed('edit.duplicate', event)) run(duplicate);
-      // While a session window is open it wins ⌘[ and ⌘] (it takes them in capture, for its previous and next session).
-      else if (pressed('edit.forward', event)) run(() => restack('forward'));
       else if (pressed('edit.front', event)) run(() => restack('front'));
-      else if (pressed('edit.backward', event)) run(() => restack('backward'));
       else if (pressed('edit.back', event)) run(() => restack('back'));
       else if (pressed('edit.resetRotation', event) && selection().items.some((node) => node.data.item.rotation !== 0)) run(resetRotation);
     };
@@ -314,8 +311,8 @@ export function useEditing(options: EditingOptions) {
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [options.loaded, optionsRef, selectAll, duplicate, restack, selection, resetRotation]);
 
-  // Picked in the menu bar, Duplicate and Order run here, not as their keys: ⌘D, ⌘[ and ⌘] are a session window's keys too,
-  // and a pressed key would be taken by a session window that is stepping.
+  // Picked in the menu bar, Duplicate and Order run here, not as their keys: ⌘D is a session window's key too, and Bring
+  // Forward and Send Backward have none.
   useMenuBarKey('edit.duplicate', duplicate);
   useMenuBarKey('edit.front', () => restack('front'));
   useMenuBarKey('edit.forward', () => restack('forward'));

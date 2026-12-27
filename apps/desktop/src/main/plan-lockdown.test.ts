@@ -42,7 +42,7 @@ describe("an HTML plan's page", () => {
     }
     expect(contents.openHandler!({ url: 'https://example.com/' })).toEqual({ action: 'deny' });
     expect(blocked).toEqual(['https://example.com/', 'http://localhost:5173/', 'about:blank', 'https://example.com/']);
-    // WebRTC, which no request rule sees, gets no UDP of its own.
+    // Held to its session's proxy (offline.ts).
     expect(contents.policy).toBe('disable_non_proxied_udp');
   });
 

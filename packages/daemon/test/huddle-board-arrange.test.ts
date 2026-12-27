@@ -3,9 +3,8 @@
 // nothing on a huddle's board.
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { runBoardCommand } from '../src/board-cli.ts';
 import { arrangeHuddleBoard, HUDDLE_MEMBER_SIZE } from '../src/huddles.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo, cliAs } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
 const NOTE = { kind: 'sticky' as const, width: 200, height: 160, data: { text: 'Ask about the API', color: '#ffd966' } };
@@ -71,14 +70,6 @@ async function setUp() {
 
 type Setup = Awaited<ReturnType<typeof setUp>>;
 
-async function cli(setup: Setup, token: string, ...args: string[]) {
-  let out = '';
-  let err = '';
-  const env = { AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token };
-  const code = await runBoardCommand(args[0]!, args.slice(1), { out: (text) => (out += text), err: (text) => (err += text), env });
-  return { code, out, err };
-}
-
 /** Where everything on the main board is, and everything on the huddle's own board: what an arrange may move. */
 async function places(setup: Setup) {
   const agents = await setup.client.call('agent.list');
@@ -133,7 +124,7 @@ describe("arranging a huddle's board", () => {
     await setup.client.call('item.create', { ...NOTE, zoneId: null, huddle, x: 0, y: 0 });
     const before = await places(setup);
 
-    const run = await cli(setup, setup.builder.token, 'arrange', 'huddle');
+    const run = await cliAs(setup.daemon, setup.builder.token, 'arrange', 'huddle');
     expect(run.err).toBe('');
     expect(run.code).toBe(0);
     expect(run.out).toMatch(/^Arranged agent:\w+ chat's huddle board:/);
@@ -142,9 +133,9 @@ describe("arranging a huddle's board", () => {
     expect(after.main).toEqual(before.main);
     expect(after.huddle.agents[huddle]).toEqual({ x: -FROM_ITEMS - (CHAT.width + APART + HELPER.width), y: 0 });
 
-    const again = await cli(setup, setup.chat.token, 'arrange', `agent:${huddle}`);
+    const again = await cliAs(setup.daemon, setup.chat.token, 'arrange', `agent:${huddle}`);
     expect(again.out).toMatch(/was arranged already: nothing moved/);
-    expect((await cli(setup, setup.chat.token, 'arrange', 'huddle', '--by', 'role')).err).toMatch(/takes no --by, --layout, --auto, --place, --once or --all/);
+    expect((await cliAs(setup.daemon, setup.chat.token, 'arrange', 'huddle', '--by', 'role')).err).toMatch(/takes no --by, --layout, --auto, --place, --once or --all/);
   });
 });
 

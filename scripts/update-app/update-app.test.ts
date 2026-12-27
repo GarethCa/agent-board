@@ -208,16 +208,33 @@ describe('updateApp', () => {
     expect(calls).toEqual(UPDATE_CALLS.slice(0, 3));
   });
 
-  it('leaves the daemon running with restart off, and says the app will ask', async () => {
-    const { opts, logs } = setup({ restart: false });
-    const { machine, calls } = fakeMachine();
+  it.each([
+    [
+      'with restart off, and says the app will ask',
+      { restart: false },
+      {},
+      'Left the daemon running on the old build, with its sessions (--no-restart). The app asks to restart it before it shows the board.',
+    ],
+    [
+      'when it runs inside one of its sessions, which the restart would end with it',
+      {},
+      { insideDaemon: true },
+      'This runs inside a session of the daemon (a board shell or agent), which restarting it would end, this update with it: leaving the daemon running, as with --no-restart.',
+    ],
+    [
+      "when it can't tell whether it runs inside one of its sessions",
+      {},
+      { insideDaemon: 'unknown' as const },
+      'Could not tell whether this runs inside a session of the daemon, which restarting it would end, this update with it: leaving the daemon running, as with --no-restart.',
+    ],
+  ])('leaves the daemon running %s', async (_when, options, machineOptions, log) => {
+    const { opts, logs } = setup(options);
+    const { machine, calls } = fakeMachine(machineOptions);
 
     await updateApp(opts, machine);
 
     expect(calls).toEqual([UPDATE_CALLS[0], UPDATE_CALLS[1], UPDATE_CALLS[3]]);
-    expect(logs).toContain(
-      'Left the daemon running on the old build, with its sessions (--no-restart). The app asks to restart it before it shows the board.',
-    );
+    expect(logs).toContain(log);
   });
 
   it('says a restart cuts a turn short before it builds, while it can still be stopped', async () => {
@@ -250,29 +267,5 @@ describe('updateApp', () => {
     await expect(updateApp(opts, retry.machine)).resolves.toMatchObject({ updated: true });
     expect(retry.calls).toEqual(UPDATE_CALLS);
     expect(await updateApp(opts, fakeMachine().machine)).toMatchObject({ updated: false });
-  });
-
-  it('leaves the daemon running when it runs inside one of its sessions, which the restart would end with it', async () => {
-    const { opts, logs } = setup();
-    const { machine, calls } = fakeMachine({ insideDaemon: true });
-
-    await updateApp(opts, machine);
-
-    expect(calls).toEqual([UPDATE_CALLS[0], UPDATE_CALLS[1], UPDATE_CALLS[3]]);
-    expect(logs).toContain(
-      'This runs inside a session of the daemon (a board shell or agent), which restarting it would end, this update with it: leaving the daemon running, as with --no-restart.',
-    );
-  });
-
-  it("leaves the daemon running when it can't tell whether it runs inside one of its sessions", async () => {
-    const { opts, logs } = setup();
-    const { machine, calls } = fakeMachine({ insideDaemon: 'unknown' });
-
-    await updateApp(opts, machine);
-
-    expect(calls).not.toContain(UPDATE_CALLS[2]);
-    expect(logs).toContain(
-      'Could not tell whether this runs inside a session of the daemon, which restarting it would end, this update with it: leaving the daemon running, as with --no-restart.',
-    );
   });
 });

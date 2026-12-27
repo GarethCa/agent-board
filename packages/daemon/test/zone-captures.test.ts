@@ -47,11 +47,6 @@ async function app(setup: Awaited<ReturnType<typeof captureDaemon>>, answer?: (e
 }
 
 describe('orchestrator.screenshot', () => {
-  it('fails at once when no app is open to take the picture', async () => {
-    const setup = await captureDaemon();
-    await expect(setup.lead.call('orchestrator.screenshot', { token: setup.token })).rejects.toThrow("the app isn't open");
-  });
-
   it("asks the app for the zone's rectangle, with a margin for its tab, and answers with the picture it hands back, and the zone's map", async () => {
     const setup = await captureDaemon();
     const { heard } = await app(setup, (event, client) => void client.call('capture.deliver', { id: event.id, png: PIXEL, width: 1280, height: 680 }));

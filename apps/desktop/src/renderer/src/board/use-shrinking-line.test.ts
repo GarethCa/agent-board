@@ -6,20 +6,13 @@ import { fitLine, LINE_STEPS, type LineMeasure } from './use-shrinking-line';
 
 const tokensCss = readFileSync(join(import.meta.dirname, '..', 'tokens.css'), 'utf8');
 
-/** The tokens of one block of tokens.css: the first `:root {` is Classic's, and the Simplified design has its own. */
-const blockOf = (selector: string) => {
-  const start = tokensCss.indexOf(`${selector} {`);
-  return tokensCss.slice(start, tokensCss.indexOf('\n}', start));
-};
-const CLASSIC = blockOf(':root');
-const SIMPLIFIED = blockOf(":root[data-design='simplified']");
+const ROOT = tokensCss.slice(tokensCss.indexOf(':root {'), tokensCss.indexOf('\n}', tokensCss.indexOf(':root {')));
 
-/** A token's value under a design, through any token it names: Simplified's own, else Classic's. */
-function tokenOf(design: 'classic' | 'simplified', name: string): string {
-  const pattern = new RegExp(`${name}:\\s*([^;]+);`);
-  const value = ((design === 'simplified' ? SIMPLIFIED.match(pattern) : null) ?? CLASSIC.match(pattern))?.[1]?.trim();
+/** A token's value, through any token it names. */
+function tokenOf(name: string): string {
+  const value = ROOT.match(new RegExp(`${name}:\\s*([^;]+);`))?.[1]?.trim();
   if (value === undefined) throw new Error(`no ${name} in tokens.css`);
-  return value.startsWith('var(') ? tokenOf(design, value.slice(4, -1)) : value;
+  return value.startsWith('var(') ? tokenOf(value.slice(4, -1)) : value;
 }
 
 const WIDTH = 184; // a Porthole line beside its robot
@@ -45,19 +38,18 @@ function wrapped(text: string, fontSize: number, lineHeight: number, charWidth =
   return lines * lineHeight;
 }
 
-/** The fitter as a tile runs it, its steps resolved from a design's tokens; `tried` lists the sizes it drew. */
-function fit(text: string, { design = 'classic', command = false, charWidth = 0.47 }: { design?: 'classic' | 'simplified'; command?: boolean; charWidth?: number } = {}) {
-  const token = (name: string) => tokenOf(design, name);
+/** The fitter as a tile runs it, its steps resolved from the tokens; `tried` lists the sizes it drew. */
+function fit(text: string, { command = false, charWidth = 0.47 }: { command?: boolean; charWidth?: number } = {}) {
   const steps = LINE_STEPS[command ? 'command' : 'sans'];
   const tried: string[] = [];
   const result = fitLine(BOX, steps.length, (step): LineMeasure => {
     const [size, line] = steps[step]!;
-    const fontSize = token(size);
-    const lineHeight = parseFloat(token(line));
+    const fontSize = tokenOf(size);
+    const lineHeight = parseFloat(tokenOf(line));
     tried.push(fontSize);
     return { fontSize, lineHeight, textHeight: wrapped(text, parseFloat(fontSize), lineHeight, charWidth) };
   });
-  return { ...result, size: token(steps[result.step]![0]), tried };
+  return { ...result, size: tokenOf(steps[result.step]![0]), tried };
 }
 
 const words = (count: number, word: string) => Array.from({ length: count }, () => word).join(' ');
@@ -97,9 +89,7 @@ describe("a glance tile's line in its fixed box", () => {
     expect(fit(words(40, 'question'))).toEqual({ step: 3, clamp: 4, size: '10.5px', tried: ['13px', '12px', '11.5px', '10.5px'] });
   });
 
-  it("under Simplified steps 13, 12, 11 then 10.5, and a command's mono steps collapse to 12 then 11", () => {
-    expect(fit(words(40, 'question'), { design: 'simplified' })).toMatchObject({ step: 3, clamp: 4, size: '10.5px', tried: ['13px', '12px', '11px', '10.5px'] });
-    expect(fit(words(40, 'pnpm'), { design: 'simplified', command: true })).toMatchObject({ step: 1, clamp: 4, size: '11px', tried: ['12px', '11px', '11px'] });
+  it("steps a command's mono text 12, 11.5 then 11", () => {
     expect(fit(words(40, 'pnpm'), { command: true })).toMatchObject({ step: 2, tried: ['12px', '11.5px', '11px'] });
   });
 });

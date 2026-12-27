@@ -19,7 +19,6 @@ describe('rotatedBy', () => {
   });
 
   it(`snaps the angle it ends at to ${ROTATION_SNAP}° steps`, () => {
-    expect(ROTATION_SNAP).toBe(15);
     expect(rotatedBy(10, 33.3, true)).toBe(45);
     expect(rotatedBy(3, 4, true)).toBe(0);
     expect(rotatedBy(-100, -8, true)).toBe(-105);

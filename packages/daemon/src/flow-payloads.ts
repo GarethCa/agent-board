@@ -1,7 +1,8 @@
 import { readFile, realpath, stat } from 'node:fs/promises';
-import { basename, isAbsolute, join, normalize, relative, sep } from 'node:path';
+import { basename, isAbsolute, join, normalize, sep } from 'node:path';
 import { invalidParams } from './params.ts';
 import type { FlowEdgePayload } from './protocol.ts';
+import { isInside } from './user-files.ts';
 
 /** The most a file payload may be: it is typed to the agent at the other end. */
 export const MAX_PAYLOAD_BYTES = 64 * 1024;
@@ -59,8 +60,7 @@ export async function readPayload(source: PayloadSource): Promise<PayloadRead> {
   } catch {
     return { name, problem: `there is no ${source.path} in its worktree` };
   }
-  const within = relative(await realpath(source.worktree), real);
-  if (within === '' || within.startsWith(`..${sep}`) || within === '..' || isAbsolute(within)) {
+  if (!isInside(await realpath(source.worktree), real)) {
     return { name, problem: `${source.path} leads out of its worktree` };
   }
   const stats = await stat(real);

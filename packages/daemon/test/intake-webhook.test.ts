@@ -7,12 +7,11 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { startHookIngress, type HookIngress } from '../src/hook-ingress.ts';
 import { createIntakeDryRunner } from '../src/intake-drafts.ts';
 import { createIntakeEngine } from '../src/intake-engine.ts';
-import { createIntakeStore, type IntakeStore } from '../src/intake-flows.ts';
+import type { IntakeStore } from '../src/intake-flows.ts';
 import { checkWebhookAuth, createIntakeWebhooks, fillTemplate, signWebhook, webhookItem } from '../src/intake-webhook.ts';
-import { migrate } from '../src/migrate.ts';
 import type { IntakeFlow, IntakeGraph } from '../src/protocol.ts';
-import { createFakeClock, type FakeClock } from './fake-clock.ts';
-import { insertFlowBoard } from './helpers.ts';
+import type { FakeClock } from './fake-clock.ts';
+import { intakeStore } from './helpers.ts';
 
 /** Sorts what comes in by its kind: bugs start huddles, junk drops, and the rest waits. */
 const GRAPH: IntakeGraph = {
@@ -118,12 +117,7 @@ describe('a webhook source on the hook listener', () => {
   let secret: string;
 
   beforeEach(async () => {
-    db = new DatabaseSync(':memory:');
-    db.exec('PRAGMA foreign_keys = ON');
-    migrate(db);
-    insertFlowBoard(db);
-    clock = createFakeClock(new Date('2026-11-29T09:00:00Z'));
-    store = createIntakeStore(db, clock);
+    ({ db, clock, store } = intakeStore('2026-11-29T09:00:00Z'));
     flow = store.create('fb', 'Inbox', GRAPH, { kind: 'user' });
     credentials = createMemoryCredentialStore();
     // Not started: what comes in waits in the flow, for the test to read.

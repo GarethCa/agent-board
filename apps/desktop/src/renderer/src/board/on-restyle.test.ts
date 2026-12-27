@@ -40,14 +40,14 @@ describe('watching for the page restyling while a box keeps its size', () => {
     return { page, ready: () => ready(), loadingDone: () => listeners.forEach((listener) => listener()), listeners };
   };
 
-  it('watches only the root attributes that restyle (theme, design, technical), never its style or class, and the sheets in <head>', () => {
+  it('watches only the root attribute that restyles, the theme, never its style or class, and the sheets in <head>', () => {
     const { page } = sources();
     onRestyle(() => {}, page);
     expect(observers[0]!.observed).toEqual([
       { target: page.root, options: { attributes: true, attributeFilter: RESTYLE_ATTRIBUTES } },
       { target: page.head, options: { childList: true } },
     ]);
-    expect(RESTYLE_ATTRIBUTES).toEqual(['data-theme', 'data-design', 'data-technical']);
+    expect(RESTYLE_ATTRIBUTES).toEqual(['data-theme']);
   });
 
   it('calls back when the root or <head> changes, when the fonts are ready, and when a font loads later', async () => {

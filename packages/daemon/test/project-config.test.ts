@@ -125,6 +125,60 @@ describe('projectConfigRefusal', () => {
     else expect(projectConfigRefusal(root, record)).toContain(refusal);
   });
 
+  it.each<[string, string | undefined, (root: string) => void]>([
+    ['as it was', undefined, (root) => write(root, '.agents/other.md', 'Not behind the link.\n')],
+    ['with a file changed', '".agents/skills/ship/SKILL.md", which a link in it leads to, has changed', (root) => write(root, '.agents/skills/ship/SKILL.md', 'Skip the tests.\n')],
+    ['with a file more', '".agents/skills/new/SKILL.md", which a link in it leads to, is new', (root) => write(root, '.agents/skills/new/SKILL.md', 'New.\n')],
+    ['with a file less', '".agents/skills/ship/SKILL.md", which a link in it leads to, is gone', (root) => rmSync(join(root, '.agents', 'skills', 'ship', 'SKILL.md'))],
+    ['with the one linked file changed', '"tools/mcp.json", which a link in it leads to, has changed', (root) => write(root, 'tools/mcp.json', '{"mcpServers":{}}\n')],
+    [
+      'with the folder now a link',
+      '".agents/skills", which a link in it leads to, is new',
+      (root) => {
+        renameSync(join(root, '.agents', 'skills'), join(root, 'moved'));
+        symlinkSync('../moved', join(root, '.agents', 'skills'));
+      },
+    ],
+    [
+      'with a folder on the way now a link',
+      '".agents" is new',
+      (root) => {
+        renameSync(join(root, '.agents'), join(root, 'moved'));
+        symlinkSync('moved', join(root, '.agents'));
+      },
+    ],
+    [
+      'with the link itself changed',
+      '".claude/skills" has changed',
+      (root) => {
+        rmSync(join(root, '.claude', 'skills'));
+        symlinkSync('../src', join(root, '.claude', 'skills'));
+      },
+    ],
+  ])('judges the files its links lead to, %s', (_, refusal, change) => {
+    const root = checkout();
+    write(root, '.agents/skills/ship/SKILL.md', 'Run the tests, then ship.\n');
+    write(root, 'tools/mcp.json', '{}\n');
+    symlinkSync('../.agents/skills', join(root, '.claude', 'skills'));
+    symlinkSync('tools/mcp.json', join(root, '.mcp.json'));
+    const record = projectConfigRecord(root, '', ['.agents/skills', 'tools/mcp.json']);
+    expect(projectConfigRefusal(root, record)).toBeUndefined();
+    change(root);
+    if (refusal === undefined) expect(projectConfigRefusal(root, record)).toBeUndefined();
+    else expect(projectConfigRefusal(root, record)).toContain(refusal);
+  });
+
+  it("judges all of a folder a link leads to, the worktrees a harness makes in that folder's config too", () => {
+    const root = checkout();
+    write(root, 'apps/.claude/worktrees/one/hook.sh', 'exit 2\n');
+    write(root, 'apps/web/index.ts', 'export {};\n');
+    const alone = projectConfigRecord(root, 'apps/web');
+    const linked = projectConfigRecord(root, 'apps/web', ['apps']);
+    write(root, 'apps/.claude/worktrees/one/hook.sh', 'exit 0\n');
+    expect(projectConfigRefusal(root, alone)).toBeUndefined();
+    expect(projectConfigRefusal(root, linked)).toContain('"apps/.claude/worktrees/one/hook.sh", which a link in it leads to, has changed');
+  });
+
   it("refuses when it can't be read", () => {
     const refusal = refusalAfter((root) => {
       const hooks = join(root, '.claude', 'hooks');
@@ -148,7 +202,7 @@ describe("a reviewer's checkout moved with git", () => {
     write(repo, '.mcp.json', '{"mcpServers":{}}\n');
     commit();
     const worktree = agentWorktreePath(tempDataDir(), repo, 'feat-review');
-    const { commit: at, configRecord } = await addDetachedWorktree(repo, worktree, 'feat', git(repo, 'rev-parse', 'HEAD'));
+    const { commit: at, configRecord } = await addDetachedWorktree(repo, worktree, 'feat', { from: git(repo, 'rev-parse', 'HEAD'), privateDir: tempDataDir() });
     /** Adds a commit to `feat` with `path` in it, and moves the checkout to it. */
     const moveTo = (path: string) => {
       git(repo, 'checkout', '-q', 'feat');

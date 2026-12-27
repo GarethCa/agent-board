@@ -47,21 +47,13 @@ async function setup(scenario: 'waiting' | 'orchestrate' = 'waiting') {
 }
 
 describe('an agent in the repo’s own checkout', () => {
-  it('owns no branch and no worktree, and the checkout is as the user left it', async () => {
-    const { orchestrator, repo, state } = await setup();
-    const before = state();
-
-    const agent = await orchestrator();
-
-    expect(agent).toMatchObject({ worktree: repo, branch: '', ownedBranch: '', ownsWorktree: false });
-    expect(state()).toEqual(before);
-  });
-
   it('leaves the folder, its branches and the user’s uncommitted work alone when deleted, forced or not', async () => {
     const { client, orchestrator, repo, state } = await setup();
     const before = state();
 
     const first = await orchestrator();
+    expect(first).toMatchObject({ worktree: repo, branch: '', ownedBranch: '', ownsWorktree: false });
+    expect(state()).toEqual(before);
     await client.call('agent.delete', { sessionId: first.sessionId });
     expect(state()).toEqual(before);
 
@@ -97,7 +89,7 @@ describe('an agent in the repo’s own checkout', () => {
     expect(state()).toEqual(before);
   });
 
-  it('opens no pull request and pushes nothing, whichever way it is asked', async () => {
+  it('opens no pull request, pushes nothing and merges nothing', async () => {
     const { client, orchestrator, github, bare } = await setup();
     const agent = await orchestrator();
 
@@ -105,14 +97,6 @@ describe('an agent in the repo’s own checkout', () => {
       code: RPC_ERROR.invalidParams,
       message: expect.stringContaining('works in the repo\'s own checkout'),
     });
-
-    expect(git(bare, 'for-each-ref')).toBe('');
-    expect(github.calls().filter((call) => call.args[0] === 'pr' && call.args[1] === 'create')).toEqual([]);
-  });
-
-  it('merges nothing', async () => {
-    const { client, orchestrator, github } = await setup();
-    const agent = await orchestrator();
 
     await expect(
       client.call('gate.merge', {
@@ -123,7 +107,8 @@ describe('an agent in the repo’s own checkout', () => {
       }),
     ).rejects.toMatchObject({ code: RPC_ERROR.invalidParams, message: expect.stringContaining('works in the repo\'s own checkout') });
 
-    expect(github.calls().filter((call) => call.args[0] === 'pr' && call.args[1] === 'merge')).toEqual([]);
+    expect(git(bare, 'for-each-ref')).toBe('');
+    expect(github.calls().filter((call) => call.args[0] === 'pr' && (call.args[1] === 'create' || call.args[1] === 'merge'))).toEqual([]);
   });
 
   it('is refused for an orchestrator’s own agents: each gets a worktree, whatever the call carries', async () => {

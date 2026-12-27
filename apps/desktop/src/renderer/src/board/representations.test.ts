@@ -22,10 +22,6 @@ function renderTile(boardStyle: string, data: TileData): string {
 }
 
 describe('representation registry', () => {
-  it('registers Hybrid as the only style in v1', () => {
-    expect(Object.keys(REPRESENTATIONS)).toEqual(['hybrid']);
-  });
-
   it('chooses the tile component by style', () => {
     expect(tileComponentFor('stub', registry)).toBe(StubTile);
     expect(tileComponentFor('hybrid', registry)).toBe(HybridTile);

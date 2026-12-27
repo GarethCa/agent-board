@@ -57,6 +57,7 @@ import {
   type ReviewTab,
   type ReviewVerdict,
 } from './protocol.ts';
+import { errorMessage } from './text-words.ts';
 
 /** A review page's rows in `agent_records`. A daemon that doesn't know the kind leaves them alone. */
 const REVIEW_KIND = 'review';
@@ -106,7 +107,7 @@ export async function keepReviewedCommit(
   try {
     store.keepCommit(page, await readHead({ repo: page.pr.slice(0, at), number: Number(page.pr.slice(at + 1)) }));
   } catch (error) {
-    log(`could not keep the commit of the review page of ${page.pr}: ${error instanceof Error ? error.message : String(error)}`);
+    log(`could not keep the commit of the review page of ${page.pr}: ${errorMessage(error)}`);
   }
 }
 
@@ -239,7 +240,7 @@ function unique(values: string[], what: string): void {
   }
 }
 
-const findingsOf = (review: Pick<CheckedReview, 'tabs'>): Finding[] =>
+export const findingsOf = (review: Pick<CheckedReview, 'tabs'>): Finding[] =>
   review.tabs.flatMap((tab) => tab.blocks.flatMap((block) => (block.kind === 'findings' ? block.items : [])));
 
 /** An earlier write, in short, for the rounds block: its verdict, round, findings by severity, and when. */

@@ -1,6 +1,7 @@
 // The agents an agent's shelves need: the ones it started, and the ones it recorded starting. Pure, so it is
 // unit-tested; `useShelvesAgents` keeps the shelves from rendering for any other agent's change.
 import type { Agent } from '@agent-board/daemon/protocol';
+import { sameItems } from '../same-items';
 
 /** Whether `parentId` started `agent`: the one rule for who is in a crew, shared with the Crew section. */
 export const startedBy = (agent: Pick<Agent, 'spawnedBy'>, parentId: string): boolean => agent.spawnedBy === parentId;
@@ -10,11 +11,6 @@ export function crewAgents(all: Iterable<Agent>, parentId: string, recordedKeys:
   const crew: Agent[] = [];
   for (const each of all) if (startedBy(each, parentId) || recordedKeys.has(each.sessionId)) crew.push(each);
   return crew;
-}
-
-/** Whether `next` holds the very same agent objects as `current`, in the same order: then nothing has changed. */
-function sameAgents(current: readonly Agent[], next: readonly Agent[]): boolean {
-  return current.length === next.length && current.every((each, index) => each === next[index]);
 }
 
 /** A change to the agents: one added or replaced, or one removed by its session id. */
@@ -45,7 +41,7 @@ function agentTracker(pick: (all: ReadonlyMap<string, Agent>, previous: Agent[] 
   const refresh = () => {
     if (all === undefined) return;
     const next = pick(all, selected);
-    if (selected === undefined || !sameAgents(selected, next)) selected = next;
+    if (selected === undefined || !sameItems(selected, next)) selected = next;
   };
   return {
     load(listed) {

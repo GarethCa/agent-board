@@ -53,11 +53,11 @@ describe("a member expanded on a huddle's board", () => {
 
 describe("Esc on a huddle's board with a member expanded", () => {
   it('leaves a message box that holds text first, keeping the text', () => {
-    expect(memberEsc(true, { in: 'message-box', text: 'half a thought' })).toBe('leave-box');
+    expect(memberEsc(true, { in: 'message-box', empty: false })).toBe('leave-box');
   });
 
   it('then collapses the member: from an empty message box, or anywhere else on the board or its pop-up', () => {
-    expect(memberEsc(true, { in: 'message-box', text: '' })).toBe('collapse');
+    expect(memberEsc(true, { in: 'message-box', empty: true })).toBe('collapse');
     expect(memberEsc(true, { in: 'board' })).toBe('collapse');
   });
 
@@ -67,6 +67,6 @@ describe("Esc on a huddle's board with a member expanded", () => {
 
   it('does nothing with none expanded, so the next Esc closes the pop-up or leaves the board', () => {
     expect(memberEsc(false, { in: 'board' })).toBeUndefined();
-    expect(memberEsc(false, { in: 'message-box', text: '' })).toBeUndefined();
+    expect(memberEsc(false, { in: 'message-box', empty: true })).toBeUndefined();
   });
 });

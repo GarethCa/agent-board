@@ -6,6 +6,7 @@ import { DEFAULT_ACTIVITY_LIMIT, type CrewPrefab, type PrefabPlaces, type Huddle
 import { ORCHESTRATOR_IPC, type DescribeCrewParams, type StartPrefabParams } from '../preload/api';
 import { forwardEvents } from './broadcast';
 import { passthrough, passthroughVoid } from './passthrough';
+import { pickPath } from './pick-path';
 
 /** A prefab's name as the library matches it: trimmed, its ASCII letters in either case. */
 const asciiFolded = (name: string) => name.trim().replace(/[A-Z]/g, (letter) => letter.toLowerCase());
@@ -19,9 +20,7 @@ export function registerOrchestratorIpc(daemon: DaemonLink): void {
   forwardEvents(daemon, ['usage.updated'], ORCHESTRATOR_IPC.usageChanged);
   passthrough(daemon, ORCHESTRATOR_IPC.usage, 'usage.get');
 
-  ipcMain.handle(ORCHESTRATOR_IPC.activity, (_event, orchestratorId: string, before?: number) =>
-    daemon.call('orchestrator.activity', { orchestratorId, limit: DEFAULT_ACTIVITY_LIMIT, ...(before === undefined ? {} : { before }) }),
-  );
+  passthrough(daemon, ORCHESTRATOR_IPC.activity, 'orchestrator.activity', (orchestratorId: string, before?: number) => ({ orchestratorId, limit: DEFAULT_ACTIVITY_LIMIT, before }));
   passthrough(daemon, ORCHESTRATOR_IPC.prefabs, 'orchestrator.prefabs', () => ({}));
   // Read as the library reads it, by its own parser: why it would refuse the draft, or null.
   ipcMain.handle(ORCHESTRATOR_IPC.checkPrefab, (_event, prefab: CrewPrefab) => {
@@ -36,7 +35,7 @@ export function registerOrchestratorIpc(daemon: DaemonLink): void {
   // first, then the old one removed, so a refused save loses nothing. Names match as the library's do, in ASCII case.
   ipcMain.handle(ORCHESTRATOR_IPC.savePrefab, async (_event, prefab: CrewPrefab, replaces?: string, places?: PrefabPlaces) => {
     const renamed = replaces !== undefined && asciiFolded(replaces) !== asciiFolded(prefab.name);
-    const saved = await daemon.call('orchestrator.savePrefab', { text: prefabFile(prefab), replace: replaces !== undefined && !renamed, ...(places === undefined ? {} : { places }) });
+    const saved = await daemon.call('orchestrator.savePrefab', { text: prefabFile(prefab), replace: replaces !== undefined && !renamed, places });
     if (renamed) {
       // Gone already (removed from a shell meanwhile): the rename is done all the same.
       await daemon.call('orchestrator.removePrefab', { name: replaces }).catch((error: Error) => {
@@ -56,11 +55,8 @@ export function registerOrchestratorIpc(daemon: DaemonLink): void {
   passthrough(daemon, ORCHESTRATOR_IPC.crewRound, 'orchestrator.crewRound', (crewId: string) => ({ crewId }));
   // Only read: it opens on its own board, and only Save adds it.
   ipcMain.handle(ORCHESTRATOR_IPC.importPrefab, async (event) => {
-    const options = { title: 'Import a crew prefab', properties: ['openFile' as const], filters: [{ name: 'Crew prefab', extensions: ['json'] }] };
-    const window = BrowserWindow.fromWebContents(event.sender);
-    const picked = await (window ? dialog.showOpenDialog(window, options) : dialog.showOpenDialog(options));
-    const [path] = picked.filePaths;
-    return picked.canceled || path === undefined ? null : parsePrefab(await readFile(path, 'utf8'));
+    const path = await pickPath(event, { title: 'Import a crew prefab', properties: ['openFile'], filters: [{ name: 'Crew prefab', extensions: ['json'] }] });
+    return path === undefined ? null : parsePrefab(await readFile(path, 'utf8'));
   });
   // Its file alone: where its agents sit on its board stays in this library. Read back first, as an import would read
   // it, so the app never writes a file it would refuse.

@@ -1,11 +1,12 @@
 import { randomUUID } from 'node:crypto';
-import { statSync } from 'node:fs';
 import { basename, isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { transaction } from './db-transaction.ts';
 import { keyedQueue } from './keyed-queue.ts';
 import { invalidParams, nameParam, optionalStringParam, paramsObject, requiredNameParam, stringParam } from './params.ts';
 import { paneIds, paneName, parsePaneLayout, removePane, setPaneName, setSplitRatio, splitPane, type PaneLayout, type SplitDirection } from './pane-layout.ts';
 import { packageScripts, scriptCommand } from './package-scripts.ts';
+import { isDirectory } from './quiet-files.ts';
 import { isLooseSurface, paneOfSurface, paneSplitInto, parseSurface, parseWindowLayout, placeSurface, removeSurface, singlePane, surfaceKey, windowPanes, type Placement, type Surface, type WindowLayout } from './window-layout.ts';
 import { isOwnedBy, isOwnTab, type DaemonEvent, type DaemonMethods, type SessionInfo, type Shell, type ShellOwner, type ShellPlace, type TileMove, type WindowOwner } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
@@ -274,19 +275,6 @@ export function createShellHost(options: {
     return id;
   };
 
-  /** Runs `change` in one transaction. */
-  const atomically = <T>(change: () => T): T => {
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      const result = change();
-      db.exec('COMMIT');
-      return result;
-    } catch (error) {
-      db.exec('ROLLBACK');
-      throw error;
-    }
-  };
-
   /** Fails for a shell that is being deleted, or is a tab of an owner that is: it is going. */
   const notGoing = (shell: Shell) => {
     if (deleting.has(ownerKey({ kind: 'shell', id: shell.id })) || (shell.owner !== null && going(shell.owner))) {
@@ -326,12 +314,25 @@ export function createShellHost(options: {
     if (shell.owner !== null) throw invalidParams(`shell ${shell.id} is a tab of ${shell.owner.kind} ${shell.owner.id}: a tab has no tile`);
   };
 
+  const requirePane = (shell: Shell, sessionId: string) => {
+    if (!paneIds(shell.layout).includes(sessionId)) throw invalidParams(`no pane ${sessionId} in shell ${shell.id}`);
+  };
+
+  const moveShell = (shellId: string, move: TileMove): Shell => {
+    const shell = get(shellId);
+    tileOnly(shell);
+    if (move.zoneId !== null && selectZone.get(move.zoneId) === undefined) throw invalidParams(`no zone ${move.zoneId}`);
+    sameBoard(`shell ${shellId}`, shell.boardId, move.zoneId);
+    saveMove(db, updatePlace, shellId, shell.position, move);
+    return announce(get(shellId));
+  };
+
   /**
    * Moves the pane out of the shell's split into a new shell `id` at `to`, named after the pane's label, else the
    * shell's; its process untouched. In the shell's turn.
    */
   const movePaneOut = (shell: Shell, sessionId: string, to: ShellPlace, id: string): { moved: Shell; source: Shell } => {
-    if (!paneIds(shell.layout).includes(sessionId)) throw invalidParams(`no pane ${sessionId} in shell ${shell.id}`);
+    requirePane(shell, sessionId);
     notTheAgent(shell, sessionId);
     notGoing(shell);
     const rest = removePane(shell.layout, sessionId);
@@ -342,7 +343,7 @@ export function createShellHost(options: {
     const name = paneName(shell.layout, sessionId) ?? shell.name;
     const cwd = shell.paneFolders[sessionId] ?? shell.cwd;
     const pane: PaneLayout = { type: 'pane', sessionId };
-    atomically(() => {
+    transaction(db, () => {
       updateLayout.run(JSON.stringify(rest), shell.id);
       if ('owner' in to) insertOwned(to.owner, name, cwd, pane, id);
       else insertTile.run(id, to.tile.zoneId, name, cwd, JSON.stringify(pane), to.tile.x, to.tile.y, to.tile.z ?? frontZ(db), shell.boardId);
@@ -417,7 +418,7 @@ export function createShellHost(options: {
         }
       }
       // Both layouts in one transaction: a write that fails leaves the tab where it was.
-      atomically(() => {
+      transaction(db, () => {
         if (from !== null && !sameWindow) keepWindow(from, left);
         if (to !== null) keepWindow(to.owner, joined);
       });
@@ -446,15 +447,10 @@ export function createShellHost(options: {
       const moved = await queue(next.id, async () => {
         const row = selectOne.get(next.id) as ShellRow | undefined;
         if (row === undefined) return false;
-        db.exec('BEGIN IMMEDIATE');
-        try {
+        transaction(db, () => {
           updateLayout.run(row.layout, tileId);
           remove.run(next.id);
-          db.exec('COMMIT');
-        } catch (error) {
-          db.exec('ROLLBACK');
-          throw error;
-        }
+        });
         broadcast({ type: 'shell.removed', shellId: next.id, boardId: next.boardId });
         return true;
       });
@@ -500,14 +496,7 @@ export function createShellHost(options: {
       const row = selectOne.get(shellId) as ShellRow | undefined;
       if (row !== undefined) announce(toShell(row));
     },
-    move(shellId, move) {
-      const shell = get(shellId);
-      tileOnly(shell);
-      if (move.zoneId !== null && selectZone.get(move.zoneId) === undefined) throw invalidParams(`no zone ${move.zoneId}`);
-      sameBoard(`shell ${shellId}`, shell.boardId, move.zoneId);
-      saveMove(db, updatePlace, shellId, shell.position, move);
-      return announce(get(shellId));
-    },
+    move: moveShell,
     handlers: () => ({
       'shell.list': () => all(),
       'shell.createTab': (raw) => {
@@ -515,8 +504,7 @@ export function createShellHost(options: {
         const owner = ownerParam(fields);
         const cwd = optionalStringParam(fields, 'cwd');
         const script = optionalStringParam(fields, 'script');
-        if (cwd !== undefined && !isAbsolute(cwd)) throw invalidParams(`cwd must be absolute, got ${cwd}`);
-        if (cwd !== undefined && !isDirectory(cwd)) throw invalidParams(`${cwd} is not a folder`);
+        if (cwd !== undefined) checkCwd(cwd);
         const from = ownerFolder(owner);
         const folder = cwd ?? from.cwd;
         const scripts = script === undefined ? undefined : packageScripts(folder);
@@ -560,14 +548,7 @@ export function createShellHost(options: {
         const fields = paramsObject(raw);
         const shellId = stringParam(fields, 'shellId');
         const move = moveParams(fields);
-        return queue(shellId, async () => {
-          const shell = get(shellId);
-          tileOnly(shell);
-          if (move.zoneId !== null && selectZone.get(move.zoneId) === undefined) throw invalidParams(`no zone ${move.zoneId}`);
-          sameBoard(`shell ${shellId}`, shell.boardId, move.zoneId);
-          saveMove(db, updatePlace, shellId, shell.position, move);
-          return announce(get(shellId));
-        });
+        return queue(shellId, async () => moveShell(shellId, move));
       },
       'shell.setName': (raw) => {
         const fields = paramsObject(raw);
@@ -586,7 +567,7 @@ export function createShellHost(options: {
         const name = fields.name === null ? '' : nameParam(fields, 'name');
         return queue(shellId, async () => {
           const shell = get(shellId);
-          if (!paneIds(shell.layout).includes(sessionId)) throw invalidParams(`no pane ${sessionId} in shell ${shellId}`);
+          requirePane(shell, sessionId);
           return save(shellId, setPaneName(shell.layout, sessionId, name));
         });
       },
@@ -596,11 +577,10 @@ export function createShellHost(options: {
         const sessionId = stringParam(fields, 'sessionId');
         const direction = directionParam(fields);
         const cwd = optionalStringParam(fields, 'cwd');
-        if (cwd !== undefined && !isAbsolute(cwd)) throw invalidParams(`cwd must be absolute, got ${cwd}`);
-        if (cwd !== undefined && !isDirectory(cwd)) throw invalidParams(`${cwd} is not a folder`);
+        if (cwd !== undefined) checkCwd(cwd);
         return queue(shellId, async () => {
           const shell = get(shellId);
-          if (!paneIds(shell.layout).includes(sessionId)) throw invalidParams(`no pane ${sessionId} in shell ${shellId}`);
+          requirePane(shell, sessionId);
           const pane = newPane(cwd ?? shell.cwd, paneZone(shell));
           try {
             return save(shellId, splitPane(shell.layout, sessionId, direction, pane.id, randomUUID()));
@@ -631,7 +611,7 @@ export function createShellHost(options: {
         const sessionId = stringParam(fields, 'sessionId');
         return queue(shellId, async () => {
           const shell = get(shellId);
-          if (!paneIds(shell.layout).includes(sessionId)) throw invalidParams(`no pane ${sessionId} in shell ${shellId}`);
+          requirePane(shell, sessionId);
           notTheAgent(shell, sessionId);
           if (!shell.endedPanes.includes(sessionId)) throw invalidParams('that pane is still running');
           // Its exit is told before it has finished: wait for that, or there is no starting it again yet.
@@ -656,7 +636,7 @@ export function createShellHost(options: {
         const sessionId = stringParam(fields, 'sessionId');
         return queue(shellId, async () => {
           const shell = get(shellId);
-          if (!paneIds(shell.layout).includes(sessionId)) throw invalidParams(`no pane ${sessionId} in shell ${shellId}`);
+          requirePane(shell, sessionId);
           notTheAgent(shell, sessionId);
           await endPane(sessionId);
           const rest = removePane(get(shellId).layout, sessionId);
@@ -712,7 +692,7 @@ export function createShellHost(options: {
           if ('owner' in to && isOwnedBy(shell, to.owner)) return [shell];
           // A tab's owner is always a tile or an agent, never a tab: a shell tile's tabs go with it, after it.
           const tabs = 'owner' in to && shell.owner === null ? ownedBy({ kind: 'shell', id: shellId }) : [];
-          atomically(() => {
+          transaction(db, () => {
             placeShell(shellId, shell.position, to, order);
             for (const tab of tabs) placeShell(tab.id, null, to);
           });
@@ -735,12 +715,7 @@ export function createShellHost(options: {
         const fields = paramsObject(raw);
         const shellId = stringParam(fields, 'shellId');
         const sessionId = stringParam(fields, 'sessionId');
-        let layout: PaneLayout;
-        try {
-          layout = parsePaneLayout(fields.layout);
-        } catch (error) {
-          throw invalidParams(`layout: ${(error as Error).message}`);
-        }
+        const layout = parsed('layout', () => parsePaneLayout(fields.layout));
         const holderOf = () => all().find((candidate) => candidate.id !== shellId && paneIds(candidate.layout).includes(sessionId));
         const first = holderOf();
         if (first === undefined) throw invalidParams(`${sessionId} is not alone in a shell of its own`);
@@ -756,7 +731,7 @@ export function createShellHost(options: {
             if (holder.owner === null && ownedBy({ kind: 'shell', id: holder.id }).length > 0) throw invalidParams(`shell ${holder.id} has tabs of its own`);
             const want = [...paneIds(shell.layout), sessionId].sort();
             if (JSON.stringify(paneIds(layout).sort()) !== JSON.stringify(want)) throw invalidParams(`layout must hold the panes of shell ${shellId} and ${sessionId}`);
-            atomically(() => {
+            transaction(db, () => {
               updateLayout.run(JSON.stringify(layout), shellId);
               remove.run(holder.id);
             });
@@ -798,21 +773,11 @@ export function createShellHost(options: {
       'shell.setWindowLayout': (raw) => {
         const fields = paramsObject(raw);
         const owner = windowOwnerParam(fields);
-        let layout: WindowLayout;
-        try {
-          layout = parseWindowLayout(fields.layout);
-        } catch (error) {
-          throw invalidParams(`layout: ${(error as Error).message}`);
-        }
+        const layout = parsed('layout', () => parseWindowLayout(fields.layout));
         if (owner.kind === 'tabs' && windowPanes(layout).some((pane) => !pane.tabs.every(isLooseSurface))) {
           throw invalidParams('a tab window holds only pull request, web and session tabs');
         }
-        let base: WindowLayout | null | undefined;
-        try {
-          base = fields.base === undefined ? undefined : fields.base === null ? null : parseWindowLayout(fields.base);
-        } catch (error) {
-          throw invalidParams(`base: ${(error as Error).message}`);
-        }
+        const base = fields.base === undefined ? undefined : fields.base === null ? null : parsed('base', () => parseWindowLayout(fields.base));
         // In the owner's window's turn, and refused for an owner on its way out.
         return queue(windowQueue(owner), async () => {
           windowReady(owner);
@@ -839,12 +804,7 @@ export function createShellHost(options: {
         const fields = paramsObject(raw);
         const owner = windowOwnerParam(fields);
         if (owner.kind !== 'tabs') throw invalidParams('only a tab window is forgotten this way: a session keeps its window');
-        let shown: WindowLayout;
-        try {
-          shown = parseWindowLayout(fields.layout);
-        } catch (error) {
-          throw invalidParams(`layout: ${(error as Error).message}`);
-        }
+        const shown = parsed('layout', () => parseWindowLayout(fields.layout));
         // Only as the window last showed it: a tab moved into it since (a redo, as it closed) keeps it.
         return queue(windowQueue(owner), async () => {
           const kept = readWindow(owner);
@@ -888,11 +848,18 @@ interface PaneSession {
   cwd: string;
 }
 
-function isDirectory(path: string): boolean {
+/** Refuses a folder to start a shell in that isn't one, named in full. */
+function checkCwd(cwd: string): void {
+  if (!isAbsolute(cwd)) throw invalidParams(`cwd must be absolute, got ${cwd}`);
+  if (!isDirectory(cwd)) throw invalidParams(`${cwd} is not a folder`);
+}
+
+/** What `parse` reads of the param `name`, which names it when it can't. */
+function parsed<T>(name: string, parse: () => T): T {
   try {
-    return statSync(path).isDirectory();
-  } catch {
-    return false;
+    return parse();
+  } catch (error) {
+    throw invalidParams(`${name}: ${(error as Error).message}`);
   }
 }
 

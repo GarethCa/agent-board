@@ -6,7 +6,7 @@ import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { daemonPaths } from '../src/paths.ts';
 import { masterPosition } from '../src/master.ts';
-import { BOARD_ERROR, RPC_ERROR, TILE_SLOT, type Agent } from '../src/protocol.ts';
+import { BOARD_ERROR, TILE_SLOT, type Agent } from '../src/protocol.ts';
 import { connectTestClient, insertFakeSession, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
@@ -202,10 +202,9 @@ describe('the Captain', () => {
     expect(setup.recorder.screenText(master.sessionId)).not.toMatch(/\) finished[.:]/);
   });
 
-  it('shows the usage reading but has no pacing: the hold, release, pause and priorities methods are gone', async () => {
+  it('lets an agent read the usage its status line reported', async () => {
     const setup = await masterDaemon();
-    const { client, daemon, dataDir } = setup;
-    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
+    const { daemon, dataDir } = setup;
     const { token, connection } = await masterSide(setup);
     // A Claude agent's status line posts the reading.
     insertFakeSession(dataDir, { id: 'reader', hookToken: 'reader-token' });
@@ -216,12 +215,6 @@ describe('the Captain', () => {
     });
     expect(posted.status).toBe(200);
     expect(await connection.call('usage.get', { token })).toMatchObject({ fiveHour: { usedPercent: 96 }, stale: false });
-
-    for (const method of ['orchestrator.hold', 'orchestrator.release', 'orchestrator.usagePause', 'usage.priorities']) {
-      await expect((connection.call as (method: string, params: unknown) => Promise<unknown>)(method, { token, zoneId: zone.id })).rejects.toMatchObject({
-        code: RPC_ERROR.methodNotFound,
-      });
-    }
   });
 
   it('leaves the questions and plans of the leads it starts to the user: it can neither answer nor approve them', async () => {

@@ -1,6 +1,6 @@
 import { plural } from '@agent-board/daemon/text-words';
 import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react';
-import { Bell, Bot, ChevronRight, Gauge, Inbox, LayoutDashboard, Search, SlidersHorizontal, UserRound, Users, Wrench } from 'lucide-react';
+import { Bell, Bot, ChevronRight, Gauge, Inbox, LayoutDashboard, Search, SlidersHorizontal, TriangleAlert, UserRound, Users, Wrench } from 'lucide-react';
 import { WINDOW_QUERY } from '../../../preload/api';
 import { errorMessage } from '../../../shared/errors';
 import { ExternalHooksToggle } from '../board/ExternalHooksToggle';
@@ -8,7 +8,6 @@ import { GpuTerminalsSetting } from './GpuTerminalsSetting';
 import { KeepTerminalsSetting } from './KeepTerminalsSetting';
 import { HeldPayloadsSetting } from '../board/HeldPayloadsSetting';
 import { daemonStatusText, RestartDaemon, useDaemonStatus } from '../DaemonStatus';
-import { useSimplified } from '../design';
 import { storedValue } from '../stored-value';
 import { PrefabsSetting } from '../crews/PrefabsSetting';
 import { Readout, useToast } from '../ui';
@@ -18,7 +17,9 @@ import { BoardBackgroundSetting } from './BoardBackgroundSetting';
 import { PopupSettings } from './PopupSettings';
 import { ArrangeSpacingSetting } from './ArrangeSpacingSetting';
 import { ClusterLayoutSetting } from './ClusterLayoutSetting';
+import { FoldRowCardsSetting } from './FoldRowCardsSetting';
 import { DockSetting } from './DockSetting';
+import { InterfaceSizeSetting } from './InterfaceSizeSetting';
 import { DocTilesSetting } from './DocTilesSetting';
 import { ChatSearchSetting } from './ChatSearchSetting';
 import { AgentNoteLookSetting, ChatRunsShowSetting, ClickOpensSetting, ConnectionsSetting, TethersSetting, HuddlesOpenAsSetting, ReadingWidthSetting, TileShowsSetting } from './BoardViewSettings';
@@ -29,16 +30,18 @@ import { CliInstallSetting } from './CliInstallSetting';
 import { CompactWindowSetting } from './CompactWindowSetting';
 import { BoardToolsOnlySetting } from './BoardToolsOnlySetting';
 import { EffortSetting } from './EffortSetting';
+import { FlowBoardsSetting } from './FlowBoardsSetting';
 import { FlowDrafterSetting } from './FlowDrafterSetting';
 import { NewAgentsOnSetting } from './NewAgentsOnSetting';
 import { HarnessPathSettings } from './HarnessPathSettings';
 import { KeyboardSetting } from './KeyboardSetting';
-import { NotificationsSetting } from './NotificationsSetting';
-import { ConversationAsSetting } from './ConversationAsSetting';
-import { OpensOnSetting } from './OpensOnSetting';
-import { SETTINGS_GROUPS, settingsPaneFrom, settingsPaneText, type SettingsGroupId, type SettingsHome, type SettingsPane } from './settings-ia';
-import { drawnPane, drawnSections, searchable, searchSettings, type SettingsHit } from './settings-search';
-import { SimplifiedDesignSetting } from './SimplifiedDesignSetting';
+import { ChannelsSetting } from './alerts/ChannelsSetting';
+import { EventsSetting } from './alerts/EventsSetting';
+import { NeedsYouListSetting } from './alerts/NeedsYouListSetting';
+import { QuietHoursSetting } from './alerts/QuietHoursSetting';
+import { useNotices } from './alerts/use-notices';
+import { SETTINGS_GROUPS, settingsPaneFrom, settingsPaneText, type SettingsControl, type SettingsGroupId, type SettingsHome, type SettingsPane } from './settings-ia';
+import { searchable, searchSettings, type SettingsHit } from './settings-search';
 import { SimulatorTilesSetting } from './SimulatorTilesSetting';
 import { CharactersSetting } from './CharactersSetting';
 import { TodoLookSetting } from './TodoLookSetting';
@@ -69,33 +72,39 @@ const GROUP_ICONS: Record<SettingsGroupId, ReactNode> = {
 };
 
 /** How many agents are muted, which notify of nothing: kept live, as the board's tiles mute and unmute them. */
-function MutedNotificationsSetting({ onError }: { onError: OnError }) {
+function MutedNeedsYouListSetting({ onError }: { onError: OnError }) {
   const { agents } = useLiveLists();
-  return <NotificationsSetting muted={agents.filter((agent) => agent.muted).length} onError={onError} />;
+  return <NeedsYouListSetting muted={agents.filter((agent) => agent.muted).length} onError={onError} />;
 }
 
-/**
- * Settings › Agents › Chat: under the Simplified design, the view windows open on and how the conversation is shown
- * first, then the chat's style.
- */
+/** On Alerts in the sidebar, once a channel stopped until the user acts. Says nothing when the channels can't be read: Alerts itself does. */
+function AlertsMark() {
+  const refused = useNotices(unsaid)?.channels.some(({ state }) => state === 'refused') === true;
+  if (!refused) return null;
+  return (
+    <span className="settings-group-mark" role="img" aria-label="A channel is not sending" title="A channel is not sending">
+      <TriangleAlert aria-hidden />
+    </span>
+  );
+}
+
+const unsaid: OnError = () => () => undefined;
+
+/** Settings › Agents › Chat: the chat's style and its theme. */
 function AgentsChatSettings() {
-  const simplified = useSimplified();
   return (
     <>
-      {simplified && <OpensOnSetting />}
-      {simplified && <ConversationAsSetting />}
       <ChatStyleSetting />
       <ChatThemeSetting />
     </>
   );
 }
 
-/** Settings › Board › Agent tiles: under Classic, what a tile shows at rest; how a huddle opens; then when the chat's Expand all / Collapse all show, and how wide a document reads. */
+/** Settings › Board › Agent tiles: what a tile shows at rest; how a huddle opens; then when the chat's Expand all / Collapse all show, and how wide a document reads. */
 function AgentTilesSettings() {
-  const simplified = useSimplified();
   return (
     <>
-      {!simplified && <TileShowsSetting />}
+      <TileShowsSetting />
       <HuddlesOpenAsSetting />
       <ChatRunsShowSetting />
       <ReadingWidthSetting />
@@ -117,13 +126,15 @@ function DaemonStatusSetting() {
   );
 }
 
-/** What each section draws: every control in `SETTINGS_CONTROLS` is in the section it names as its home. */
-function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
+/**
+ * What each section draws: every control in `SETTINGS_CONTROLS` is in the section it names as its home. `asked` is the
+ * item to open in it; `found`, the controls a search found there, for one that is behind a button to show.
+ */
+function sectionBody(home: SettingsHome, onError: OnError, { asked, found }: { asked?: { item: string | undefined; onTaken(): void }; found?: readonly SettingsControl[] } = {}): ReactNode {
   switch (home) {
     case 'general.design':
       return (
         <>
-          <SimplifiedDesignSetting onError={onError} />
           <CharactersSetting />
           <TileDesignSetting />
           <TodoLookSetting />
@@ -133,6 +144,7 @@ function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
       return (
         <>
           <AppearanceSetting onError={onError} />
+          <InterfaceSizeSetting onError={onError} />
           <BoardBackgroundSetting />
           <PopupSettings />
         </>
@@ -171,6 +183,7 @@ function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
         <>
           <ArrangeSpacingSetting onError={onError} />
           <ClusterLayoutSetting onError={onError} />
+          <FoldRowCardsSetting onError={onError} />
         </>
       );
     case 'agents.chat':
@@ -193,10 +206,18 @@ function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
       return <ClickableLinksSetting onError={onError} />;
     case 'prefabs.library':
       return <PrefabsSetting />;
+    case 'intake.flows':
+      return <FlowBoardsSetting onError={onError} />;
     case 'intake.drafts':
       return <FlowDrafterSetting onError={onError} />;
-    case 'alerts.notifications':
-      return <MutedNotificationsSetting onError={onError} />;
+    case 'alerts.events':
+      return <EventsSetting onError={onError} />;
+    case 'alerts.channels':
+      return <ChannelsSetting asked={asked?.item} onAsked={asked?.onTaken} bannersFound={found?.every(({ id }) => id === 'notifyInFront') ?? false} onError={onError} />;
+    case 'alerts.quietHours':
+      return <QuietHoursSetting onError={onError} />;
+    case 'alerts.needsYou':
+      return <MutedNeedsYouListSetting onError={onError} />;
     case 'usage.plan':
       return <UsagePlanSetting />;
     case 'usage.pacing':
@@ -228,7 +249,7 @@ function sectionBody(home: SettingsHome, onError: OnError): ReactNode {
 }
 
 /** The `<input>` types that take typed text. */
-const TEXT_ENTRY: ReadonlySet<string> = new Set(['text', 'search', 'url', 'email', 'number', 'password', 'tel']);
+const TEXT_ENTRY: ReadonlySet<string> = new Set(['text', 'search', 'url', 'email', 'number', 'password', 'tel', 'time']);
 
 /**
  * The Settings window: a sidebar of groups, each opening to list its sections, and a page per group with each
@@ -240,12 +261,11 @@ const TEXT_ENTRY: ReadonlySet<string> = new Set(['text', 'search', 'url', 'email
  * those sections, with what matched highlighted. A section picked there ends the search and opens in its group.
  */
 export function SettingsWindow({ initial }: { initial: string }) {
-  const simplified = useSimplified();
-  const [pane, setPane] = useState<SettingsPane>(() => drawnPane(settingsPaneFrom(initial || lastPane.get()), simplified));
+  const [pane, setPane] = useState<SettingsPane>(() => settingsPaneFrom(initial || lastPane.get()));
   const [open, setOpen] = useState<ReadonlySet<SettingsGroupId>>(() => new Set([pane.group]));
   const [query, setQuery] = useState('');
   const wanted = query.trim();
-  const hits = useMemo(() => searchSettings(wanted, { simplified }), [wanted, simplified]);
+  const hits = useMemo(() => searchSettings(wanted), [wanted]);
   const searching = wanted !== '';
   const page = useRef<HTMLDivElement>(null);
   const toasts = useToast();
@@ -260,7 +280,10 @@ export function SettingsWindow({ initial }: { initial: string }) {
     setOpen((current) => (current.has(next.group) ? current : new Set([...current, next.group])));
   }, []);
 
-  useEffect(() => window.agentBoard.setup.onSettingsPane((asked) => show(drawnPane(settingsPaneFrom(asked), simplified))), [show, simplified]);
+  /** The item was opened: a page drawn again, as after a search, doesn't open it again. */
+  const taken = useCallback(() => setPane(({ group, section }) => ({ group, ...(section !== undefined && { section }) })), []);
+
+  useEffect(() => window.agentBoard.setup.onSettingsPane((asked) => show(settingsPaneFrom(asked))), [show]);
 
   // Kept as it changes, and the page brought to the section picked, or to its top. The window's address names it too,
   // so a reload (a restart of the background service) comes back to it, not to the pane the window opened on.
@@ -320,7 +343,7 @@ export function SettingsWindow({ initial }: { initial: string }) {
         {searching && <FoundSections hits={hits} query={wanted} onPick={show} />}
         {(searching ? [] : SETTINGS_GROUPS).map((each) => {
           const expanded = open.has(each.id);
-          const sections = drawnSections(each, simplified);
+          const sections = each.sections;
           return (
             <div key={each.id} className="settings-group" data-group={each.id} data-open={expanded}>
               <button
@@ -340,6 +363,7 @@ export function SettingsWindow({ initial }: { initial: string }) {
                 <ChevronRight className="settings-group-chevron" aria-hidden />
                 {GROUP_ICONS[each.id]}
                 <span>{each.name}</span>
+                {each.id === 'alerts' && <AlertsMark />}
                 {!expanded && <span className="settings-group-count">{sections.length}</span>}
               </button>
               {expanded && (
@@ -364,14 +388,14 @@ export function SettingsWindow({ initial }: { initial: string }) {
       </nav>
       <main className="settings-window-page" ref={page} aria-label={searching ? 'Search' : group.name}>
         {searching ? <FoundPage hits={hits} query={wanted} onError={onError} /> : <h2 className="settings-page-title">{group.name}</h2>}
-        {(searching ? [] : drawnSections(group, simplified)).map((section) => {
+        {(searching ? [] : group.sections).map((section) => {
           const id = `settings-section-${group.id}-${section.id}`;
           return (
             <section key={section.id} id={id} className="settings-page-section" aria-labelledby={`${id}-heading`}>
               <h3 id={`${id}-heading`} className="settings-page-section-title">
                 {section.name}
               </h3>
-              <div className="settings-box">{sectionBody(`${group.id}.${section.id}`, onError)}</div>
+              <div className="settings-box">{sectionBody(`${group.id}.${section.id}`, onError, { asked: { item: pane.item, onTaken: taken } })}</div>
             </section>
           );
         })}
@@ -415,14 +439,14 @@ function FoundPage({ hits, query, onError }: { hits: readonly SettingsHit[]; que
       <h2 className="settings-page-title">
         {plural(found, 'result')} for “{query}”
       </h2>
-      {hits.map(({ group, section }) => {
+      {hits.map(({ group, section, controls }) => {
         const id = `settings-found-${group.id}-${section.id}`;
         return (
           <section key={id} id={id} className="settings-page-section" aria-labelledby={`${id}-heading`}>
             <h3 id={`${id}-heading`} className="settings-found-place">
               {group.name} › {section.name}
             </h3>
-            <div className="settings-box">{sectionBody(`${group.id}.${section.id}`, onError)}</div>
+            <div className="settings-box">{sectionBody(`${group.id}.${section.id}`, onError, { found: controls })}</div>
           </section>
         );
       })}

@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { test, connectedDaemonPid, launchApp, removeDataDir, tempDataDir, newShell } from './launch.ts';
-import { clickPopOut, sessionWindow } from './agent-helpers';
+import { clickPopOut, sessionWindow } from './agent-helpers.ts';
 
 test('the built app opens a window titled agent-board, with the commit it was built from', async () => {
   const dataDir = tempDataDir();

@@ -62,6 +62,29 @@ describe('recheckPlan', () => {
     expect(next.e2eAll).toBeUndefined();
   });
 
+  const cutOff: StepRecord = { outcome: 'TIMEOUT', unfinished: ['chat.spec.ts:12', 'chat.spec.ts:90', 'zones.spec.ts'] };
+
+  it('reruns the tests a cut-off e2e run failed or never ran, by file and line', () => {
+    const { plan: next, reused } = recheckPlan(record({ e2e: cutOff }), plan(), [], selectVisual);
+    expect(next.e2e).toEqual(['chat.spec.ts:12', 'chat.spec.ts:90', 'zones.spec.ts']);
+    expect(next.e2eAll).toBeUndefined();
+    expect(next.perf).toBeUndefined();
+    expect(reused).not.toContain('e2e');
+    expect(next.reasons.at(-1)).toContain('3 place(s)');
+  });
+
+  it('runs the whole of a cut-off spec that the change selects or edits, as its lines may have moved', () => {
+    expect(recheckPlan(record({ e2e: cutOff }), plan({ e2e: ['chat.spec.ts'] }), [], selectVisual).plan.e2e).toEqual(['chat.spec.ts', 'zones.spec.ts']);
+    expect(recheckPlan(record({ e2e: cutOff }), plan(), ['apps/desktop/e2e/chat.spec.ts'], selectVisual).plan.e2e).toEqual(['chat.spec.ts', 'zones.spec.ts']);
+  });
+
+  it('runs the perf benchmark too when the cut came before it finished', () => {
+    const { plan: next } = recheckPlan(record({ e2e: { outcome: 'TIMEOUT', unfinished: ['board-perf.spec.ts:9', 'chat.spec.ts:12'] } }), plan(), [], selectVisual);
+    expect(next).toMatchObject({ e2e: ['chat.spec.ts:12'], perf: true });
+    const { plan: all } = recheckPlan(record({ e2e: { outcome: 'TIMEOUT', unfinished: ['board-perf.spec.ts:9'] } }), plan({ e2eAll: true }), [], selectVisual);
+    expect(all).toMatchObject({ e2eAll: true, e2e: [], perf: true });
+  });
+
   it('reruns the whole e2e step, perf with it, for a failed perf spec or a failure no spec owns', () => {
     for (const e2e of [{ outcome: 'FAIL', failed: ['board-perf.spec.ts'] }, { outcome: 'TIMEOUT' }]) {
       const { plan: next, reused } = recheckPlan(record({ e2e }), plan({ e2e: ['zones.spec.ts'] }), [], selectVisual);

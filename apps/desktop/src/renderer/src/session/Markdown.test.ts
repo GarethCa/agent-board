@@ -8,11 +8,6 @@ const render = (text: string) =>
   renderToStaticMarkup(createElement(Markdown, { text, onOpenLink: () => {} })).replace(/^<div class="chat-md">|<\/div>$/g, '');
 
 describe("an agent's reply as Markdown", () => {
-  test('an https link is a link in any case; any other scheme is text', () => {
-    expect(render('[docs](HTTPS://example.com/a)')).toContain('<a href="HTTPS://example.com/a"');
-    expect(render('[docs](http://example.com/a)')).not.toContain('<a ');
-  });
-
   test('the link to a drafted crew is a link, written bare or as a link, and nothing like it is', () => {
     const link = 'agent-board://draft/0f8fad5b-d9cb-469f-a165-70867728950e';
     for (const text of [`Open it here: ${link}.`, `[Open the draft](${link})`]) {
@@ -66,6 +61,7 @@ describe("an agent's reply as Markdown", () => {
 
   test('an https link is a link; any other is only its text', () => {
     expect(render('[docs](https://example.com/docs)')).toContain('<a href="https://example.com/docs"');
+    expect(render('[docs](HTTPS://example.com/a)')).toContain('<a href="HTTPS://example.com/a"');
     for (const href of ['javascript:alert(1)', 'file:///etc/passwd', 'http://example.com']) {
       const html = render(`[click](${href})`);
       expect(html).not.toContain('<a');

@@ -62,7 +62,7 @@ import {
   type Effort,
   HARNESS_LABELS,
   type Harness,
-  type PrefabAssumption,
+  type Assumption,
   type PrefabGate,
   type PrefabInput,
   type PrefabInputKind,
@@ -88,7 +88,7 @@ import { useMenuBarWhen } from '../keys/menu-bar-bridge';
 import { pressed } from '../keys/registry';
 import { isTyping } from '../keys/typing';
 import { Button, Checkbox, Dialog, IconButton, Input, Island, IslandSeparator, Kbd, Menu, Segmented, Select, Tag, Textarea, useToast, type MenuEntry } from '../ui';
-import { CrewFaces, PrefabIcon, RoleIcon } from './icons';
+import { CrewFaces, PICKED_ICONS, PrefabIcon, prefabIconLabel, RoleIcon } from './icons';
 import { PrefabDraftNote } from './PrefabDraftNote';
 import { draftSummary } from './draft-review';
 import {
@@ -157,7 +157,7 @@ export interface OpenedDraft {
   drafter: string;
   /** The drafter's session, for the zone a crew started from it is suggested. */
   drafterSession?: string;
-  assumptions: PrefabAssumption[];
+  assumptions: Assumption[];
 }
 
 interface PrefabBoardProps {
@@ -173,9 +173,6 @@ interface PrefabBoardProps {
   takesFocus?: boolean;
 }
 
-/** The icons a prefab may pick, in the order the row offers them. */
-const ICONS = ['bug', 'ticket', 'crew', 'palette', 'review', 'rocket'] as const;
-const ICON_NAMES: Record<string, string> = { bug: 'Bug', ticket: 'Ticket', crew: 'Crew', palette: 'Palette', review: 'Review', rocket: 'Rocket', agent: 'Agent', spike: 'Spike', lead: 'Lead' };
 const MAX_PURPOSE = 200;
 const EFFORT_SHORT: Record<Effort, string> = { ...EFFORT_LABELS, xhigh: 'xhigh' };
 const ON_BOARD = [
@@ -383,12 +380,12 @@ function PrefabBoardShown({ start, desk, onEdited, onLeave, onStart, takesFocus 
   const [asking, setAsking] = useState(false);
   // The draft this board opened, until it is saved.
   const [agentDraft, setAgentDraft] = useState(start.draft);
-  /** Deletes the draft an agent made, now it is saved or discarded: saying so if it stays in Settings › Prefabs › Drafts. */
+  /** Deletes the draft an agent made, now it is saved or discarded: saying so if it stays in Settings › Crew library › Drafts. */
   const dropDraft = useCallback(
     (id: string, done: string) =>
       void window.agentBoard.orchestrators
         .removeDraft(id)
-        .catch((failure: unknown) => toasts.show({ id: 'prefab-draft', tone: 'error', message: `${done} its draft is still in Settings › Prefabs › Drafts: ${errorMessage(failure)}` })),
+        .catch((failure: unknown) => toasts.show({ id: 'prefab-draft', tone: 'error', message: `${done} its draft is still in Settings › Crew library › Drafts: ${errorMessage(failure)}` })),
     [toasts],
   );
 
@@ -489,7 +486,7 @@ function PrefabBoardShown({ start, desk, onEdited, onLeave, onStart, takesFocus 
       setReplaces(done.name);
       setSaved(draft);
       void refreshPrefabs();
-      toasts.show({ id: 'prefab-save', tone: 'success', message: `Saved ${done.name}. It’s in + agent ▾ and Settings › Prefabs.` });
+      toasts.show({ id: 'prefab-save', tone: 'success', message: `Saved ${done.name}. It’s in + agent ▾ and Settings › Crew library.` });
       if (agentDraft !== undefined) {
         setAgentDraft(undefined);
         dropDraft(agentDraft.id, `Saved ${done.name}, but`);
@@ -783,7 +780,7 @@ function PrefabBoardShown({ start, desk, onEdited, onLeave, onStart, takesFocus 
             </>
           }
         >
-          {agentDraft !== undefined ? 'It’s a draft, not in the library yet. Keep it for later in Settings › Prefabs › Drafts, or discard it.' : 'It has changes you haven’t saved.'}
+          {agentDraft !== undefined ? 'It’s a draft, not in the Crew library yet. Keep it for later in Settings › Crew library › Drafts, or discard it.' : 'It has changes you haven’t saved.'}
         </Dialog>
       )}
     </div>
@@ -1015,7 +1012,7 @@ function Timeout({ value, label, words, after = 'minutes', onChange }: { value: 
 }
 
 function PrefabPanel({ draft, problems, onChange, onGate }: { draft: BoardDraft; problems: readonly BoardProblem[]; onChange(fields: Partial<BoardDraft>, field?: string): void; onGate(gate: PrefabGate): void }) {
-  const icons = ICONS.includes(draft.icon as never) ? ICONS : [draft.icon, ...ICONS];
+  const icons = PICKED_ICONS.includes(draft.icon as never) ? PICKED_ICONS : [draft.icon, ...PICKED_ICONS];
   // With one loop gate, the round limit is its, as the library reads it: Stop after is that gate's limit, when it goes
   // round until done. With more, each sets its own, so a crew-wide Stop after would mislead.
   const first = draft.gates.length === 1 ? draft.gates[0]!.gate : undefined;
@@ -1027,7 +1024,7 @@ function PrefabPanel({ draft, problems, onChange, onGate }: { draft: BoardDraft;
       <Field label="Icon">
         <span className="prefab-icon-row" role="radiogroup" aria-label="Icon">
           {icons.map((icon) => (
-            <button key={icon} type="button" role="radio" aria-checked={icon === draft.icon} aria-label={ICON_NAMES[icon] ?? icon} title={ICON_NAMES[icon] ?? icon} onClick={() => onChange({ icon })}>
+            <button key={icon} type="button" role="radio" aria-checked={icon === draft.icon} aria-label={prefabIconLabel(icon)} title={prefabIconLabel(icon)} onClick={() => onChange({ icon })}>
               <PrefabIcon icon={icon} />
             </button>
           ))}
@@ -1482,9 +1479,6 @@ function ThingsPanel({ count, onDelete }: { count: number; onDelete(): void }) {
     </>
   );
 }
-
-/** The icons a prefab picks from, for other places that offer the same row. */
-export const PREFAB_ICONS = ICONS;
 
 /** Fit shows the graph at no more than its own size, and zooms out no further than `min`, where a bigger graph starts at its top left and the rest is a pan away; the canvas itself zooms out to `ZOOM_FLOOR`. */
 const FIT_ZOOM = { min: 0.5, max: 1 } as const;

@@ -15,10 +15,12 @@ export function registerItemIpc(daemon: DaemonLink, dataDir: string): void {
   forwardEvents(daemon, ['item.updated', 'item.removed'], ITEM_IPC.changed);
   forwardEvents(daemon, ['clock.updated'], ITEM_IPC.clockChanged);
 
-  passthrough(daemon, ITEM_IPC.list, 'item.list', (huddle?: string) => (huddle === undefined ? undefined : { huddle }));
+  passthrough(daemon, ITEM_IPC.list, 'item.list', (huddle?: string) => ({ huddle }));
   passthrough(daemon, ITEM_IPC.create, 'item.create', (params: CreateItemParams) => params);
   passthrough(daemon, ITEM_IPC.update, 'item.update', (params: UpdateItemParams) => params);
   ipcMain.handle(ITEM_IPC.importImage, (_event, bytes: unknown) => handImage(dataDir, bytes, (path) => daemon.call('image.import', { path })));
+  // What the Edit menu's Paste does: the window gets a paste event of its own, with the clipboard in it.
+  ipcMain.handle(ITEM_IPC.paste, (event) => event.sender.paste());
   passthroughVoid(daemon, ITEM_IPC.delete, 'item.delete', (id: string) => ({ id }));
   passthrough(daemon, ITEM_IPC.clocks, 'clock.list');
   passthrough(daemon, ITEM_IPC.runClock, 'clock.runNow', (id: string) => ({ id }));

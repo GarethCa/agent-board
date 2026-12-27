@@ -5,6 +5,7 @@ import type { TrackerProvider } from '@agent-board/tracker';
 import type { CrewBranch } from './crew-branches.ts';
 import { graphOf, type PrefabGraph } from './prefab-graph.ts';
 import { defaultFresh, REVIEWER_ROLES, type CrewClash, type CrewPrefab, type CrewRecord, type PrefabGate, type PrefabInput, type PrefabLine, type PrefabMember } from './protocol.ts';
+import { listed } from './text-words.ts';
 
 /**
  * Work on its way along the graph: what `from` (an agent's session) sent, from the member, loop gate or Your approval it came
@@ -298,11 +299,6 @@ export function decide(gate: PrefabGate, run: GateRun, missing: number): GateDec
   if (missing === 0 && Object.values(run.words).every((word) => !word.again)) return 'done';
   if (run.limit !== null && run.round >= run.limit) return gate.atCap;
   return 'again';
-}
-
-/** `names` as a list in words: `a`, `a and b`, `a, b and c`. */
-export function listed(names: readonly string[]): string {
-  return names.length <= 1 ? (names[0] ?? '') : `${names.slice(0, -1).join(', ')} and ${names.at(-1)!}`;
 }
 
 /**

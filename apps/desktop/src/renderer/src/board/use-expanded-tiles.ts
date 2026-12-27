@@ -13,7 +13,6 @@ import {
   frontToCollapse,
   keepExpanded,
   keepOverlaps,
-  keepSizes,
   pinnedToOpen,
   rememberSize,
   resizeExpanded,
@@ -24,10 +23,10 @@ import {
   type OverlapsAllowed,
 } from './expanded';
 import { expandedTrace } from './expanded-trace';
-import { keepTileSizes, withTileSize, type TileSize, type TileSizes } from './tile-size';
+import { keepPresent, withTileSize, type TileSize, type TileSizes } from './tile-size';
 import { keepUnfolded, withUnfolded, type Unfolded } from './fold';
 import { heldInCard, tileNodeId, type BoardNode } from './tiles';
-import { keepHuddleViews, liveWhileOpen, restingOver, restsInTerminal, shownHuddleViews, huddleOver, huddlesLeavingTerminal, huddleViewOf, withHuddleTerminals, withHuddleView, type HuddleView, type HuddleViews } from './huddle-view';
+import { liveWhileOpen, restingOver, restsInTerminal, shownHuddleViews, huddleOver, huddlesLeavingTerminal, huddleViewOf, withHuddleTerminals, withHuddleView, type HuddleView, type HuddleViews } from './huddle-view';
 import { useViewSettings, useViewSettingsLoaded } from './view-settings';
 import type { SavedView } from './use-board-data';
 import { useDisplaced } from './use-displaced';
@@ -242,12 +241,12 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
     const present = presentTiles(agents, shells, externals);
     expandedTrace.noteCollapse('keepExpanded', expandedRef.current.flatMap((entry) => (present.has(entry.id) ? [] : [entry.id])), 'tile-gone');
     setExpanded((current) => keepExpanded(current, present));
-    setExpandedSizes((current) => keepSizes(current, present));
-    setTileSizes((current) => keepTileSizes(current, present));
+    setExpandedSizes((current) => keepPresent(current, present));
+    setTileSizes((current) => keepPresent(current, present));
     setOverlapsAllowed((current) => keepOverlaps(current, present));
     setPutDown((current) => withoutPutDown(current, [...current.keys()].filter((id) => !present.has(id))));
     setUnfolded((current) => keepUnfolded(current, agents));
-    setHuddleViews((current) => keepHuddleViews(current, present));
+    setHuddleViews((current) => keepPresent(current, present));
   }, [loaded, agents, shells, externals]);
   // A tile pinned expanded is open whenever it is on the board: pinned while compact, or back after a restart of the app
   // or its agent, a reconnect or its session window left, closed or docked. Not while its session window or pop-up
@@ -291,44 +290,14 @@ export function useExpandedTiles({ nodes, loaded, agents, shells, externals, win
     setExpanded((current) => leaving.reduce(collapseTile, current));
   }, [settingsLoaded, openAs]);
   // Saved as they change, to open again after a restart.
-  const saveExpanded = useMemo(() => viewSaver((value) => window.agentBoard.view.set(VIEW_KEYS.expanded, value), SAVE_EXPANDED_DELAY_MS), []);
-  useEffect(() => {
-    if (loaded) saveExpanded(expanded);
-  }, [loaded, expanded, saveExpanded]);
-  const saveExpandedSizes = useMemo(
-    () => viewSaver((value) => window.agentBoard.view.set(VIEW_KEYS.expandedSizes, value), SAVE_EXPANDED_DELAY_MS),
-    [],
-  );
-  useEffect(() => {
-    if (loaded) saveExpandedSizes(expandedSizes);
-  }, [loaded, expandedSizes, saveExpandedSizes]);
-  const saveTileSizes = useMemo(() => viewSaver((value) => window.agentBoard.view.set(VIEW_KEYS.tileSizes, value), SAVE_EXPANDED_DELAY_MS), []);
-  useEffect(() => {
-    if (loaded) saveTileSizes(tileSizes);
-  }, [loaded, tileSizes, saveTileSizes]);
-  const saveUnfolded = useMemo(() => viewSaver((value) => window.agentBoard.view.set(VIEW_KEYS.unfolded, value), SAVE_EXPANDED_DELAY_MS), []);
-  useEffect(() => {
-    if (loaded) saveUnfolded(unfolded);
-  }, [loaded, unfolded, saveUnfolded]);
-  const saveHidden = useMemo(() => viewSaver((value) => window.agentBoard.view.set(VIEW_KEYS.hiddenExpanded, value), SAVE_EXPANDED_DELAY_MS), []);
-  useEffect(() => {
-    if (loaded) saveHidden(hidden);
-  }, [loaded, hidden, saveHidden]);
-  const saveHuddleViews = useMemo(() => viewSaver((value) => window.agentBoard.view.set(VIEW_KEYS.huddleViews, value), SAVE_EXPANDED_DELAY_MS), []);
-  useEffect(() => {
-    if (loaded) saveHuddleViews(huddleViews);
-  }, [loaded, huddleViews, saveHuddleViews]);
-  const saveOverlaps = useMemo(
-    () => viewSaver((value) => window.agentBoard.view.set(VIEW_KEYS.expandedOverlaps, value), SAVE_EXPANDED_DELAY_MS),
-    [],
-  );
-  useEffect(() => {
-    if (loaded) saveOverlaps([...overlapsAllowed].toSorted());
-  }, [loaded, overlapsAllowed, saveOverlaps]);
-  const savePutDown = useMemo(() => viewSaver((value) => window.agentBoard.view.set(VIEW_KEYS.putDown, value), SAVE_EXPANDED_DELAY_MS), []);
-  useEffect(() => {
-    if (loaded) savePutDown(savedPutDown(putDown));
-  }, [loaded, putDown, savePutDown]);
+  useSavedView(VIEW_KEYS.expanded, expanded, loaded);
+  useSavedView(VIEW_KEYS.expandedSizes, expandedSizes, loaded);
+  useSavedView(VIEW_KEYS.tileSizes, tileSizes, loaded);
+  useSavedView(VIEW_KEYS.unfolded, unfolded, loaded);
+  useSavedView(VIEW_KEYS.hiddenExpanded, hidden, loaded);
+  useSavedView(VIEW_KEYS.huddleViews, huddleViews, loaded);
+  useSavedView(VIEW_KEYS.expandedOverlaps, overlapsAllowed, loaded, savedOverlaps);
+  useSavedView(VIEW_KEYS.putDown, putDown, loaded, savedPutDown);
   // A tile put down stops being kept where it was put once every tile open then has closed: drawn where it is saved.
   // Hidden behind its session window, or pinned, a tile still counts as open: it comes back.
   useEffect(() => {
@@ -382,3 +351,15 @@ function huddlesOf(agents: readonly Agent[]): { huddles: string[]; over: Readonl
 
 /** How long the expanded tiles must stay as they are before they are saved. */
 const SAVE_EXPANDED_DELAY_MS = 200;
+
+const savedOverlaps = (allowed: OverlapsAllowed) => [...allowed].toSorted();
+
+/** Saves `value` in the view state under `key` as it changes, once the board has loaded; `saved` (stable) is how it is written there. */
+function useSavedView<T>(key: string, value: T, loaded: boolean, saved: (value: T) => unknown = asItIs): void {
+  const save = useMemo(() => viewSaver((next) => window.agentBoard.view.set(key, next), SAVE_EXPANDED_DELAY_MS), [key]);
+  useEffect(() => {
+    if (loaded) save(saved(value));
+  }, [loaded, value, saved, save]);
+}
+
+const asItIs = (value: unknown) => value;

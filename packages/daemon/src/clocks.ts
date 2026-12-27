@@ -3,9 +3,10 @@
 // closes it. The scheduler (`schedules.ts`) keeps the times; this is what a clock does when it fires.
 import type { DatabaseSync } from 'node:sqlite';
 import { agentNoteAuthor, agentNoteData, agentNoteSize } from './agent-notes.ts';
+import { agentNamed } from './agent-records.ts';
 import type { AgentHost } from './agents.ts';
 import type { Clock } from './clock.ts';
-import { finiteNumberParam, invalidParams, optionalBooleanParam, optionalStringParam, paramsObject, stringParam } from './params.ts';
+import { finiteNumberParam, invalidParams, optionalBooleanParam, optionalStringParam, outOfScope, paramsObject, stringParam } from './params.ts';
 import {
   CLOCK_SIZE,
   MAX_STICKY_TEXT,
@@ -28,7 +29,6 @@ import {
   type DaemonMethods,
   type ScheduleSpec,
   type Zone,
-  BOARD_ERROR,
   type ClockStatus,
   type ClockTemplateData,
   type DaemonCall,
@@ -44,7 +44,7 @@ import { commandFailure, createShellRunner, type RunResult } from './flow-condit
 import { folderPath } from './repo-zone.ts';
 import { boardCaller, isOwnLiveSession, type BoardCallerSources, type BoardConnection } from './board.ts';
 import type { OrchestratorAccess } from './orchestrator-types.ts';
-import { RpcMethodError, type RpcHandlers } from './rpc.ts';
+import type { RpcHandlers } from './rpc.ts';
 import { clockFlagStep, cronWords, heldFlagReason, sinceWords, stuckFlagReason } from './cron.ts';
 import { createScheduleHost, type FiringClock, type Fired, type OpenRun, type RunPatch, type ScheduleHost } from './schedules.ts';
 import { clockName, markClock, withOwnMark } from './sender-marker.ts';
@@ -53,6 +53,7 @@ import { dayOf, watchOffDates } from './clock-off-dates.ts';
 import { isObject } from './json.ts';
 import { asksSomething } from './hook-states.ts';
 import { AGENT_TILE_SIZE, type Point, type Size } from './board-layout.ts';
+import type { RowCards } from './row-cards.ts';
 import type { PlacementTurn } from './orchestrator-layout.ts';
 
 type ClockMethods = Pick<DaemonMethods, 'clock.list' | 'clock.runNow' | 'clock.add' | 'clock.setOnlyIf' | 'agent.setSchedule'>;
@@ -130,6 +131,8 @@ export interface ClockHostOptions {
   placeBeside(sessionId: string, size: Size, sides: readonly TileSide[], gap: number): Promise<BoardPlace | undefined>;
   /** Where a new clock of `size` goes in `zoneId` near no tile: in its top row, or clear of what is there. Undefined for a zone that has gone. */
   placeIn(zoneId: string, size: Size): Promise<Point | undefined>;
+  /** Whether a new clock starts folded, and at what size (`RowCards.starting`). */
+  starting: RowCards['starting'];
   /** Runs `place` in `zoneId`'s placement turn, shared with new agents' tiles: one placement at a time in each zone. */
   placementTurn: PlacementTurn;
   /** Closes a fresh agent as every close goes, its helpers and reviewers first; refused, before any goes, by unsaved work of its own or its helpers'. */
@@ -651,18 +654,17 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
    * lays out, beside its tile: on its left, or on its right without room there; with neither clear, the nearest spot
    * clear of every tile and item there. A helper's goes on its huddle's own board, clear of what is there.
    */
-  const besideTile = async (sessionId: string): Promise<BoardPlace> => {
-    const agent = agents.get(sessionId);
-    if (agent === undefined) throw invalidParams(`no agent ${sessionId}`);
-    const placed = await options.placeBeside(sessionId, CLOCK_SIZE, ['left', 'right'], CLOCK_GAP);
+  const besideTile = async (sessionId: string, size: Size): Promise<BoardPlace> => {
+    const agent = agentNamed(agents, sessionId);
+    const placed = await options.placeBeside(sessionId, size, ['left', 'right'], CLOCK_GAP);
     if (placed !== undefined) return placed;
     const tile = agent.position ?? { x: 0, y: 0 };
     return { zoneId: agent.zoneId, x: tile.x + AGENT_TILE_SIZE.width + CLOCK_GAP, y: tile.y, boardId: agent.boardId };
   };
 
   /** Where a new clock goes in `zoneId` beside no tile: in its top row, or (a rule laying it out) the first spot clear of every tile and item there. */
-  const inZone = async (zoneId: string): Promise<BoardPlace> => {
-    const spot = await options.placeIn(zoneId, CLOCK_SIZE);
+  const inZone = async (zoneId: string, size: Size): Promise<BoardPlace> => {
+    const spot = await options.placeIn(zoneId, size);
     if (spot === undefined) throw invalidParams(`no zone ${zoneId}`);
     return { zoneId, ...spot };
   };
@@ -683,9 +685,14 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
   const add = async (data: Partial<ClockData>, place: ClockPlace | { freeIn: string }): Promise<BoardItem> => {
     const zoneId = 'beside' in place ? (agents.get(place.beside)?.zoneId ?? null) : 'freeIn' in place ? place.freeIn : place.zoneId;
     return options.placementTurn(zoneId, async () => {
-      const spot = 'beside' in place ? await besideTile(place.beside) : 'freeIn' in place ? await inZone(place.freeIn) : place;
+      const card =
+        'beside' in place
+          ? await options.starting('clock', zoneId, (size) => besideTile(place.beside, size))
+          : 'freeIn' in place
+            ? await options.starting('clock', zoneId, (size) => inZone(place.freeIn, size))
+            : { place, size: CLOCK_SIZE, fold: {} };
       const joined = 'beside' in place ? { agent: place.beside } : {};
-      return call('item.create', { kind: 'clock', ...spot, ...CLOCK_SIZE, data: { ...newClockData(), ...joined, ...data } });
+      return call('item.create', { kind: 'clock', ...card.place, ...card.size, data: { ...newClockData(), ...joined, ...data, ...card.fold } });
     });
   };
 
@@ -833,13 +840,8 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     },
 
     orchestratorHandlers<Context extends BoardConnection>(access: OrchestratorAccess, zones: () => Zone[]): RpcHandlers<OrchestratorClockMethods, Context> {
-      const outOfScope = (message: string) => new RpcMethodError(BOARD_ERROR.outOfScope, message);
       /** The agent `sessionId` names: any agent on the board. */
-      const reachable = (sessionId: string) => {
-        const agent = agents.get(sessionId);
-        if (agent === undefined) throw invalidParams(`no agent ${sessionId}`);
-        return agent;
-      };
+      const reachable = (sessionId: string) => agentNamed(agents, sessionId);
       return {
         'orchestrator.addClock': (params, connection) => {
           const p = paramsObject(params);

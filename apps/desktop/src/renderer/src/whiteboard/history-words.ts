@@ -1,5 +1,6 @@
 // What a whiteboard's history strip says each change did. No React here, so it is unit-tested.
 import type { WhiteboardChange, WhiteboardItemKind, WhiteboardTouched } from '@agent-board/daemon/protocol';
+import { listed } from '@agent-board/daemon/text-words';
 import { authorName } from './sections';
 
 /** What one with no words of its own is called, and several. */
@@ -28,8 +29,7 @@ function things(touched: readonly WhiteboardTouched[], count: number): string {
   ].slice(0, MAX_NAMED);
   const rest = count - parts.reduce((sum, { stands }) => sum + stands, 0);
   if (parts.length === 0) return count === 1 ? '1 thing' : `${count} things`;
-  const says = [...parts.map((part) => part.says), ...(rest > 0 ? [`${rest} more`] : [])];
-  return says.length === 1 ? says[0]! : `${says.slice(0, -1).join(', ')} and ${says.at(-1)}`;
+  return listed([...parts.map((part) => part.says), ...(rest > 0 ? [`${rest} more`] : [])]);
 }
 
 /** What `change` did, after who did it: "added Daemon, Store and 2 lines". `undone` is the change it undid, if that is known. */

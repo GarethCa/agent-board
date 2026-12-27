@@ -11,9 +11,10 @@ const press = (code: string, keys: Partial<Record<'metaKey' | 'ctrlKey' | 'shift
 });
 
 describe("a session window's pane keys", () => {
-  it('are ⌘T, ⌘W, ⌘D, ⇧⌘D, ⌘1–9 and ⌘⌥ arrows on macOS', () => {
+  it('are ⌘T, ⇧⌘T, ⌘W, ⌘D, ⇧⌘D, ⌘1–9 and ⌘⌥ arrows on macOS', () => {
     const mac = (code: string, keys = {}) => windowPaneKey(press(code, { metaKey: true, ...keys }), true);
     expect(mac('KeyT')).toEqual({ kind: 'newTab' });
+    expect(mac('KeyT', { shiftKey: true })).toEqual({ kind: 'reopen' });
     expect(mac('KeyW')).toEqual({ kind: 'close' });
     expect(mac('KeyD')).toEqual({ kind: 'split', direction: 'horizontal' });
     expect(mac('KeyD', { shiftKey: true })).toEqual({ kind: 'split', direction: 'vertical' });
@@ -26,6 +27,8 @@ describe("a session window's pane keys", () => {
   it('are Ctrl+Shift elsewhere, with Ctrl+Shift+Alt+D below and Ctrl+Shift+Alt arrows, leaving Ctrl alone to the terminal', () => {
     const other = (code: string, keys = {}) => windowPaneKey(press(code, { ctrlKey: true, shiftKey: true, ...keys }), false);
     expect(other('KeyT')).toEqual({ kind: 'newTab' });
+    // No key of its own there: Ctrl+Shift+T is New shell tab's.
+    expect(other('KeyT', { altKey: true })).toBeUndefined();
     expect(other('KeyW')).toEqual({ kind: 'close' });
     expect(other('KeyD')).toEqual({ kind: 'split', direction: 'horizontal' });
     expect(other('KeyD', { altKey: true })).toEqual({ kind: 'split', direction: 'vertical' });
@@ -54,6 +57,7 @@ describe('the close key on a tab that cannot be closed', () => {
   it('says whose it is: an agent\'s own tab, or a shell\'s only one', () => {
     expect(ownTabNotice('agent')).toBe("An agent's own tab can't be closed.");
     expect(ownTabNotice('shell')).toBe("A shell's only tab can't be closed.");
+    expect(ownTabNotice('view')).toBe("This tab can't be closed.");
   });
 });
 

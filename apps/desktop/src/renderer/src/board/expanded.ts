@@ -2,6 +2,7 @@
 // change is unit-tested. The board holds the set in one state, saved in the daemon's view state so the tiles
 // open again after a restart.
 import { clamp, EXPANDED_TILE_SIZE, expandedRoomFrom, PERCH_ROOM, withoutFreed, ZONE_PADDING } from '@agent-board/daemon/board-layout';
+import { sameItems } from '../same-items';
 
 /** An expanded tile: its node id and its size on the board. */
 export interface ExpandedTile {
@@ -164,12 +165,6 @@ export function rememberSize(sizes: ExpandedSizes, id: string, size: { width: nu
   return { ...sizes, [id]: clampSize(size) };
 }
 
-/** Only the remembered sizes of tiles still on the board, by node id. */
-export function keepSizes(sizes: ExpandedSizes, present: ReadonlySet<string>): ExpandedSizes {
-  const ids = Object.keys(sizes);
-  return ids.every((id) => present.has(id)) ? sizes : Object.fromEntries(ids.filter((id) => present.has(id)).map((id) => [id, sizes[id]!]));
-}
-
 /** Only the expanded tiles still on the board, by node id. */
 export function keepExpanded(expanded: ExpandedTiles, present: ReadonlySet<string>): ExpandedTiles {
   return expanded.every((entry) => present.has(entry.id)) ? expanded : expanded.filter((entry) => present.has(entry.id));
@@ -182,8 +177,6 @@ export interface WindowedTiles {
   /** Every tile with a window, docked ones too. */
   all: ReadonlySet<string>;
 }
-
-const sameEntries = (a: ExpandedTiles, b: ExpandedTiles) => a.length === b.length && a.every((entry, index) => entry === b[index]);
 
 /**
  * The one rule for when a session's window keeps its tile off the board: while it is shown on the board, popped out
@@ -219,8 +212,8 @@ export function windowedExpanded(
   const kept = expanded.filter((entry) => !windowed.open.has(entry.id));
   const next = back.length === 0 ? kept : [...kept, ...back];
   return {
-    expanded: sameEntries(expanded, next) ? expanded : next,
-    hidden: sameEntries(hidden, held) ? hidden : held,
+    expanded: sameItems(expanded, next) ? expanded : next,
+    hidden: sameItems(hidden, held) ? hidden : held,
   };
 }
 

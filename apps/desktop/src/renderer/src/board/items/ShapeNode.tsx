@@ -3,17 +3,16 @@ import { useReactFlow, type NodeProps } from '@xyflow/react';
 import {
   MAX_TEXT_LENGTH,
   SHAPE_STROKE_WIDTHS,
-  TEXT_ALIGNS,
   SHAPE_SECTIONS,
   type ShapeData,
   type ShapeSection,
   type ShapeType,
   type TextSize,
 } from '@agent-board/daemon/protocol';
-import { AlignCenter, AlignLeft, AlignRight, Bold, ChevronDown, Code } from 'lucide-react';
+import { Bold, ChevronDown, Code } from 'lucide-react';
 import { Button, Popover } from '../../ui';
 import { ItemResizer } from './ItemHandles';
-import { BarButton, BarGroup, BarLabel, BarRow, BarSample, BarSeparator, BarSwatch, CompactBarContext, FillSwatches, FontSizeControl, ItemStyleBar, SlotSwatches } from './ItemStyleBar';
+import { AlignButtons, BarButton, BarGroup, BarLabel, BarRow, BarSample, BarSeparator, BarSwatch, CompactBarContext, FillSwatches, FontSizeControl, ItemStyleBar, SlotSwatches } from './ItemStyleBar';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 import { filledIn, fixedColor, inSlot, shapeData } from './text-style';
 import { tokenNumber } from '../../theme';
@@ -37,8 +36,6 @@ const TEXT_SIZE_BUTTONS: { size: TextSize; label: string }[] = [
   { size: 'h2', label: 'M' },
   { size: 'h1', label: 'L' },
 ];
-
-const ALIGN_ICONS = { left: <AlignLeft />, center: <AlignCenter />, right: <AlignRight /> } as const;
 
 /** The data a restyle changes the text's look with: the shape may need another height after it, which undoes with it. */
 const TEXT_LOOK: (keyof ShapeData)[] = ['shape', 'textSize', 'fontSize', 'bold', 'mono', 'align'];
@@ -328,11 +325,7 @@ export const ShapeNode = memo(function ShapeNode({
       <BarButton name="Mono" pressed={style.mono} onClick={() => restyle({ mono: !style.mono })}>
         <Code />
       </BarButton>
-      {TEXT_ALIGNS.map((align) => (
-        <BarButton key={align} name={`Align ${align}`} pressed={style.align === align} onClick={() => restyle({ align })}>
-          {ALIGN_ICONS[align]}
-        </BarButton>
-      ))}
+      <AlignButtons align={style.align} onPick={(align) => restyle({ align })} />
     </>
   );
   const kindAndDelete = (

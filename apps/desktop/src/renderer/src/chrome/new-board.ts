@@ -1,6 +1,7 @@
 import { DEFAULT_ZONE_SIZE, MAX_BOARD_NAME, ZONE_COLORS, type Board, type BoardKind, type CreateBoardParams, type NewZoneParams, type Zone } from '@agent-board/daemon/protocol';
 import type { AddFolderResult } from '../../../preload/api';
 import { iconFits, placeFromFolder, repoName } from './boards-menu';
+import { errorMessage } from '../../../shared/errors';
 
 /** What a new board starts with: nothing but its repo's zone, or a crew prefab's prompt box in that zone. */
 export type NewBoardStart = { kind: 'empty' } | { kind: 'prefab'; prefab: string };
@@ -90,8 +91,6 @@ export interface MadeBoard {
   openProblem?: string;
 }
 
-const messageOf = (error: unknown): string => (error instanceof Error ? error.message : String(error));
-
 /**
  * Makes the board, then its first zone, then shows it. With a repo the zone is the repo's; with none, a crew prefab
  * still gets a zone with no folder, as a crew starts in a zone; empty with no repo, there is none. The zone is made
@@ -110,12 +109,12 @@ export async function makeBoard(api: NewBoardApi, draft: NewBoardDraft): Promise
       else made.zoneProblem = added.message;
     } else if (draft.start.kind === 'prefab') made.zone = await api.zones.addUnbound({ ...at, name: board.name });
   } catch (error) {
-    made.zoneProblem = messageOf(error);
+    made.zoneProblem = errorMessage(error);
   }
   try {
     await api.boards.open(board.id);
   } catch (error) {
-    made.openProblem = messageOf(error);
+    made.openProblem = errorMessage(error);
   }
   return made;
 }

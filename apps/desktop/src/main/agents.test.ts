@@ -138,3 +138,19 @@ describe('waking an agent from any window', () => {
     expect(call.mock.calls.filter(([method]) => method === 'agent.resume')).toHaveLength(1);
   });
 });
+
+describe('deleting an agent', () => {
+  it('answers a busy terminal as busy, to ask about, and passes any other failure on', async () => {
+    const { daemon, call, fail } = slowDaemon();
+    handlers.clear();
+    registerAgentIpc(daemon, '/data');
+    const remove = () => handlers.get('agent:delete')!({}, 'coder', false, false, [], true) as Promise<unknown>;
+    const asked = remove();
+    fail(busy());
+    expect(await asked).toEqual({ status: 'busy', message: 'its shell is running something' });
+    expect(call).toHaveBeenCalledWith('agent.delete', { sessionId: 'coder', force: false, keepWorktree: false, dropWhiteboards: [], undoable: true });
+    const broken = remove();
+    fail(new Error('gone'));
+    await expect(broken).rejects.toThrow('gone');
+  });
+});

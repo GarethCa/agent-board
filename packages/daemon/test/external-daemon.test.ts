@@ -38,6 +38,12 @@ function runHarness(command: string, args: string[], cwd: string, home: string, 
 
 const isExternalUpdate = (event: DaemonEvent): event is ExternalUpdatedEvent => event.type === 'external.updated';
 
+/** Expects `run`, a fake harness run started elsewhere, to succeed, and waits until the board shows its session done. */
+async function sessionEnded(recorder: ReturnType<typeof recordEvents>, run: ReturnType<typeof runHarness>) {
+  expect((await run).code).toBe(0);
+  await recorder.waitFor((e): e is ExternalUpdatedEvent => isExternalUpdate(e) && e.session.state === 'done');
+}
+
 describe('external sessions through the global hooks', () => {
   it('installs the hooks on request, beside the user\'s own, and takes them out again', async () => {
     const { client, files } = await externalDaemon();
@@ -73,9 +79,7 @@ describe('external sessions through the global hooks', () => {
     const zone = await client.call('zone.add', { path: repo, x: 0, y: 0 });
     await client.call('externalHooks.setEnabled', { enabled: true });
 
-    expect((await runClaude(join(repo, 'apps', 'web'), home)).code).toBe(0);
-
-    await recorder.waitFor((e): e is ExternalUpdatedEvent => isExternalUpdate(e) && e.session.state === 'done');
+    await sessionEnded(recorder, runClaude(join(repo, 'apps', 'web'), home));
     const states = recorder.events.filter(isExternalUpdate).map((e) => e.session.state);
     expect(states[0]).toBe('running');
     expect(states).toContain('thinking');
@@ -88,8 +92,7 @@ describe('external sessions through the global hooks', () => {
     async function withUnsorted() {
       const setup = await externalDaemon();
       await setup.client.call('externalHooks.setEnabled', { enabled: true });
-      expect((await runClaude(tempDataDir(), setup.home)).code).toBe(0);
-      await setup.recorder.waitFor((e): e is ExternalUpdatedEvent => isExternalUpdate(e) && e.session.state === 'done');
+      await sessionEnded(setup.recorder, runClaude(tempDataDir(), setup.home));
       const group = (await setup.client.call('zone.list')).find((zone) => zone.name === 'Unsorted')!;
       return { ...setup, group };
     }
@@ -133,16 +136,18 @@ describe('external sessions through the global hooks', () => {
       expect(fresh!.id).not.toBe(group.id);
     });
 
-    it('is made when unbinding a zone leaves its sessions in no zone, and external.list never makes one', async () => {
+    it.each([
+      ['unbinding', 'zone.unbind'],
+      ['removing', 'zone.remove'],
+    ] as const)('is made when %s a zone leaves its sessions in no zone, and external.list never makes one', async (_, takeAway) => {
       const { client, recorder, home } = await externalDaemon();
       const repo = tempRepo('app');
       const zone = await client.call('zone.add', { path: repo, x: 0, y: 0 });
       await client.call('externalHooks.setEnabled', { enabled: true });
-      expect((await runClaude(repo, home)).code).toBe(0);
-      await recorder.waitFor((e): e is ExternalUpdatedEvent => isExternalUpdate(e) && e.session.state === 'done');
+      await sessionEnded(recorder, runClaude(repo, home));
       expect((await client.call('external.list'))[0]!.zoneId).toBe(zone.id);
 
-      await client.call('zone.unbind', { id: zone.id });
+      await client.call(takeAway, { id: zone.id });
 
       const groups = (await client.call('zone.list')).filter((each) => each.name === 'Unsorted');
       expect(groups).toHaveLength(1);
@@ -152,20 +157,6 @@ describe('external sessions through the global hooks', () => {
       expect((await client.call('zone.list')).filter((each) => each.name === 'Unsorted')).toHaveLength(1);
     });
 
-    it('is made when removing a zone leaves its sessions in no zone', async () => {
-      const { client, recorder, home } = await externalDaemon();
-      const repo = tempRepo('app');
-      const zone = await client.call('zone.add', { path: repo, x: 0, y: 0 });
-      await client.call('externalHooks.setEnabled', { enabled: true });
-      expect((await runClaude(repo, home)).code).toBe(0);
-      await recorder.waitFor((e): e is ExternalUpdatedEvent => isExternalUpdate(e) && e.session.state === 'done');
-
-      await client.call('zone.remove', { id: zone.id });
-
-      const [group] = await client.call('zone.list');
-      expect(group).toMatchObject({ name: 'Unsorted' });
-      expect((await client.call('external.list'))[0]!.zoneId).toBe(group!.id);
-    });
   });
 
   it('puts a session in the folder zone its folder is in, over the repo zone', async () => {
@@ -175,9 +166,7 @@ describe('external sessions through the global hooks', () => {
     const web = await client.call('zone.add', { path: join(repo, 'apps', 'web'), x: 800, y: 0 });
     await client.call('externalHooks.setEnabled', { enabled: true });
 
-    expect((await runClaude(join(repo, 'apps', 'web'), home)).code).toBe(0);
-
-    await recorder.waitFor((e): e is ExternalUpdatedEvent => isExternalUpdate(e) && e.session.state === 'done');
+    await sessionEnded(recorder, runClaude(join(repo, 'apps', 'web'), home));
     expect((await client.call('external.list'))[0]).toMatchObject({ zoneId: web.id });
   });
 
@@ -188,10 +177,7 @@ describe('external sessions through the global hooks', () => {
     await client.call('externalHooks.setEnabled', { enabled: true });
 
     // The fake codex runs user hooks only once trusted; the flag stands in for the user trusting them in its review.
-    const result = await runHarness('codex', ['exec', '--dangerously-bypass-hook-trust', 'Tidy the README'], repo, home);
-    expect(result.code).toBe(0);
-
-    await recorder.waitFor((e): e is ExternalUpdatedEvent => isExternalUpdate(e) && e.session.state === 'done');
+    await sessionEnded(recorder, runHarness('codex', ['exec', '--dangerously-bypass-hook-trust', 'Tidy the README'], repo, home));
     expect((await client.call('external.list'))[0]).toMatchObject({ harness: 'codex', zoneId: zone.id, state: 'done' });
   });
 
@@ -225,30 +211,18 @@ describe('external sessions through the global hooks', () => {
 // skip the test's own daemon and these sessions never reach `done`. enclosing-board.test.ts has the tests
 // that a leak to the live board itself would fail.
 describe('external sessions, run from inside an agent on a live board', () => {
-  it('reaches done for a claude session under an enclosing board', async () => {
+  it.each([
+    ['claude', (repo: string, home: string) => runClaude(repo, home)],
+    ['codex', (repo: string, home: string) => runHarness('codex', ['exec', '--dangerously-bypass-hook-trust', 'Tidy the README'], repo, home)],
+  ])('reaches done for a %s session under an enclosing board', async (harness, run) => {
     await enclosingBoard();
     const { client, recorder, home } = await externalDaemon();
     const repo = tempRepo('app');
     const zone = await client.call('zone.add', { path: repo, x: 0, y: 0 });
     await client.call('externalHooks.setEnabled', { enabled: true });
 
-    expect((await runClaude(repo, home)).code).toBe(0);
+    await sessionEnded(recorder, run(repo, home));
 
-    await recorder.waitFor((e): e is ExternalUpdatedEvent => isExternalUpdate(e) && e.session.state === 'done');
-    expect((await client.call('external.list'))[0]).toMatchObject({ harness: 'claude', zoneId: zone.id, state: 'done' });
-  });
-
-  it('reaches done for a codex session under an enclosing board', async () => {
-    await enclosingBoard();
-    const { client, recorder, home } = await externalDaemon();
-    const repo = tempRepo('app');
-    const zone = await client.call('zone.add', { path: repo, x: 0, y: 0 });
-    await client.call('externalHooks.setEnabled', { enabled: true });
-
-    const result = await runHarness('codex', ['exec', '--dangerously-bypass-hook-trust', 'Tidy the README'], repo, home);
-    expect(result.code).toBe(0);
-
-    await recorder.waitFor((e): e is ExternalUpdatedEvent => isExternalUpdate(e) && e.session.state === 'done');
-    expect((await client.call('external.list'))[0]).toMatchObject({ harness: 'codex', zoneId: zone.id, state: 'done' });
+    expect((await client.call('external.list'))[0]).toMatchObject({ harness, zoneId: zone.id, state: 'done' });
   });
 });

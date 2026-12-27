@@ -1,14 +1,14 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { AGENT_TILE_SIZE, PERCH_ROOM } from '@agent-board/daemon/board-layout';
-import { LIST_CARD_FOLDED_SIZE, STEPS_ICON_SIZE, TODO_PILL_SIZE, type EdgePoint } from '@agent-board/daemon/protocol';
+import { LIST_CARD_FOLDED_SIZE, QUEUE_CARD_SIZE, STEPS_ICON_SIZE, TODO_PILL_SIZE, type EdgePoint } from '@agent-board/daemon/protocol';
 import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { agents, closeAgent, launch, listFinishedTurns, screen, sessionWindow, spawnAgent, tile, tileAction, TURN_MS, zones } from '../agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from '../launch.ts';
-import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinNow, pinRandomText, settle } from '../render.ts';
+import { RENDER_ARGS, RENDER_ENV, VIEWPORT, pinFonts, pinNow, pinRandomText } from '../render.ts';
 import { scratch } from '../scratch.ts';
 import { showTethers, tokenOf, untilStill, withDaemon, zoomUntil } from '../board-helpers.ts';
-import { SHOT, needsBaselines, viewSettled, nodesStill, PACK_SHOTS, pinChatTimes, pinNoteSignatures, THEMES, terminalFitted } from './shared.ts';
+import { needsBaselines, viewSettled, nodesStill, PACK_SHOTS, pinChatTimes, pinNoteSignatures, THEMES, terminalFitted, shootAtRest } from './shared.ts';
 
 test.use({ viewport: null });
 
@@ -74,9 +74,7 @@ for (const { theme, scheme } of PACK_SHOTS) {
       await pinFonts(window);
       await fillBusyBoard(app, window, repo);
       await pinRandomText(window);
-      await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('.board')).toHaveScreenshot(`${theme}-board.png`, SHOT);
+      await shootAtRest(window, window.locator('.board'), `${theme}-board.png`);
     } finally {
       await app.close();
       await removeDataDir(dataDir);
@@ -86,15 +84,11 @@ for (const { theme, scheme } of PACK_SHOTS) {
 }
 
 /** Arrows between notes (row 22): straight, elbow bent once, and a curve bowed by its bow handle, selected with its handles. */
-for (const { theme, suffix } of [
-  { theme: 'light', suffix: '' },
-  { theme: 'dark', suffix: '-dark' },
-] as const) {
+for (const { theme, suffix } of THEMES) {
   test(`arrows: straight, an elbow bent once, and a bowed curve selected with its end and bow handles, ${theme}`, async () => {
     needsBaselines(`arrows${suffix}`);
     const dataDir = tempDataDir();
-    const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
-    const { app, window } = await launch(dataDir, { ...RENDER_ENV, ...appearance }, RENDER_ARGS);
+    const { app, window } = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme }, RENDER_ARGS);
     await listFinishedTurns(window);
     try {
       await window.setViewportSize(VIEWPORT);
@@ -120,10 +114,7 @@ for (const { theme, suffix } of [
       await window.getByTestId('connector-label').click();
       await expect(window.getByTestId('line-bow')).toHaveCount(1);
       await expect(window.getByTestId('line-insert')).toHaveCount(0);
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('.board')).toHaveScreenshot(`arrows${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('.board'), `arrows${suffix}.png`);
     } finally {
       await app.close();
       await removeDataDir(dataDir);
@@ -133,8 +124,7 @@ for (const { theme, suffix } of [
   test(`a class diagram's relations: their ends, a dashed one, labels by each end, one routed round a note, and one selected, ${theme}`, async () => {
     needsBaselines(`relations${suffix}`);
     const dataDir = tempDataDir();
-    const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
-    const { app, window } = await launch(dataDir, { ...RENDER_ENV, ...appearance }, RENDER_ARGS);
+    const { app, window } = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme }, RENDER_ARGS);
     await listFinishedTurns(window);
     try {
       await window.setViewportSize(VIEWPORT);
@@ -170,10 +160,7 @@ for (const { theme, suffix } of [
       // The composition selected by its label: its bar names the relation.
       await window.getByTestId('connector-label').filter({ hasText: 'owns' }).click();
       await expect(window.getByRole('button', { name: 'Relation' })).toHaveText('Composition');
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('.board')).toHaveScreenshot(`relations${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('.board'), `relations${suffix}.png`);
     } finally {
       await app.close();
       await removeDataDir(dataDir);
@@ -199,10 +186,7 @@ test('the dark theme: a busy board with notes, text, a shape and a flow edge, it
     await pinFonts(window);
     await fillBusyBoard(app, window, repo);
     await pinRandomText(window);
-    let restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('.board')).toHaveScreenshot('dark-board.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('.board'), 'dark-board.png');
 
     // The Edge rules panel, on the edge: its token opens them.
     await window.getByTestId('rail-token').locator('.rail-token-open').click();
@@ -210,20 +194,14 @@ test('the dark theme: a busy board with notes, text, a shape and a flow edge, it
     await expect(rules).toBeVisible();
     await expect(rules.getByTestId('edge-rules-preview')).not.toBeEmpty();
     await pinRandomText(window);
-    restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('body')).toHaveScreenshot('dark-edge-rules.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('body'), 'dark-edge-rules.png');
     await window.keyboard.press('Escape');
 
     // The session window: its terminal the inset well, then the chat view of the same session.
     await tile(window).filter({ hasText: 'Pick a database' }).dblclick();
     await expect(screen(window)).toContainText('Which database should I use');
     await pinRandomText(window);
-    restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('body')).toHaveScreenshot('dark-session-window.png', { ...SHOT, mask: [screen(window)] });
-    await restorePointer();
+    await shootAtRest(window, window.locator('body'), 'dark-session-window.png', { mask: [screen(window)] });
     const view = sessionWindow(window).getByRole('group', { name: 'View' });
     await view.getByRole('button', { name: 'Chat' }).click();
     await expect(sessionWindow(window).getByTestId('chat-assistant')).toHaveText(['Which database should I use, Postgres or SQLite?']);
@@ -232,9 +210,7 @@ test('the dark theme: a busy board with notes, text, a shape and a flow edge, it
     await pinChatTimes(window);
     // Off the header, which shows the chat's Expand all while the pointer is on it.
     await window.mouse.move(2, 2);
-    await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('body')).toHaveScreenshot('dark-chat-view.png', SHOT);
+    await shootAtRest(window, window.locator('body'), 'dark-chat-view.png');
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -285,18 +261,12 @@ test('a hand-off between agents bent through a point to the top of the other til
     await expect(window.getByTestId('line-bow')).toHaveCount(1);
     await expect(rules.getByTestId('edge-rules-preview')).not.toBeEmpty();
     await pinRandomText(window);
-    let restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('body')).toHaveScreenshot('edge-rules.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('body'), 'edge-rules.png');
 
     // Unselected, the bent line alone.
     await rules.getByRole('button', { name: 'Close edge rules' }).click();
     await expect(window.getByTestId('line-bow')).toHaveCount(0);
-    restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('.board')).toHaveScreenshot('edge-bent.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('.board'), 'edge-bent.png');
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -344,10 +314,7 @@ test('a hand-off between the ends of a row of three agents goes round the tile b
     const shoot = async (name: string) => {
       await window.mouse.move(VIEWPORT.width - 4, VIEWPORT.height / 2);
       await pinRandomText(window);
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('.board')).toHaveScreenshot(name, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('.board'), name);
     };
     await expect(edge).toHaveAttribute('data-routed', 'true');
     await window.getByRole('button', { name: /^Fit view/ }).click();
@@ -462,10 +429,7 @@ test("an agent note's tether goes round the tile between the note and its agent,
     await viewSettled(window);
     await window.mouse.move(VIEWPORT.width - 4, VIEWPORT.height / 2);
     await pinRandomText(window);
-    const restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('.board')).toHaveScreenshot('tether-routed.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('.board'), 'tether-routed.png');
 
     // Out of its way, it is the straight line again.
     await window.evaluate(
@@ -520,10 +484,7 @@ test('two agents stacked one above the other, joined both ways by edges made wit
     await nodesStill(window);
     await untilStill(() => window.getByTestId('flow-edge').evaluate((rail) => `${rail.getAttribute('d')} ${rail.getAttribute('data-routed')}`));
     await pinRandomText(window);
-    const restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('.board')).toHaveScreenshot('edges-stacked.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('.board'), 'edges-stacked.png');
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -586,10 +547,7 @@ test('linked sessions as one rail: a pair waiting for Send beside a one-way link
       await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
       await expect(window.getByRole('tooltip')).toHaveCount(0);
       await pinRandomText(window);
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('.board')).toHaveScreenshot(name, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('.board'), name);
     };
     // The reviewer is done: its review waits at its end, with Send.
     await shoot('rail-waiting.png');
@@ -637,16 +595,12 @@ test('linked sessions as one rail: a pair waiting for Send beside a one-way link
   }
 });
 
-for (const { theme, suffix } of [
-  { theme: 'light', suffix: '' },
-  { theme: 'dark', suffix: '-dark' },
-] as const) {
+for (const { theme, suffix } of THEMES) {
   test(`a lane with closed agents folded to chips beside a live one, joined by edges, ${theme}`, async () => {
     needsBaselines(`folded-chips${suffix}`);
     const { dir, repo, env } = scratch('waiting');
     const dataDir = tempDataDir();
-    const appearance: Record<string, string> = theme === 'dark' ? { AGENT_BOARD_APPEARANCE: 'dark' } : {};
-    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, ...appearance, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
     await listFinishedTurns(window);
     try {
       await window.setViewportSize(VIEWPORT);
@@ -677,10 +631,7 @@ for (const { theme, suffix } of [
       await window.getByRole('button', { name: /^Fit view/ }).click();
       await viewSettled(window);
       await pinRandomText(window);
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('.board')).toHaveScreenshot(`folded-chips${suffix}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('.board'), `folded-chips${suffix}.png`);
     } finally {
       await app.close();
       await removeDataDir(dataDir);
@@ -725,10 +676,7 @@ test('connections hidden: the hand-off and the arrow between two agents are not 
     await window.getByRole('button', { name: /^Fit view/ }).click();
     await viewSettled(window);
     await pinRandomText(window);
-    const restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('.board')).toHaveScreenshot('connections-hidden.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('.board'), 'connections-hidden.png');
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -749,7 +697,7 @@ test('an orchestrator expanded in place, its crew pushed aside as one, which its
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Lead two: Fix the flaky test');
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(tile(window)).toHaveCount(3, { timeout: 2 * TURN_MS });
     // Waiting, not just done working: an agent still thinking, or idle before it asks, redraws its tile.
     for (const at of [0, 1, 2]) await expect(tile(window).nth(at)).toHaveAttribute('data-state', 'waiting', { timeout: 2 * TURN_MS });
@@ -772,10 +720,7 @@ test('an orchestrator expanded in place, its crew pushed aside as one, which its
     await window.getByRole('button', { name: /^Fit view/ }).click();
     await viewSettled(window);
     await pinRandomText(window);
-    const restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('.board')).toHaveScreenshot('expanded-crew.png', { ...SHOT, mask: [screen(window)] });
-    await restorePointer();
+    await shootAtRest(window, window.locator('.board'), 'expanded-crew.png', { mask: [screen(window)] });
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -798,7 +743,7 @@ for (const { shot, layout, prompt } of [
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', prompt);
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     // Each CLI command starts the app's executable as Node: a turn's worth of time each.
     await expect(tile(window)).toHaveCount(3, { timeout: 4 * TURN_MS });
     for (const at of [0, 1, 2]) await expect(tile(window).nth(at)).not.toHaveAttribute('data-state', 'working', { timeout: 2 * TURN_MS });
@@ -839,10 +784,7 @@ for (const { shot, layout, prompt } of [
         while (walker.nextNode()) (walker.currentNode as Text).data = (walker.currentNode as Text).data.replace(/\d\d:\d\d/, '14:31');
       }
     });
-    const restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('.board')).toHaveScreenshot(`${shot}.png`, SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('.board'), `${shot}.png`);
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -864,7 +806,7 @@ test("arrange places a zone's items beside their agent, down the side, or under 
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Print your board identity');
-    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
+    if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
     await expect(tile(window)).toHaveCount(1);
     const [lead] = await agents(window);
     const [zone] = await zones(window);
@@ -897,10 +839,7 @@ test("arrange places a zone's items beside their agent, down the side, or under 
           while (walker.nextNode()) (walker.currentNode as Text).data = (walker.currentNode as Text).data.replace(/\d\d:\d\d/, '14:31');
         }
       });
-      const restorePointer = await ignorePointer(window);
-      await settle(window);
-      await expect.soft(window.locator('.board')).toHaveScreenshot(`${shots[at]}.png`, SHOT);
-      await restorePointer();
+      await shootAtRest(window, window.locator('.board'), `${shots[at]}.png`);
     }
   } finally {
     await app.close();
@@ -914,73 +853,68 @@ test("arrange places a zone's items beside their agent, down the side, or under 
  * long title on the first line, its to-do list wrapped onto a second, and its crew under the row with the lead expanded
  * in place. Framed a step out from Fit view, so the zone's header shows below the toolbar.
  */
-for (const design of ['classic', 'simplified'] as const) {
-  for (const { theme, suffix } of THEMES) {
-    test(`a narrow zone's top row wrapped onto two lines over its crew, the lead expanded in place under it, ${design}, ${theme}`, async () => {
-      const shot = `top-row-wrapped${design === 'simplified' ? '-simplified' : ''}${suffix}`;
-      needsBaselines(shot);
-      const { dir, repo, env } = scratch('orchestrate');
-      const dataDir = tempDataDir();
-      const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0', FAKE_HARNESS_PLAIN_CREW: '1' }, RENDER_ARGS, { design });
-      await listFinishedTurns(window);
-      try {
-        await window.setViewportSize(VIEWPORT);
-        await window.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' });
-        await pinFonts(window);
-        // A clock with no next run shows the time now on its face. The start of today (UTC), not a fixed date: the lead
-        // starts today, and "started by you" names the weekday of any other day. No later, or a run before that hour
-        // would give the tiles an age.
-        await pinNow(window, new Date(new Date().setUTCHours(0, 0, 0, 0)));
-        await pickFolderNext(app, repo);
-        await browseForZone(window);
-        await spawnAgent(window, 'monorepo', 'Lead two: Fix the flaky test');
-        if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Close session window' }).click();
-        await expect(tile(window)).toHaveCount(3, { timeout: 2 * TURN_MS });
-        for (const at of [0, 1, 2]) await expect(tile(window).nth(at)).toHaveAttribute('data-state', 'waiting', { timeout: 2 * TURN_MS });
-        const [zone] = await zones(window);
-        await withDaemon(dataDir, async (client) => {
-          const user = { kind: 'user' };
-          await client.call('clock.add', { place: { zoneId: zone!.id, x: zone!.x + 400, y: zone!.y + 500 }, data: { prompt: 'Check the nightly build' } });
-          await client.call('item.create', { kind: 'queue', zoneId: zone!.id, x: zone!.x + 40, y: zone!.y + 600, width: 330, height: 240, data: { title: 'Release blockers for the spring launch', madeBy: user, audience: 'user', noAgents: false, count: 0 } } as never);
-          await client.call('item.create', { kind: 'todo', zoneId: zone!.id, x: zone!.x + 500, y: zone!.y + 700, width: 300, height: 196, data: { owner: user, lines: [] } } as never);
-          await client.call('zone.update', { id: zone!.id, x: zone!.x, y: zone!.y, width: 720, height: zone!.height });
-          await client.call('zone.addUnbound', { name: 'docs', x: zone!.x + 900, y: zone!.y, width: 400, height: 300 });
-          await client.call('orchestrator.arrange', { zoneId: zone!.id, all: true });
-        });
-        await nodesStill(window);
-        const orchestrator = window.locator('[data-testid="agent-tile"][data-orchestrator]');
-        await orchestrator.click({ position: { x: 4, y: 4 } });
-        await tileAction(orchestrator, 'Expand in place');
-        await expect(window.getByTestId('expanded-tile')).toHaveCount(1);
-        const leadId = await window.evaluate(async () => {
-          const { agents } = globalThis.window.agentBoard;
-          const lead = (await agents.list()).find((agent) => agent.spawnedBy === null);
-          await agents.markSeen(lead!.sessionId);
-          return lead!.sessionId;
-        });
-        await expect(window.locator('[data-testid="expanded-tile"][data-opening]')).toHaveCount(0);
-        await nodesStill(window);
-        await window.getByRole('button', { name: /^Fit view/ }).click();
-        await viewSettled(window);
-        await window.getByRole('button', { name: 'Zoom Out' }).click();
-        await viewSettled(window);
-        // The crew's notes are signed with the time of day the run made them.
-        await pinNoteSignatures(window, dataDir);
-        await nodesStill(window);
-        // The mask is the terminal's rows box, so the terminal must have fitted the expanded tile.
-        await terminalFitted(window.getByTestId('session-terminal'), leadId);
-        await pinRandomText(window);
-        const restorePointer = await ignorePointer(window);
-        await settle(window);
-        await expect.soft(window.locator('.board')).toHaveScreenshot(`${shot}.png`, { ...SHOT, mask: [screen(window)] });
-        await restorePointer();
-      } finally {
-        await app.close();
-        await removeDataDir(dataDir);
-        rmSync(dir, { recursive: true, force: true });
-      }
-    });
-  }
+for (const { theme, suffix } of THEMES) {
+  test(`a narrow zone's top row wrapped onto two lines over its crew, the lead expanded in place under it, ${theme}`, async () => {
+    const shot = `top-row-wrapped${suffix}`;
+    needsBaselines(shot);
+    const { dir, repo, env } = scratch('orchestrate');
+    const dataDir = tempDataDir();
+    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0', FAKE_HARNESS_PLAIN_CREW: '1' }, RENDER_ARGS);
+    await listFinishedTurns(window);
+    try {
+      await window.setViewportSize(VIEWPORT);
+      await window.emulateMedia({ colorScheme: theme === 'dark' ? 'dark' : 'light' });
+      await pinFonts(window);
+      // A clock with no next run shows the time now on its face. The start of today (UTC), not a fixed date: the lead
+      // starts today, and "started by you" names the weekday of any other day. No later, or a run before that hour
+      // would give the tiles an age.
+      await pinNow(window, new Date(new Date().setUTCHours(0, 0, 0, 0)));
+      await pickFolderNext(app, repo);
+      await browseForZone(window);
+      await spawnAgent(window, 'monorepo', 'Lead two: Fix the flaky test');
+      if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
+      await expect(tile(window)).toHaveCount(3, { timeout: 2 * TURN_MS });
+      for (const at of [0, 1, 2]) await expect(tile(window).nth(at)).toHaveAttribute('data-state', 'waiting', { timeout: 2 * TURN_MS });
+      const [zone] = await zones(window);
+      await withDaemon(dataDir, async (client) => {
+        const user = { kind: 'user' };
+        await client.call('clock.add', { place: { zoneId: zone!.id, x: zone!.x + 400, y: zone!.y + 500 }, data: { prompt: 'Check the nightly build' } });
+        await client.call('item.create', { kind: 'queue', zoneId: zone!.id, x: zone!.x + 40, y: zone!.y + 600, width: 330, height: 240, data: { title: 'Release blockers for the spring launch', madeBy: user, audience: 'user', noAgents: false, count: 0 } } as never);
+        await client.call('item.create', { kind: 'todo', zoneId: zone!.id, x: zone!.x + 500, y: zone!.y + 700, width: 300, height: 196, data: { owner: user, lines: [] } } as never);
+        await client.call('zone.update', { id: zone!.id, x: zone!.x, y: zone!.y, width: 720, height: zone!.height });
+        await client.call('zone.addUnbound', { name: 'docs', x: zone!.x + 900, y: zone!.y, width: 400, height: 300 });
+        await client.call('orchestrator.arrange', { zoneId: zone!.id, all: true });
+      });
+      await nodesStill(window);
+      const orchestrator = window.locator('[data-testid="agent-tile"][data-orchestrator]');
+      await orchestrator.click({ position: { x: 4, y: 4 } });
+      await tileAction(orchestrator, 'Expand in place');
+      await expect(window.getByTestId('expanded-tile')).toHaveCount(1);
+      const leadId = await window.evaluate(async () => {
+        const { agents } = globalThis.window.agentBoard;
+        const lead = (await agents.list()).find((agent) => agent.spawnedBy === null);
+        await agents.markSeen(lead!.sessionId);
+        return lead!.sessionId;
+      });
+      await expect(window.locator('[data-testid="expanded-tile"][data-opening]')).toHaveCount(0);
+      await nodesStill(window);
+      await window.getByRole('button', { name: /^Fit view/ }).click();
+      await viewSettled(window);
+      await window.getByRole('button', { name: 'Zoom Out' }).click();
+      await viewSettled(window);
+      // The crew's notes are signed with the time of day the run made them.
+      await pinNoteSignatures(window, dataDir);
+      await nodesStill(window);
+      // The mask is the terminal's rows box, so the terminal must have fitted the expanded tile.
+      await terminalFitted(window.getByTestId('session-terminal'), leadId);
+      await pinRandomText(window);
+      await shootAtRest(window, window.locator('.board'), `${shot}.png`, { mask: [screen(window)] });
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
 }
 
 /**
@@ -1020,19 +954,64 @@ test('folded queues, a to-do list and a steps card scale with the board like a n
     await window.getByRole('button', { name: /^Fit view/ }).click();
     await viewSettled(window);
     await pinRandomText(window);
-    const restorePointer = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('.board')).toHaveScreenshot('board-objects.png', SHOT);
-    await restorePointer();
+    await shootAtRest(window, window.locator('.board'), 'board-objects.png');
 
     await zoomUntil(window, window.locator('.react-flow__node').first(), 'Zoom Out', (zoom) => zoom < 0.35);
     await viewSettled(window);
-    const restoreFar = await ignorePointer(window);
-    await settle(window);
-    await expect.soft(window.locator('.board')).toHaveScreenshot('board-objects-far.png', SHOT);
-    await restoreFar();
+    await shootAtRest(window, window.locator('.board'), 'board-objects-far.png');
   } finally {
     await app.close();
     await removeDataDir(dataDir);
   }
 });
+
+/** A zone's top row with its cards folded by the setting, its tile close under it, then with one card opened by hand, light and dark. */
+for (const { theme, suffix } of THEMES) {
+  test(`the cards along the top of a zone, folded by the setting and with one opened, ${theme}`, async () => {
+    needsBaselines(`top-row-folded${suffix}`, `top-row-one-open${suffix}`);
+    const dataDir = tempDataDir();
+    const { dir, repo, env } = scratch('waiting');
+    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+    await listFinishedTurns(window);
+    try {
+      await window.setViewportSize(VIEWPORT);
+      await window.emulateMedia({ colorScheme: theme });
+      await expect.poll(() => window.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+      await pinFonts(window);
+      await pickFolderNext(app, repo);
+      await browseForZone(window);
+      const [zone] = await zones(window);
+      await spawnAgent(window, 'monorepo', 'Fix the flaky test');
+      if (await sessionWindow(window).isVisible()) await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
+      await expect(tile(window)).toHaveAttribute('data-state', 'waiting', { timeout: 2 * TURN_MS });
+      const user = { kind: 'user' };
+      const at = { zoneId: zone!.id, x: zone!.x + 40, y: zone!.y + 60 };
+      const shoot = async (name: string) => {
+        await withDaemon(dataDir, (client) => client.call('orchestrator.arrange', { zoneId: zone!.id, all: true }));
+        await nodesStill(window);
+        await window.getByRole('button', { name: /^Fit view/ }).click();
+        await viewSettled(window);
+        // The arrange's note is signed with the time of day the run made it.
+        await pinNoteSignatures(window, dataDir);
+        await nodesStill(window);
+        await pinRandomText(window);
+        await shootAtRest(window, window.locator('.board'), `${name}${suffix}.png`);
+      };
+      const queueId = await withDaemon(dataDir, async (client) => {
+        const queue = await client.call('item.create', { kind: 'queue', ...at, ...QUEUE_CARD_SIZE, data: { title: 'Release blockers', madeBy: user, audience: 'user', noAgents: false, count: 0 } } as never);
+        await client.call('item.create', { kind: 'todo', ...at, width: 300, height: 196, data: { owner: user, lines: [] } } as never);
+        await client.call('settings.set', { foldRowCards: true });
+        return (queue as { id: string }).id;
+      });
+      await expect.poll(() => withDaemon(dataDir, async (client) => (await client.call('item.list')).every((item) => item.data.folded === true))).toBe(true);
+      await shoot('top-row-folded');
+
+      await withDaemon(dataDir, (client) => client.call('item.update', { id: queueId, ...QUEUE_CARD_SIZE, data: { folded: false } }));
+      await shoot('top-row-one-open');
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}

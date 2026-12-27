@@ -6,24 +6,24 @@ import { acceleratorOf } from '../renderer/src/keys/menu-bar';
 import { binding, chordsOf, type KeyId } from '../renderer/src/keys/registry';
 import type { MenuBar } from './menu-bar-items';
 
-/** Keys as a macOS window reports them: ⌘D, ⌘[ and ⌘] are each two actions' chord. */
+/** Keys as a macOS window reports them: ⌘D is two actions' chord, and Bring Forward and Send Backward have none. */
 const KEYS: Record<string, MenuBarKey> = {
   'make.agent': { text: 'A', enabled: true },
   'make.note': { text: 'N', enabled: true },
   'edit.duplicate': { accelerator: 'CommandOrControl+D', text: '⌘D', enabled: true },
   'window.splitBeside': { accelerator: 'CommandOrControl+D', text: '⌘D', enabled: true },
-  'edit.forward': { accelerator: 'CommandOrControl+]', text: '⌘]', enabled: true },
+  'edit.forward': { enabled: true },
   'window.next': { accelerator: 'CommandOrControl+]', text: '⌘]', enabled: true },
-  'edit.backward': { accelerator: 'CommandOrControl+[', text: '⌘[', enabled: true },
+  'edit.backward': { enabled: true },
   'window.previous': { accelerator: 'CommandOrControl+[', text: '⌘[', enabled: true },
   'window.closeTab': { accelerator: 'CommandOrControl+W', text: '⌘W', enabled: true },
   'move.spotlight': { accelerator: 'CommandOrControl+K', text: '⌘K', enabled: true },
   'move.master': { accelerator: 'CommandOrControl+Shift+M', text: '⇧⌘M', enabled: true },
   'move.boardMenu': { accelerator: 'CommandOrControl+\\', text: '⌘\\', enabled: true },
   'window.newTab': { accelerator: 'CommandOrControl+T', text: '⌘T', enabled: true },
+  'window.reopenTab': { accelerator: 'CommandOrControl+Shift+T', text: '⇧⌘T', enabled: true },
   'window.saveDoc': { accelerator: 'CommandOrControl+S', text: '⌘S', enabled: true },
   'window.details': { accelerator: 'CommandOrControl+I', text: '⌘I', enabled: true },
-  'window.terminalView': { accelerator: 'CommandOrControl+Alt+T', text: '⌥⌘T', enabled: false },
   'make.askClaude': { accelerator: 'CommandOrControl+Shift+A', text: '⇧⌘A', enabled: true },
   'move.cheatSheetAnywhere': { accelerator: 'CommandOrControl+/', text: '⌘/', enabled: true },
   // Overview is main's own item, on the key list's chord.
@@ -47,11 +47,10 @@ const find = (template: Item[], menu: string, label: string): Item => {
   const top = template.find((item) => item.label === menu || (menu === 'Window' && item.role === 'windowMenu') || (menu === 'Help' && item.role === 'help'))!;
   return all(top.submenu as Item[]).find((item) => item.label === label)!;
 };
-const mac = (b = bar(), a = actions()) => menuTemplate({ mac: true, packaged: true, name: 'agent-board' }, a, technical(), [], b);
+const mac = (b = bar(), a = actions()) => menuTemplate({ mac: true, packaged: true, name: 'agent-board' }, a, [], b);
 
 
 const actions = () => ({ about: vi.fn(), settings: vi.fn(), checkForUpdates: vi.fn(), gettingStarted: vi.fn(), overview: vi.fn() });
-const technical = () => ({ simplified: true, on: false, set: vi.fn() });
 const accelerators = (list: MenuItemConstructorOptions[]): string[] =>
   list.flatMap((item) => [...(item.accelerator === undefined ? [] : [String(item.accelerator)]), ...(Array.isArray(item.submenu) ? accelerators(item.submenu) : [])]);
 const items = (a = actions()) => appMenu('agent-board', a).submenu as MenuItemConstructorOptions[];
@@ -78,7 +77,7 @@ describe('the app menu', () => {
   it('gives no two items in the whole menu bar the same accelerator, though the window gives several keys one chord', () => {
     for (const mac of [true, false]) {
       for (const packaged of [true, false]) {
-        const all = accelerators(menuTemplate({ mac, packaged, name: 'agent-board' }, actions(), technical(), [], bar()));
+        const all = accelerators(menuTemplate({ mac, packaged, name: 'agent-board' }, actions(), [], bar()));
         expect(all.length).toBeGreaterThan(10);
         expect(new Set(all).size).toBe(all.length);
       }
@@ -89,7 +88,7 @@ describe('the app menu', () => {
     const ALLOWED = ['CommandOrControl+,', 'CommandOrControl+Shift+O', 'Command+Shift+W', ...Object.values(KEYS).flatMap((key) => key.accelerator ?? [])];
     for (const mac of [true, false]) {
       for (const packaged of [true, false]) {
-        for (const accelerator of accelerators(menuTemplate({ mac, packaged, name: 'agent-board' }, actions(), technical(), [], bar()))) {
+        for (const accelerator of accelerators(menuTemplate({ mac, packaged, name: 'agent-board' }, actions(), [], bar()))) {
           expect(accelerator).toContain('+');
           expect(ALLOWED).toContain(accelerator);
         }
@@ -98,7 +97,7 @@ describe('the app menu', () => {
   });
 
   it('has the app menu only on macOS', () => {
-    const labels = (mac: boolean) => menuTemplate({ mac, packaged: true, name: 'agent-board' }, actions(), technical()).map((menu) => menu.label);
+    const labels = (mac: boolean) => menuTemplate({ mac, packaged: true, name: 'agent-board' }, actions()).map((menu) => menu.label);
     expect(labels(true)[0]).toBe('agent-board');
     expect(labels(false)[0]).toBe('File');
   });
@@ -125,7 +124,7 @@ describe('the Window menu', () => {
 
   it('opens the Overview on ⌘⇧O, the key list’s chord for it', () => {
     const a = actions();
-    const windowItem = menuTemplate({ mac: true, packaged: true, name: 'agent-board' }, a, technical()).find((item) => item.role === 'windowMenu')!;
+    const windowItem = menuTemplate({ mac: true, packaged: true, name: 'agent-board' }, a).find((item) => item.role === 'windowMenu')!;
     const overview = (windowItem.submenu as MenuItemConstructorOptions[]).find((item) => item.label === 'Overview')!;
     expect(overview.accelerator).toBe('CommandOrControl+Shift+O');
     expect(overview.accelerator).toBe(acceleratorOf(chordsOf(binding('window.overview'), true)[0]!, true));
@@ -143,7 +142,7 @@ describe('the Window menu', () => {
   });
 
   it('is in the menu bar with the minimised windows', () => {
-    const template = menuTemplate({ mac: true, packaged: false, name: 'agent-board' }, actions(), technical(), [{ title: 'API', restore: vi.fn() }]);
+    const template = menuTemplate({ mac: true, packaged: false, name: 'agent-board' }, actions(), [{ title: 'API', restore: vi.fn() }]);
     const windowItem = template.find((item) => item.role === 'windowMenu')!;
     expect((windowItem.submenu as MenuItemConstructorOptions[]).some((item) => item.label === 'API')).toBe(true);
   });
@@ -153,7 +152,7 @@ describe('the menu bar', () => {
   it('runs a registry action in the focused window, saying whether its key was pressed', () => {
     const b = bar();
     (find(mac(b), 'Edit', 'Duplicate').click as Click)(undefined, undefined, { triggeredByAccelerator: true });
-    (find(mac(b), 'Project', 'Arrange the Board').click as Click)(undefined, undefined, {});
+    (find(mac(b), 'Project', 'Tidy the Board').click as Click)(undefined, undefined, {});
     expect(b.run.mock.calls).toEqual([[{ kind: 'key', id: 'edit.duplicate', viaKey: true }], [{ kind: 'key', id: 'edit.arrangeBoard', viaKey: false }]]);
   });
 
@@ -163,8 +162,27 @@ describe('the menu bar', () => {
     const split = find(template, 'Window', 'Split Beside');
     expect(split.accelerator).toBeUndefined();
     expect(split.sublabel).toBe('⌘D in a session window');
-    expect(find(template, 'Edit', 'Bring Forward').accelerator).toBe('CommandOrControl+]');
-    expect(find(template, 'Window', 'Next Session in Group').sublabel).toBe('⌘] in a session window');
+  });
+
+  it('gives ⌘[ and ⌘] to the sessions alone: Bring Forward and Send Backward show no key, and still run', () => {
+    const b = bar();
+    const template = mac(b);
+    for (const [label, id] of [['Bring Forward', 'edit.forward'], ['Send Backward', 'edit.backward']] as const) {
+      const item = find(template, 'Edit', label);
+      expect([item.accelerator, item.sublabel], label).toEqual([undefined, undefined]);
+      (item.click as Click)(undefined, undefined, {});
+      expect(b.run).toHaveBeenLastCalledWith({ kind: 'key', id, viaKey: false });
+    }
+    expect(find(template, 'Window', 'Next Session in Group').accelerator).toBe('CommandOrControl+]');
+    expect(find(template, 'Window', 'Previous Session in Group').accelerator).toBe('CommandOrControl+[');
+  });
+
+  it('has Reopen Closed Tab after New Shell Tab on macOS, and not elsewhere, where it has no key for a click to press', () => {
+    const file = (template: Item[]) => (template.find((item) => item.label === 'File')!.submenu as Item[]).map((item) => item.label);
+    expect(file(mac())).toEqual(expect.arrayContaining(['New Shell Tab', 'Reopen Closed Tab']));
+    expect(file(mac()).indexOf('Reopen Closed Tab')).toBe(file(mac()).indexOf('New Shell Tab') + 1);
+    expect(find(mac(), 'File', 'Reopen Closed Tab')).toMatchObject({ accelerator: 'CommandOrControl+Shift+T', enabled: true });
+    expect(file(menuTemplate({ mac: false, packaged: true, name: 'agent-board' }, actions(), [], bar()))).not.toContain('Reopen Closed Tab');
   });
 
   it('never makes a bare board key an accelerator: it shows as “Board key”', () => {
@@ -174,7 +192,8 @@ describe('the menu bar', () => {
   });
 
   it('greys an action that is off in the focused window', () => {
-    expect(find(mac(), 'View', 'Show Terminal').enabled).toBe(false);
+    const off = bar({ keys: { ...KEYS, 'window.details': { ...KEYS['window.details']!, enabled: false } } });
+    expect(find(mac(off), 'View', 'Show Details').enabled).toBe(false);
     expect(find(mac(), 'View', 'Show Details').enabled).toBe(true);
   });
 
@@ -212,7 +231,7 @@ describe('the menu bar', () => {
     const board = mac(bar({ keys: { ...KEYS, ...off('window.splitBeside'), ...off('window.next'), ...off('window.previous') } }));
     expect(find(board, 'Edit', 'Duplicate').accelerator).toBe('CommandOrControl+D');
     expect(find(board, 'Window', 'Split Beside').accelerator).toBeUndefined();
-    const session = mac(bar({ keys: { ...KEYS, ...off('edit.duplicate'), ...off('edit.forward'), ...off('edit.backward') } }));
+    const session = mac(bar({ keys: { ...KEYS, ...off('edit.duplicate') } }));
     expect(find(session, 'Edit', 'Duplicate').accelerator).toBeUndefined();
     expect(find(session, 'Edit', 'Duplicate').sublabel).toBe('⌘D');
     expect(find(session, 'Window', 'Split Beside').accelerator).toBe('CommandOrControl+D');
@@ -252,7 +271,7 @@ describe('the menu bar', () => {
 
   it('quits from File off macOS, and keeps Paste and Match Style on macOS', () => {
     const roles = (template: Item[], menu: string) => (template.find((each) => each.label === menu)!.submenu as Item[]).map((item) => item.role);
-    const other = menuTemplate({ mac: false, packaged: true, name: 'agent-board' }, actions(), technical(), [], bar());
+    const other = menuTemplate({ mac: false, packaged: true, name: 'agent-board' }, actions(), [], bar());
     expect(roles(other, 'File').at(-1)).toBe('quit');
     expect(roles(mac(), 'File')).not.toContain('quit');
     expect(roles(mac(), 'Edit')).toContain('pasteAndMatchStyle');
@@ -271,11 +290,11 @@ describe('the menu bar', () => {
     expect(b.run).toHaveBeenCalledWith({ kind: 'row', section: 'agent', id: 'rename' });
   });
 
-  it('greys Agent and Project with nothing selected, and keeps Arrange the Board', () => {
+  it('greys Agent and Project with nothing selected, and keeps Tidy the Board', () => {
     const template = mac(bar({ agent: null }));
     expect(template.find((menu) => menu.label === 'Agent')!.submenu).toEqual([{ label: 'Select an agent on the board', enabled: false }]);
     const project = (template.find((menu) => menu.label === 'Project')!.submenu as Item[]).map((item) => item.label ?? item.type);
-    expect(project).toEqual(['Select a project on the board', 'separator', 'Arrange the Board']);
+    expect(project).toEqual(['Select a project on the board', 'separator', 'Tidy the Board']);
   });
 
   it('greys a window command the focused window has nothing to run, and ticks a toggle that is on', () => {
@@ -300,7 +319,7 @@ describe('the menu bar', () => {
         if (Array.isArray(item.submenu)) check(item.submenu);
       }
     };
-    for (const isMac of [true, false]) check(menuTemplate({ mac: isMac, packaged: false, name: 'agent-board' }, actions(), technical(), [], bar()));
+    for (const isMac of [true, false]) check(menuTemplate({ mac: isMac, packaged: false, name: 'agent-board' }, actions(), [], bar()));
   });
 
   it('is File, Edit, View, Agent, Project, Window and Help after the app menu', () => {
@@ -309,7 +328,6 @@ describe('the menu bar', () => {
 
   it('never has the zoom roles', () => {
     const roles = (list: Item[]): string[] => list.flatMap((item) => [...(item.role === undefined ? [] : [item.role]), ...(Array.isArray(item.submenu) ? roles(item.submenu) : [])]);
-    expect(roles(mac())).not.toEqual(expect.arrayContaining(['zoomIn']));
     for (const role of ['zoomIn', 'zoomOut', 'resetZoom', 'close', 'fileMenu', 'editMenu']) expect(roles(mac())).not.toContain(role);
   });
 });

@@ -57,7 +57,7 @@ export function foldAgentMessages(items: ChatItem[], includeAgents: boolean): Ch
     }
     const last = out.at(-1);
     const run = last?.kind === 'agents-hidden' ? last : { kind: 'agents-hidden' as const, key: `agents-hidden-${item.key}`, count: 0 };
-    const counted = { ...run, count: run.count + 1, ...(run.notAgents || fromNoAgent(item.from) ? { notAgents: true as const } : {}) };
+    const counted = { ...run, count: run.count + 1, notAgents: run.notAgents || fromNoAgent(item.from) || undefined };
     if (run === last) out[out.length - 1] = counted;
     else out.push(counted);
   }

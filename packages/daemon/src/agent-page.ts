@@ -26,6 +26,7 @@ import {
   type PageTone,
   type PinTarget,
 } from './protocol.ts';
+import { DIRECTION_MARKS, errorMessage } from './text-words.ts';
 
 /** The page's row in `agent_records`: an agent has one page, so one key. A daemon that doesn't know the kind leaves it alone. */
 const PAGE_KIND = 'page';
@@ -194,7 +195,7 @@ function linkFor(link: unknown, where: string, source: Source): PageLink {
   try {
     target = url === undefined ? { kind: 'file', path: realFile(source.cwd, path as string) } : linkTarget(url as string);
   } catch (error) {
-    throw invalidParams(`${where}: ${error instanceof Error ? error.message : String(error)}`);
+    throw invalidParams(`${where}: ${errorMessage(error)}`);
   }
   if (target.kind === 'note') throw invalidParams(`${where}: give one of url and path`);
   return { target, label };
@@ -231,10 +232,10 @@ export function optionalText(fields: Record<string, unknown>, name: string, wher
 }
 
 /**
- * Characters taken out of an agent's text: control characters bar a line break and a tab, and the bidi controls,
+ * Characters taken out of an agent's text: control characters bar a line break and a tab, and the direction marks,
  * which would turn round what the sidebar draws after them. Joiners stay, for the emoji made with them.
  */
-const UNSEEN = /[\p{Cc}\u200E\u200F\u061C\u202A-\u202E\u2066-\u2069]/gu;
+const UNSEEN = new RegExp(`\\p{Cc}|${DIRECTION_MARKS.source}`, 'gu');
 const UNSEEN_KEPT = new Set(['\n', '\t']);
 
 const segmenter = new Intl.Segmenter();

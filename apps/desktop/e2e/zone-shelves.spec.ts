@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { closeAgent, launch, listFinishedTurns, openSubmenu, tile, tileGroup, windowKey } from './agent-helpers.ts';
+import { agents, closeAgent, launch, listFinishedTurns, openSubmenu, spawnAt, tile, windowKey, zones } from './agent-helpers.ts';
 import { demoReady, scenarioPicker, seedBoard, stillBoard } from './demo-board.ts';
 import { removeDataDir, tempDataDir, test } from './launch.ts';
 import { RENDER_ARGS, RENDER_ENV, settle, VIEWPORT } from './render.ts';
@@ -11,26 +11,28 @@ const named = (page: Page, name: string) => tile(page).filter({ has: page.getByT
 /** Every agent's saved place, which the shelves never write. */
 const places = (page: Page) => page.evaluate(async () => (await window.agentBoard.agents.list()).map((agent) => [agent.name, agent.position?.x, agent.position?.y]).sort());
 
+/** The demo board, its zone web-app led by an orchestrator and Fix checkout flake closed there: the zone's id, and every agent's saved place. */
+async function seedLedZone(page: Page, dir: string) {
+  await listFinishedTurns(page);
+  await page.setViewportSize(VIEWPORT);
+  await seedBoard(page, dir);
+  await demoReady(page);
+  const web = (await zones(page)).find((zone) => zone.name === 'web-app')!;
+  // A lead in the zone, with the orchestrator role: pinned top-left once the zone is laid out.
+  await spawnAt(page, { zoneId: web.id, prompt: 'Lead the web crew', role: 'orchestrator', position: { x: 30, y: 420 } });
+  await expect(named(page, 'Lead the web crew')).toHaveAttribute('data-state', 'idle', { timeout: 30_000 });
+  await closeAgent(page, (await agents(page)).find((agent) => agent.name === 'Fix checkout flake')!.sessionId);
+  return { zoneId: web.id, saved: await places(page) };
+}
+
 test('a zone on status shelves: a stack per unit of work on its shelf, the lead pinned top-left, a stack fanned out over the board, and back to free as it was', async () => {
   const { dir, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window: page } = await launch(dataDir, { ...env, ...RENDER_ENV, PATH: `${scenarioPicker(dir)}:${env.PATH}`, SHELL: '/bin/sh' }, RENDER_ARGS);
   try {
-    await listFinishedTurns(page);
-    await page.setViewportSize(VIEWPORT);
-    await seedBoard(page, dir);
-    await demoReady(page);
-    const web = (await page.evaluate(() => window.agentBoard.zones.list())).find((zone) => zone.name === 'web-app')!;
-    // A lead in the zone, with the orchestrator role: pinned in the head row once the zone is shelved.
-    await page.evaluate(async (zoneId) => {
-      const result = await window.agentBoard.agents.spawn({ zoneId, prompt: 'Lead the web crew', role: 'orchestrator', position: { x: 30, y: 420 }, cols: 100, rows: 30 });
-      if (result.status !== 'started') throw new Error(result.message);
-    }, web.id);
-    await expect(named(page, 'Lead the web crew')).toHaveAttribute('data-state', 'idle', { timeout: 30_000 });
-    await closeAgent(page, (await page.evaluate(() => window.agentBoard.agents.list())).find((agent) => agent.name === 'Fix checkout flake')!.sessionId);
-    const saved = await places(page);
+    const { zoneId, saved } = await seedLedZone(page, dir);
 
-    await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'shelves' }), web.id);
+    await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'shelves' }), zoneId);
     await expect(page.getByTestId('shelves')).toHaveCount(1);
     // Pick a cache and Clear build output need you and Resize images works, on Doing; Fix checkout flake, closed, is in Done's line.
     await expect(stacks(page)).toHaveCount(3);
@@ -49,7 +51,6 @@ test('a zone on status shelves: a stack per unit of work on its shelf, the lead 
     await page.getByRole('button', { name: 'Fit View' }).click();
     await settle(page);
     await stillBoard(page);
-    await page.screenshot({ path: test.info().outputPath('shelves.png') });
 
     // A click fans the stack's tile out under its card, moving nothing; Esc folds it back.
     await stack(page, 'Pick a cache').click();
@@ -58,15 +59,13 @@ test('a zone on status shelves: a stack per unit of work on its shelf, the lead 
     const card = (await stack(page, 'Pick a cache').boundingBox())!;
     const fanned = (await named(page, 'Pick a cache').boundingBox())!;
     expect(fanned.y).toBeGreaterThan(card.y + card.height - 2);
-    await settle(page);
-    await page.screenshot({ path: test.info().outputPath('shelves-fanned.png') });
     await page.keyboard.press('Escape');
     await expect(named(page, 'Pick a cache')).toBeHidden();
 
-    // Found with ⌘K, an agent folded into a stack is shown fanned out, not at its hidden tile's place.
+    // Shown with ⌘K, ⇧↵, an agent folded into a stack is shown fanned out, not at its hidden tile's place.
     await page.keyboard.press(windowKey('k'));
     await page.getByTestId('spotlight').getByRole('combobox').fill('Clear build output');
-    await page.keyboard.press('Enter');
+    await page.keyboard.press('Shift+Enter');
     await expect(stack(page, 'Clear build output')).toHaveAttribute('aria-expanded', 'true');
     await expect(named(page, 'Clear build output')).toBeInViewport();
     await page.keyboard.press('Escape');
@@ -75,14 +74,12 @@ test('a zone on status shelves: a stack per unit of work on its shelf, the lead 
     // Done shows its chips on Show.
     await page.getByTestId('shelf-done').click();
     await expect(stack(page, 'Fix checkout flake')).toHaveAttribute('data-stage', 'done');
-    await settle(page);
-    await page.screenshot({ path: test.info().outputPath('shelves-done-shown.png') });
 
     // Freed from the head row, the lead is a stack like any other.
     // By its bottom-right corner, clear of the board menu's island over the top-left of the view.
     const leadSize = (await lead.boundingBox())!;
     await lead.click({ button: 'right', position: { x: leadSize.width - 24, y: leadSize.height - 12 } });
-    await openSubmenu(page, tileGroup('Arrange'));
+    await openSubmenu(page, 'Board');
     // A lone tile has nothing to line up with: its Align is greyed, and says why.
     await expect(page.getByRole('menuitem', { name: /^Align/ })).toHaveAttribute('aria-disabled', 'true');
     await expect(page.getByRole('menuitem', { name: /^Align/ })).toContainText('Select two or more to line them up');
@@ -92,7 +89,7 @@ test('a zone on status shelves: a stack per unit of work on its shelf, the lead 
 
     // Nothing was saved anywhere else: back to free, every tile is where it was.
     expect(await places(page)).toEqual(saved);
-    await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'free' }), web.id);
+    await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'free' }), zoneId);
     await expect(page.getByTestId('shelves')).toHaveCount(0);
     for (const name of ['Pick a cache', 'Clear build output', 'Resize images', 'Lead the web crew']) await expect(named(page, name)).toBeVisible();
     expect(await places(page)).toEqual(saved);
@@ -107,20 +104,9 @@ test('a zone in clusters: each unit of work its tiles together, what needs you f
   const dataDir = tempDataDir();
   const { app, window: page } = await launch(dataDir, { ...env, ...RENDER_ENV, PATH: `${scenarioPicker(dir)}:${env.PATH}`, SHELL: '/bin/sh' }, RENDER_ARGS);
   try {
-    await listFinishedTurns(page);
-    await page.setViewportSize(VIEWPORT);
-    await seedBoard(page, dir);
-    await demoReady(page);
-    const web = (await page.evaluate(() => window.agentBoard.zones.list())).find((zone) => zone.name === 'web-app')!;
-    await page.evaluate(async (zoneId) => {
-      const result = await window.agentBoard.agents.spawn({ zoneId, prompt: 'Lead the web crew', role: 'orchestrator', position: { x: 30, y: 420 }, cols: 100, rows: 30 });
-      if (result.status !== 'started') throw new Error(result.message);
-    }, web.id);
-    await expect(named(page, 'Lead the web crew')).toHaveAttribute('data-state', 'idle', { timeout: 30_000 });
-    await closeAgent(page, (await page.evaluate(() => window.agentBoard.agents.list())).find((agent) => agent.name === 'Fix checkout flake')!.sessionId);
-    const saved = await places(page);
+    const { zoneId, saved } = await seedLedZone(page, dir);
 
-    await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'clusters' }), web.id);
+    await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'clusters' }), zoneId);
     const clusters = page.getByTestId('zone-cluster');
     await expect(clusters).toHaveCount(3);
     // What needs you first, nearest the top-left, outlined as needing you; the live tiles stay themselves.
@@ -133,7 +119,6 @@ test('a zone in clusters: each unit of work its tiles together, what needs you f
     await page.getByRole('button', { name: 'Fit View' }).click();
     await settle(page);
     await stillBoard(page);
-    await page.screenshot({ path: test.info().outputPath('clusters.png') });
     await page.getByTestId('shelf-done').click();
     await expect(clusters).toHaveCount(4);
 
@@ -157,7 +142,7 @@ test('a zone in clusters: each unit of work its tiles together, what needs you f
     await page.keyboard.press('Escape');
 
     expect(await places(page)).toEqual(saved);
-    await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'free' }), web.id);
+    await page.evaluate((id) => window.agentBoard.zones.configure(id, { layoutMode: 'free' }), zoneId);
     await expect(clusters).toHaveCount(0);
     expect(await places(page)).toEqual(saved);
   } finally {

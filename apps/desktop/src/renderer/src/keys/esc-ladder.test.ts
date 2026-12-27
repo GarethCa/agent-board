@@ -1,5 +1,5 @@
 import { describe, expect, it, vi } from 'vitest';
-import { ESC_LADDER, escStep, type EscStep } from './esc-ladder';
+import { escStep, type EscStep } from './esc-ladder';
 
 const esc = (held: Partial<Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' | 'shiftKey' | 'isComposing' | 'defaultPrevented'>> = {}) => ({
   key: 'Escape',
@@ -16,10 +16,6 @@ const esc = (held: Partial<Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'altKey' 
 const step = (rung: EscStep['rung'], takes = true): EscStep => ({ rung, takes: () => takes, run: vi.fn() });
 
 describe('the Esc ladder', () => {
-  it('is written down once, innermost first: a gesture under way, the armed tool, the open shelves, a member expanded on a huddle’s board, the window or tile with the focus, a huddle’s board, then the tile in front', () => {
-    expect(ESC_LADDER.map((rung) => rung.rung)).toEqual(['handOff', 'connect', 'tool', 'shelves', 'member', 'surface', 'level', 'frontTile']);
-  });
-
   it('collapses a member expanded on a huddle’s board before the pop-up or window it is in is left, and zooms out only after', () => {
     const member = step('member');
     const surface = step('surface');

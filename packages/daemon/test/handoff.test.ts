@@ -356,10 +356,8 @@ describe('handing off explicitly', () => {
 
   it('hands back and forth by name, implementer and reviewer, and leaves the user free to draw the reply', async () => {
     const setup = await handoffDaemon();
-    // Each names the other, so another agent starts both.
-    const lead = await agentSide(setup, 'lead');
-    const impl = await agentSide(setup, 'impl', lead);
-    const review = await agentSide(setup, 'review', lead);
+    const impl = await agentSide(setup, 'impl');
+    const review = await agentSide(setup, 'review');
     // Each turn on a hand-off writes a handover and ends on STATUS: done.
     const turnEnded = async (agent: Agent) => {
       await setup.recorder.waitForText(agent.sessionId, 'STATUS: done');
@@ -388,10 +386,8 @@ describe('handing off explicitly', () => {
 
   it('wakes a paused agent by a named hand-off, carrying on its conversation, its message the first it gets', async () => {
     const setup = await handoffDaemon();
-    // Each names the other, so another agent starts both.
-    const lead = await agentSide(setup, 'lead');
-    const impl = await agentSide(setup, 'impl', lead);
-    const review = await agentSide(setup, 'review', lead);
+    const impl = await agentSide(setup, 'impl');
+    const review = await agentSide(setup, 'review');
     await untilAgent(setup.recorder, review.agent.sessionId, (seen) => seen.state === 'idle' || seen.state === 'waiting');
     await setup.client.call('agent.pause', { sessionId: review.agent.sessionId });
     const before = setup.recorder.events.length;
@@ -409,10 +405,8 @@ describe('handing off explicitly', () => {
 
   it('never starts an ended agent again by a named hand-off, so two agents can never relaunch each other', async () => {
     const setup = await handoffDaemon();
-    // Each names the other, so another agent starts both.
-    const lead = await agentSide(setup, 'lead');
-    const impl = await agentSide(setup, 'impl', lead);
-    const review = await agentSide(setup, 'review', lead);
+    const impl = await agentSide(setup, 'impl');
+    const review = await agentSide(setup, 'review');
     const ended = async (agent: Agent) => {
       await setup.client.call('agent.stop', { sessionId: agent.sessionId });
       await untilAgent(setup.recorder, agent.sessionId, (seen) => seen.endedAt !== null);
@@ -549,9 +543,9 @@ describe('handing off explicitly', () => {
     const ended = await untilAgent(setup.recorder, a.sessionId, (seen) => seen.shellSessionId !== null);
     const shell = ended.shellSessionId!;
     await setup.client.call('session.attach', { sessionId: shell });
-    await setup.client.call('session.write', { sessionId: shell, data: 'echo "identity:$AGENT_BOARD_IDENTITY:end"\r' });
-    await setup.recorder.waitForText(shell, ':end\r\n');
-    const token = /identity:(.*):end\r\n/.exec(setup.recorder.screenText(shell))![1]!;
+    await setup.client.call('session.write', { sessionId: shell, data: 'echo "shell:$AGENT_BOARD_IDENTITY:end"\r' });
+    // Marked "shell:", as what its agent printed of its own identity may still be on the screen above.
+    const token = (await setup.recorder.waitForMatch(shell, /shell:([A-Za-z0-9_-]+):end/))[1]!;
 
     const connection = await connectTestClient(setup.daemon);
     await expect(connection.call('board.handoff', { token, message: 'hi' })).rejects.toMatchObject({
@@ -655,7 +649,6 @@ describe('submitting a hand-off', () => {
     const setup = await handoffDaemon(0, tempDataDir(), { rawInput: true });
     const { agent: a } = await agentSide(setup, 'impl');
     const b = await receiver(setup, 'review');
-    await setup.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === b.sessionId && e.event === 'SessionStart');
     const paragraph = (n: number) => Array.from({ length: 60 }, (_, index) => `p${n}w${index}`).join(' ');
     const text = Array.from({ length: 8 }, (_, n) => paragraph(n)).join('\n\n');
     expect(text.length).toBeGreaterThan(2_500);
@@ -874,7 +867,6 @@ describe('an answer to an agent between turns', () => {
     const setup = await handoffDaemon(0, tempDataDir(), { rawInput: true });
     const b = await receiver(setup, 'review', harness);
     if (harness === 'codex') await setup.recorder.waitForText(b.sessionId, '? for shortcuts');
-    else await setup.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === b.sessionId && e.event === 'SessionStart');
     for (const length of lengths) {
       const text = wordsOf(length, lines);
       const since = setup.recorder.events.length;
@@ -890,7 +882,6 @@ describe('an answer to an agent between turns', () => {
   it('keeps a long answer of many lines as the user\'s words at a Claude agent, which folds a long paste: none folded, none lost', async () => {
     const setup = await handoffDaemon(0, tempDataDir(), { rawInput: true });
     const b = await receiver(setup, 'review');
-    await setup.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === b.sessionId && e.event === 'SessionStart');
     const line = (n: number) => Array.from({ length: 30 }, (_, index) => `l${n}w${index}`).join(' ');
     const text = Array.from({ length: 12 }, (_, n) => line(n)).join('\n');
     expect(text.length).toBeGreaterThan(2_000);
@@ -909,7 +900,6 @@ describe('an answer to an agent between turns', () => {
     const setup = await handoffDaemon(0, tempDataDir(), { rawInput: true, loseEnters: 1 });
     const b = await receiver(setup, 'review');
     const upSince = (since: number) => setup.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === b.sessionId && e.event === 'SessionStart' && setup.recorder.events.indexOf(e) >= since);
-    await upSince(0);
     const text = Array.from({ length: 60 }, (_, index) => `Line ${index} of the plan.`).join('\n');
     const answered = setup.client.call('agent.answer', { sessionId: b.sessionId, text }).catch(() => undefined);
     await setup.recorder.waitForText(b.sessionId, 'Line 59');
@@ -929,7 +919,6 @@ describe('an answer to an agent between turns', () => {
   it('shows the words of a message too long to go in pieces, which Claude takes as one paste', async () => {
     const setup = await handoffDaemon(0, tempDataDir(), { rawInput: true });
     const b = await receiver(setup, 'review');
-    await setup.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === b.sessionId && e.event === 'SessionStart');
     const text = Array.from({ length: 6_000 }, (_, index) => `w${index}`).join(' ');
     expect(text.length).toBeGreaterThan(30_000);
     const since = setup.recorder.events.length;
@@ -948,7 +937,6 @@ describe('an answer to an agent between turns', () => {
     const b = await receiver(setup, 'review', harness);
     // Up, reading its keys: Codex fires no SessionStart before its first prompt, but draws its composer.
     if (harness === 'codex') await setup.recorder.waitForText(b.sessionId, '? for shortcuts');
-    else await setup.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === b.sessionId && e.event === 'SessionStart');
     const text = Array.from({ length: 400 }, (_, index) => `word${index}`).join(' ');
     expect(text.length).toBeGreaterThan(2_000);
     const since = setup.recorder.events.length;

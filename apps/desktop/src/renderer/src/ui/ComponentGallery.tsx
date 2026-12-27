@@ -1,4 +1,4 @@
-import type { CSSProperties, ReactNode } from 'react';
+import { useState, type CSSProperties, type ReactNode } from 'react';
 import { AGENT_STATES, COLOR_SLOTS, FILL_SLOTS, SHAPE_TYPES, STICKY_COLORS, ZONE_COLOR_NAMES, ZONE_COLORS, type ShapeData, type ShapeType } from '@agent-board/daemon/protocol';
 import {
   AlignStartVertical,
@@ -16,9 +16,9 @@ import {
   GitBranch,
   MessageSquare,
   MoreHorizontal,
+  OctagonX,
   Plus,
   Search,
-  Square,
   SquareArrowOutUpRight,
   SquareTerminal,
   Trash2,
@@ -27,6 +27,8 @@ import {
 import { slotName, stickyPaint } from '../board-colors';
 import { HarnessMark } from '../board/HarnessMark';
 import { RotateGrip } from '../board/items/Rotatable';
+import { AttachmentRow } from '../session/AttachmentRow';
+import type { Attachment } from '../session/attachments';
 import { ShapeBody, ShapeText, shapePaint } from '../board/items/ShapeNode';
 import { SHAPE_GROUPS, SHAPES } from '../board/items/shapes/catalogue';
 import { iconSize, ShapeIcon } from '../board/items/shapes/ShapeArt';
@@ -74,7 +76,7 @@ const MENU: MenuEntry[] = [
   { label: 'Schedule…', icon: <CalendarClock />, onSelect: nothing },
   { label: 'Fork', icon: <GitBranch />, disabled: true, onSelect: nothing },
   'separator',
-  { label: 'Stop session', icon: <Square />, danger: true, onSelect: nothing },
+  { label: 'End session', icon: <OctagonX />, onSelect: nothing },
 ];
 
 /** The board's context menu: a submenu, a row of colours, and a row with a hint. */
@@ -91,11 +93,45 @@ const CONTEXT_MENU: MenuEntry[] = [
   { label: 'Delete', icon: <Trash2 />, shortcut: '⌫', danger: true, hint: "Sessions are asked about first, and can't be undone.", onSelect: nothing },
 ];
 
+/** A picture for the gallery's image attachment: `drawImage` takes a canvas as it does a bitmap. */
+function galleryPicture(): ImageBitmap {
+  const canvas = new OffscreenCanvas(112, 112);
+  const context = canvas.getContext('2d')!;
+  for (const [index, colour] of ['seagreen', 'gold', 'tomato', 'slateblue'].entries()) {
+    context.fillStyle = colour;
+    context.fillRect((index % 2) * 56, Math.floor(index / 2) * 56, 56, 56);
+  }
+  return canvas as unknown as ImageBitmap;
+}
+
+const attached = (id: number, name: string, more: Partial<Attachment> = {}): Attachment => ({
+  id,
+  file: new File(['x'.repeat(2400)], name),
+  name,
+  folder: false,
+  image: false,
+  status: 'ready',
+  again: false,
+  ...more,
+});
+
+/** Each state an attachment can be in; made as the gallery opens, not as the app loads. */
+const sampleAttachments = () => [
+  attached(1, 'board.png', { image: true, picture: galleryPicture() }),
+  attached(2, 'copying.png', { image: true, status: 'copying' }),
+  attached(3, 'plan.pdf'),
+  attached(4, 'a very long name for a spreadsheet of the quarter, final.xlsx'),
+  attached(5, 'designs', { folder: true }),
+  attached(6, 'huge.png', { image: true, status: 'failed', problem: 'is over 20 MB' }),
+  attached(7, 'photo.png', { image: true, status: 'failed', problem: 'couldn’t be copied', again: true }),
+];
+
 /**
  * Every primitive in every state, for checking how they look: the Soft workbench (docs/adr/0008-design-system.md).
  * The app shows it at `#gallery`, and e2e/visual/ guards each section with a screenshot.
  */
 export function ComponentGallery() {
+  const [attachments] = useState(sampleAttachments);
   return (
     <div className="component-gallery" data-testid="component-gallery">
       <header className="component-gallery-head">
@@ -154,11 +190,17 @@ export function ComponentGallery() {
           </Button>
           <Spinner />
         </Row>
+        <Row label="On, under the pointer">
+          {(['primary', 'secondary', 'ghost', 'danger'] as const).map((variant) => (
+            <Button key={variant} variant={variant} icon={<Type />} aria-pressed data-preview="hover">
+              {variant}
+            </Button>
+          ))}
+        </Row>
         <Row label="Presets">
           <CloseButton esc />
           <CloseButton aria-label="Close find" size="xs" />
           <PopOutButton />
-          <PopOutButton aria-label="Pop out session window">Pop out</PopOutButton>
         </Row>
       </Section>
 
@@ -384,12 +426,12 @@ export function ComponentGallery() {
             <Button size="sm" variant="primary">
               Send
             </Button>
-            <Button size="sm">Interrupt</Button>
+            <Button size="sm">Stop this turn</Button>
             <Button size="sm" data-preview="hover">
               Hover
             </Button>
             <Button size="sm" variant="danger">
-              Stop
+              End session
             </Button>
             <Button size="sm" disabled>
               Fork
@@ -397,6 +439,17 @@ export function ComponentGallery() {
             <PopOutButton data-preview="focus" />
           </Row>
           <Input placeholder="Message auth-refactor…" />
+        </div>
+      </Section>
+
+      <Section id="attachments" title="Attachments of a message">
+        <div className="component-gallery-window" data-chat-theme="match">
+          <Row label="In the message box">
+            <AttachmentRow attachments={attachments} onRemove={() => {}} onRetry={() => {}} />
+          </Row>
+          <Row label="Sent">
+            <AttachmentRow attachments={attachments.filter(({ status }) => status === 'ready')} />
+          </Row>
         </div>
       </Section>
 

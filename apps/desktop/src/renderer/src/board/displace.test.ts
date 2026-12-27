@@ -21,6 +21,22 @@ const crowded = (a: Rect, b: Rect) =>
   a.y < b.y + b.height + TILE_GAP &&
   b.y < a.y + a.height + TILE_GAP;
 
+const s = (id: string) => tileNodeId('shell', id);
+/** A zone's first tile slot. */
+const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
+
+/** The same numbers in [0, 1) for the same seed, so a failing random board can be run again. */
+function seeded(seed: number): () => number {
+  return () => {
+    seed = (seed * 16807) % 2147483647;
+    return seed / 2147483647;
+  };
+}
+
+/** A board item with these fields, unturned and at the bottom of the stack. */
+const itemOf = (kind: BoardItem['kind'], fields: Partial<BoardItem>): BoardItem =>
+  ({ kind, z: 0, rotation: 0, data: {}, createdAt: '', updatedAt: '', ...fields }) as BoardItem;
+
 /** `movables` where `clearOfExpanded` puts them. */
 function after(fixed: readonly Rect[], movables: readonly Movable[], bounds?: Parameters<typeof clearOfExpanded>[2]): Movable[] {
   const moved = clearOfExpanded(fixed, movables, bounds);
@@ -37,6 +53,13 @@ function expectClear(fixed: readonly Rect[], before: readonly Movable[], placed:
     for (const other of placed) {
       if (other.id !== movable.id) expect(crowded(movable.rect, other.rect), `${movable.id} on ${other.id}`).toBe(false);
     }
+  }
+}
+
+/** No two of `rects` crowd each other. */
+function expectApart(rects: readonly Rect[]): void {
+  for (const [index, rect] of rects.entries()) {
+    for (const [offset, other] of rects.slice(index + 1).entries()) expect(crowded(rect, other), `${index} and ${index + 1 + offset}`).toBe(false);
   }
 }
 
@@ -127,11 +150,7 @@ describe('clearOfExpanded', () => {
   });
 
   it('leaves nothing under anything, over many random boards', () => {
-    let seed = 1;
-    const random = () => {
-      seed = (seed * 16807) % 2147483647;
-      return seed / 2147483647;
-    };
+    const random = seeded(1);
     for (let run = 0; run < 200; run++) {
       const fixed = Array.from({ length: 1 + Math.floor(random() * 3) }, () => ({
         x: Math.round(random() * 1200),
@@ -151,11 +170,7 @@ describe('clearOfExpanded', () => {
   });
 
   it('leaves nothing under anything and nothing past the hard bounds, in many random zones', () => {
-    let seed = 7;
-    const random = () => {
-      seed = (seed * 16807) % 2147483647;
-      return seed / 2147483647;
-    };
+    const random = seeded(7);
     for (let run = 0; run < 200; run++) {
       const bounds = { left: 20, top: 20, right: 400 + Math.round(random() * 800), bottom: 300 + Math.round(random() * 500) };
       const fixed = [{ x: 20 + Math.round(random() * 300), y: 20 + Math.round(random() * 200), width: 640, height: 360 }];
@@ -261,7 +276,6 @@ function boardRect(nodes: BoardNode[], node: BoardNode): Rect {
 }
 
 describe('displaced', () => {
-  const s = (id: string) => tileNodeId('shell', id);
 
   it('is the same nodes when nothing is expanded', () => {
     const nodes = withTiles([], [], [shell('a', null, at(0, 0))], []);
@@ -297,7 +311,6 @@ describe('displaced', () => {
 
   it("rearranges a zone's own tiles within it, growing it only when they don't fit, and pushes other zones clear", () => {
     const zones = [zone('z', 0, 0, 1200, 400), zone('next', 1240, 0)];
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
     const shells = [
       shell('a', 'z', at(first.x, first.y)),
       shell('b', 'z', at(first.x + AGENT_TILE_SIZE.width + TILE_GAP, first.y)),
@@ -327,7 +340,6 @@ describe('displaced', () => {
 
   it('grows a zone to hold a lone expanded tile in it, and nothing else changes', () => {
     const zones = [zone('z', 0, 0, 720, 480)];
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
     const expanded = expandTile([], s('a'));
     const shown = displaced(withTiles(zones, [], [shell('a', 'z', at(first.x, first.y))], [], new Map(), expanded), expanded);
     const grown = shown.find((node) => node.id === 'z') as ZoneNodeType;
@@ -341,7 +353,6 @@ describe('displaced', () => {
 
   it("holds the expanded tile and every one of the zone's tiles in the grown zone", () => {
     const zones = [zone('z', 100, 100, 720, 480)];
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
     const step = AGENT_TILE_SIZE.width + TILE_GAP;
     const shells = [shell('a', 'z', at(first.x, first.y)), shell('b', 'z', at(first.x + step, first.y)), shell('c', 'z', at(first.x, first.y + 200))];
     const expanded = expandTile([], s('a'));
@@ -421,7 +432,6 @@ describe('displaced', () => {
           return [cell, { dx: now.x - was.x, dy: now.y - was.y }];
         }),
       );
-    const s = (id: string) => tileNodeId('shell', id);
     const place = (cell: string) => ({ x: origin.x + 'ABC'.indexOf(cell[0]!) * step.x, y: origin.y + (Number(cell[1]) - 1) * step.y });
 
     it('moves a row placed a little high as a whole row, C3 included, and none of it sideways', () => {
@@ -513,7 +523,7 @@ describe('displaced', () => {
       const expanded = resizeExpanded(expandTile([], s('B2')), s('B2'), { width: 640, height: 380 });
       // Beside A3, within a tile gap or two: in row 3's block, it would go down with it.
       const left = { x: origin.x - TILE_GAP - 200, y: origin.y + 2 * step.y };
-      const note = { id: 'note', kind: 'sticky', zoneId: null, ...left, width: 200, height: 200, z: 0, rotation: 0, data: {}, createdAt: '', updatedAt: '' } as BoardItem;
+      const note = itemOf('sticky', { id: 'note', zoneId: null, ...left, width: 200, height: 200 });
       const beside = zone('beside', left.x, left.y + 300, 200, 200);
       const nodes = withTiles([itemNode(note), beside], [], grid(), [], new Map(), expanded);
       const shown = displaced(nodes, expanded);
@@ -523,7 +533,6 @@ describe('displaced', () => {
   });
 
   it('keeps a tile pinned expanded where it is, loose or in a zone, and moves the other expanded tile round it', () => {
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
     const zones = [zone('z', 0, 0, 1600, 900)];
     // Two expanded tiles over each other, on the board and in a zone: the first in reading order would stay.
     const shells = [
@@ -553,7 +562,6 @@ describe('displaced', () => {
 
   it('rearranges first: a zone with room for its tiles beside the expanded one does not grow', () => {
     const zones = [zone('z', 0, 0, 1600, 900)];
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
     const shells = [shell('a', 'z', at(first.x, first.y)), shell('b', 'z', at(first.x + AGENT_TILE_SIZE.width + TILE_GAP, first.y))];
     const expanded = expandTile([], s('a'));
     const shown = displaced(withTiles(zones, [], shells, [], new Map(), expanded), expanded);
@@ -564,7 +572,6 @@ describe('displaced', () => {
 
   it('grows a zone with a tile expanded and resized mid-drag, live', () => {
     const zones = [zone('z', 0, 0, 1600, 900)];
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
     const expanded = expandTile([], s('a'));
     const nodes = withTiles(zones, [], [shell('a', 'z', at(first.x, first.y))], [], new Map(), expanded).map((node) =>
       node.id === s('a') ? { ...node, resizing: true, width: 2000, height: 1000 } : node,
@@ -575,7 +582,6 @@ describe('displaced', () => {
 
   it('marks a zone it grows, and no other', () => {
     const zones = [zone('z', 0, 0, 720, 480), zone('far', 5000, 0)];
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
     const shells = [shell('a', 'z', at(first.x, first.y)), shell('b', 'z', at(first.x + AGENT_TILE_SIZE.width + TILE_GAP, first.y))];
     const expanded = expandTile([], s('a'));
     const shown = displaced(withTiles(zones, [], shells, [], new Map(), expanded), expanded);
@@ -586,9 +592,7 @@ describe('displaced', () => {
   });
 
   it("moves a zone's notes and cards clear of an expanded tile in it, as its tiles", () => {
-    const item = (id: string, x: number, y: number): BoardItem =>
-      ({ id, kind: 'sticky', zoneId: 'z', x, y, width: 200, height: 200, z: 0, rotation: 0, data: {}, createdAt: '', updatedAt: '' }) as BoardItem;
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
+    const item = (id: string, x: number, y: number) => itemOf('sticky', { id, zoneId: 'z', x, y, width: 200, height: 200 });
     const expanded = expandTile([], s('a'));
     const nodes = withTiles(
       [zone('z', 0, 0, 1600, 900), itemNode(item('beside', 400, 100)), itemNode(item('below', 40, 500))],
@@ -611,8 +615,7 @@ describe('displaced', () => {
   });
 
   it("moves nothing in a zone's top row and covers nothing in it, its clocks, queues and to-do lists fixed where they are", () => {
-    const item = (id: string, kind: BoardItem['kind'], x: number, y: number, data = {}): BoardItem =>
-      ({ id, kind, zoneId: 'z', x, y, width: 256, height: 76, z: 0, rotation: 0, data, createdAt: '', updatedAt: '' }) as BoardItem;
+    const item = (id: string, kind: BoardItem['kind'], x: number, y: number, data = {}) => itemOf(kind, { id, zoneId: 'z', x, y, width: 256, height: 76, data } as Partial<BoardItem>);
     // A tile put by hand just under the row, and a clock beside it where it would grow, so it would cover the clock.
     const first = { x: ZONE_PADDING, y: ZONE_PADDING + 76 + 10 + PERCH_ROOM };
     const row = [item('clock', 'clock', ZONE_PADDING, ZONE_PADDING), item('queue', 'queue', 300, ZONE_PADDING), item('todo', 'todo', 600, ZONE_PADDING)];
@@ -629,8 +632,7 @@ describe('displaced', () => {
   });
 
   it("covers no row item beside a tile at the row's height as the tile grows across it", () => {
-    const item = (id: string, x: number): BoardItem =>
-      ({ id, kind: 'clock', zoneId: 'z', x, y: ZONE_PADDING, width: 256, height: 76, z: 0, rotation: 0, data: {}, createdAt: '', updatedAt: '' }) as BoardItem;
+    const item = (id: string, x: number) => itemOf('clock', { id, zoneId: 'z', x, y: ZONE_PADDING, width: 256, height: 76 });
     // The tile put by hand level with the row, the clocks right of it where it grows.
     const row = [item('near', ZONE_PADDING + 256 + 40), item('far', ZONE_PADDING + 2 * (256 + 40))];
     const expanded = expandTile([], s('a'));
@@ -645,8 +647,7 @@ describe('displaced', () => {
   });
 
   it("keeps the tiles it pushes aside under a zone's top row, never in the room beside the row", () => {
-    const item = (id: string, kind: BoardItem['kind'], x: number, y: number, width: number, height: number): BoardItem =>
-      ({ id, kind, zoneId: 'z', x, y, width, height, z: 0, rotation: 0, data: {}, createdAt: '', updatedAt: '' }) as BoardItem;
+    const item = (id: string, kind: BoardItem['kind'], x: number, y: number, width: number, height: number) => itemOf(kind, { id, zoneId: 'z', x, y, width, height });
     // A row wrapped onto two lines: a clock and a tall queue, then a to-do list; room to the queue's right.
     const row = [item('clock', 'clock', ZONE_PADDING, ZONE_PADDING, 256, 76), item('queue', 'queue', ZONE_PADDING + 256 + TILE_GAP, ZONE_PADDING, 330, 240), item('todo', 'todo', ZONE_PADDING, ZONE_PADDING + 240 + TILE_GAP, 300, 196)];
     const rowBottom = Math.max(...row.map(({ y, height }) => y + height));
@@ -670,8 +671,8 @@ describe('displaced', () => {
   });
 
   it("moves a note in an expanded tile's way to a spot under the zone's top row, never into the room beside the row", () => {
-    const item = (id: string, kind: BoardItem['kind'], x: number, y: number, width: number, height: number, data = {}): BoardItem =>
-      ({ id, kind, zoneId: 'z', x, y, width, height, z: 0, rotation: 0, data, createdAt: '', updatedAt: '' }) as BoardItem;
+    const item = (id: string, kind: BoardItem['kind'], x: number, y: number, width: number, height: number, data = {}) =>
+      itemOf(kind, { id, zoneId: 'z', x, y, width, height, data } as Partial<BoardItem>);
     const row = [item('clock', 'clock', ZONE_PADDING, ZONE_PADDING, 256, 76), item('queue', 'queue', ZONE_PADDING + 256 + TILE_GAP, ZONE_PADDING, 330, 240), item('todo', 'todo', ZONE_PADDING, ZONE_PADDING + 240 + TILE_GAP, 300, 196)];
     const top = Math.max(...row.map(({ y, height }) => y + height)) + PERCH_ROOM + TILE_GAP;
     // A note just right of the tile, where it grows: the nearest clear spot is beside the row, up and to the right.
@@ -697,7 +698,6 @@ describe('displaced', () => {
 
   it("moves a clock the user dragged out of the row clear of an expanded tile, as any free item", () => {
     const dragged = { id: 'dragged', kind: 'clock', zoneId: 'z', x: 400, y: 100, width: 256, height: 76, z: 0, rotation: 0, data: { placedByHand: true }, createdAt: '', updatedAt: '' } as unknown as BoardItem;
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
     const expanded = expandTile([], s('a'));
     const nodes = withTiles([zone('z', 0, 0, 1600, 900), itemNode(dragged)], [], [shell('a', 'z', at(first.x, first.y))], [], new Map(), expanded);
     const shown = displaced(nodes, expanded);
@@ -765,11 +765,7 @@ describe('apart', () => {
   });
 
   it('is deterministic, and nothing crowds anything, over many random boards', () => {
-    let seed = 3;
-    const random = () => {
-      seed = (seed * 16807) % 2147483647;
-      return seed / 2147483647;
-    };
+    const random = seeded(3);
     for (let run = 0; run < 200; run++) {
       const rects = Array.from({ length: 2 + Math.floor(random() * 4) }, (_, index) =>
         tile(`e${index}`, Math.round(random() * 1500), Math.round(random() * 1000), 640 + Math.round(random() * 600), 360 + Math.round(random() * 300)),
@@ -786,7 +782,6 @@ describe('apart', () => {
 });
 
 describe('displaced, with a zone folded', () => {
-  const s = (id: string) => tileNodeId('shell', id);
   const folded = (id: string, x: number, y: number, width = 800, height = 300): ZoneNodeType => {
     const node = zone(id, x, y, width, height);
     return { ...node, data: { zone: { ...node.data.zone, folded: true } } };
@@ -814,16 +809,9 @@ describe('displaced, with a zone folded', () => {
 });
 
 describe('displaced, with several tiles expanded', () => {
-  const s = (id: string) => tileNodeId('shell', id);
   const step = AGENT_TILE_SIZE.width + TILE_GAP;
   /** Each expanded or compact tile's rect on the board, as drawn. */
   const drawn = (shown: BoardNode[], ids: readonly string[]) => ids.map((id) => boardRect(shown, shown.find((node) => node.id === s(id))!));
-  /** No two of `rects` crowd each other. */
-  const expectApart = (rects: readonly Rect[]) => {
-    for (const [index, rect] of rects.entries()) {
-      for (const [offset, other] of rects.slice(index + 1).entries()) expect(crowded(rect, other), `${index} and ${index + 1 + offset}`).toBe(false);
-    }
-  };
 
   it('keeps two expanded loose tiles clear of each other, and of the tiles round them', () => {
     const shells = [shell('a', null, at(0, 0)), shell('b', null, at(step, 0)), shell('c', null, at(2 * step, 0)), shell('d', null, at(0, 400))];
@@ -845,7 +833,6 @@ describe('displaced, with several tiles expanded', () => {
 
   it('keeps two expanded tiles in a zone clear of each other and of its other tiles, the zone grown to hold them all', () => {
     const zones = [zone('z', 0, 0, 1200, 400), zone('next', 1240, 0)];
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
     const shells = ['a', 'b', 'c', 'd'].map((id, index) => shell(id, 'z', at(first.x + index * step, first.y)));
     const expanded = expandTile(expandTile([], s('a')), s('b'));
     const shown = displaced(withTiles(zones, [], shells, [], new Map(), expanded), expanded);
@@ -863,7 +850,6 @@ describe('displaced, with several tiles expanded', () => {
 
   it('keeps two zones, each grown round an expanded tile, clear of each other', () => {
     const zones = [zone('z', 0, 0, 720, 480), zone('y', 760, 0, 720, 480)];
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
     const shells = [shell('a', 'z', at(first.x, first.y)), shell('b', 'y', at(first.x, first.y))];
     const expanded = expandTile(expandTile([], s('a')), s('b'));
     const shown = displaced(withTiles(zones, [], shells, [], new Map(), expanded), expanded);
@@ -876,7 +862,6 @@ describe('displaced, with several tiles expanded', () => {
 
   it('keeps a loose expanded tile and a zone grown round another clear of each other', () => {
     const zones = [zone('z', 0, 0, 720, 480)];
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
     const shells = [shell('a', 'z', at(first.x, first.y)), shell('b', null, at(800, 100))];
     const expanded = expandTile(expandTile([], s('a')), s('b'));
     const shown = displaced(withTiles(zones, [], shells, [], new Map(), expanded), expanded);
@@ -899,7 +884,6 @@ describe('displaced, with several tiles expanded', () => {
   });
 
   it('leaves a loose tile dropped onto an expanded one in a zone there, and the zone where it is', () => {
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
     const zones = [zone('z', 0, 0, 720, 480)];
     for (const open of [['a'], ['a', 'b']]) {
       const shells = [shell('a', 'z', at(first.x, first.y)), shell('b', null, at(300, 200))];
@@ -955,11 +939,7 @@ describe('displaced, with several tiles expanded', () => {
   });
 
   it('leaves no tile under another, whatever is expanded, over many random boards, the same every time', () => {
-    let seed = 11;
-    const random = () => {
-      seed = (seed * 16807) % 2147483647;
-      return seed / 2147483647;
-    };
+    const random = seeded(11);
     for (let run = 0; run < 100; run++) {
       const ids: string[] = [];
       const shells: Shell[] = [];
@@ -982,7 +962,6 @@ describe('displaced, with several tiles expanded', () => {
 });
 
 describe('droppedOnto', () => {
-  const s = (id: string) => tileNodeId('shell', id);
 
   it('is the tile a tile was dropped over, if one of the two is expanded', () => {
     const shells = [shell('a', null, at(0, 0)), shell('b', null, at(300, 200)), shell('c', null, at(2000, 0)), shell('d', null, at(2100, 50))];
@@ -1021,7 +1000,6 @@ describe('droppedOnto', () => {
 });
 
 describe('displaced, as a drag or a resize begins', () => {
-  const s = (id: string) => tileNodeId('shell', id);
   const places = (nodes: BoardNode[]) => Object.fromEntries(nodes.map((node) => [node.id, { ...node.position, width: node.width, height: node.height }]));
   /**
    * `nodes` with `id` dragged, as React Flow starts a drag: flagged, at where it is drawn in `shown`; or resized from its
@@ -1030,27 +1008,20 @@ describe('displaced, as a drag or a resize begins', () => {
   const begin = (nodes: BoardNode[], shown: BoardNode[], id: string, change: 'dragging' | 'resizing') =>
     nodes.map((node) => (node.id !== id ? node : change === 'dragging' ? { ...node, dragging: true, position: shown.find((known) => known.id === id)!.position } : { ...node, resizing: true }));
 
-  it('keeps a resized expanded tile, moved clear of another, where it is drawn, and the other too (review r1, 1)', () => {
+  it.each([
+    ['moves nothing as a resize begins on an expanded tile moved clear of another', 'b', 'resizing'],
+    ["moves nothing as an expanded tile's drag begins, the one moved clear of it included", 'a', 'dragging'],
+  ] as const)('%s', (_rule, id, change) => {
     const shells = [shell('a', null, at(0, 0)), shell('b', null, at(300, 200))];
     const expanded = expandTile(expandTile([], s('a')), s('b'));
     const nodes = withTiles([], [], shells, [], new Map(), expanded);
     const rest = displaced(nodes, expanded);
     expect(rest.find((node) => node.id === s('b'))!.position).not.toEqual({ x: 300, y: 200 });
-    const resizing = begin(nodes, rest, s('b'), 'resizing');
-    expect(places(displaced(resizing, expanded, new Map(), heldFrom(nodes, rest)))).toEqual(places(rest));
+    const changing = begin(nodes, rest, s(id), change);
+    expect(places(displaced(changing, expanded, new Map(), heldFrom(nodes, rest)))).toEqual(places(rest));
   });
 
-  it("moves nothing as an expanded tile's drag begins, the one moved clear of it included (review r1, 2)", () => {
-    const shells = [shell('a', null, at(0, 0)), shell('b', null, at(300, 200))];
-    const expanded = expandTile(expandTile([], s('a')), s('b'));
-    const nodes = withTiles([], [], shells, [], new Map(), expanded);
-    const rest = displaced(nodes, expanded);
-    const dragging = begin(nodes, rest, s('a'), 'dragging');
-    expect(places(displaced(dragging, expanded, new Map(), heldFrom(nodes, rest)))).toEqual(places(rest));
-  });
-
-  it("moves no zone as a drag of a compact tile in one begins (review r1, 2)", () => {
-    const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
+  it("moves no zone as a drag of a compact tile in one begins", () => {
     const zones = [zone('z', 0, 0, 720, 480), zone('y', 400, 100, 720, 480)];
     const shells = [shell('a', 'z', at(first.x, first.y)), shell('b', 'y', at(first.x, first.y)), shell('c', 'y', at(first.x, first.y + 200))];
     const expanded = expandTile(expandTile([], s('a')), s('b'));
@@ -1073,8 +1044,8 @@ describe('displaced, as a drag or a resize begins', () => {
     expect(crowded({ ...a!, width: 1400, height: 900 }, c!)).toBe(false);
   });
 
-  // Left for a ruling (handover): at rest, expanded tiles are kept apart in reading order, so once a resize that grew
-  // into one earlier in that order ends, that one goes back and the resized one makes way instead.
+  // At rest, expanded tiles are kept apart in reading order: once a resize that grew into one earlier in that order
+  // ends, that one goes back and the resized one makes way instead.
   it('lays out again in reading order once the resize ends: the resized tile then makes way for the one it grew into', () => {
     const shells = [shell('a', null, at(0, 300)), shell('b', null, at(1100, 0))];
     const expanded = expandTile(expandTile([], s('a')), s('b'));
@@ -1091,11 +1062,7 @@ describe('displaced, as a drag or a resize begins', () => {
   });
 
   it('moves no node as any node begins to be dragged, or an expanded tile resized, over many random boards with zones', () => {
-    let seed = 23;
-    const random = () => {
-      seed = (seed * 16807) % 2147483647;
-      return seed / 2147483647;
-    };
+    const random = seeded(23);
     for (let run = 0; run < 60; run++) {
       const { nodes, expanded, overlaps, ids } = randomBoard(random);
       const rest = displaced(nodes, expanded, overlaps);
@@ -1125,7 +1092,6 @@ describe('displaced, as a drag or a resize begins', () => {
  * quarter expanded, and now and then a tile dropped onto an expanded one. Nothing overlaps as laid out.
  */
 function randomBoard(random: () => number) {
-  const s = (id: string) => tileNodeId('shell', id);
   const step = AGENT_TILE_SIZE.width + TILE_GAP;
   const row = AGENT_TILE_SIZE.height + PERCH_ROOM + TILE_GAP;
   const zones = Array.from({ length: Math.floor(random() * 3) + 1 }, (_, index) =>
@@ -1276,8 +1242,6 @@ describe('displaced, with a crew in the way', () => {
 });
 
 describe('displaced, growing a zone only by what does not fit', () => {
-  const s = (id: string) => tileNodeId('shell', id);
-  const first = { x: ZONE_PADDING, y: ZONE_PADDING + PERCH_ROOM };
   const step = { x: AGENT_TILE_SIZE.width + TILE_GAP, y: PERCH_ROOM + AGENT_TILE_SIZE.height + TILE_GAP };
   /** A 2×2 grid of shells in zone `z`, from its top-left. */
   const grid = ['A1', 'B1', 'A2', 'B2'].map((cell) =>

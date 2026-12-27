@@ -63,6 +63,7 @@ describe('the Linear tracker, projects', () => {
       { id: PROJECT_ID, name: 'agent-board v1', description: '', state: 'In Progress', progress: 0.58 },
     ]);
     expect(sent[0]?.query).toContain('orderBy: updatedAt');
+    // `some`, as Linear's TeamCollectionFilter has no fields of its own.
     expect(sent[0]?.variables.filter).toEqual({
       accessibleTeams: { some: { key: { eq: 'ACME' } } },
       status: { type: { nin: ['completed', 'canceled'] } },
@@ -97,16 +98,6 @@ describe('the Linear tracker, projects', () => {
     const search = recording({ data: { searchIssues: { nodes: [] } } });
     await search.tracker.searchIssues('ACME', 'zone', { project: PROJECT_ID });
     expect(search.sent[0]?.variables.filter).toEqual({ team: { key: { eq: 'ACME' } }, project: { id: { eq: PROJECT_ID } } });
-  });
-
-  it("matches a project's teams with `some`, as Linear's TeamCollectionFilter has no fields of its own", async () => {
-    const { tracker, sent } = recording({ data: { projects: { nodes: [] } } });
-    await tracker.projects!('ACME');
-    await tracker.getProject!('ACME', PROJECT_ID);
-    for (const { variables } of sent) {
-      expect(variables.filter.accessibleTeams).toEqual({ some: { key: { eq: 'ACME' } } });
-      expect(variables.filter.accessibleTeams).not.toHaveProperty('key');
-    }
   });
 
   it("lists a team's open projects with their milestones, for the issue picker", async () => {
@@ -192,27 +183,20 @@ describe('the Linear tracker', () => {
     });
   });
 
+  const issue = {
+    identifier: 'ACME-8',
+    title: 'Spawn a Codex agent',
+    description: '',
+    url: 'https://linear.app/acme/issue/ACME-8',
+    state: { name: 'Todo' },
+    team: { key: 'ACME' },
+  };
+
   it('reads a missing description as empty', async () => {
-    const issue = {
-      identifier: 'ACME-8',
-      title: 'Spawn a Codex agent',
-      description: null,
-      url: 'https://linear.app/acme/issue/ACME-8',
-      state: { name: 'Todo' },
-      team: { key: 'ACME' },
-    };
-    expect(await answering({ data: { issue } }).getIssue('ACME-8')).toMatchObject({ description: '', scope: 'ACME' });
+    expect(await answering({ data: { issue: { ...issue, description: null } } }).getIssue('ACME-8')).toMatchObject({ description: '', scope: 'ACME' });
   });
 
   it("reads the project an issue is in, and none for an issue that is in no project", async () => {
-    const issue = {
-      identifier: 'ACME-8',
-      title: 'Spawn a Codex agent',
-      description: '',
-      url: 'https://linear.app/acme/issue/ACME-8',
-      state: { name: 'Todo' },
-      team: { key: 'ACME' },
-    };
     const inProject = await answering({ data: { issue: { ...issue, project: { id: 'p-1' } } } }).getIssue('ACME-8');
     expect(inProject?.project).toBe('p-1');
     const alone = await answering({ data: { issue: { ...issue, project: null } } }).getIssue('ACME-8');

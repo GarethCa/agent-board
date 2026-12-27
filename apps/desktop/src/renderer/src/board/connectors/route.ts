@@ -1,7 +1,7 @@
 // A line's way round the objects between its ends: a path of square turns through the gaps between them, kept clear
 // of them by a margin. Elbow and curved lines with no bends of the user's take it; a straight line never does.
 import type { ConnectorSide, ConnectorStyle, EdgePoint } from '@agent-board/daemon/protocol';
-import type { Rect } from '../../geometry';
+import { grown, union, type Rect } from '../../geometry';
 import { ROUTED_CORNER, roundedCorner, type LineEnds, type RoutePoint } from './geometry';
 
 /** How far a routed line keeps from the objects it goes round. */
@@ -37,12 +37,7 @@ const OUTWARD = { top: { x: 0, y: -1 }, right: { x: 1, y: 0 }, bottom: { x: 0, y
 const WAYS: readonly EdgePoint[] = [OUTWARD.right, OUTWARD.bottom, OUTWARD.left, OUTWARD.top];
 const wayOf = (direction: EdgePoint) => WAYS.findIndex((way) => way.x === direction.x && way.y === direction.y);
 
-const grown = (rect: Rect, by: number): Rect => ({ x: rect.x - by, y: rect.y - by, width: rect.width + 2 * by, height: rect.height + 2 * by });
 const meets = (a: Rect, b: Rect) => a.x <= b.x + b.width && b.x <= a.x + a.width && a.y <= b.y + b.height && b.y <= a.y + a.height;
-const union = (a: Rect, b: Rect): Rect => {
-  const [x, y] = [Math.min(a.x, b.x), Math.min(a.y, b.y)];
-  return { x, y, width: Math.max(a.x + a.width, b.x + b.width) - x, height: Math.max(a.y + a.height, b.y + b.height) - y };
-};
 const around = (points: readonly EdgePoint[]): Rect => points.map((point) => ({ ...point, width: 0, height: 0 })).reduce(union);
 /** Whether `point` is inside `rect`, not on its outline. */
 const within = (rect: Rect, point: EdgePoint) => point.x > rect.x && point.x < rect.x + rect.width && point.y > rect.y && point.y < rect.y + rect.height;

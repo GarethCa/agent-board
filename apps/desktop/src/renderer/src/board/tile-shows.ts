@@ -1,6 +1,6 @@
 // What an agent's tile shows at rest. The quiet tile says what the agent is doing and since when, and little else: the
 // rest is on hover, in its hover card, or in its menu. Warnings always stay on the tile. Pure, so the rules are
-// unit-tested; HybridTile and CalmTile draw them.
+// unit-tested; HybridTile and SimpleTileFrame draw them.
 import type { Agent, AgentState, TileChange } from '@agent-board/daemon/protocol';
 import { branchLine } from './AgentSetup';
 import { whenLabel } from './schedule';
@@ -130,7 +130,7 @@ export interface TileTimes {
 }
 
 /**
- * The times of a Simplified, Porthole or Shelf tile, in words: how long it has been in its state ("12 min") and, while its
+ * The times of a Porthole or Shelf tile, in words: how long it has been in its state ("12 min") and, while its
  * schedule is on, its next run ("next run in 2 h"). Undefined when neither applies.
  */
 export function calmTimes(agent: Pick<Agent, 'state' | 'stateSince' | 'schedule'>, now: number, shows: Pick<TileShows, 'stateTime' | 'wakeInWords'>): TileTimes | undefined {

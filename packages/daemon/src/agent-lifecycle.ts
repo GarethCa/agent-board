@@ -6,6 +6,7 @@ import { CODEX_BYPASS_FLAG, launchRole, type LaunchSpec } from './agent-spawns.t
 import type { AgentHost, AgentHostOptions, AgentRow, BranchReviewRow, ZoneRow } from './agent-types.ts';
 import { hasClaudeTranscript } from './claude-transcript.ts';
 import { guardCodexConfig, type CodexConfigGuard } from './codex-config-guard.ts';
+import { transaction } from './db-transaction.ts';
 import type { createDeliveries } from './deliveries.ts';
 import { isRunningSomething as defaultIsRunningSomething } from './foreground.ts';
 import type { createHookStates } from './hook-states.ts';
@@ -23,7 +24,7 @@ import type { SubagentStore } from './subagents.ts';
 import type { TranscriptReader } from './transcripts.ts';
 import { heldLaunchSettings, removeLaunchSettingsFile } from './launch-settings.ts';
 import { cleanedUpOf, copyBoardFiles, processesIn, whyLeft, type CleanedUpRecord } from './worktree-cleanup.ts';
-import { checkLeftover, checkRemovalPath, isRegistered, moveAside, moveWorktree, removalPath, removeLeftover, removeWorktree, repairWorktree, unsavedWork, WorktreeRefused } from './worktrees.ts';
+import { checkLeftover, checkNoneInside, checkRemovalPath, isRegistered, moveAside, moveWorktree, removalPath, removeLeftover, removeWorktree, repairWorktree, sayingWhatToDo, unsavedWork, WorktreeRefused } from './worktrees.ts';
 
 /** The tile's notice for an agent that had turns, relaunched without the conversation to carry on; cleared once a turn begins. */
 export const NO_CONVERSATION_NOTICE = 'No earlier conversation: started fresh';
@@ -128,7 +129,7 @@ interface AgentLifecycleOptions
   /** Launches the agent's harness (`createAgentSpawns`); returns whether Codex runs with the bypass flag. */
   launch(spec: LaunchSpec): boolean;
   subagents: Pick<SubagentStore, 'set' | 'delete'>;
-  permissions: Pick<PermissionHolds, 'drop'>;
+  permissions: Pick<PermissionHolds, 'ended'>;
   transcripts: Pick<TranscriptReader, 'forget'>;
   /** The agent's hook states: what a relaunch and a delete forget of them. */
   hookStates: Pick<ReturnType<typeof createHookStates>, 'deleted'> & {
@@ -215,7 +216,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   const selectHelpers = db.prepare('SELECT session_id FROM agents WHERE huddle = ?');
   /** A removed huddle's helpers are in no huddle now. */
   const clearHuddle = db.prepare('UPDATE agents SET huddle = NULL, huddle_x = NULL, huddle_y = NULL WHERE huddle = ?');
-  const keepRemovedLead = db.prepare('INSERT OR REPLACE INTO removed_orchestrators (session_id, name, crew_depth) VALUES (?, ?, ?)');
+  const keepRemovedLead = db.prepare('INSERT OR REPLACE INTO removed_orchestrators (session_id, name, crew_depth) VALUES (?, ?, 0)');
   const dropBareLeads = db.prepare('DELETE FROM removed_orchestrators WHERE session_id NOT IN (SELECT orphaned_from FROM agents WHERE orphaned_from IS NOT NULL)');
   const keepConversation = db.prepare('INSERT INTO agent_conversations (session_id, harness_session_id, transcript_path) VALUES (?, ?, ?)');
   const startConversation = db.prepare('UPDATE agents SET harness_session_id = ?, transcript_path = NULL, had_turn = 0 WHERE session_id = ?');
@@ -227,6 +228,8 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   /** Live Codex agents running with the bypass flag, watched for project config appearing. */
   const guards = new Map<string, CodexConfigGuard>();
   const remove = db.prepare('DELETE FROM agents WHERE session_id = ?');
+  /** The records of it on the agents that started it, which show only while it is there. */
+  const removeCrewRecords = db.prepare("DELETE FROM agent_records WHERE kind = 'crew' AND key = ?");
   /** Per agent being paused, what resolves once its session has ended (`pausing`). */
   const pausing = new Map<string, Promise<void>>();
   /** Agents being stopped by the user, whose exit is `done` however their process ends. */
@@ -263,8 +266,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
       sessionId,
     );
     options.log(`stopping codex agent ${sessionId}: ${path} appeared while it ran with ${CODEX_BYPASS_FLAG}`);
-    const agent = get(sessionId);
-    if (agent !== undefined) options.broadcast({ type: 'agent.updated', agent });
+    announce(sessionId);
     sessions.kill(sessionId, 'project config appearing').catch((error: Error) => options.log(`could not stop ${sessionId}: ${error.message}`));
   };
 
@@ -618,8 +620,11 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   /** Deletes what a clean-up left at `left`, whatever is in it: `leftOf` has been asked, or the user said to. */
   const removeLeft = async (repoRoot: string, left: string, branch: string): Promise<void> => {
     checkRemovalPath(options.worktreesDir, left);
-    if (existsSync(join(left, '.git')) && (await isRegistered(repoRoot, left))) await removeWorktree(repoRoot, left, branch, true);
-    else await removeLeftover(options.worktreesDir, repoRoot, left);
+    if (existsSync(join(left, '.git')) && (await isRegistered(repoRoot, left))) {
+      await removeWorktree(repoRoot, left, branch, true).catch((error: Error) => {
+        throw sayingWhatToDo(error);
+      });
+    } else await removeLeftover(options.worktreesDir, repoRoot, left);
   };
 
   /**
@@ -789,6 +794,13 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
       // Its own repo, wherever its tile sits.
       const { repoRoot } = agent;
       const left = agent.ownsWorktree ? undefined : await leftOf(sessionId);
+      // Forced or not, and before anything of it is ended: its worktree could not go.
+      const goes = agent.ownsWorktree ? agent.worktree : left?.path;
+      if (!keepWorktree && goes !== undefined) {
+        await checkNoneInside(repoRoot, goes).catch((error: Error) => {
+          throw new Error(`${agent.name}: ${error.message}`, { cause: error });
+        });
+      }
       if (!force && !keepWorktree) {
         const reason = agent.ownsWorktree ? await unsavedWork(repoRoot, agent.worktree, agent.ownedBranch) : left?.why;
         if (reason !== undefined) throw new RpcMethodError(AGENT_ERROR.unsavedWork, `${agent.name}: ${reason}`);
@@ -803,7 +815,9 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
         // An agent adopted in the user's own folder takes nothing of theirs with it.
         if (agent.ownsWorktree && !keepWorktree) {
           options.beforeWorktreeRemoved?.(sessionId, agent.worktree);
-          await removeWorktree(repoRoot, agent.worktree, agent.ownedBranch, keepBranch);
+          await removeWorktree(repoRoot, agent.worktree, agent.ownedBranch, keepBranch, {
+            onBranchKept: (kept) => options.log(`kept the branch ${agent.ownedBranch} of ${sessionId}: ${kept}`),
+          });
         }
         // Before the tile goes: one that can't be deleted stays listed in Settings.
         if (left !== undefined && !keepWorktree) await removeLeft(repoRoot, left.path, agent.ownedBranch);
@@ -814,32 +828,27 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
         deleting.delete(sessionId);
       }
       options.onRemoving(sessionId);
-      const { crew_depth: depth = 0, cleaned_up: cleanedUp = null } = getRow(sessionId) ?? {};
-      const cleaned = cleanedUpOf(cleanedUp);
+      const cleaned = cleanedUpOf(getRow(sessionId)?.cleaned_up ?? null);
       if (cleaned !== undefined) rmSync(cleaned.keptIn, { recursive: true, force: true });
       // The agents it started stay, led by no one now but kept apart from the user's: another orchestrator may take
       // them over (`orchestrator.handover`). The activity log keeps who did what.
       const children = (selectChildren.all(sessionId) as { session_id: string }[]).map((child) => child.session_id);
       const helpers = (selectHelpers.all(sessionId) as { session_id: string }[]).map((helper) => helper.session_id);
-      db.exec('BEGIN');
-      try {
+      transaction(db, () => {
         remove.run(sessionId);
-        if (children.length > 0) keepRemovedLead.run(sessionId, agent.name, depth);
+        removeCrewRecords.run(sessionId);
+        if (children.length > 0) keepRemovedLead.run(sessionId, agent.name);
         orphanCrew.run(sessionId, sessionId);
         clearHuddle.run(sessionId);
         // A removed orchestrator whose last crew agent this was has nothing left to hand over.
         dropBareLeads.run();
-        db.exec('COMMIT');
-      } catch (error) {
-        db.exec('ROLLBACK');
-        throw error;
-      }
+      });
       for (const child of new Set([...children, ...helpers])) announce(child);
       sessions.forget(sessionId);
       subagents.delete(sessionId);
       hookStates.deleted(sessionId);
       deliveries.forget(sessionId);
-      permissions.drop(sessionId);
+      permissions.ended(sessionId);
       transcripts.forget(sessionId);
       removeLaunchSettingsFile(options.launchSettingsDir, sessionId);
       void options.launchSettings.forget(sessionId);

@@ -332,7 +332,7 @@ describe('plans an agent presents', () => {
 
     const second = host.presentPlan('s1', { title: 'Cache product pages', body: '<h1>v2</h1>', format: 'html' }, never());
     host.decide('s1', host.latestPlan('s1')!.id, 'approved', '');
-    expect((await second).version).toBe(2);
+    expect(await second).toMatchObject({ version: 2, edits: null });
 
     // The history outlives the host: a restarted daemon reads it back.
     const again = createAskHost({ db, changed: () => {}, touched: () => {}, worktree: () => undefined });
@@ -420,13 +420,6 @@ describe('a plan the user edits before deciding', () => {
     ]);
   });
 
-  it('says nothing of edits when the user decided the agent’s own text', async () => {
-    const { host } = asks();
-    const waited = host.presentPlan('s1', { title: 'Plan', body: steps, format: 'markdown' }, never());
-    host.decide('s1', host.latestPlan('s1')!.id, 'approved', '');
-    expect((await waited).edits).toBeNull();
-  });
-
   it('edits only the Markdown plan the agent waits on now, and only to something new', async () => {
     const { host } = asks();
     void host.presentPlan('s1', { title: 'Plan', body: '<h1>Plan</h1>', format: 'html' }, never());
@@ -469,7 +462,7 @@ describe('a plan the user edits before deciding', () => {
     unlinkSync(file);
     namedPipe(file);
     host.decide('s1', mine.id, 'approved', '');
-    expect((await waited).edits).toMatchObject({ written: false, problem: "can't read the file: it is not a plain file" });
+    expect((await waited).edits).toMatchObject({ written: false, problem: 'could not write the file: it is not a plain file' });
   });
 
   it('never writes over a file that changed while the plan waited: the agent applies the edit itself', async () => {
@@ -573,7 +566,7 @@ describe('a plan an agent leaves instead of waiting on', () => {
   it('is not a call waiting on the user: its agent is not mid-turn for it, yet its plan still waits for review', () => {
     const { host } = asks();
     host.leavePlan('s1', plan);
-    const agent = { ask: null, removeAsk: null, plan: host.latestPlan('s1')!, state: 'idle' as const, endedAt: null, permissions: [], commands: [] };
+    const agent = { ask: null, removeAsk: null, plan: host.latestPlan('s1')!, state: 'idle' as const, endedAt: null, permissions: [], commands: [], workflows: [] };
     expect(waitsOnUser(agent)).toBe(false);
     expect(isMidTurn(agent)).toBe(false);
     expect(planPending(agent)).toBe(true);

@@ -1,5 +1,5 @@
 import { useLayoutEffect, useRef, useState, type RefObject } from 'react';
-import { useScrollFade } from '../board/items/CardSizing';
+import { useScrollFade } from '../ui/scroll-fade';
 import type { AskedChange } from '../../../shared/asked-change';
 import type { PermissionSentence } from '../../../shared/permission-sentence';
 import { visibleText } from '../../../shared/visible-text';
@@ -63,7 +63,7 @@ export function useAskedLine({ detail: text, rest, change }: PermissionSentence)
 }
 
 /** Tells `onCut` whether the one line of text in the element is cut short, now and as its width changes. */
-export function useCutLine(text: string, onCut: (cut: boolean) => void): RefObject<HTMLElement | null> {
+function useCutLine(text: string, onCut: (cut: boolean) => void): RefObject<HTMLElement | null> {
   const ref = useRef<HTMLElement>(null);
   useLayoutEffect(() => {
     const element = ref.current;

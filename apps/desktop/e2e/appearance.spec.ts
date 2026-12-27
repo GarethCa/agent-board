@@ -1,10 +1,9 @@
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { launch, sessionWindow, SHELL_ENV } from './agent-helpers.ts';
+import { launch, sessionWindow, SHELL_ENV, clickPopOut } from './agent-helpers.ts';
 import { newShell, test, tempDataDir } from './launch.ts';
 import { openSettings, settingsSection } from './settings-helpers.ts';
-import { clickPopOut } from './agent-helpers';
 
 const OS = process.platform === 'darwin' ? 'macOS' : 'your system';
 

@@ -21,7 +21,7 @@ import {
   type IntakeOutcomeKind,
   type IntakeOutcomeNode,
 } from './protocol.ts';
-import { ago } from './text-words.ts';
+import { ago, errorMessage } from './text-words.ts';
 
 /** A decider's answer for one item: the line it goes out on, why, and what the step cost in dollars if it called a model. */
 export interface IntakeDecision {
@@ -132,8 +132,6 @@ export interface IntakeWalkOptions {
 /** Why an item that may have a huddle or a job already is held. What to do comes first: a board cuts a long reason short. */
 const checkFirst = (why: string) => `it may have been routed: check first (${why})`;
 
-const message = (error: unknown) => (error instanceof Error ? error.message : String(error));
-
 /**
  * Runs a step's work with a signal of its own, aborted when the work overruns `limit` or `outer` aborts. The promise
  * rejects then too, so work that pays no heed to its signal holds up neither the item past its time nor the engine as
@@ -184,7 +182,7 @@ async function decideStep(
     return { ok: true, decision };
   } catch (error) {
     const spent = error instanceof IntakeStepFailed && typeof error.cost === 'number' && Number.isFinite(error.cost) && error.cost >= 0 ? error.cost : undefined;
-    return { ok: false, reason: message(error), ...(spent === undefined ? {} : { cost: spent }) };
+    return { ok: false, reason: errorMessage(error), ...(spent === undefined ? {} : { cost: spent }) };
   }
 }
 
@@ -315,7 +313,7 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
       if (error instanceof IntakeDestinationGone) return stuck(item, target!, error.message, started);
       // A huddle, message or job can't be called back once asked for, so one that overran may still come: the user checks first.
       mayHave = error instanceof Overrun && target !== null && STARTS_WORK.has(target.outcome);
-      result = { status: 'held', reason: mayHave ? checkFirst(message(error)) : `it could not be routed: ${message(error)}` };
+      result = { status: 'held', reason: mayHave ? checkFirst(errorMessage(error)) : `it could not be routed: ${errorMessage(error)}` };
     }
     const routed = result.status === 'routed';
     const through = {
@@ -558,10 +556,10 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
     try {
       // A flow deleted with its flow board takes its items as a step ends, which is no fault.
       if (store.flow(flowId) === undefined) return;
-      options.log?.(`intake flow ${flowId} stopped running its items: ${message(error)}`);
+      options.log?.(`intake flow ${flowId} stopped running its items: ${errorMessage(error)}`);
       const status = itemId === undefined ? undefined : store.item(itemId)?.status;
       if (status !== 'waiting' && status !== 'running') return;
-      const reason = trailReason(`it stopped on a fault: ${message(error)}`);
+      const reason = trailReason(`it stopped on a fault: ${errorMessage(error)}`);
       told(store.endWithStep(itemId!, flowStep('hold', reason, clock.now(), 0), 'held', 'hold', reason));
     } catch {
       // The database failed too, or has closed as the daemon shut down: nothing more can be written.
@@ -580,7 +578,7 @@ export function createIntakeEngine(options: IntakeEngineOptions) {
     try {
       store.sweep();
     } catch (error) {
-      options.log?.(`intake sweep failed: ${message(error)}`);
+      options.log?.(`intake sweep failed: ${errorMessage(error)}`);
     }
     cancelSweep = clock.setTimer(sweep, SWEEP_EVERY_MS);
   }

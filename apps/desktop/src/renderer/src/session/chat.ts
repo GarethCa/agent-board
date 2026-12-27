@@ -1,5 +1,6 @@
 import { changeOf, inAndOut } from '../../../shared/asked-change';
 import type { Agent, AgentState, ChatEntry, MessageSender, PressMessage, TranscriptChunk } from '@agent-board/daemon/protocol';
+import { isObject } from '@agent-board/daemon/json';
 
 /** The most entries the chat view shows: the latest. Earlier ones are only in the terminal. */
 export const MAX_SHOWN_ENTRIES = 500;
@@ -12,7 +13,7 @@ export type Transcript = Omit<TranscriptChunk, 'from'> & { first: number };
 
 /**
  * A tool call in the chat, with its result once it has one; `at` and the result's `at` are when each was written.
- * `stopped` when the user interrupted it, or turned it down, whatever its result says.
+ * `workflow` is the name of the one it launched. `stopped` when the user interrupted it, or turned it down, whatever its result says.
  */
 export interface ToolCall {
   kind: 'call';
@@ -21,7 +22,7 @@ export interface ToolCall {
   input: unknown;
   at?: string;
   stopped?: true;
-  result?: { output: string; isError: boolean; agentId?: string; at?: string };
+  result?: { output: string; isError: boolean; agentId?: string; workflow?: string; at?: string };
 }
 
 /** A message between Codex agents, shown with the calls around it. */
@@ -84,7 +85,7 @@ export function chatItems(entries: readonly ChatEntry[]): ChatItem[] {
       case 'tool-result': {
         // A result comes after its call, maybe after a message in between; one for no call is dropped.
         const row = calls.get(entry.id);
-        if (row) row.result = { output: entry.output, isError: entry.isError, ...(entry.agentId === undefined ? {} : { agentId: entry.agentId }), ...stamp(entry.at) };
+        if (row) row.result = { output: entry.output, isError: entry.isError, ...(entry.agentId === undefined ? {} : { agentId: entry.agentId }), ...(entry.workflow && { workflow: entry.workflow.name }), ...stamp(entry.at) };
         break;
       }
       case 'subagent-message':
@@ -190,14 +191,16 @@ export interface ToolOutcome {
 /** A tool call's one line: who it is named for (an MCP call by its server), what it worked on, and how it went. */
 export function toolLine(call: ToolCall): { label: string; detail: string; outcome: ToolOutcome } {
   // A Claude subagent goes by its type, `Explore`, its task beside it.
-  const type = call.name === 'spawn_agent' || toolKind(call.name) !== 'subagent' || !isRecord(call.input) ? undefined : stringField(call.input, 'subagent_type');
+  const type = call.name === 'spawn_agent' || toolKind(call.name) !== 'subagent' || !isObject(call.input) ? undefined : stringField(call.input, 'subagent_type');
   if (type !== undefined) return { label: type, detail: stringField(call.input as Record<string, unknown>, 'description') ?? '', outcome: toolOutcome(call) };
+  // Its input is a whole script: what it launched has a name once the result says so.
+  if (call.name === 'Workflow') return { label: 'Workflow', detail: call.result?.workflow ?? '', outcome: toolOutcome(call) };
   return { label: toolLabel(call.name), detail: toolDetail(call.name, call.input), outcome: toolOutcome(call) };
 }
 
 /** The whole of what a call ran or opened, where its line shortens it: a file's full path, or every line of a command. */
 export function toolWhole(call: ToolCall): string {
-  const fields = isRecord(call.input) ? call.input : {};
+  const fields = isObject(call.input) ? call.input : {};
   const kind = toolKind(call.name);
   if (kind === 'read' || kind === 'edit' || kind === 'write') {
     const path = stringField(fields, 'file_path') ?? stringField(fields, 'notebook_path');
@@ -255,7 +258,7 @@ function toolLabel(name: string): string {
 
 function toolDetail(name: string, input: unknown): string {
   if (typeof input === 'string') return name === 'exec' ? execCommand(input) : firstLine(input);
-  const fields = isRecord(input) ? input : {};
+  const fields = isObject(input) ? input : {};
   const kind = toolKind(name);
   if (kind === 'read' || kind === 'edit' || kind === 'write') return shortPath(stringField(fields, 'file_path') ?? stringField(fields, 'notebook_path') ?? '');
   if (kind === 'shell') {
@@ -270,7 +273,7 @@ function toolDetail(name: string, input: unknown): string {
   }
   if (kind === 'plan') return firstLine(stringField(fields, 'title') ?? stringField(fields, 'path') ?? stringField(fields, 'plan') ?? '');
   if (name === 'AskUserQuestion') {
-    const first = Array.isArray(fields.questions) ? fields.questions.find(isRecord) : undefined;
+    const first = Array.isArray(fields.questions) ? fields.questions.find(isObject) : undefined;
     return first ? firstLine(stringField(first, 'question') ?? '') : '';
   }
   const text = firstText(fields);
@@ -305,7 +308,7 @@ function toolOutcome({ name, input, result }: ToolCall): ToolOutcome {
     const exit = /^(?:Exit code|Process exited with code) (\d+)/.exec(result.output)?.[1];
     return { text: exit === undefined ? 'failed' : `failed, exit ${exit}`, tone: 'bad' };
   }
-  const fields = isRecord(input) ? input : {};
+  const fields = isObject(input) ? input : {};
   const kind = toolKind(name);
   if (kind === 'edit' && name !== 'NotebookEdit') {
     const change = changeOf(name, input)?.change;
@@ -391,10 +394,6 @@ function firstLine(text: string): string {
 function stringField(fields: Record<string, unknown>, key: string): string | undefined {
   const value = fields[key];
   return typeof value === 'string' && value !== '' ? value : undefined;
-}
-
-function isRecord(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /** A piece of a message as the chat draws it: text as typed, or a block of pasted text, folded to its line count. */

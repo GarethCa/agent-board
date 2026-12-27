@@ -175,7 +175,6 @@ describe('a prefab, as its card and prompt box word it', () => {
     expect(memberRun(code, crew)).toMatchObject({ does: 'reviews it', when: 'after Builder hands off' });
     const led = prefab([member({ id: 'lead', role: 'orchestrator', starts: 'prompt' }), member({ id: 'impl', starts: 'lead' })]);
     expect(memberRun(led.members[0]!, led)).toMatchObject({ does: 'runs the crew', when: 'starts now' });
-    expect(memberRun(builder, crew, false).detail).not.toMatch(/worktree|branch/);
     expect(memberRun(led.members[1]!, led)).toMatchObject({ when: 'by the lead' });
   });
 });

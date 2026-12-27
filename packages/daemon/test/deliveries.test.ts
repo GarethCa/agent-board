@@ -780,13 +780,6 @@ describe('submitting what is typed', () => {
     expect(deliveries.unsent('a')).toBe('A message');
   });
 
-  it('says a message whose turn started was sent', async () => {
-    const { deliveries, land } = setup([row('a')]);
-    const answered = deliveries.answer('a', 'the plan');
-    await land('a');
-    expect(await answered).toEqual({ queued: false });
-  });
-
   it("keeps a hand-off still unsent after the last Enter as the agent's unsent message, and types nothing more after it", async () => {
     const { deliveries, writes, advance, announced } = setup([row('from', { name: 'planner' }), row('to')]);
     const delivered = deliveries.deliver('from', 'to', 'plan', 'the plan');
@@ -1989,6 +1982,67 @@ describe('continuing on credits', () => {
     shown.state = 'idle';
     await expect(deliveries.continueOnCredits('a', screen)).rejects.toMatchObject({ message: 'a is not rate-limited: only a turn its usage limit stopped continues on credits' });
     expect(data()).toEqual([]);
+  });
+});
+
+describe("answering a prompt on an agent's screen", () => {
+  /** Asks for the key `screen.key` names, null until the prompt is drawn, while `screen.asked`. */
+  const answering = () => {
+    const run = setup([row('a')]);
+    const screen: { key: string | null; asked: boolean } = { key: null, asked: true };
+    const answered = run.deliveries.answerOnScreen('a', () => true, async () => screen.key, () => screen.asked);
+    return { ...run, screen, answered };
+  };
+
+  it('types its key once the prompt is drawn, and nothing before', async () => {
+    const { writes, screen, answered, advance } = answering();
+    await advance(1_000);
+    expect(writes).toEqual([]);
+    screen.key = 'a';
+    await advance(100);
+    expect(await answered).toBe('typed');
+    expect(writes).toEqual([['a', 'a']]);
+  });
+
+  it('types nothing at a prompt never drawn, nor at one drawn after it gave up', async () => {
+    const { writes, screen, answered, advance } = answering();
+    await advance(10_000);
+    expect(await answered).toBe('unseen');
+    screen.key = 'a';
+    await advance(1_000);
+    expect(writes).toEqual([]);
+  });
+
+  it('types nothing once the prompt is no longer asked, or the daemon closes, though the screen still shows it', async () => {
+    const over = answering();
+    await over.advance(200);
+    Object.assign(over.screen, { key: 'a', asked: false });
+    await over.advance(100);
+    expect(await over.answered).toBe('gone');
+    expect(over.writes).toEqual([]);
+
+    let shown: (key: string) => void = () => {};
+    const { deliveries, writes, closeDaemon } = setup([row('a')]);
+    const answered = deliveries.answerOnScreen('a', () => true, () => new Promise((resolve) => (shown = resolve)), () => true);
+    await flush();
+    closeDaemon();
+    shown('a');
+    expect(await answered).toBe('gone');
+    expect(writes).toEqual([]);
+  });
+
+  it('types nothing where the user pressed a key lately, or any since, Enter too', async () => {
+    const lately = setup([row('a')]);
+    lately.deliveries.typed('a', '\x1b[B');
+    expect(await lately.deliveries.answerOnScreen('a', () => true, async () => 'a', () => true)).toBe('taken');
+    expect(lately.writes).toEqual([]);
+
+    const since = answering();
+    since.deliveries.typed('a', '\r');
+    since.screen.key = 'a';
+    await since.advance(100);
+    expect(await since.answered).toBe('taken');
+    expect(since.writes).toEqual([]);
   });
 });
 

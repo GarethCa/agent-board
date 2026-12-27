@@ -1,37 +1,19 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { centreOf, drag, settledBox } from './board-helpers.ts';
+import { bareWellPoint, centreOf, drag, isSelected, scaleOf, settledBox, storedZone } from './board-helpers.ts';
 import { launch, SHELL_ENV } from './agent-helpers.ts';
 import { addEmptyZone, newShellInZone, removeDataDir, stopDaemon, tempDataDir, test } from './launch.ts';
 
 type Point = { x: number; y: number };
 
-/** The one zone's layout and lanes area, as the daemon stores them. */
-const storedZone = (page: Page) =>
-  page.evaluate(async () => {
-    const [zone] = await window.agentBoard.zones.list();
-    return { id: zone!.id, x: zone!.x, y: zone!.y, width: zone!.width, height: zone!.height, lanes: zone!.lanes };
-  });
-
 /** Each shell's saved place in its zone, by id. */
 const shellPlaces = (page: Page) =>
   page.evaluate(async () => (await window.agentBoard.shells.list()).map((shell) => ({ id: shell.id, x: shell.position?.x ?? 0, y: shell.position?.y ?? 0 })));
 
-/** How many screen pixels a board pixel is. */
-const scaleOf = async (zone: Locator): Promise<number> => (await settledBox(zone)).width / Number(await zone.getAttribute('data-width'));
-
-/** A press on a point of the zone's well checked first to be the zone itself, nothing in it: it selects the zone. */
+/** A press on a bare point of the zone's well: it selects the zone. */
 async function selectZone(page: Page, zone: Locator): Promise<void> {
-  const box = await settledBox(zone);
-  const candidates = [0.1, 0.5, 0.9].flatMap((across) => [box.height - 30, box.height / 2].map((down) => ({ x: box.x + box.width * across, y: box.y + down })));
-  const at = await page.evaluate((points) =>
-    points.find(({ x, y }) => {
-      const hit = document.elementFromPoint(x, y);
-      return hit?.closest('.react-flow__node-zone') !== null && hit?.closest('.react-flow__node-tile, .shelf-card, .shelf-row, .shelf-chip, .cluster, .zone-lanes-handle, button') === null;
-    }),
-  candidates);
-  expect(at, 'a point of bare zone').toBeDefined();
-  await page.mouse.click(at!.x, at!.y);
-  await expect.poll(() => zone.evaluate((element) => element.closest('.react-flow__node')!.classList.contains('selected'))).toBe(true);
+  const at = await bareWellPoint(page, zone);
+  await page.mouse.click(at.x, at.y);
+  await expect.poll(() => isSelected(zone)).toBe(true);
 }
 
 /** Scrolls the board until `target`'s middle is about the window's, clear of the islands round its edges. */
@@ -48,12 +30,9 @@ async function bringToMiddle(page: Page, target: Locator): Promise<void> {
   expect(Math.hypot(at.x - middle.x, at.y - middle.y), 'scrolled to the middle of the window').toBeLessThan(200);
 }
 
-/** Arms the toolbar's shell tool: Classic's New shell, or the Simplified design's New terminal under More to start. */
+/** Arms the toolbar's shell tool. */
 async function armShellTool(page: Page): Promise<void> {
-  if ((await page.locator('html').getAttribute('data-design')) === 'simplified') {
-    await page.getByRole('button', { name: 'More to start' }).click();
-    await page.getByRole('menuitem', { name: 'New terminal' }).click();
-  } else await page.getByRole('button', { name: 'New shell', exact: true }).click();
+  await page.getByRole('button', { name: 'New shell', exact: true }).click();
   await expect(page.getByTestId('board-tool')).toBeVisible();
 }
 
@@ -71,7 +50,7 @@ test('a zone on shelves keeps a lanes area of its own, sized by its corners, and
     await addEmptyZone(page, 'Laned');
     let zone = page.getByTestId('zone');
     await newShellInZone(page);
-    await page.getByRole('button', { name: 'Close session window' }).click();
+    await page.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(page.getByTestId('shell-tile')).toHaveCount(1);
     const placed = await storedZone(page);
     expect(placed.lanes, 'its lanes fill it, to begin with').toBeNull();
@@ -125,7 +104,7 @@ test('a zone on shelves keeps a lanes area of its own, sized by its corners, and
     const [first] = await shellPlaces(page);
     await expect.poll(() => inLanes(page.locator(`.react-flow__node[data-id="shell:${first!.id}"]`)), 'the first shell on a shelf').toBe(true);
     await newShellInZone(page);
-    await page.getByRole('button', { name: 'Close session window' }).click();
+    await page.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(page.getByTestId('shell-tile')).toHaveCount(2);
     const second = (await shellPlaces(page)).find((shell) => shell.id !== first!.id)!;
     await selectZone(page, zone);
@@ -136,7 +115,7 @@ test('a zone on shelves keeps a lanes area of its own, sized by its corners, and
     const drop = await onScreen(zone, { x: lanes.x + lanes.width + 200, y: 500 });
     await armShellTool(page);
     await page.mouse.click(drop.x, drop.y);
-    await page.getByRole('button', { name: 'Close session window' }).click();
+    await page.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
     await expect(page.getByTestId('shell-tile')).toHaveCount(3);
     const free = async () => (await shellPlaces(page)).find((shell) => shell.id !== first!.id && shell.id !== second.id);
     await expect.poll(free, 'a shell saved in the free area').toBeDefined();
@@ -149,7 +128,7 @@ test('a zone on shelves keeps a lanes area of its own, sized by its corners, and
 
     // Arranging the board leaves it, and the lanes area, as they were.
     await page.getByRole('button', { name: 'Board menu' }).click();
-    await page.getByRole('button', { name: 'Arrange the board' }).click();
+    await page.getByRole('button', { name: 'Tidy the board' }).click();
     await expect.poll(free).toEqual(put);
     expect((await storedZone(page)).lanes).toEqual(lanes);
     const after = await settledBox(zone);

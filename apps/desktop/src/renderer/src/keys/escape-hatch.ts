@@ -1,7 +1,7 @@
 // The way out of a terminal. A terminal owns its keys, Esc included (an agent's interrupt), so ⌘J (Ctrl+Shift+J off
 // macOS) moves the focus to the header of its session window or expanded tile, and F6 / ⇧F6 step through the regions
 // round it. From the header Esc collapses the tile or minimises the window, the focus back on its tile, and ↵ goes back
-// into the terminal. ⌘Esc does the leaving from anywhere in it, the terminal too. All of them are the registry's `new`
+// into the terminal. ⌘Esc goes back to the tile, as × does, from anywhere in it, the terminal too. All of them are the registry's `new`
 // keys, so with "Extended keyboard shortcuts" off none of this happens. Neither key leaves a window or tile holding an
 // unsaved draft: the focus goes to the draft instead, as only its own Save or esc may let it go.
 import { useEffect, useRef, type RefObject } from 'react';
@@ -10,6 +10,7 @@ import { requestTab } from '../session/tab-request';
 import { useEscStep } from './esc-ladder';
 import { pressed } from './registry';
 import { isTyping } from './typing';
+import { OVERLAYS } from '.';
 
 /** The regions F6 steps through, in its order. */
 export const REGION_ORDER = ['terminal', 'tabs', 'details', 'composer', 'chrome', 'board'] as const;
@@ -72,7 +73,7 @@ export function draftTab(draft: Pick<Element, 'getAttribute'>): DocumentSurface 
 
 /** Whether the focus is in a dialog or menu that keeps it: any but a session window (a dialog too), which F6 steps through. */
 function inModal(): boolean {
-  const held = document.activeElement?.closest('[role="dialog"], [role="alertdialog"], [role="menu"]');
+  const held = document.activeElement?.closest(OVERLAYS);
   return held != null && !held.matches('.session-window');
 }
 
@@ -80,7 +81,7 @@ function inModal(): boolean {
  * Puts the focus back in the draft that keeps a window or tile from being left: in a tab not showing, it shows the tab
  * first, so the key is seen to do something, and focuses the draft once it is drawn.
  */
-export function backToDraft(draft: Element) {
+function backToDraft(draft: Element) {
   const into = () => draft.querySelector<HTMLElement>('textarea')?.focus({ preventScroll: true });
   if (shown(draft)) return into();
   const tab = draftTab(draft);
@@ -92,6 +93,19 @@ export function backToDraft(draft: Element) {
     if (--frames > 0) requestAnimationFrame(once);
   };
   requestAnimationFrame(once);
+}
+
+/**
+ * Whether an unsaved draft keeps a window or tile from being left: true once the draft is brought back in front, with
+ * the focus. ×, ⌘Esc, Esc, Minimise, ⌘W and a click on the board outside ask it. Replacing the window does not (the
+ * dock, ‹ ›, ⌘K, the Window menu), nor does popping it out, a pop-up opening or a switch of board: its draft is kept,
+ * and is back in Edit when its tab next shows (doc/drafts.ts).
+ */
+export function keptByDraft(surface: HTMLElement | null): boolean {
+  const draft = surface && unsavedIn(surface);
+  if (!draft) return false;
+  backToDraft(draft);
+  return true;
 }
 
 /** The board tile of a window or an expanded tile: the node an expanded tile is drawn in, or the one showing its session. */
@@ -189,9 +203,7 @@ export function followEscapeHatch(): void {
         const leave = surface && leaves.get(surface);
         if (!leave) return;
         take();
-        const draft = unsavedIn(surface);
-        if (draft !== null) backToDraft(draft);
-        else leave();
+        leave();
       } else if (pressed('window.backIn', event) && event.target instanceof HTMLElement && event.target.matches(HEAD)) {
         const surface = surfaceOf(event.target);
         if (surface === null) return;
@@ -207,9 +219,12 @@ export function followEscapeHatch(): void {
  * Minimises or collapses a session window or an expanded tile (`leave`) with the focus on its tile, which stays on the
  * board as it goes (a window of joined tabs: its button in the dock), so the board's keys reach the tile after: Esc
  * unselects it. Its keys and its Collapse button both leave it this way, as a button that goes with it drops the focus.
- * `select`, given the tile's node id, makes the tile the board's one selection as well (its – does).
+ * `select`, given the tile's node id, makes the tile the board's one selection as well (its × does).
+ *
+ * With an unsaved draft in it, it is not left: the focus goes back to the draft (`keptByDraft`).
  */
 export function leaveToTile(surface: HTMLElement | null, leave: () => void, select?: (nodeId: string) => void): void {
+  if (keptByDraft(surface)) return;
   const tile = surface && tileOf(surface);
   if (tile) focus(tile);
   leave();
@@ -226,32 +241,35 @@ export function leaveToTile(surface: HTMLElement | null, leave: () => void, sele
   });
 }
 
+/** One way out of a view bigger than a tile: `leave` closes, collapses or minimises it; `select` selects its tile as well. */
+interface LeaveWay {
+  leave(): void;
+  select?(nodeId: string): void;
+}
+
 /**
- * How a session window or an expanded tile is left from the keyboard: Esc with the focus in it (not in its terminal or
- * a field), or ⌘Esc from anywhere in it. `leave` minimises or collapses it; the focus goes to its tile first, which
- * stays on the board as the window or the expanded tile goes (a window of joined tabs: its button in the dock). Without
- * `leave` (a window of its own), neither key does; with an unsaved draft in it, both go back to the draft instead.
- * With `select`, the tile is selected as well (the pop-up, whose other ways out select it).
+ * How a session window or an expanded tile is left from the keyboard: ⌘Esc from anywhere in it takes `back`, what its ×
+ * does; Esc with the focus in it (not in its terminal or a field) takes `esc`, which is `back` too unless a session
+ * window gives its Minimise. The focus goes to its tile first, which stays on the board as the window or the expanded
+ * tile goes (a window of joined tabs, minimised: its button in the dock). Without either (a window of its own), neither
+ * key does anything; with an unsaved draft in it, both go back to the draft instead.
  */
-export function useLeaveKeys(root: RefObject<HTMLElement | null>, leave: (() => void) | undefined, select?: (nodeId: string) => void): void {
-  const run = () => {
-    const surface = root.current;
-    const draft = surface && unsavedIn(surface);
-    if (draft) return backToDraft(draft);
-    leaveToTile(surface, () => leave?.(), select);
+export function useLeaveKeys(root: RefObject<HTMLElement | null>, back: LeaveWay | undefined, esc: LeaveWay | undefined = back): void {
+  const run = (way: LeaveWay | undefined) => {
+    if (way) leaveToTile(root.current, way.leave, way.select);
   };
-  const latest = useRef(run);
-  latest.current = run;
+  const goBack = useRef(() => run(back));
+  goBack.current = () => run(back);
   useEscStep(
     'surface',
-    (event) => leave !== undefined && pressed('window.escape', event) && event.target instanceof Node && root.current?.contains(event.target) === true && !isTyping(event),
-    run,
+    (event) => esc !== undefined && pressed('window.escape', event) && event.target instanceof Node && root.current?.contains(event.target) === true && !isTyping(event),
+    () => run(esc),
   );
-  const canLeave = leave !== undefined;
+  const canLeave = back !== undefined;
   useEffect(() => {
     const surface = root.current;
     if (surface === null || !canLeave) return;
-    leaves.set(surface, () => latest.current());
+    leaves.set(surface, () => goBack.current());
     return () => void leaves.delete(surface);
   }, [root, canLeave]);
 }

@@ -1,9 +1,10 @@
 // What a flow step's sheet and the bodies for each kind share: what they read, what they are given, and the parts
 // they are built from. Kept apart from the sheet's frame, which imports each body, so imports go one way.
-import { useEffect, useState, type ReactNode } from 'react';
+import { useEffect, useState, type ChangeEvent, type KeyboardEvent, type ReactNode } from 'react';
 import type { IntakeFlow, IntakeGraph, IntakeItem, IntakeLimitState, IntakeMade, IntakeNode, IntakeReplay, IntakeStepAnswer, IntakeTestFire, IntakeTrailStep } from '@agent-board/daemon/protocol';
 import { Input } from '../../ui';
 import type { InputProps } from '../../ui/Field';
+import { errorMessage } from '../../../../shared/errors';
 /** What a sheet reads and asks of the daemon: the window's intake calls, or the gallery's fakes. */
 export interface SheetReads {
   /** A flow's limits as they stand: who holds a slot, who waits. */
@@ -55,11 +56,11 @@ export function SheetSection({ label, end, children, testId }: { label: ReactNod
 }
 
 /**
- * A text box that saves when the user leaves it or presses Return, not on each key: each save is a new version. Esc
- * puts back what it had, and so does a save `onSave` turns down (returns false). It shows the step's own value
- * again whenever that changes, but not over what the user is typing.
+ * The props of a text box that saves when the user leaves it, not on each key: each save is a new version. Esc puts back
+ * what it had, and so does a save `onSave` turns down (returns false). It shows the step's own value again whenever that
+ * changes, but not over what the user is typing.
  */
-export function SavedInput({ value, onSave, ...rest }: Omit<InputProps, 'value' | 'onChange' | 'onBlur' | 'onKeyDown' | 'onFocus'> & { value: string; onSave(text: string): unknown }) {
+export function useSavedText(value: string, onSave: (text: string) => unknown) {
   const [text, setText] = useState(value);
   const [was, setWas] = useState(value);
   const [typing, setTyping] = useState(false);
@@ -67,25 +68,26 @@ export function SavedInput({ value, onSave, ...rest }: Omit<InputProps, 'value' 
     setWas(value);
     if (!typing) setText(value);
   }
-  return (
-    <Input
-      {...rest}
-      value={text}
-      onChange={(event) => setText(event.target.value)}
-      onFocus={() => setTyping(true)}
-      onBlur={() => {
-        setTyping(false);
-        if (text !== value && onSave(text) === false) setText(value);
-      }}
-      onKeyDown={(event) => {
-        if (event.key === 'Enter') event.currentTarget.blur();
-        else if (event.key === 'Escape') {
-          event.preventDefault();
-          setText(value);
-        }
-      }}
-    />
-  );
+  return {
+    value: text,
+    onChange: (event: ChangeEvent<HTMLInputElement | HTMLTextAreaElement>) => setText(event.target.value),
+    onFocus: () => setTyping(true),
+    onBlur: () => {
+      setTyping(false);
+      if (text !== value && onSave(text) === false) setText(value);
+    },
+    onKeyDown: (event: KeyboardEvent) => {
+      if (event.key !== 'Escape') return;
+      event.preventDefault();
+      setText(value);
+    },
+  };
+}
+
+/** A one-line text box that saves as `useSavedText` does, and when the user presses Return. */
+export function SavedInput({ value, onSave, ...rest }: Omit<InputProps, 'value' | 'onChange' | 'onBlur' | 'onKeyDown' | 'onFocus'> & { value: string; onSave(text: string): unknown }) {
+  const saved = useSavedText(value, onSave);
+  return <Input {...rest} {...saved} onKeyDown={(event) => (event.key === 'Enter' ? event.currentTarget.blur() : saved.onKeyDown(event))} />;
 }
 
 /** `call` made once for each burst of `soon`s, `ms` after the first of them; `stop` drops the one due. */
@@ -121,12 +123,12 @@ export function useMoved(reads: SheetReads, flowId: string, gather = 0): [number
 
 /** Reads `read` while `key` stays the same, and again when it changes: its result, or why it failed. */
 export function useRead<T>(key: string, read: () => Promise<T>): { value: T | undefined; problem: string | undefined } {
-  const [state, setState] = useState<{ key: string; value?: T; problem?: string }>({ key: '' });
+  const [state, setState] = useState<{ value?: T; problem?: string }>({});
   useEffect(() => {
     let live = true;
     read().then(
-      (value) => live && setState({ key, value }),
-      (error: unknown) => live && setState({ key, problem: error instanceof Error ? error.message : String(error) }),
+      (value) => live && setState({ value }),
+      (error: unknown) => live && setState({ problem: errorMessage(error) }),
     );
     return () => {
       live = false;

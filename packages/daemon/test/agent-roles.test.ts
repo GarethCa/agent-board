@@ -5,9 +5,9 @@ import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { createFakeTracker, createMemoryCredentialStore } from '@agent-board/tracker/testing';
-import { RPC_ERROR, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
+import { RPC_ERROR, type HookEvent } from '../src/protocol.ts';
 import type { DaemonClient } from '../src/client.ts';
-import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, git, isHook, recordEvents, startTestDaemon, tempDataDir, tempRepo, untilHook } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
 
@@ -43,14 +43,8 @@ function commitAll(repo: string, message: string) {
 
 /** The first message the agent got, as its harness's UserPromptSubmit hook reported it. */
 async function firstPrompt(recorder: ReturnType<typeof recordEvents>, sessionId: string): Promise<string> {
-  const event = await recorder.waitFor(
-    (e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === sessionId && e.event === 'UserPromptSubmit',
-  );
+  const event = await untilHook(recorder, sessionId, 'UserPromptSubmit');
   return String(event.payload.prompt);
-}
-
-async function sessionStart(recorder: ReturnType<typeof recordEvents>, sessionId: string): Promise<HookEvent> {
-  return recorder.waitFor((e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.sessionId === sessionId && e.event === 'SessionStart');
 }
 
 const branches = (repo: string) => git(repo, 'branch', '--format=%(refname:short)').split('\n').sort();
@@ -405,7 +399,7 @@ describe('a reviewer', () => {
       expect(await client.call('orchestrator.giveRole', { sessionId: agent.sessionId, role, sendTemplate: true })).toMatchObject({ template: 'started' });
     }
     const prompts = (sessionId: string) =>
-      recorder.events.filter((e): e is HookEvent => e.type === 'hook' && e.sessionId === sessionId && e.event === 'UserPromptSubmit').map((e) => String(e.payload.prompt));
+      recorder.events.filter(isHook(sessionId, 'UserPromptSubmit')).map((e) => String(e.payload.prompt));
     await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && prompts(first.sessionId).length === 2 && prompts(followUp.sessionId).length === 2);
     expect([prompts(first.sessionId)[1], prompts(followUp.sessionId)[1]]).toEqual(firstPrompts);
   });
@@ -466,23 +460,17 @@ describe('a reviewer', () => {
 });
 
 describe('the model', () => {
-  it('goes to Codex as its -m argument', async () => {
+  it.each([
+    { harness: 'codex', flag: '-m', model: 'gpt-5' },
+    { harness: 'claude', flag: '--model', model: 'sonnet' },
+  ] as const)('goes to $harness as its $flag argument', async ({ harness, model }) => {
     const { client, recorder } = await agentDaemon();
     const zone = await zoneFor(client, tempRepo());
 
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, harness: 'codex', model: 'gpt-5', prompt: 'Go', ...SIZE });
+    const agent = await client.call('agent.spawn', { zoneId: zone.id, harness, model, prompt: 'Go', ...SIZE });
 
-    expect(agent.model).toBe('gpt-5');
-    expect((await sessionStart(recorder, agent.sessionId)).payload.model).toBe('gpt-5');
-  });
-
-  it('goes to Claude as its --model argument', async () => {
-    const { client, recorder } = await agentDaemon();
-    const zone = await zoneFor(client, tempRepo());
-
-    const agent = await client.call('agent.spawn', { zoneId: zone.id, model: 'sonnet', prompt: 'Go', ...SIZE });
-
-    expect((await sessionStart(recorder, agent.sessionId)).payload.model).toBe('sonnet');
+    expect(agent.model).toBe(model);
+    expect((await untilHook(recorder, agent.sessionId, 'SessionStart')).payload.model).toBe(model);
   });
 });
 

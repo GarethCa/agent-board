@@ -4,7 +4,7 @@ import type { ExternalHooksStatus, SetupTool, ToolCheck, TrackerScope } from '@a
 import { VIEW_KEYS } from '../../../shared/view-saver';
 import { HarnessMark } from '../board/HarnessMark';
 import { errorMessage } from '../../../shared/errors';
-import { Button, ErrorText, IconButton, Input, Switch, Tag } from '../ui';
+import { Button, ErrorText, IconButton, Input, Switch, Tag, usePendingAction } from '../ui';
 import { readySummary, shellQuote, SIGN_IN_ARGS, toolRow, type RowStatus } from './first-run';
 import { useToolChecks } from './use-tool-checks';
 
@@ -286,19 +286,20 @@ function ToolRow({ tool, name, label = typeof name === 'string' ? name : tool, o
 /** Linear's row: paste an API key, test it, and see the teams it can reach. The key goes to the OS keychain only. */
 function LinearRow({ state, onChange, onOpenLink }: { state: LinearState; onChange(state: LinearState): void; onOpenLink(url: string): void }) {
   const [key, setKey] = useState('');
-  const [testing, setTesting] = useState(false);
+  const { pending: testing, run } = usePendingAction();
   const [refused, setRefused] = useState<string>();
   const test = (event: FormEvent) => {
     event.preventDefault();
-    setTesting(true);
     setRefused(undefined);
-    window.agentBoard.trackers.connect('linear', key).then(
-      (teams) => {
-        setKey('');
-        onChange({ status: 'connected', teams });
-      },
-      (error: unknown) => setRefused(errorMessage(error)),
-    ).finally(() => setTesting(false));
+    void run(() =>
+      window.agentBoard.trackers.connect('linear', key).then(
+        (teams) => {
+          setKey('');
+          onChange({ status: 'connected', teams });
+        },
+        (error: unknown) => setRefused(errorMessage(error)),
+      ),
+    );
   };
   const disconnect = () => {
     setRefused(undefined);

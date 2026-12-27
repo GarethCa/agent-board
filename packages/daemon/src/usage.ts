@@ -16,6 +16,7 @@ import {
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
 import { figureCounts, sameUsageWindow } from './usage-pacing.ts';
+import { isObject } from './json.ts';
 
 type UsageMethods = Pick<DaemonMethods, 'usage.get'>;
 
@@ -27,6 +28,12 @@ const LOOK_EVERY_MS = 60_000;
 
 /** How much further ahead than its window's length a reset time may be, as this clock may run behind the harness's. */
 const RESET_SLACK_MS = 3_600_000;
+
+/** The hook events that come once Claude has answered: the figures its session's status line has then are that answer's. */
+const ANSWERED: ReadonlySet<string> = new Set(['PreToolUse', 'SubagentStop', 'Stop']);
+
+/** How long before the hook of an answer its status line may come, as the two are sent apart. */
+const LINE_BEFORE_HOOK_MS = 5000;
 
 /** How much of a window is used, in percent, and when it resets, in epoch seconds. */
 interface LimitWindow {
@@ -45,6 +52,22 @@ interface UsageKept extends UsageTaken {
   windows: (UsageTaken['windows'][number] & { readAt: number })[];
 }
 
+/** A window as a reading gives it: `readAt` is null when its figures are of an answer from no one knows when. */
+type WindowGiven = LimitWindow & { minutes: number; readAt: number | null };
+
+/** What is known of a Claude session's figures since the daemon started. */
+interface ClaudeSession {
+  /** Each window its status line last gave, by its length: what it said, and how many answers there had been by then. */
+  said: Map<number, { figures: string; answers: number }>;
+  /** Its last status line, and when that came. */
+  line: { given: unknown; at: number } | null;
+  /** Whether it was prompted: figures it first gives after that come with an answer. */
+  prompted: boolean;
+  /** How often Claude has answered it, as its hooks say, and when it last did. Counted, as the clock may be set back. */
+  answers: number;
+  answeredAt: number;
+}
+
 export interface UsageHostOptions {
   db: DatabaseSync;
   broadcast(event: DaemonEvent): void;
@@ -54,9 +77,14 @@ export interface UsageHostOptions {
 export interface UsageHost {
   /**
    * Takes what Claude Code passed an agent's status line (its JSON): its `rate_limits` become Claude's newest reading.
-   * One without them (an API-key session, an older Claude Code) changes nothing.
+   * One without them (an API-key session, an older Claude Code) changes nothing, and nor do figures the session had
+   * already sent before its last answer: Claude Code runs an idle session's status line again too, with old figures.
    */
-  record(statusLine: unknown): void;
+  record(sessionId: string, statusLine: unknown): void;
+  /** Takes a hook event of an agent's: which of them mean Claude has answered it says how old its figures are. */
+  heard(sessionId: string, event: string): void;
+  /** Drops what is remembered of a session that has ended. */
+  forget(sessionId: string): void;
   /** Takes the usage a Codex agent's rollout last said, unless a newer one is kept: another agent's. */
   recordCodex(taken: UsageTaken): void;
   reading(): UsageReading;
@@ -66,6 +94,9 @@ export interface UsageHost {
   /** Stops telling clients when a reading goes stale or a window resets. */
   close(): void;
 }
+
+/** Whether `at` is less than `within` ms after `before`; not when it is before it, as once the clock is set back. */
+const isSoonAfter = (before: number, at: number, within: number) => at >= before && at - before < within;
 
 export function createUsageHost(options: UsageHostOptions): UsageHost {
   const { db } = options;
@@ -154,45 +185,92 @@ export function createUsageHost(options: UsageHostOptions): UsageHost {
     wait();
   };
 
-  const keep = (harness: Harness, { windows, readAt }: UsageTaken) => {
+  const keep = (harness: Harness, windows: WindowGiven[]) => {
     const was = taken(harness);
     const counting = (was?.windows ?? []).filter((window) => figureCounts(resetMs(window), window.readAt, now()));
     const fresh = windows.flatMap((window) => {
+      const last = was?.windows.find(({ minutes }) => sameUsageWindow(minutes, window.minutes));
+      // Older than the kept one, or of an age no one knows: that may be from before it. A kept time still to come is from
+      // before the clock was set back, and says nothing of which is newer.
+      if (last !== undefined && (window.readAt === null || (last.readAt <= now() && window.readAt < last.readAt))) return [];
       const before = counting.find(({ minutes }) => sameUsageWindow(minutes, window.minutes));
       const resetsAt = resetMs(window);
       // Its window is over, and the kept one isn't: the figures are from before that one began.
       if (before !== undefined && resetsAt !== null && resetsAt <= now()) return [];
       // One that doesn't say when it resets is of the window already kept, which did.
-      return [{ ...window, resetsAt: window.resetsAt ?? before?.resetsAt ?? null, readAt }];
+      return [{ ...window, resetsAt: window.resetsAt ?? before?.resetsAt ?? null, readAt: window.readAt ?? now() }];
     });
     if (fresh.length === 0) return;
     // A window this reading leaves out keeps its last figure while that counts: a reading of the 5 hours says nothing of the week.
-    const left = counting.filter(({ minutes }) => !fresh.some((window) => sameUsageWindow(window.minutes, minutes)));
+    const left = counting.filter(({ minutes }) => !fresh.some((window) => sameUsageWindow(window.minutes, minutes))).map((window) => ({ ...window, readAt: Math.min(window.readAt, now()) }));
     const sorted = [...fresh, ...left].toSorted((a, b) => a.minutes - b.minutes);
     // Read every few seconds: the same figures again are written, and told, at most once a minute. That goes by each window's
     // own read time: one an earlier reading left out may be about to go stale.
-    if (was !== undefined && sameWindows(was.windows, sorted) && sorted.every((window, index) => window.readAt - was.windows[index]!.readAt < SAME_READING_MS)) return;
-    upsert.run(harness, JSON.stringify(sorted), new Date(readAt).toISOString());
+    if (was !== undefined && sameWindows(was.windows, sorted) && sorted.every((window, index) => isSoonAfter(was.windows[index]!.readAt, window.readAt, SAME_READING_MS))) return;
+    upsert.run(harness, JSON.stringify(sorted), new Date(Math.max(...sorted.map(({ readAt }) => readAt))).toISOString());
     announce();
+  };
+
+  const claudeSessions = new Map<string, ClaudeSession>();
+  const claudeSession = (sessionId: string): ClaudeSession => {
+    const session = claudeSessions.get(sessionId) ?? { said: new Map(), line: null, prompted: false, answers: 0, answeredAt: 0 };
+    claudeSessions.set(sessionId, session);
+    return session;
+  };
+  /**
+   * When the figures a session's status line gives for a window were read, or 'known' when they are no news. A status
+   * line doesn't say: Claude Code runs it with the last answer's figures on things that are no answer (a mode change, a
+   * window's reset). So figures that changed are read now, and the same ones again are as old as the last answer.
+   */
+  const figuresReadAt = (session: ClaudeSession, minutes: number, figures: string): number | null | 'known' => {
+    const last = session.said.get(minutes);
+    if (last?.figures !== figures) {
+      // First heard of outside a turn, as after a restart of the daemon: they may be hours old.
+      const firstHeard = last === undefined && !session.prompted && session.answers === 0;
+      return firstHeard ? null : now();
+    }
+    return session.answers > last.answers ? Math.min(session.answeredAt, now()) : 'known';
+  };
+
+  /** Takes the figures of a session's last status line, as they count now. */
+  const takeLine = (session: ClaudeSession) => {
+    const given = session.line?.given;
+    const limits = isObject(given) ? given.rate_limits : undefined;
+    if (!isObject(limits)) return;
+    const windows = ([[FIVE_HOUR_MINUTES, limits.five_hour], [SEVEN_DAY_MINUTES, limits.seven_day]] as const).flatMap(([minutes, value]): WindowGiven[] => {
+      const window = isObject(value) ? limitWindow(value.used_percentage, value.resets_at, minutes, now()) : undefined;
+      if (!isObject(value) || window === undefined) return [];
+      const figures = JSON.stringify([value.used_percentage, value.resets_at]);
+      const readAt = figuresReadAt(session, minutes, figures);
+      if (readAt === 'known') return [];
+      session.said.set(minutes, { figures, answers: session.answers });
+      return [{ minutes, ...window, readAt }];
+    });
+    if (windows.length > 0) keep('claude', windows);
   };
 
   // A reading kept from before a restart still goes stale in its clients' eyes.
   armStale();
 
   return {
-    record(statusLine) {
-      const limits = isObject(statusLine) ? statusLine.rate_limits : undefined;
-      if (!isObject(limits)) return;
-      const readAt = now();
-      const windows = ([[FIVE_HOUR_MINUTES, limits.five_hour], [SEVEN_DAY_MINUTES, limits.seven_day]] as const).flatMap(([minutes, value]) => {
-        const window = isObject(value) ? limitWindow(value.used_percentage, value.resets_at, minutes, readAt) : undefined;
-        return window === undefined ? [] : [{ minutes, ...window }];
-      });
-      if (windows.length > 0) keep('claude', { windows, readAt });
+    heard(sessionId, event) {
+      const session = claudeSession(sessionId);
+      if (event === 'UserPromptSubmit') session.prompted = true;
+      if (!ANSWERED.has(event)) return;
+      session.answers += 1;
+      session.answeredAt = now();
+      // The answer's own line may have come first. If it was an older one, the answer's is still to come, and corrects it.
+      if (session.line !== null && isSoonAfter(session.line.at, now(), LINE_BEFORE_HOOK_MS)) takeLine(session);
+    },
+    forget: (sessionId) => void claudeSessions.delete(sessionId),
+    record(sessionId, statusLine) {
+      const session = claudeSession(sessionId);
+      session.line = { given: statusLine, at: now() };
+      takeLine(session);
     },
     recordCodex(reading) {
       const was = taken('codex');
-      if (was === undefined || reading.readAt > was.readAt) keep('codex', reading);
+      if (was === undefined || reading.readAt > was.readAt) keep('codex', reading.windows.map((window) => ({ ...window, readAt: reading.readAt })));
     },
     reading,
     agentsChanged() {
@@ -201,10 +279,6 @@ export function createUsageHost(options: UsageHostOptions): UsageHost {
     handlers: <Context extends BoardConnection>(): RpcHandlers<UsageMethods, Context> => ({ 'usage.get': () => reading() }),
     close: () => clearTimeout(staleTimer),
   };
-}
-
-export function isObject(value: unknown): value is Record<string, unknown> {
-  return typeof value === 'object' && value !== null && !Array.isArray(value);
 }
 
 /**

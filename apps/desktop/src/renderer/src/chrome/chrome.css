@@ -224,10 +224,15 @@
   border-bottom: 1px solid var(--separator);
 }
 
+/* Its fade is a row deep: a shorter one falls below the text of a row cut off at its edge, and the list looks finished. */
 .board-menu-sections {
+  --scroll-fade: var(--space-8);
+
   flex: 1 1 auto;
   min-height: 0;
   overflow-y: auto;
+  /* A row the keyboard moves to stops clear of the fade, its focus ring whole. */
+  scroll-padding-block: var(--scroll-fade);
 }
 
 .board-menu-list {
@@ -311,7 +316,7 @@
    head holds a button of its own, so it is not a Section, whose whole head is one. */
 /* Its rows and actions keep the inset of a section's body, so they line up with the zones below. */
 .board-menu-boards {
-  padding: 0 var(--space-2) var(--space-2-5) var(--space-3-5);
+  padding: 0 var(--space-2) var(--space-2-5);
   border-bottom: 1px solid var(--separator);
 }
 
@@ -319,10 +324,9 @@
 .board-menu-boards-head {
   display: flex;
   align-items: center;
-  gap: var(--space-1-75);
+  gap: var(--space-2);
   height: var(--control-section);
-  margin-left: calc(var(--space-2-5) - var(--space-3-5));
-  padding-right: var(--space-1);
+  padding-inline: var(--space-1-5);
 }
 
 .board-menu-boards-icon {
@@ -332,16 +336,19 @@
   color: var(--muted);
 }
 
-/* All boards and its key: opens the Boards home. */
+/* All boards and its key: opens the Boards home. It takes the heading's full height, and room for its focus ring. */
 .board-menu-boards .board-menu-all-boards {
   display: inline-flex;
-  padding: 0;
+  align-self: stretch;
+  padding: 0 var(--space-1);
   border: 0;
   background: none;
   cursor: pointer;
   align-items: center;
   gap: var(--space-1);
+  margin-right: calc(-1 * var(--space-1));
   margin-left: auto;
+  border-radius: var(--radius-item);
   color: var(--muted);
   font-size: var(--font-size-xs);
   font-weight: var(--weight-medium);
@@ -349,6 +356,11 @@
 
 .board-menu-boards .board-menu-all-boards:hover {
   color: var(--text);
+}
+
+.board-menu-boards .board-menu-all-boards:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+  outline-offset: calc(-1 * var(--focus-ring-width));
 }
 
 /* A board's row: a grip shown under the pointer, the row that shows the board, and its ⋯ shown under the pointer or
@@ -370,10 +382,10 @@
   flex: 1;
 }
 
-/* The grip stands in the section's left padding, so a board's dot lines up with a zone's swatch. */
+/* The grip stands at the panel's edge, before the dot, so a board's dot lines up with a zone's swatch. */
 .board-menu-grip {
   position: absolute;
-  left: calc(-1 * var(--icon-xs));
+  left: calc(-1 * var(--space-2));
   width: var(--icon-xs);
   height: var(--icon-xs);
   color: var(--muted);
@@ -676,14 +688,40 @@
   font-size: var(--font-size-sm);
 }
 
-/* The Crew library and Settings… rows, last in the panel, under Help and Quick settings: one under the other with their
-   icons in line, inset and spaced as a section's actions are. */
-.board-menu-settings {
-  flex-direction: column;
-  align-items: flex-start;
-  margin: 0;
-  padding: var(--space-2) var(--space-3-5);
+/* The Crew library and Settings… rows, last in the panel, under the part that scrolls: always in view. */
+.board-menu-foot {
+  flex: none;
+  padding: var(--space-1-5) var(--space-2);
   border-top: 1px solid var(--separator);
+}
+
+/* One left edge down the panel: every icon, swatch and dot is centred in an icon's width that starts --space-3-5 in,
+   and every name starts --space-2 after it. A row's highlight reaches --space-1-5 further out. */
+.board-menu-panel .ui-section-head {
+  gap: var(--space-2);
+  padding: 0 var(--space-3-5);
+}
+
+.board-menu-panel .ui-section-body {
+  padding: 0 var(--space-2) var(--space-2-5);
+}
+
+.board-menu-panel .board-menu-swatch {
+  margin-inline: var(--swatch-sm-icon-inset);
+}
+
+.board-menu-panel .board-dot {
+  margin-inline: var(--swatch-icon-inset);
+}
+
+/* With the button's own 1px border, its icon starts where a row's does. */
+.board-menu-panel .board-menu-actions .ui-button {
+  gap: var(--space-2);
+  padding: 0 var(--space-1-25);
+}
+
+.board-menu-panel .quick-settings {
+  padding-inline: var(--space-1-5);
 }
 
 .board-menu .ui-empty,
@@ -1006,16 +1044,16 @@
   content: attr(data-widest);
 }
 
-:is(.needs-you-count, .master-button-count)[data-none] {
+.master-button-count[data-none] {
   display: none;
 }
 
-.board[data-folds~='widest'] :is(.needs-you-count, .master-button-count)[data-none] {
+.board[data-folds~='widest'] .master-button-count[data-none] {
   display: inline;
   visibility: hidden;
 }
 
-.board[data-folds~='widest'] :is(.needs-you-count, .master-button-count)[data-none]::before {
+.board[data-folds~='widest'] .master-button-count[data-none]::before {
   content: '9';
 }
 
@@ -1172,6 +1210,13 @@
   font-family: var(--font-mono);
   font-size: var(--font-size-2xs);
   white-space: nowrap;
+}
+
+.running-item-command svg {
+  flex: none;
+  align-self: center;
+  width: var(--icon-xs);
+  height: var(--icon-xs);
 }
 
 .running-item-text {
@@ -2159,113 +2204,6 @@
   font-weight: normal;
 }
 
-/* The Simplified pane's Needs-you side: the inbox fills what the header leaves, its list scrolling inside. */
-.master-panel-needs-you {
-  display: flex;
-  flex: 1 1 0;
-  min-height: 0;
-  flex-direction: column;
-}
-
-/* With the digest drawn, the list takes what its rows need and scrolls past the room, and the digest follows it, as the chosen drawing has it. */
-.master-panel-needs-you:has(> .since-looked) > .inbox {
-  flex: 0 1 auto;
-  min-height: 0;
-}
-
-/* "Since you last looked", under the Simplified pane's list: Done from the app, Up next from the Captain. */
-.since-looked {
-  display: grid;
-  flex: none;
-  max-height: 45%;
-  gap: var(--space-1-5);
-  padding: var(--space-3);
-  border-top: 1px solid var(--separator);
-  overflow-y: auto;
-  font-size: var(--font-size-xs);
-}
-
-.since-looked-head {
-  display: flex;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.since-looked-head > div {
-  min-width: 0;
-  flex: 1;
-}
-
-.since-looked-head h3 {
-  margin: 0;
-  font-size: var(--font-size-sm);
-}
-
-.since-looked-head small,
-.since-looked-group small {
-  color: var(--muted);
-  font-weight: normal;
-}
-
-.since-looked-group {
-  display: flex;
-  align-items: center;
-  gap: var(--space-1);
-  margin: var(--space-1) 0 0;
-  font-size: var(--font-size-xs);
-}
-
-.since-looked-group > svg {
-  width: 14px;
-  height: 14px;
-  color: var(--success);
-}
-
-.since-looked-done {
-  display: grid;
-  margin: 0;
-  padding: 0;
-  list-style: none;
-}
-
-.since-looked-row {
-  display: grid;
-  width: 100%;
-  grid-template-columns: minmax(0, 1fr) auto;
-  column-gap: var(--space-2);
-  padding: var(--space-1) 0;
-  border: 0;
-  background: none;
-  color: inherit;
-  font: inherit;
-  text-align: left;
-  cursor: pointer;
-}
-
-.since-looked-row b,
-.since-looked-row span {
-  min-width: 0;
-  overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
-}
-
-.since-looked-row time,
-.since-looked-row span {
-  color: var(--muted);
-}
-
-.since-looked-row span {
-  grid-column: 1 / -1;
-}
-
-.since-looked-more,
-.since-looked-next {
-  margin: 0;
-  overflow-wrap: anywhere;
-  color: var(--muted);
-}
-
 .master-panel-chat {
   display: flex;
   /* Takes what the sections above leave, never less than a few messages: the For you list, sized by the user, gives way first. */
@@ -2308,21 +2246,13 @@
   overflow-wrap: anywhere;
 }
 
-/*
- * The Simplified design's islands, with fewer buttons in each: Draw and New agent as menus on the creation toolbar, View
- * on the zoom bar, and Needs you, the Captain and Settings top right. Needs you is the one orange, on its count.
- */
+/* The drawing tools folded into one Draw menu. */
 .create-toolbar .create-toolbar-draw .ui-button {
   margin-left: 0;
 }
 
-.create-toolbar-split {
-  display: inline-flex;
-  margin-left: var(--space-1);
-}
-
 /*
- * Classic's toolbar fits More to add without growing: its chevron is joined to the Zone button as a narrow tool, and
+ * The toolbar fits More to add without growing: its chevron is joined to the Zone button as a narrow tool, and
  * the rules between the groups sit close to their neighbours (the island's own gap), so with Shell's word back the
  * toolbar is no wider than it was before More to add came.
  */
@@ -2346,67 +2276,8 @@
   height: var(--icon-xs);
 }
 
-:root:not([data-design='simplified']) .create-toolbar .ui-island-separator {
+.create-toolbar .ui-island-separator {
   margin: 0;
-}
-
-.create-toolbar .create-toolbar-split .ui-button {
-  margin-left: 0;
-}
-
-.create-toolbar-split .create-toolbar-agent:not(:only-child) {
-  border-start-end-radius: 0;
-  border-end-end-radius: 0;
-}
-
-.create-toolbar .create-toolbar-split .create-toolbar-agent-more {
-  margin-left: var(--space-px);
-  padding: 0 var(--space-1);
-  border-start-start-radius: 0;
-  border-end-start-radius: 0;
-}
-
-.view-switches {
-  display: grid;
-  gap: var(--space-2);
-}
-
-:root[data-design='simplified'] .needs-you-pill.ui-button {
-  color: var(--text);
-}
-
-:root[data-design='simplified'] .needs-you-pill.ui-button[data-attention='true'] {
-  border-color: transparent;
-  background: transparent;
-  color: var(--text);
-  box-shadow: none;
-}
-
-:root[data-design='simplified'] .needs-you-pill.ui-button > svg {
-  width: var(--icon-sm);
-  height: var(--icon-sm);
-  color: var(--muted);
-}
-
-:root[data-design='simplified'] .needs-you-pill .needs-you-count {
-  background: var(--badge-neutral);
-  color: var(--text);
-}
-
-.needs-you-count {
-  min-width: var(--space-4);
-  padding: 0 var(--space-1-5);
-  border-radius: var(--radius-pill);
-  background: var(--badge);
-  color: var(--on-badge);
-  font-size: var(--font-size-badge);
-  font-weight: var(--weight-bold);
-  text-align: center;
-}
-
-:root[data-design='simplified'] .master-button.ui-button[aria-pressed='true'] {
-  background: var(--pressed);
-  color: var(--text);
 }
 
 /*
@@ -2414,51 +2285,26 @@
  * (⌘⇧M and the master's tile still reach it), except while the pane is open, as the button switches or shuts it. The
  * board's `data-folds` holds the widths it is under (chrome-folds.ts): the window's, less the room the pane takes beside
  * it, so a board narrowed by the pane folds as a window that narrow would. The widths are where the islands would
- * otherwise meet, Classic's here and the Simplified design's, whose toolbar is narrower, below. The same widths as media
- * queries, after these rules, fold a window that narrow as it resizes: `data-folds` follows a frame later, and in a
- * window that isn't drawn, not until it is.
+ * otherwise meet. The same widths as media queries, after these rules, fold a window that narrow as it resizes:
+ * `data-folds` follows a frame later, and in a window that isn't drawn, not until it is.
  */
-:root:not([data-design='simplified']) .board[data-folds~='1240'] .master-button-label {
+.board[data-folds~='1240'] .master-button-label {
   display: none;
 }
 
-:root:not([data-design='simplified']) .board[data-folds~='1100']:not(:has(> .master-panel)) .master-button.ui-button {
-  display: none;
-}
-
-:root[data-design='simplified'] .board[data-folds~='960']:not(:has(> .master-panel)) .master-button.ui-button {
-  display: none;
-}
-
-/*
- * With the usage island in it, the Simplified top-right island is wider, so the figures give way below 1240 px
- * (Settings › Usage still has them), all but that of the fullest window if it is nearly full, before the Captain's
- * word goes by its own rule, below 960 px.
- */
-:root[data-design='simplified'] .board[data-folds~='1240'] .needs-you .usage-island:not(:has(.is-hottest)),
-:root[data-design='simplified'] .board[data-folds~='1240'] .needs-you .usage-island:not(:has(.is-hottest)) + .ui-island-separator,
-:root[data-design='simplified'] .board[data-folds~='1240'] .needs-you .usage-island :is(.usage-island-harness:not(:has(.is-hottest)), .usage-island-window:not(.is-hottest), .usage-island-dot) {
+.board[data-folds~='1100']:not(:has(> .master-panel)) .master-button.ui-button {
   display: none;
 }
 
 /* The window's own widths, at once (above): a window narrower than a fold's width has a board at least that narrow. */
 @media (max-width: 1239px) {
-  :root:not([data-design='simplified']) .master-button-label,
-  :root[data-design='simplified'] .needs-you .usage-island:not(:has(.is-hottest)),
-  :root[data-design='simplified'] .needs-you .usage-island:not(:has(.is-hottest)) + .ui-island-separator,
-  :root[data-design='simplified'] .needs-you .usage-island :is(.usage-island-harness:not(:has(.is-hottest)), .usage-island-window:not(.is-hottest), .usage-island-dot) {
+  .master-button-label {
     display: none;
   }
 }
 
 @media (max-width: 1099px) {
-  :root:not([data-design='simplified']) .board:not(:has(> .master-panel)) .master-button.ui-button {
-    display: none;
-  }
-}
-
-@media (max-width: 959px) {
-  :root[data-design='simplified'] .board:not(:has(> .master-panel)) .master-button.ui-button {
+  .board:not(:has(> .master-panel)) .master-button.ui-button {
     display: none;
   }
 }
@@ -2466,11 +2312,10 @@
 /*
  * Where the toolbar can't sit clear of the islands either side, the row gives way in turn (chrome-folds.ts): first the
  * board menu's island, Find's key hint and the app's mark with the repo chip (to keep the toolbar in the middle), then a
- * long name cut short, the name (its dot stays, and the name is still read out), then the caret; then the Simplified
- * usage figures stop saying when a full window resets; then Classic's drawing tools fold into one Draw menu (each tool
- * keeps its key) and Draw drops its word, then Find (⌘K still opens it), then New agent's and Shell's words (their
- * names and tooltips say what they are), then Classic's Needs-you words (its dot still shows attention, and its name and
- * tooltip say them). Past those, the toolbar takes a row of its own under the islands (above).
+ * long name cut short, the name (its dot stays, and the name is still read out), then the caret; then the drawing
+ * tools fold into one Draw menu (each tool keeps its key) and Draw drops its word, then Find (⌘K still opens it), then
+ * New agent's and Shell's words (their names and tooltips say what they are), then the Needs-you words (its dot still
+ * shows attention, and its name and tooltip say them). Past those, the toolbar takes a row of its own under the islands (above).
  */
 .create-toolbar-drawing {
   display: contents;
@@ -2485,8 +2330,8 @@
   display: contents;
 }
 
-:root:not([data-design='simplified']) .board[data-folds~='draw-word'] .create-toolbar-draw-word,
-:root:not([data-design='simplified']) .board[data-folds~='needs-word'] .needs-you-words {
+.board[data-folds~='draw-word'] .create-toolbar-draw-word,
+.board[data-folds~='needs-word'] .needs-you-words {
   display: none;
 }
 
@@ -2561,8 +2406,7 @@
   box-shadow: var(--shadow-usage-hot);
 }
 
-.usage-pill-window.is-hot > :last-child,
-.usage-island-window.is-hot > :last-child {
+.usage-pill-window.is-hot > :last-child {
   color: var(--warning-ink);
 }
 
@@ -2718,93 +2562,6 @@
 .usage-detail-fresh {
   padding-top: var(--space-1-5);
   border-top: 1px solid var(--on-inverse-soft);
-}
-
-/* The Simplified toolbar's usage island, before Needs you: figures, with a popover of bars on a click. */
-
-.usage-island.ui-button {
-  color: var(--text);
-  font-variant-numeric: tabular-nums;
-}
-
-.usage-island.ui-button.is-stale,
-.usage-island-harness.is-stale {
-  color: var(--muted);
-}
-
-.usage-island-harness + .usage-island-harness {
-  margin-left: var(--space-2);
-}
-
-.usage-island-window em {
-  font-style: normal;
-}
-
-/* Beside another harness's: quiet names, and only each one's fullest window; the popover has the rest. */
-.usage-island-name {
-  color: var(--muted);
-}
-
-.usage-island-harness:not(:only-child) :is(.is-lesser, .usage-island-dot),
-/* Where the row is tight (chrome-folds.ts). */
-.board[data-folds~='usage'] .usage-island .usage-full-until {
-  display: none;
-}
-
-.ui-popover.usage-popover {
-  width: 240px;
-}
-
-.usage-allowance,
-.usage-allowance-harness {
-  display: grid;
-  gap: var(--space-3);
-}
-
-.usage-allowance-title {
-  color: var(--muted);
-  font-size: var(--font-size-xs);
-  font-weight: var(--weight-semibold);
-}
-
-.usage-allowance-window {
-  display: grid;
-  gap: var(--space-1);
-}
-
-.usage-allowance-head,
-.usage-allowance-foot {
-  display: flex;
-  justify-content: space-between;
-}
-
-.usage-allowance-refills,
-.usage-allowance-foot,
-.usage-allowance-fresh {
-  color: var(--muted);
-  font-size: var(--font-size-xs);
-}
-
-.usage-allowance-foot b {
-  color: var(--text);
-  font-weight: var(--weight-semibold);
-}
-
-.usage-allowance .usage-bar.is-wide {
-  background: var(--hover);
-}
-
-.usage-allowance-harness.is-stale .usage-allowance-window {
-  opacity: 0.55;
-}
-
-.usage-allowance-fresh {
-  margin: 0;
-}
-
-.usage-allowance-settings.ui-button {
-  justify-self: start;
-  padding-left: 0;
 }
 
 /* In Settings the block sits on the page, not on the inverse tooltip: its divider and width follow the page. */
@@ -2990,6 +2747,11 @@
   color: inherit;
 }
 
+.settings-group-mark {
+  display: inline-flex;
+  color: var(--warning-ink);
+}
+
 .settings-section-link .settings-group-count {
   color: inherit;
 }
@@ -3069,49 +2831,229 @@
   background: var(--raised);
 }
 
-/* The Simplified design's starter cards: three equal cards in a row inside the welcome. */
-.empty-board-cards {
+/* Settings › Alerts: rows of a list, each opening on its form. */
+.alerts-list {
   display: flex;
-  gap: var(--space-2);
+  flex-direction: column;
+  container: alerts-list / inline-size;
 }
 
-.empty-board-card {
+.alerts-row {
+  display: flex;
+  flex-direction: column;
+  border-bottom: 1px solid var(--separator);
+}
+
+.alerts-row:last-child {
+  border-bottom: 0;
+}
+
+.alerts-row-head {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-2) 0;
+}
+
+/* In a narrow window a channel's state goes under its name and note, for them to keep the width. */
+@container alerts-list (max-width: 400px) {
+  .alerts-row-head:not(.alerts-event) {
+    display: grid;
+    grid-template-columns: auto 1fr auto auto;
+    row-gap: var(--space-1);
+  }
+
+  .alerts-row-head:not(.alerts-event) > .ui-tag {
+    grid-area: 2 / 2 / auto / -1;
+    justify-self: start;
+  }
+}
+
+.alerts-list svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.alerts-row-text {
   display: flex;
   flex: 1;
   flex-direction: column;
-  align-items: center;
-  gap: var(--space-1);
-  padding: var(--space-3);
-  border: 1px solid var(--border);
-  border-radius: var(--radius-lg);
-  background: var(--surface);
+  min-width: 0;
+}
+
+.alerts-row-name {
+  overflow-wrap: anywhere;
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-semibold);
+}
+
+.alerts-row-note,
+.alerts-optional {
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-regular);
+}
+
+.alerts-row-note[data-warning],
+.alerts-token[data-warning],
+.alerts-warning {
+  color: var(--warning-ink);
+}
+
+.alerts-event {
+  width: 100%;
+  border: 0;
+  background: none;
   color: inherit;
   font: inherit;
-  text-align: center;
+  text-align: left;
   cursor: pointer;
 }
 
-.empty-board-card:hover {
+.alerts-event:hover {
   background: var(--hover);
 }
 
-.empty-board-card:active {
-  background: var(--pressed);
+/* The light look's tag colour is its hover colour: a plain chip would lose its fill. */
+.alerts-event:hover .ui-tag:not([data-tone]) {
+  background: var(--raised);
 }
 
-.empty-board-card:focus-visible {
-  outline: var(--focus-ring-width) solid var(--focus);
-  outline-offset: var(--focus-ring-offset);
-}
-
-.empty-board-card-title {
-  font-weight: var(--weight-bold);
-}
-
-.empty-board-card-body {
+.alerts-event-chevron {
   color: var(--muted);
-  font-size: var(--font-size-sm-plus);
-  line-height: var(--leading-snug);
+  transition: transform var(--motion-fast) var(--ease-out);
+}
+
+.alerts-event[aria-expanded='true'] .alerts-event-chevron {
+  transform: rotate(90deg);
+}
+
+.alerts-chips {
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  gap: var(--space-1);
+  max-width: 236px;
+}
+
+/* A long channel name ends in an ellipsis. */
+.alerts-chips .ui-tag {
+  max-width: 100%;
+}
+
+.alerts-send-to {
+  display: grid;
+  grid-template-columns: repeat(3, 1fr);
+  gap: var(--space-2);
+}
+
+.alerts-in-quiet {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  font-size: var(--font-size-md);
+}
+
+/* A time is as wide as this Mac's clock writes it, "22:00" or "10:00 PM". The days go under them where there is no room. */
+.alerts-quiet {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-3);
+}
+
+.alerts-quiet > * {
+  flex: none;
+}
+
+.alerts-quiet > :last-child {
+  flex: 1 1 120px;
+}
+
+.alerts-form {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-3);
+  padding: var(--space-1) 0 var(--space-3);
+}
+
+.alerts-pair {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: var(--space-3);
+}
+
+.alerts-own-network {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  gap: var(--space-1);
+}
+
+.alerts-warning {
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  margin: 0;
+  font-size: var(--font-size-sm);
+}
+
+.alerts-token,
+.alerts-sends,
+.alerts-test,
+.alerts-add,
+.alerts-actions,
+.alerts-foot {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.alerts-token,
+.alerts-result {
+  font-size: var(--font-size-sm);
+}
+
+.alerts-token > span,
+.alerts-foot-start {
+  margin-right: auto;
+}
+
+.alerts-result {
+  display: inline-flex;
+  align-items: center;
+  gap: var(--space-1);
+}
+
+.alerts-result[data-sent='false'] {
+  color: var(--warning-ink);
+}
+
+.alerts-problem {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2);
+  padding: var(--space-2-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  font-size: var(--font-size-sm);
+}
+
+.alerts-problem[data-warning] {
+  border-color: var(--warning-edge);
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+}
+
+.alerts-foot {
+  justify-content: flex-end;
+  padding-top: var(--space-3);
+  border-top: 1px solid var(--separator);
+}
+
+.alerts-add {
+  padding-top: var(--space-3);
 }
 
 /* Park a thought (⌘⇧P): ⌘K's field alone, one line, its edge the accent. */
@@ -3472,39 +3414,6 @@
 .boards-home-new svg {
   width: var(--icon-md);
   height: var(--icon-md);
-}
-
-/*
- * The one-time hint that there can be more than one board: a toast under the top-left island, by the board's name,
- * which pulses softly once while it is up (held still with reduced motion).
- */
-.boards-hint {
-  position: absolute;
-  top: calc(var(--island-inset) + var(--island-height) + var(--space-2) + var(--toolbar-row, 0px));
-  left: var(--island-start);
-  z-index: var(--layer-notice);
-}
-
-/* Under a paused board's bar, which holds this spot while the board is paused, as the restart banner goes. */
-.board:has(> .paused-bar) > .boards-hint {
-  top: calc(var(--island-inset) + var(--island-height) + var(--space-2) + var(--toolbar-row, 0px) + var(--size-paused-bar) + var(--space-2));
-}
-
-@media (prefers-reduced-motion: no-preference) {
-  .board-menu .board-menu-board[data-pulse] {
-    animation: board-name-pulse var(--motion-pulse) var(--ease-in-out) 1;
-  }
-}
-
-@keyframes board-name-pulse {
-  0%,
-  100% {
-    box-shadow: none;
-  }
-
-  50% {
-    box-shadow: var(--shadow-pulse);
-  }
 }
 
 /* A flow board's small map: each flow a lane in its colour, with a line through its steps; a paused flow's lane dashed. */
