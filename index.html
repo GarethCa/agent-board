@@ -1,0 +1,1177 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>agent-board: your coding agents on an infinite whiteboard</title>
+    <meta name="description" content="A free desktop app for Claude Code and Codex. See what every agent is up to, on one board. macOS and Linux." />
+    <link rel="canonical" href="https://garethca.github.io/agent-board/" />
+
+    <!-- What a shared link shows. Its picture needs a full address. -->
+    <meta property="og:type" content="website" />
+    <meta property="og:site_name" content="agent-board" />
+    <meta property="og:url" content="https://garethca.github.io/agent-board/" />
+    <meta property="og:title" content="agent-board: your coding agents on an infinite whiteboard" />
+    <meta
+      property="og:description"
+      content="A free desktop app for Claude Code and Codex. See what every agent is up to, on one board. macOS and Linux."
+    />
+    <meta property="og:image" content="https://garethca.github.io/agent-board/share.png" />
+    <meta property="og:image:width" content="1200" />
+    <meta property="og:image:height" content="630" />
+    <meta property="og:image:alt" content="The words Your coding agents on an infinite whiteboard, beside a board of agents at work." />
+    <meta name="twitter:card" content="summary_large_image" />
+    <meta name="twitter:title" content="agent-board: your coding agents on an infinite whiteboard" />
+    <meta
+      name="twitter:description"
+      content="A free desktop app for Claude Code and Codex. See what every agent is up to, on one board. macOS and Linux."
+    />
+    <meta name="twitter:image" content="https://garethca.github.io/agent-board/share.png" />
+    <meta name="twitter:image:alt" content="The words Your coding agents on an infinite whiteboard, beside a board of agents at work." />
+
+    <link rel="icon" href="favicon.svg" type="image/svg+xml" />
+    <link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
+    <link rel="apple-touch-icon" href="apple-touch-icon.png" />
+    <link rel="preload" href="fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="preload" href="fonts/manrope.woff2" as="font" type="font/woff2" crossorigin />
+    <link rel="stylesheet" href="site.css" />
+    <!-- Without JavaScript the page is a still picture: site.css hides the buttons unless this class is here. -->
+    <script>
+      document.documentElement.classList.add('js');
+    </script>
+  </head>
+  <body>
+    <main>
+      <!-- The top: the name, the pitch and the live board. -->
+      <div class="a-hero paper" data-scene>
+        <div class="plane" aria-hidden="true">
+          <div class="drift">
+            <div class="zone dz wide plum" style="right: -70px; top: 96px; width: max(210px, 14vw)" aria-hidden="true">
+              <span class="tab">design</span>
+              <div class="tile">
+                New icons<svg class="r bob" width="50" height="56" aria-hidden="true"><use href="#block-thinking" /></svg> <span>Thinking</span>
+              </div>
+            </div>
+            <div class="zone dz wide green" style="left: -34px; top: 120px; width: max(210px, 14vw)" aria-hidden="true">
+              <span class="tab">ops</span>
+              <div class="tile zz">
+                Nightly check<svg class="r" width="50" height="56" aria-hidden="true"><use href="#bean-hibernated" /></svg> <span>Asleep</span>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div class="in wrap">
+          <header class="head">
+            <svg viewBox="0 0 64 64" width="48" height="48" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="64" height="64" rx="15" fill="#EEEDE8" />
+              <rect x="5" y="16" width="54" height="42" rx="9" fill="#E3E7F3" stroke="#2347B8" stroke-width="3" />
+              <rect x="10" y="10" width="18" height="10" rx="3" fill="#2347B8" />
+              <path d="M38 14v-3" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="38" cy="8.5" r="5" stroke="#F4A26B" stroke-width="1.5" />
+              <circle cx="38" cy="8.5" r="2.8" fill="#C2410C" stroke="#1C1C1E" stroke-width="2" />
+              <path d="M46 24l6-7" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="53" cy="15.5" r="2.4" fill="#D97757" stroke="#1C1C1E" stroke-width="2" />
+              <rect x="29" y="14" width="18" height="23" rx="9" fill="#D97757" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="32.5" cy="28.5" r="1.7" fill="#B9553A" />
+              <circle cx="43.5" cy="28.5" r="1.7" fill="#B9553A" />
+              <circle cx="35" cy="23.5" r="1.9" fill="#1C1C1E" />
+              <circle cx="41" cy="23.5" r="1.9" fill="#1C1C1E" />
+              <circle cx="38" cy="31" r="1.5" fill="#1C1C1E" />
+              <rect x="11" y="34" width="42" height="17" rx="4" fill="#FFFFFF" stroke="#1C1C1E" stroke-width="2.5" />
+              <path d="M16 45h20" stroke="#E6E4DD" stroke-width="3" />
+              <path d="M16 45h12" stroke="#2347B8" stroke-width="3" />
+              <path d="M35 37v6M41 37l2 5.5" stroke="#1C1C1E" stroke-width="2.5" />
+            </svg>
+            <span class="name">agent-board</span><a href="https://github.com/GarethCa/agent-board">GitHub</a>
+          </header>
+          <div class="say">
+            <h1>Your coding agents on an infinite whiteboard</h1>
+            <p>
+              agent-board is a free desktop app for Claude Code and Codex. Every session is a tile on one board, so you can see what they’re all up
+              to.
+            </p>
+            <div class="cta">
+              <a class="go" href="https://github.com/GarethCa/agent-board">View on GitHub</a> <a class="go2" href="#a-get">How to get it</a>
+            </div>
+            <p class="small">Open source, for macOS and Linux. It’s an alpha, so expect rough edges.</p>
+          </div>
+          <div class="big">
+            <figure class="livebox" id="live">
+              <div class="frame scene" data-scene>
+                <div class="view" tabindex="0" role="group" aria-label="A demo board. Arrow keys move around it.">
+                  <div class="world">
+                    <div class="dots"></div>
+                    <div class="lz" style="left: 0px; top: 0px; width: 592px; height: 496px"><span class="ltab">launch</span></div>
+                    <div class="lz green" style="left: 632px; top: 0px; width: 276px; height: 344px"><span class="ltab">api</span></div>
+                    <div class="lz rust" style="left: 632px; top: 384px; width: 276px; height: 344px"><span class="ltab">docs</span></div>
+                    <div class="lz plum" style="left: 948px; top: 60px; width: 276px; height: 344px"><span class="ltab">design</span></div>
+                    <div class="lz green" style="left: 948px; top: 444px; width: 276px; height: 192px"><span class="ltab">nightly</span></div>
+                    <div class="lz rust" style="left: 0px; top: 536px; width: 592px; height: 192px"><span class="ltab">release</span></div>
+                    <svg class="wires" aria-hidden="true"></svg>
+                    <div class="pt" data-id="lead" data-s="idle" style="--x: 20; --y: 40">
+                      <button type="button" class="pn">Get the launch ready</button>
+                      <div class="pb">
+                        <span class="port">
+                          <svg class="r" width="26" height="29" aria-hidden="true"><use href="#bean-idle" /></svg>
+                        </span>
+                        <span class="pl">Big job. I’ll bring in three agents</span>
+                      </div>
+                      <div class="pm"><span class="pw">Idle</span><button type="button" class="pa ctl" data-act="crew">Start a crew</button></div>
+                      <i class="pg"></i>
+                    </div>
+                    <div class="pt" data-id="refunds" data-s="permission" style="--x: 20; --y: 192">
+                      <button type="button" class="pn">Stop double refunds</button>
+                      <div class="pb">
+                        <span class="port">
+                          <svg class="r" width="26" height="29" aria-hidden="true"><use href="#bean-needs-permission" /></svg>
+                        </span>
+                        <span class="pl mono">pnpm test refunds</span>
+                      </div>
+                      <div class="pm"><span class="pw">Permission</span><button type="button" class="pa ctl" data-act="open">Answer</button></div>
+                      <i class="pg"></i>
+                    </div>
+                    <div class="pt" data-id="search" data-s="working" style="--x: 652; --y: 40">
+                      <button type="button" class="pn">Faster search</button>
+                      <div class="pb">
+                        <span class="port">
+                          <svg class="r" width="26" height="29" aria-hidden="true"><use href="#block-writing" /></svg>
+                        </span>
+                        <span class="pl">Building a smaller index</span>
+                      </div>
+                      <div class="pm"><span class="pw">Working</span></div>
+                      <i class="pg"></i>
+                    </div>
+                    <div class="pt" data-id="login" data-s="thinking" style="--x: 652; --y: 192">
+                      <button type="button" class="pn">Fix the login</button>
+                      <div class="pb">
+                        <span class="port">
+                          <svg class="r" width="26" height="29" aria-hidden="true"><use href="#bean-thinking" /></svg>
+                        </span>
+                        <span class="pl">Why does it log you out twice?</span>
+                      </div>
+                      <div class="pm"><span class="pw">Thinking</span></div>
+                      <i class="pg"></i>
+                    </div>
+                    <div class="pt" data-id="guide" data-s="working" style="--x: 652; --y: 424">
+                      <button type="button" class="pn">Write the guide</button>
+                      <div class="pb">
+                        <span class="port">
+                          <svg class="r" width="26" height="29" aria-hidden="true"><use href="#bean-reading" /></svg>
+                        </span>
+                        <span class="pl">Reading the old one first</span>
+                      </div>
+                      <div class="pm"><span class="pw">Working</span></div>
+                      <i class="pg"></i>
+                    </div>
+                    <div class="pt" data-id="links" data-s="done" style="--x: 652; --y: 576">
+                      <button type="button" class="pn">Fix dead links</button>
+                      <div class="pb">
+                        <span class="port">
+                          <svg class="r" width="26" height="29" aria-hidden="true"><use href="#bean-done" /></svg>
+                        </span>
+                        <span class="pl">Done. Nine links fixed</span>
+                      </div>
+                      <div class="pm"><span class="pw">Done</span></div>
+                      <i class="pg"></i>
+                    </div>
+                    <div class="pt" data-id="icons" data-s="working" style="--x: 968; --y: 100">
+                      <button type="button" class="pn">New icons</button>
+                      <div class="pb">
+                        <span class="port">
+                          <svg class="r" width="26" height="29" aria-hidden="true"><use href="#block-running" /></svg>
+                        </span>
+                        <span class="pl">Exporting the last six</span>
+                      </div>
+                      <div class="pm"><span class="pw">Working</span></div>
+                      <i class="pg"></i>
+                    </div>
+                    <div class="pt" data-id="colours" data-s="review" style="--x: 968; --y: 252">
+                      <button type="button" class="pn">Tidy the colours</button>
+                      <div class="pb">
+                        <span class="port">
+                          <svg class="r" width="26" height="29" aria-hidden="true"><use href="#bean-waiting-on-review" /></svg>
+                        </span>
+                        <span class="pl">Waiting for a review</span>
+                      </div>
+                      <div class="pm"><span class="pw">In review</span></div>
+                      <i class="pg"></i>
+                    </div>
+                    <div class="pt" data-id="nightly" data-s="paused" style="--x: 968; --y: 484">
+                      <button type="button" class="pn">Nightly check</button>
+                      <div class="pb">
+                        <span class="port">
+                          <svg class="r" width="26" height="29" aria-hidden="true"><use href="#bean-hibernated" /></svg>
+                        </span>
+                        <span class="pl">Asleep until you need it</span>
+                      </div>
+                      <div class="pm"><span class="pw">Paused</span></div>
+                      <i class="pg"></i>
+                    </div>
+                    <div class="pt" data-id="notes" data-s="working" style="--x: 20; --y: 576">
+                      <button type="button" class="pn">Release notes</button>
+                      <div class="pb">
+                        <span class="port">
+                          <svg class="r" width="26" height="29" aria-hidden="true"><use href="#bean-writing" /></svg>
+                        </span>
+                        <span class="pl">Writing up what changed</span>
+                      </div>
+                      <div class="pm"><span class="pw">Working</span></div>
+                      <i class="pg"></i>
+                    </div>
+                    <div class="pt" data-id="tag" data-s="done" style="--x: 336; --y: 576">
+                      <button type="button" class="pn">Check the build</button>
+                      <div class="pb">
+                        <span class="port">
+                          <svg class="r" width="26" height="29" aria-hidden="true"><use href="#block-done" /></svg>
+                        </span>
+                        <span class="pl">Done. All 12 tests pass</span>
+                      </div>
+                      <div class="pm"><span class="pw">Done</span></div>
+                      <i class="pg"></i>
+                    </div>
+                  </div>
+                </div>
+                <div class="tb ctl">
+                  <button type="button" class="new" data-do="new">
+                    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>New agent
+                  </button>
+                </div>
+                <div class="tb tr ctl">
+                  <button type="button" class="pill ctl" aria-expanded="false" data-n="1"><i></i> <span>1 needs you</span></button>
+                </div>
+                <div class="zb zl ctl">
+                  <button type="button" data-do="reset" aria-label="Reset the demo" title="Reset">
+                    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 12a8 8 0 108-8c-2.6 0-4.7 1.2-6.2 3M5 3v5h5" /></svg>
+                  </button>
+                  <button type="button" class="pz" data-do="still" aria-label="Pause the movement" aria-pressed="false" title="Pause">
+                    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M8 5v14M16 5v14" /></svg>
+                  </button>
+                </div>
+                <div class="zb zr ctl">
+                  <button type="button" data-do="out" aria-label="Zoom out">
+                    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 12h14" /></svg></button
+                  ><output aria-label="Zoom">100%</output
+                  ><button type="button" data-do="in" aria-label="Zoom in">
+                    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M12 5v14M5 12h14" /></svg>
+                  </button>
+                  <button type="button" data-do="fit" aria-label="Fit it all in" title="Fit">
+                    <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 9V4h5M15 4h5v5M20 15v5h-5M9 20H4v-5" /></svg>
+                  </button>
+                </div>
+                <p class="nudge1 ctl" aria-hidden="true">This one works. Have a go</p>
+                <div class="pop" hidden role="group" aria-label="Needs you">
+                  <p class="ph"><b>Needs you</b> <span>oldest first</span></p>
+                  <ul>
+                    <li data-ask="refunds">
+                      <p class="ah"><b>Stop double refunds</b> <span class="akind">permission</span></p>
+                      <p>Wants to use <b>Bash</b></p>
+                      <code class="cmd">pnpm test refunds</code>
+                      <p class="ab ctl">
+                        <button type="button" class="deny" data-ans="Deny">Deny</button>
+                        <button type="button" class="allow" data-ans="Allow">Allow</button>
+                      </p>
+                    </li>
+                  </ul>
+                  <div class="none" hidden>
+                    <b>Nothing needs you.</b>
+                    <p>Questions, permission prompts and agents that flag you show here.</p>
+                  </div>
+                </div>
+                <div class="shade" hidden></div>
+                <div class="sheet" role="dialog" hidden></div>
+                <p class="sr" aria-live="polite"></p>
+              </div>
+              <figcaption>
+                <b class="ctl"
+                  ><span class="mouse">Drag the board, open an agent, start a crew.</span
+                  ><span class="finger">Swipe sideways to look around. Tap an agent to open it. Hold one to move it.</span></b
+                >
+                <span>It’s a demo: the agents are scripted, and nothing real runs.</span>
+              </figcaption>
+            </figure>
+          </div>
+        </div>
+      </div>
+      <div class="a-flow paper">
+        <section class="zone run rr rust">
+          <span class="tab">needs you</span>
+          <div class="t">
+            <h2>See who’s stuck</h2>
+            <p>One’s got a question. Another wants to run a command. They all show up in one list, so answer them right there and they carry on.</p>
+          </div>
+          <div class="scene sc needs" data-scene role="group" aria-label="Demo of the Needs you list">
+            <div class="st">
+              <div class="pt" data-id="prices" data-s="permission" style="--x: 0; --y: 0">
+                <b class="pn">Update the prices</b>
+                <div class="pb">
+                  <span class="port">
+                    <svg class="r" width="26" height="29" aria-hidden="true"><use href="#bean-needs-permission" /></svg>
+                  </span>
+                  <span class="pl mono">pnpm test prices</span>
+                </div>
+                <div class="pm"><span class="pw">Permission</span></div>
+                <i class="pg"></i>
+              </div>
+              <div class="pt" data-id="payouts" data-s="needs" style="--x: 0; --y: 0">
+                <b class="pn">Move the payouts</b>
+                <div class="pb">
+                  <span class="port">
+                    <svg class="r" width="26" height="29" aria-hidden="true"><use href="#block-needs-permission" /></svg>
+                  </span>
+                  <span class="pl">In one go, or table by table?</span>
+                </div>
+                <div class="pm"><span class="pw">Needs you</span></div>
+                <i class="pg"></i>
+              </div>
+            </div>
+            <div class="sp">
+              <button type="button" class="pill ctl" aria-expanded="true" data-n="2"><i></i> <span>2 need you</span></button>
+              <div class="pop" role="group" aria-label="Needs you">
+                <p class="ph"><b>Needs you</b> <span>oldest first</span></p>
+                <ul>
+                  <li data-ask="prices">
+                    <p class="ah"><b>Update the prices</b> <span class="akind">permission</span></p>
+                    <p>Wants to use <b>Bash</b></p>
+                    <code class="cmd">pnpm test prices</code>
+                    <p class="ab ctl">
+                      <button type="button" class="deny" data-ans="Deny">Deny</button>
+                      <button type="button" class="allow" data-ans="Allow">Allow</button>
+                    </p>
+                  </li>
+                  <li data-ask="payouts">
+                    <p class="ah"><b>Move the payouts</b> <span class="akind">asks</span></p>
+                    <p>Move payouts in one go, or table by table?</p>
+                    <p class="ab al ctl">
+                      <button type="button" data-ans="In one go">In one go</button>
+                      <button type="button" data-ans="Table by table">Table by table</button>
+                    </p>
+                  </li>
+                </ul>
+                <div class="none" hidden>
+                  <b>Nothing needs you.</b>
+                  <p>Questions, permission prompts and agents that flag you show here.</p>
+                </div>
+              </div>
+            </div>
+            <svg class="cur" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M5 2l14 11-6.5.8L9.5 20z" /></svg>
+            <button type="button" class="again ctl">Start over</button>
+            <p class="sr" aria-live="polite"></p>
+          </div>
+        </section>
+        <section class="wrap" data-scene style="display: grid; gap: 30px">
+          <div style="display: grid; gap: 10px">
+            <h2>You can tell what they’re up to</h2>
+            <p>Every tile has a little robot on it, doing whatever its agent is doing.</p>
+          </div>
+          <div class="faces">
+            <div>
+              <svg class="r bob" width="78" height="88" aria-hidden="true"><use href="#bean-thinking" /></svg>Thinking
+            </div>
+            <div>
+              <svg class="r bob" width="78" height="88" aria-hidden="true"><use href="#block-writing" /></svg>Writing
+            </div>
+            <div>
+              <svg class="r" width="78" height="88" aria-hidden="true"><use href="#bean-testing" /></svg>Testing
+            </div>
+            <div style="color: var(--needt)">
+              <svg class="r wave" width="78" height="88" aria-hidden="true"><use href="#bean-needs-permission" /></svg>Needs you
+            </div>
+            <div>
+              <svg class="r bob" width="78" height="88" aria-hidden="true"><use href="#block-done" /></svg>Done
+            </div>
+            <div>
+              <svg class="r" width="78" height="88" aria-hidden="true"><use href="#bean-hibernated" /></svg>Asleep
+            </div>
+          </div>
+        </section>
+        <section class="zone run ll green">
+          <span class="tab">queue</span>
+          <div class="t">
+            <h2>Got a pile of jobs? Queue them up</h2>
+            <p>Agents take them one at a time. Add one here and see who picks it up.</p>
+          </div>
+          <div class="scene sc qs" data-scene role="group" aria-label="Demo of a job queue">
+            <div class="qc">
+              <p class="qh">
+                <span class="qi"
+                  ><svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M4 7h16v3a2 2 0 000 4v3H4v-3a2 2 0 000-4zM14 7v10" /></svg>
+                </span>
+                <b>release jobs</b>
+                <span class="qn">3 queued · 1 taken</span>
+              </p>
+              <ol>
+                <li data-s="taken">
+                  <i>taken</i>
+                  <span>Write the changelog</span>
+                  <em>Run the release</em>
+                </li>
+                <li data-s="next">
+                  <i>next</i>
+                  <span>Update the screenshots</span>
+                  <em></em>
+                </li>
+                <li data-s="queued">
+                  <i>queued</i>
+                  <span>Check the links</span>
+                  <em></em>
+                </li>
+                <li data-s="queued">
+                  <i>queued</i>
+                  <span>Tidy the readme</span>
+                  <em></em>
+                </li>
+              </ol>
+              <form class="ctl">
+                <input type="text" maxlength="48" placeholder="Add a job…" aria-label="Add a job" autocomplete="off" enterkeyhint="done" /><button
+                  type="submit"
+                  aria-label="Add it"
+                >
+                  <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M20 6v6a2 2 0 01-2 2H5M9 10l-4 4 4 4" /></svg>
+                </button>
+              </form>
+              <p class="qf">Agents take them in order</p>
+            </div>
+            <div class="st">
+              <div class="pt" data-id="q1" data-s="working" style="--x: 0; --y: 0">
+                <b class="pn">Run the release</b>
+                <div class="pb">
+                  <span class="port">
+                    <svg class="r" width="26" height="29" aria-hidden="true"><use href="#bean-writing" /></svg>
+                  </span>
+                  <span class="pl">Write the changelog</span>
+                </div>
+                <div class="pm"><span class="pw">Working</span></div>
+                <i class="pg"></i>
+              </div>
+              <div class="pt" data-id="q2" data-s="idle" style="--x: 0; --y: 0">
+                <b class="pn">Release helper</b>
+                <div class="pb">
+                  <span class="port">
+                    <svg class="r" width="26" height="29" aria-hidden="true"><use href="#block-idle" /></svg>
+                  </span>
+                  <span class="pl">Waiting for a job</span>
+                </div>
+                <div class="pm"><span class="pw">Idle</span></div>
+                <i class="pg"></i>
+              </div>
+            </div>
+            <svg class="cur" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M5 2l14 11-6.5.8L9.5 20z" /></svg>
+            <button type="button" class="again ctl">Start over</button>
+            <p class="sr" aria-live="polite"></p>
+          </div>
+        </section>
+        <section class="zone run rr">
+          <span class="tab">whiteboard</span>
+          <div class="t">
+            <h2>Draw it badly. They’ll tidy it up</h2>
+            <p>Sketch a plan and ask an agent what it thinks. It draws its changes on the same board. Keep the ones you like and drop the rest.</p>
+          </div>
+          <div class="scene sc ds" data-scene role="group" aria-label="Demo of an agent reviewing a drawing">
+            <svg
+              class="dg"
+              viewBox="0 0 360 366"
+              role="img"
+              aria-label="A rough checkout plan: shop, paid, orders and emails. An agent has drawn three changes on it as dashed blue lines."
+            >
+              <defs>
+                <marker id="ah" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="7" markerHeight="7" orient="auto-start-reverse">
+                  <path d="M1 1l8 4-8 4" fill="none" stroke="context-stroke" stroke-width="1.8" />
+                </marker>
+              </defs>
+              <g class="ln">
+                <path d="M130 50C150 44 166 56 184 52" marker-end="url(#ah)" />
+                <path d="M250 94C246 116 254 134 250 154" marker-end="url(#ah)" />
+              </g>
+              <g class="sh" style="--t: rotate(-3deg)">
+                <rect x="16" y="24" width="112" height="52" rx="4" />
+                <text x="72" y="56">shop</text>
+              </g>
+              <g class="sh" style="--t: rotate(3deg)">
+                <path d="M250 10l64 42-64 42-64-42z" />
+                <text x="250" y="58">paid?</text>
+              </g>
+              <g class="sh" style="--t: rotate(2deg)">
+                <rect x="194" y="158" width="112" height="52" rx="4" />
+                <text x="250" y="190">orders</text>
+              </g>
+              <g class="sh" style="--t: translate(5px, 7px) rotate(-5deg)">
+                <ellipse cx="72" cy="252" rx="56" ry="30" />
+                <text x="72" y="258">emails</text>
+              </g>
+              <g class="sg" data-sg="1">
+                <path d="M192 190L124 228" marker-end="url(#ah)" />
+                <circle cx="152" cy="192" r="13" />
+                <text x="152" y="197">1</text>
+              </g>
+              <g class="sg" data-sg="2">
+                <path d="M250 212V268" marker-end="url(#ah)" />
+                <path class="f" d="M204 286v46c0 9 20 16 46 16s46-7 46-16v-46M204 286c0-9 20-16 46-16s46 7 46 16-20 16-46 16-46-7-46-16" />
+                <text class="w" x="250" y="330">store</text>
+                <circle cx="306" cy="262" r="13" />
+                <text x="306" y="267">2</text>
+              </g>
+              <g class="sg" data-sg="3">
+                <path d="M208 72C180 128 104 130 76 82" marker-end="url(#ah)" />
+                <circle cx="138" cy="118" r="13" />
+                <text x="138" y="123">3</text>
+              </g>
+            </svg>
+            <div class="nt">
+              <p class="nh">
+                <span class="port">
+                  <svg class="r" width="26" height="29" aria-hidden="true"><use href="#bean-done" /></svg>
+                </span>
+                <b>Ask: Does this plan work?</b>
+              </p>
+              <p class="nl">Nearly. Three fixes:</p>
+              <ol>
+                <li data-fix="1">
+                  <i>1</i>
+                  <span>Orders send the emails</span>
+                  <span class="fb ctl"
+                    ><button type="button" data-keep="1" aria-label="Keep: Orders send the emails">
+                      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5L20 7" /></svg>
+                    </button>
+                    <button type="button" data-keep="" aria-label="Drop: Orders send the emails">
+                      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button
+                  ></span>
+                </li>
+                <li data-fix="2">
+                  <i>2</i>
+                  <span>Save the orders somewhere</span>
+                  <span class="fb ctl"
+                    ><button type="button" data-keep="1" aria-label="Keep: Save the orders somewhere">
+                      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5L20 7" /></svg>
+                    </button>
+                    <button type="button" data-keep="" aria-label="Drop: Save the orders somewhere">
+                      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button
+                  ></span>
+                </li>
+                <li data-fix="3">
+                  <i>3</i>
+                  <span>Not paid? Back to the shop</span>
+                  <span class="fb ctl"
+                    ><button type="button" data-keep="1" aria-label="Keep: Not paid? Back to the shop">
+                      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5L20 7" /></svg>
+                    </button>
+                    <button type="button" data-keep="" aria-label="Drop: Not paid? Back to the shop">
+                      <svg class="ic" viewBox="0 0 24 24" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" /></svg></button
+                  ></span>
+                </li>
+              </ol>
+              <p class="nf ctl"><button type="button" data-all="1">Accept all</button> <button type="button" data-all="">Dismiss</button></p>
+            </div>
+            <svg class="cur" viewBox="0 0 24 24" width="30" height="30" aria-hidden="true"><path d="M5 2l14 11-6.5.8L9.5 20z" /></svg>
+            <button type="button" class="again ctl">Start over</button>
+            <p class="sr" aria-live="polite"></p>
+          </div>
+        </section>
+        <!-- How to get it. -->
+        <section class="wrap get" id="a-get">
+          <div style="display: grid; gap: 12px">
+            <h2>Fancy trying it?</h2>
+            <p>It’s free, and you build it yourself with four commands. There’s nothing to sign up for.</p>
+          </div>
+          <div class="cols">
+            <div style="display: grid; gap: 16px">
+              <h3>You’ll need</h3>
+              <ul class="need-list">
+                <li>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5L20 7" /></svg> <span>A Mac, or Linux on x86-64</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5L20 7" /></svg>
+                  <span><a href="https://nodejs.org">Node.js</a> 24 or later, and git</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5L20 7" /></svg>
+                  <span>pnpm 11: <code>npm install -g pnpm@11</code></span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5L20 7" /></svg>
+                  <span>The <a href="https://code.claude.com/docs">Claude Code</a> CLI, logged in</span>
+                </li>
+                <li>
+                  <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M5 13l5 5L20 7" /></svg>
+                  <span>The <a href="https://github.com/openai/codex">Codex</a> CLI, only if you use it</span>
+                </li>
+              </ul>
+            </div>
+            <div style="display: grid; gap: 14px">
+              <h3>Then run this</h3>
+              <div class="code">
+                <pre tabindex="0" aria-label="Install commands">git clone https://github.com/GarethCa/<wbr>agent-board.git
+cd agent-board
+pnpm install
+pnpm package</pre>
+                <button type="button" class="copy">Copy</button>
+              </div>
+              <p class="small">
+                On a Mac, the app lands in <code>~/Applications</code>. On Debian and Ubuntu it installs a <code>.deb</code>. Linux support is newer,
+                so see <a href="https://github.com/GarethCa/agent-board/blob/main/docs/install.md#linux">what doesn’t work there yet</a>.
+              </p>
+            </div>
+          </div>
+          <ul class="promise">
+            <li>
+              <svg class="r" width="57" height="64" aria-hidden="true"><use href="#bean-reading" /></svg>
+              <span>It runs your own <code>claude</code> and <code>codex</code>, with your logins. It never sees an Anthropic or OpenAI key.</span>
+            </li>
+            <li>
+              <svg class="r" width="57" height="64" aria-hidden="true"><use href="#block-needs-permission" /></svg>
+              <span>It never says yes for you. When an agent asks permission, it waits for you.</span>
+            </li>
+          </ul>
+          <div class="cta">
+            <a class="go" href="https://github.com/GarethCa/agent-board">View on GitHub</a>
+            <a class="go2" href="https://github.com/GarethCa/agent-board/blob/main/docs/quick-start.md">Read the quick start</a>
+          </div>
+        </section>
+      </div>
+      <footer class="wrap">
+        <nav aria-label="Docs">
+          <a href="https://github.com/GarethCa/agent-board/blob/main/docs/quick-start.md">Quick start</a>
+          <a href="https://github.com/GarethCa/agent-board/blob/main/docs/tour.md">Tour</a>
+          <a href="https://github.com/GarethCa/agent-board/blob/main/docs/install.md">Install</a>
+          <a href="https://github.com/GarethCa/agent-board/blob/main/docs/faq.md">FAQ</a>
+          <a href="https://github.com/GarethCa/agent-board/blob/main/CHANGELOG.md">What’s new</a>
+          <a href="https://github.com/GarethCa/agent-board/blob/main/LICENSE">MIT licence</a>
+        </nav>
+        <p>agent-board is my side project. It’s not connected to my employer.</p>
+        <p class="small" style="max-width: 70ch">
+          The projects on this page are made up, and its agents are scripted. Claude and Claude Code are trademarks of Anthropic, PBC. Codex is a
+          trademark of OpenAI. agent-board isn’t affiliated with or endorsed by either.
+        </p>
+      </footer>
+    </main>
+
+    <!-- The robots. Each is drawn once here, then placed with <use href="#name">; site.js swaps the name as an agent's state changes. -->
+    <svg width="0" height="0" style="position: absolute" aria-hidden="true">
+      <symbol id="bean-starting" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 19L26 24"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+        <path d="M11.8 15.5H14.2M17.8 15.5H20.2" fill="none" style="stroke: #ffffff" stroke-width="1.3" stroke-linecap="round"></path>
+        <g transform="translate(20 1) scale(0.95)">
+          <circle
+            cx="6"
+            cy="6"
+            r="4.4"
+            fill="none"
+            style="stroke: #3b5bdb"
+            stroke-width="1.4"
+            stroke-dasharray="2.2 1.8"
+            stroke-linecap="round"
+          ></circle>
+          <circle cx="6" cy="6" r="1.4" style="fill: #3b5bdb"></circle>
+        </g>
+      </symbol>
+      <symbol id="bean-thinking" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 19L20 23"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+        <path
+          d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path
+          d="M12.200000000000001 14.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM18.2 14.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z"
+          style="fill: #1c1c1e"
+        ></path>
+        <g transform="translate(19 -1) scale(0.9)">
+          <g style="fill: #3b5bdb">
+            <circle cx="2" cy="10" r="1.2"></circle>
+            <circle cx="5.6" cy="6.6" r="1.5"></circle>
+            <circle cx="9.6" cy="2.8" r="1.9"></circle>
+          </g>
+        </g>
+      </symbol>
+      <symbol id="bean-running" viewBox="0 0 32 36" overflow="visible">
+        <g style="stroke: var(--limb)" stroke-width="1.2" stroke-linecap="round" opacity="0.45">
+          <line x1="0.5" y1="15" x2="4" y2="15"></line>
+          <line x1="0" y1="20" x2="4.5" y2="20"></line>
+        </g>
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L5.5 21M23 19L26.5 16.5"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+        <path
+          d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path
+          d="M12.700000000000001 15.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM18.7 15.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z"
+          style="fill: #1c1c1e"
+        ></path>
+        <g transform="translate(20 1) scale(0.95)">
+          <circle cx="6" cy="6" r="4.4" fill="none" style="stroke: #3b5bdb" stroke-width="2.4" stroke-dasharray="2.1 1.75"></circle>
+          <circle cx="6" cy="6" r="3.2" style="fill: #3b5bdb"></circle>
+          <circle cx="6" cy="6" r="1.2" style="fill: #ffffff"></circle>
+        </g>
+      </symbol>
+      <symbol id="bean-reading" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 19L25.5 14"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+        <path
+          d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path
+          d="M11.9 16.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM17.9 16.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z"
+          style="fill: #1c1c1e"
+        ></path>
+        <g transform="translate(20 1) scale(0.95)">
+          <path
+            d="M0.8 2.6 Q3.4 1.6 6 3.2 Q8.6 1.6 11.2 2.6 V10.2 Q8.6 9.2 6 10.8 Q3.4 9.2 0.8 10.2 Z"
+            style="fill: #ffffff; stroke: var(--limb)"
+            stroke-width="0.9"
+            stroke-linejoin="round"
+          ></path>
+          <path d="M6 3.2 V10.8" style="stroke: var(--limb)" stroke-width="0.8"></path>
+          <path
+            d="M2.2 5 Q3.6 4.5 4.8 5.2 M2.2 7 Q3.6 6.5 4.8 7.2 M7.2 5.2 Q8.4 4.5 9.8 5 M7.2 7.2 Q8.4 6.5 9.8 7"
+            fill="none"
+            style="stroke: #3b5bdb"
+            stroke-width="0.8"
+            stroke-linecap="round"
+          ></path>
+        </g>
+      </symbol>
+      <symbol id="bean-writing" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 19L25.5 14"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+        <path
+          d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path d="M11.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM17.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z" style="fill: #1c1c1e"></path>
+        <path d="M10.4 12.8h5.2v2.0999999999999996h-5.2zM16.4 12.8h5.2v2.0999999999999996h-5.2z" fill="#d97757"></path>
+        <g transform="translate(20 1) scale(0.95)">
+          <path
+            d="M1.4 10.6 L2 7.8 L8.4 1.4 L10.6 3.6 L4.2 10 Z"
+            style="fill: #3b5bdb; stroke: var(--limb)"
+            stroke-width="0.9"
+            stroke-linejoin="round"
+          ></path>
+          <path d="M1.4 10.6 L2 7.8 L4.2 10 Z" style="fill: #ffffff; stroke: var(--limb)" stroke-width="0.9" stroke-linejoin="round"></path>
+          <path d="M7.2 2.6 L9.4 4.8" style="stroke: var(--limb)" stroke-width="0.8"></path>
+        </g>
+      </symbol>
+      <symbol id="bean-testing" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 19L25.5 14"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+        <path
+          d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path d="M11.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM17.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z" style="fill: #1c1c1e"></path>
+        <path d="M10.4 12.8h5.2v2.0999999999999996h-5.2zM16.4 12.8h5.2v2.0999999999999996h-5.2z" fill="#d97757"></path>
+        <g transform="translate(20 1) scale(0.95)">
+          <path d="M4.6 1.2 V4.8 L1.6 9.8 Q1.1 11 2.4 11 H9.6 Q10.9 11 10.4 9.8 L7.4 4.8 V1.2" style="fill: #ffffff"></path>
+          <path d="M3 7.6 H9 L10.4 9.8 Q10.9 11 9.6 11 H2.4 Q1.1 11 1.6 9.8 Z" style="fill: #3b5bdb"></path>
+          <path
+            d="M4.6 1.2 V4.8 L1.6 9.8 Q1.1 11 2.4 11 H9.6 Q10.9 11 10.4 9.8 L7.4 4.8 V1.2"
+            fill="none"
+            style="stroke: var(--limb)"
+            stroke-width="0.9"
+            stroke-linejoin="round"
+          ></path>
+          <path d="M3.8 1.2 H8.2" style="stroke: var(--limb)" stroke-width="0.9" stroke-linecap="round"></path>
+          <circle cx="5.2" cy="9.3" r="0.75" style="fill: #ffffff"></circle>
+        </g>
+      </symbol>
+      <symbol id="bean-needs-permission" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 17L28.5 9"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+        <path
+          d="M10.2 15.3a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0 -5.6 0zM16.2 15.3a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0 -5.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path
+          d="M11.7 15.3a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0zM17.7 15.3a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0z"
+          style="fill: #1c1c1e"
+        ></path>
+        <g transform="translate(-1 -1) scale(0.82)">
+          <path
+            d="M2.6 1 H9.4 A2.1 2.1 0 0 1 11.5 3.1 V7 A2.1 2.1 0 0 1 9.4 9.1 H5.4 L2.6 11.4 V9.1 A2.1 2.1 0 0 1 0.5 7 V3.1 A2.1 2.1 0 0 1 2.6 1 Z"
+            style="fill: #f76707"
+          ></path>
+          <g style="fill: #ffffff">
+            <circle cx="3.6" cy="5.05" r="0.95"></circle>
+            <circle cx="6" cy="5.05" r="0.95"></circle>
+            <circle cx="8.4" cy="5.05" r="0.95"></circle>
+          </g>
+        </g>
+      </symbol>
+      <symbol id="bean-done" viewBox="0 0 32 36" overflow="visible">
+        <g transform="translate(0 -3)">
+          <path
+            d="M13 28L12 31.5M19 28L20 31.5M9 18L5 13M23 18L27 13"
+            fill="none"
+            style="stroke: var(--limb)"
+            stroke-width="2"
+            stroke-linecap="round"
+          ></path>
+          <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+          <path
+            d="M11.2 16.3Q13 13.6 14.8 16.3M17.2 16.3Q19 13.6 20.8 16.3"
+            fill="none"
+            style="stroke: #ffffff"
+            stroke-width="1.3"
+            stroke-linecap="round"
+          ></path>
+        </g>
+        <g transform="translate(21.5 -3) scale(0.78)">
+          <circle cx="6" cy="6" r="5.2" style="fill: #2b8a3e"></circle>
+          <path
+            d="M3.5 6.2 L5.2 7.9 L8.6 4.3"
+            fill="none"
+            style="stroke: #ffffff"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ></path>
+        </g>
+      </symbol>
+      <symbol id="bean-idle" viewBox="0 0 32 36" overflow="visible">
+        <g transform="translate(0 2.5)">
+          <path
+            d="M12 28L7 30M20 28L25 30M9 20L6.5 25M23 20L25.5 25"
+            fill="none"
+            style="stroke: var(--limb)"
+            stroke-width="2"
+            stroke-linecap="round"
+          ></path>
+          <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+          <path
+            d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+            style="fill: #ffffff"
+          ></path>
+          <path d="M11.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM17.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z" style="fill: #1c1c1e"></path>
+          <path d="M10.4 12.8h5.2v2.799999999999999h-5.2zM16.4 12.8h5.2v2.799999999999999h-5.2z" fill="#d97757"></path>
+        </g>
+        <g transform="translate(22 9) scale(0.82)">
+          <path
+            d="M3.8 0.8 Q4.6 1.8 3.8 2.8 M6.4 0.8 Q7.2 1.8 6.4 2.8"
+            fill="none"
+            style="stroke: var(--limb)"
+            stroke-width="0.8"
+            stroke-linecap="round"
+            opacity="0.55"
+          ></path>
+          <path d="M8.8 6 H9.6 A1.5 1.5 0 0 1 9.6 9 H8.8" fill="none" style="stroke: var(--limb)" stroke-width="0.9"></path>
+          <rect x="1.6" y="4.4" width="7.2" height="6.8" rx="1.4" style="fill: #868e96; stroke: var(--limb)" stroke-width="0.9"></rect>
+        </g>
+      </symbol>
+      <symbol id="bean-hibernated" viewBox="0 0 32 36" overflow="visible">
+        <g transform="translate(0 2.5)">
+          <path
+            d="M12 28L7 30M20 28L25 30M9 20L7.5 25M23 20L24.5 25"
+            fill="none"
+            style="stroke: var(--limb)"
+            stroke-width="2"
+            stroke-linecap="round"
+          ></path>
+          <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+          <path
+            d="M11.2 15.4Q13 17.4 14.8 15.4M17.2 15.4Q19 17.4 20.8 15.4"
+            fill="none"
+            style="stroke: #ffffff"
+            stroke-width="1.3"
+            stroke-linecap="round"
+          ></path>
+        </g>
+        <g transform="translate(21 -1) scale(0.9)">
+          <g fill="none" style="stroke: #5f6fa3" stroke-linecap="round" stroke-linejoin="round">
+            <path d="M1 5.4 H5 L1 10.4 H5" stroke-width="1.4"></path>
+            <path d="M7 1.4 H10.4 L7 5.2 H10.4" stroke-width="1.2"></path>
+          </g>
+        </g>
+      </symbol>
+      <symbol id="bean-waiting-on-review" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 19L26 24"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+        <path
+          d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path
+          d="M11.1 15.7a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM17.099999999999998 15.7a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z"
+          style="fill: #1c1c1e"
+        ></path>
+        <g transform="translate(20 1) scale(0.95)">
+          <rect x="0.8" y="0.8" width="7.4" height="9.6" rx="1" style="fill: #ffffff; stroke: var(--limb)" stroke-width="0.9"></rect>
+          <path d="M2.4 3.4 H6.6 M2.4 5.4 H6.6 M2.4 7.4 H4.6" style="stroke: var(--limb)" stroke-width="0.7" opacity="0.6"></path>
+          <circle cx="8.6" cy="8.4" r="3" style="fill: #5f6fa3; stroke: #ffffff" stroke-width="0.8"></circle>
+          <path d="M8.6 8.4 V6.8 M8.6 8.4 L9.7 9" style="stroke: #ffffff" stroke-width="0.8" stroke-linecap="round"></path>
+        </g>
+      </symbol>
+      <symbol id="block-starting" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 19L26 24"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <rect x="8.5" y="8.5" width="15" height="20" rx="2.5" fill="#d97757"></rect>
+        <path d="M11.8 15.5H14.2M17.8 15.5H20.2" fill="none" style="stroke: #ffffff" stroke-width="1.3" stroke-linecap="round"></path>
+        <g transform="translate(20 1) scale(0.95)">
+          <circle
+            cx="6"
+            cy="6"
+            r="4.4"
+            fill="none"
+            style="stroke: #3b5bdb"
+            stroke-width="1.4"
+            stroke-dasharray="2.2 1.8"
+            stroke-linecap="round"
+          ></circle>
+          <circle cx="6" cy="6" r="1.4" style="fill: #3b5bdb"></circle>
+        </g>
+      </symbol>
+      <symbol id="block-thinking" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 19L20 23"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <rect x="8.5" y="8.5" width="15" height="20" rx="2.5" fill="#d97757"></rect>
+        <path
+          d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path
+          d="M12.200000000000001 14.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM18.2 14.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z"
+          style="fill: #1c1c1e"
+        ></path>
+        <g transform="translate(19 -1) scale(0.9)">
+          <g style="fill: #3b5bdb">
+            <circle cx="2" cy="10" r="1.2"></circle>
+            <circle cx="5.6" cy="6.6" r="1.5"></circle>
+            <circle cx="9.6" cy="2.8" r="1.9"></circle>
+          </g>
+        </g>
+      </symbol>
+      <symbol id="block-running" viewBox="0 0 32 36" overflow="visible">
+        <g style="stroke: var(--limb)" stroke-width="1.2" stroke-linecap="round" opacity="0.45">
+          <line x1="0.5" y1="15" x2="4" y2="15"></line>
+          <line x1="0" y1="20" x2="4.5" y2="20"></line>
+        </g>
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L5.5 21M23 19L26.5 16.5"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <rect x="8.5" y="8.5" width="15" height="20" rx="2.5" fill="#d97757"></rect>
+        <path
+          d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path
+          d="M12.700000000000001 15.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM18.7 15.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z"
+          style="fill: #1c1c1e"
+        ></path>
+        <g transform="translate(20 1) scale(0.95)">
+          <circle cx="6" cy="6" r="4.4" fill="none" style="stroke: #3b5bdb" stroke-width="2.4" stroke-dasharray="2.1 1.75"></circle>
+          <circle cx="6" cy="6" r="3.2" style="fill: #3b5bdb"></circle>
+          <circle cx="6" cy="6" r="1.2" style="fill: #ffffff"></circle>
+        </g>
+      </symbol>
+      <symbol id="block-writing" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 19L25.5 14"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <rect x="8.5" y="8.5" width="15" height="20" rx="2.5" fill="#d97757"></rect>
+        <path
+          d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path d="M11.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM17.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z" style="fill: #1c1c1e"></path>
+        <path d="M10.4 12.8h5.2v2.0999999999999996h-5.2zM16.4 12.8h5.2v2.0999999999999996h-5.2z" fill="#d97757"></path>
+        <g transform="translate(20 1) scale(0.95)">
+          <path
+            d="M1.4 10.6 L2 7.8 L8.4 1.4 L10.6 3.6 L4.2 10 Z"
+            style="fill: #3b5bdb; stroke: var(--limb)"
+            stroke-width="0.9"
+            stroke-linejoin="round"
+          ></path>
+          <path d="M1.4 10.6 L2 7.8 L4.2 10 Z" style="fill: #ffffff; stroke: var(--limb)" stroke-width="0.9" stroke-linejoin="round"></path>
+          <path d="M7.2 2.6 L9.4 4.8" style="stroke: var(--limb)" stroke-width="0.8"></path>
+        </g>
+      </symbol>
+      <symbol id="block-testing" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 19L25.5 14"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <rect x="8.5" y="8.5" width="15" height="20" rx="2.5" fill="#d97757"></rect>
+        <path
+          d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path d="M11.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM17.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z" style="fill: #1c1c1e"></path>
+        <path d="M10.4 12.8h5.2v2.0999999999999996h-5.2zM16.4 12.8h5.2v2.0999999999999996h-5.2z" fill="#d97757"></path>
+        <g transform="translate(20 1) scale(0.95)">
+          <path d="M4.6 1.2 V4.8 L1.6 9.8 Q1.1 11 2.4 11 H9.6 Q10.9 11 10.4 9.8 L7.4 4.8 V1.2" style="fill: #ffffff"></path>
+          <path d="M3 7.6 H9 L10.4 9.8 Q10.9 11 9.6 11 H2.4 Q1.1 11 1.6 9.8 Z" style="fill: #3b5bdb"></path>
+          <path
+            d="M4.6 1.2 V4.8 L1.6 9.8 Q1.1 11 2.4 11 H9.6 Q10.9 11 10.4 9.8 L7.4 4.8 V1.2"
+            fill="none"
+            style="stroke: var(--limb)"
+            stroke-width="0.9"
+            stroke-linejoin="round"
+          ></path>
+          <path d="M3.8 1.2 H8.2" style="stroke: var(--limb)" stroke-width="0.9" stroke-linecap="round"></path>
+          <circle cx="5.2" cy="9.3" r="0.75" style="fill: #ffffff"></circle>
+        </g>
+      </symbol>
+      <symbol id="block-needs-permission" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 17L28.5 9"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <rect x="8.5" y="8.5" width="15" height="20" rx="2.5" fill="#d97757"></rect>
+        <path
+          d="M10.2 15.3a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0 -5.6 0zM16.2 15.3a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0 -5.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path
+          d="M11.7 15.3a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0zM17.7 15.3a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0z"
+          style="fill: #1c1c1e"
+        ></path>
+        <g transform="translate(-1 -1) scale(0.82)">
+          <path
+            d="M2.6 1 H9.4 A2.1 2.1 0 0 1 11.5 3.1 V7 A2.1 2.1 0 0 1 9.4 9.1 H5.4 L2.6 11.4 V9.1 A2.1 2.1 0 0 1 0.5 7 V3.1 A2.1 2.1 0 0 1 2.6 1 Z"
+            style="fill: #f76707"
+          ></path>
+          <g style="fill: #ffffff">
+            <circle cx="3.6" cy="5.05" r="0.95"></circle>
+            <circle cx="6" cy="5.05" r="0.95"></circle>
+            <circle cx="8.4" cy="5.05" r="0.95"></circle>
+          </g>
+        </g>
+      </symbol>
+      <symbol id="block-done" viewBox="0 0 32 36" overflow="visible">
+        <g transform="translate(0 -3)">
+          <path
+            d="M13 28L12 31.5M19 28L20 31.5M9 18L5 13M23 18L27 13"
+            fill="none"
+            style="stroke: var(--limb)"
+            stroke-width="2"
+            stroke-linecap="round"
+          ></path>
+          <rect x="8.5" y="8.5" width="15" height="20" rx="2.5" fill="#d97757"></rect>
+          <path
+            d="M11.2 16.3Q13 13.6 14.8 16.3M17.2 16.3Q19 13.6 20.8 16.3"
+            fill="none"
+            style="stroke: #ffffff"
+            stroke-width="1.3"
+            stroke-linecap="round"
+          ></path>
+        </g>
+        <g transform="translate(21.5 -3) scale(0.78)">
+          <circle cx="6" cy="6" r="5.2" style="fill: #2b8a3e"></circle>
+          <path
+            d="M3.5 6.2 L5.2 7.9 L8.6 4.3"
+            fill="none"
+            style="stroke: #ffffff"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ></path>
+        </g>
+      </symbol>
+      <symbol id="block-idle" viewBox="0 0 32 36" overflow="visible">
+        <g transform="translate(0 2.5)">
+          <path
+            d="M12 28L7 30M20 28L25 30M9 20L6.5 25M23 20L25.5 25"
+            fill="none"
+            style="stroke: var(--limb)"
+            stroke-width="2"
+            stroke-linecap="round"
+          ></path>
+          <rect x="8.5" y="8.5" width="15" height="20" rx="2.5" fill="#d97757"></rect>
+          <path
+            d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+            style="fill: #ffffff"
+          ></path>
+          <path d="M11.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM17.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z" style="fill: #1c1c1e"></path>
+          <path d="M10.4 12.8h5.2v2.799999999999999h-5.2zM16.4 12.8h5.2v2.799999999999999h-5.2z" fill="#d97757"></path>
+        </g>
+        <g transform="translate(22 9) scale(0.82)">
+          <path
+            d="M3.8 0.8 Q4.6 1.8 3.8 2.8 M6.4 0.8 Q7.2 1.8 6.4 2.8"
+            fill="none"
+            style="stroke: var(--limb)"
+            stroke-width="0.8"
+            stroke-linecap="round"
+            opacity="0.55"
+          ></path>
+          <path d="M8.8 6 H9.6 A1.5 1.5 0 0 1 9.6 9 H8.8" fill="none" style="stroke: var(--limb)" stroke-width="0.9"></path>
+          <rect x="1.6" y="4.4" width="7.2" height="6.8" rx="1.4" style="fill: #868e96; stroke: var(--limb)" stroke-width="0.9"></rect>
+        </g>
+      </symbol>
+    </svg>
+
+    <script src="site.js"></script>
+  </body>
+</html>
