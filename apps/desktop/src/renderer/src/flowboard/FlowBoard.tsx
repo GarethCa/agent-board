@@ -797,7 +797,7 @@ function FlowBoardShown({ board, desk, world, mode, onMode, onOpenBoard, flows, 
           onHeld={() => void heldPlace(layout.lanes, held, reads.stoppedAt).then((place) => fit(place, moving()))}
         />
       </Island>
-      <Island className="island-bottom-right flow-board-zoom" role="toolbar" aria-label="Zoom">
+      <Island className="board-control island-bottom-right flow-board-zoom" role="toolbar" aria-label="Zoom">
         <IconButton icon={<Minus />} aria-label="Zoom out" onClick={() => void zoomOut({ duration: moving() })} />
         <span className="flow-board-zoom-level" data-testid="flow-board-zoom">{`${Math.round(zoom * 100)}%`}</span>
         <IconButton icon={<Plus />} aria-label="Zoom in" onClick={() => void zoomIn({ duration: moving() })} />

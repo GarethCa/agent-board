@@ -178,6 +178,13 @@ describe('the Cards look', () => {
     expect(html).toContain('data-testid="chat-table"');
   });
 
+  test("marks a skill's name at the start of a message of yours, and nothing in one that has none", () => {
+    const draw = (text: string, skill?: number) => render(createElement(ChatStream, { items: [{ kind: 'user', key: 'u', text, skill }] }), cards);
+    expect(draw('/tidy-branch since <main>', 12)).toContain('data-testid="chat-skill">/tidy-branch</span> since &lt;main&gt;</div>');
+    expect(draw('/tidy-branch', 12)).toContain('data-testid="chat-skill">/tidy-branch</span></div>');
+    expect(draw('/std')).not.toContain('chat-skill');
+  });
+
   test('folds a message of yours past sixteen lines, as the other looks do', () => {
     const folds = (count: number) => {
       const text = Array.from({ length: count }, (_, line) => `line ${line}`).join('\n');

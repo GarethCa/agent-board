@@ -27,6 +27,8 @@ interface WebTabProps {
   /** Whether its pane has the keyboard, and whether a window opening may give it away: a new tab's address takes it when both. */
   keyboard: boolean;
   autoFocus: boolean;
+  /** Whether it is in an agent's screen, whose keys for its sides the page hands over. */
+  sides: boolean;
   /** Its page went somewhere else: the URL its tab keeps (`keptWebUrl`), to reload at the next start. */
   onNavigate(url: string): void;
   /** Its page took the keyboard: its pane is the window's focused one. */
@@ -42,7 +44,7 @@ interface WebTabProps {
  * closing, the window closing or going elsewhere) the page goes with it. A new tab has no page (`web.url` is empty):
  * its address is focused over a blank page that offers the local dev servers, and its view is made when a URL is first sent.
  */
-export function WebTab({ web, visible, servers, keyboard, autoFocus, onNavigate, onFocus, onPaneKey }: WebTabProps) {
+export function WebTab({ web, visible, servers, keyboard, autoFocus, sides, onNavigate, onFocus, onPaneKey }: WebTabProps) {
   const host = useRef<HTMLDivElement>(null);
   const address = useRef<HTMLInputElement>(null);
   /** The URL the tab's page is made at: what it was kept at, or the first one typed in a new tab, which has none until then. */
@@ -97,7 +99,7 @@ export function WebTab({ web, visible, servers, keyboard, autoFocus, onNavigate,
           if (!latest.current.onPaneKey(key)) host.current?.dispatchEvent(new KeyboardEvent('keydown', { ...key, bubbles: true, cancelable: true }));
         },
       },
-      { private: web.private === true },
+      { private: web.private === true, sides },
     );
     return () => {
       close();

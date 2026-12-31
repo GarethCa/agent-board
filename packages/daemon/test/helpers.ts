@@ -414,6 +414,21 @@ export function insertFakeSession(dataDir: string, session: { id: string; hookTo
   };
 }
 
+/** Posts hook events as the agent `sessionId`, under a token put in the database: its `Bash` calls, unless the event says otherwise. */
+export function hooksAs(daemon: Pick<Daemon, 'hookPort'>, dataDir: string, sessionId: string) {
+  const db = new DatabaseSync(daemonPaths(dataDir).database);
+  db.prepare('UPDATE sessions SET hook_token_sha256 = ? WHERE id = ?').run(hashToken('known'), sessionId);
+  db.close();
+  return async (fields: Record<string, unknown>) => {
+    const response = await fetch(`http://127.0.0.1:${daemon.hookPort}/hooks`, {
+      method: 'POST',
+      headers: { authorization: 'Bearer known' },
+      body: JSON.stringify({ session_id: sessionId, tool_name: 'Bash', ...fields }),
+    });
+    expect(response.status).toBe(200);
+  };
+}
+
 /**
  * `text` with the delivery key taken out of each sender mark (`⟨send from lead · agent:ab12 · #3f9a⟩` reads
  * `⟨send from lead · agent:ab12⟩`): a key is random, so a test compares what was typed without it.

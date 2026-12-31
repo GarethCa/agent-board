@@ -50,9 +50,10 @@ export interface ReviewHost {
   /**
    * Deletes an agent with `remove`: first `reviewers`, those of its rounds' that go with it, telling every client, as
    * `remove` would not; and after it, tells them of the rounds it reviewed, which no longer have their reviewer. The
-   * reviewers go `force`d: their reviews are kept, and a close that must not lose their work checks them first (`reviewersOf`).
+   * reviewers go `force`d: their reviews are kept, and a close that must not lose their work checks them first (`reviewersOf`),
+   * and again with `lookNow`, which throws to keep one, just before each goes.
    */
-  deleteAgent(sessionId: string, why: string, remove: () => Promise<null>, reviewers: string[]): Promise<null>;
+  deleteAgent(sessionId: string, why: string, remove: () => Promise<null>, reviewers: string[], lookNow: (reviewer: string) => Promise<undefined>): Promise<null>;
   /** The reviewers of `sessionId`'s rounds still on the board. */
   reviewersOf(sessionId: string): string[];
   /** Whether `sessionId` reviews a round it has left no review for yet, which deleting it would fail. */
@@ -228,9 +229,9 @@ export function createReviewHost(options: ReviewHostOptions): ReviewHost {
 
     inReview: (sessionId) => reviewing(sessionId) !== undefined,
 
-    async deleteAgent(sessionId, why, removeAgent, reviewers) {
+    async deleteAgent(sessionId, why, removeAgent, reviewers, lookNow) {
       for (const reviewer of new Set(reviewers)) {
-        if (agents.get(reviewer) !== undefined) await agents.delete(reviewer, `its implementer's delete for ${why}`, true);
+        if (agents.get(reviewer) !== undefined) await agents.delete(reviewer, `its implementer's delete for ${why}`, true, false, false, () => lookNow(reviewer));
       }
       const reviewed = (selectByReviewer.all(sessionId) as unknown as RoundRow[]).map((row) => row.id);
       const removed = await removeAgent();

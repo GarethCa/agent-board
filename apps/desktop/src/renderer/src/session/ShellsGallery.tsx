@@ -309,16 +309,18 @@ function Window({ said, caption, testId, style, runs, card = CLOSED_CARD, agent 
   const chat = (
     <div className="shells-gallery-window" data-surface="window" style={{ height }}>
       <div className="session-panes">
-        <div className="session-chat-view" data-chat-theme="match">
-          <div className="chat-frame" data-style={style}>
-            <div ref={log} className="chat-view" data-style={style}>
-              <ChatSettingContext.Provider value={setting}><LookStream work={CHAT_LOOKS[style].work} items={items} /></ChatSettingContext.Provider>
+        <div className="session-own-view">
+          <div className="session-chat-view" data-chat-theme="match">
+            <div className="chat-frame" data-style={style}>
+              <div ref={log} className="chat-view" data-style={style}>
+                <ChatSettingContext.Provider value={setting}><LookStream work={CHAT_LOOKS[style].work} items={items} /></ChatSettingContext.Provider>
+              </div>
             </div>
           </div>
+          <ShellTray {...shells} chatTheme="match" />
+          <Composer agent={agent} chatTheme="match" look={style} onShowTerminal={undefined} />
         </div>
       </div>
-      <ShellTray {...shells} chatTheme="match" />
-      <Composer agent={agent} chatTheme="match" look={style} />
     </div>
   );
   return (

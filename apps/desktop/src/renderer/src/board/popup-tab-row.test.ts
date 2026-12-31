@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { afterClose, closedView, foldRow, keptOrders, movedTab, openedView, popUpRowKey, rowOrder, loneShell, rowCarriesPanes, rowPaneTabs, rowDigitTabs, rowDropPlacement, rowDragOf, rowShellIndex, soloRow, steppedTab, switchPressed, viewRow, withKeptOrder, rowBesideShelves, keptBeside, type RowTabKind } from './popup-tab-row';
+import { afterClose, closedView, foldRow, keptOrders, leftUnder, movedTab, openedView, placedTab, popUpRowKey, rowOrder, loneShell, rowCarriesPanes, rowPaneTabs, rowDigitTabs, rowDropPlacement, rowDragOf, rowShellIndex, soloRow, steppedTab, switchPressed, viewRow, withKeptOrder, rowBesideShelves, keptBeside, type RowTabKind } from './popup-tab-row';
 
 const tab = (key: string, kind: RowTabKind = 'agent') => ({ key, kind });
 const keys = (tabs: readonly { key: string }[]) => tabs.map(({ key }) => key);
@@ -46,7 +46,8 @@ describe('rowDragOf', () => {
     expect(of('simulator:away')).toBeUndefined();
     expect(of('zsh')).toBe('drag of zsh');
     expect(of('builder')).toBeUndefined();
-    expect(of('board')).toBeUndefined();
+    // The views, which no side can hold yet: they move along the row, and light nothing over a side.
+    for (const view of ['board', 'activity', 'review', 'whiteboard:1']) expect(of(view)).toBeUndefined();
   });
 
   it('lets a simulator drag out while the body has nothing to drag', () => {
@@ -142,6 +143,15 @@ describe('rowDigitTabs', () => {
   });
 });
 
+describe('placedTab', () => {
+  it('moves a tab of the row, and puts one from a side where it is dropped', () => {
+    const order = ['board', 'chat', 'builder'];
+    expect(placedTab(order, 'chat', 3)).toEqual(movedTab(order, 'chat', 3));
+    expect(placedTab(order, 'activity', 1)).toEqual(['board', 'activity', 'chat', 'builder']);
+    expect(placedTab(order, 'activity', 3)).toEqual(['board', 'chat', 'builder', 'activity']);
+  });
+});
+
 describe('movedTab', () => {
   const order = ['board', 'chat', 'builder', 'reviewer'];
 
@@ -234,6 +244,14 @@ describe('the row\'s keys', () => {
     expect(popUpRowKey(press('KeyT', { metaKey: true }), on)).toBeUndefined();
     expect(popUpRowKey(press('Digit0', { metaKey: true }), on)).toBeUndefined();
   });
+
+  it("leaves ⌘- and ⌘_ to the interface size, on a French keyboard where they are digits' keys, while its keys are on", () => {
+    const typed = (key: string, code: string, extended = true) => popUpRowKey({ ...press(code, { metaKey: true }), key }, { isMac: true, extended });
+    expect(typed('-', 'Digit6')).toBeUndefined();
+    expect(typed('_', 'Digit8')).toBeUndefined();
+    expect(typed('é', 'Digit2')).toEqual({ kind: 'tab', digit: 2 });
+    expect(typed('-', 'Digit6', false)).toEqual({ kind: 'tab', digit: 6 });
+  });
 });
 
 describe('kept orders', () => {
@@ -291,6 +309,16 @@ describe('a view opened from the sidebar', () => {
     expect(afterClose('board', { active: 'board', from: 'gone', order, under: 'builder' })).toBe('builder');
     // A tab not on closes with the one on staying.
     expect(afterClose('activity', { active: 'chat', from: 'board', order, under: 'chat' })).toBe('chat');
+  });
+
+  it('a last side left under a view keeps the view on, and shows as the view closes', () => {
+    const order = ['board', 'activity', 'chat', 'builder'];
+    // Opened from the chat, whose sides closed under it: back to the builder, not the chat.
+    const opened = leftUnder('builder', { from: 'chat', shown: 'chat' });
+    expect(afterClose('board', { active: 'board', order, ...opened })).toBe('builder');
+    // Opened from another view, that one first, as ever.
+    const second = leftUnder('builder', { from: 'activity', shown: 'chat' });
+    expect(afterClose('board', { active: 'board', order, ...second })).toBe('activity');
   });
 
   it("reads on in the sidebar when its tab is on, open (the dot) when it is a tab not on, else closed", () => {
@@ -395,6 +423,7 @@ describe("the header switch's pressed button", () => {
     expect(pressed(split, [review, pr])).toBe('review');
     expect(pressed(split, [pr, review])).toBe('pr');
     expect(pressed(split, ['own', pr])).toBe('own');
+    expect(pressed([['own-view'], [pr]], ['own-view', pr])).toBe('own');
     expect(pressed(split, [pr, 'own'])).toBe('pr');
   });
 

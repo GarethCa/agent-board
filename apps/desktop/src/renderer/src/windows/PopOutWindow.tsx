@@ -7,7 +7,6 @@ import { SquareArrowDownLeft, X } from 'lucide-react';
 import { AgentView, type AgentViewFrame } from '../board/agent-view/AgentView';
 import { ExpandedMember } from '../board/ExpandedTile';
 import type { PopUpSplitting } from '../board/agent-view/use-agent-view-row';
-import type { PopupSplit } from '../board/popup-split';
 import { popUpHelpers } from '../board/agent-popup';
 import { tokenNumber } from '../theme';
 import { NO_TILE_ACTIONS, TileActionsContext } from '../board/tile';
@@ -27,6 +26,7 @@ import { withChange } from './live-agents';
 import { keptLayout } from '../session/use-window-panes';
 import { PopOutSpotlight } from './PopOutSpotlight';
 import { useCheatSheet } from '../keys/CheatSheet';
+import { InterfaceSizeKeys } from '../keys/InterfaceSizeKeys';
 import { ParkThought } from '../keys/ParkThought';
 import { handOffWebTabs } from './SessionWindows';
 import { usePopOutMoves } from './use-pop-out-moves';
@@ -45,6 +45,7 @@ export function PopOutWindow({ target: opened }: { target: WindowTarget }) {
   const [moveProblem, setMoveProblem] = useState<string>();
   usePopOutMoves(setMoveProblem);
   const notice = <Notice problem={moveProblem} />;
+  const popped = usePoppedOut(target.id);
   const switched = (to: WindowTarget) => {
     // A reload shows what it shows now.
     const query = new URLSearchParams(location.search);
@@ -65,9 +66,10 @@ export function PopOutWindow({ target: opened }: { target: WindowTarget }) {
       ) : (
         <PoppedSession key={target.id} target={target} notice={notice} />
       )}
-      <PopOutSpotlight target={target} onSwitched={switched} />
+      <PopOutSpotlight target={target} popped={popped} onSwitched={switched} />
       {cheatSheet.sheet}
       <ParkThought />
+      <InterfaceSizeKeys />
     </>
   );
 }
@@ -130,8 +132,6 @@ function PoppedSession({ target, notice }: PoppedProps) {
 function PoppedAgent({ agent, agents, target, notice }: PoppedProps & { agent: Agent; agents: readonly Agent[] }) {
   const root = useRef<HTMLElement>(null);
   const [attach, setAttach] = useState<AttachState>('attaching');
-  // Two agents side by side, as in the pop-up; the window is already all its own, so a split fills it as it is.
-  const [split, setSplit] = useState<PopupSplit>();
   const shows = useNeedsYouShows();
   const toast = useToast();
   const nodeId = tileNodeId('agent', agent.sessionId);
@@ -151,8 +151,8 @@ function PoppedAgent({ agent, agents, target, notice }: PoppedProps & { agent: A
   useWrittenReviewPages((page) => {
     if (page.sessionId === agent.sessionId || helpers?.some((each) => each.sessionId === page.sessionId)) requestReviewPage(page);
   });
-  const others = usePoppedOut().filter((id) => id !== agent.sessionId);
-  const splitting: PopUpSplitting = { split, onSplit: setSplit, agents, popped: others };
+  const others = usePoppedOut(agent.sessionId);
+  const splitting: PopUpSplitting = { agents, popped: others };
   const board = useMemo(() => ({ agents, desk: { gap: tokenNumber('--desk-dot-gap'), size: tokenNumber('--desk-dot-size') }, onError: report, expandedMember: ExpandedMember }), [agents, report]);
   const own: AgentViewFrame = {
     closer: (
@@ -181,7 +181,6 @@ function PoppedAgent({ agent, agents, target, notice }: PoppedProps & { agent: A
         data-tab-drop={dropKey({ kind: 'agent', id: agent.sessionId })}
         data-state={attach}
         data-huddle={helpers !== undefined || undefined}
-      data-split={split !== undefined || undefined}
         aria-label={`${agent.name}, popped out`}
       >
         {/* A huddle's view is not a lone agent's, even of the same agent: a new one as its helpers come or go. */}
@@ -294,8 +293,8 @@ function useLiveAgents(sessionId: string): { agent: Agent | undefined; agents: r
   return { agent: agents.find((known) => known.sessionId === sessionId), agents };
 }
 
-/** The sessions popped out into windows of their own, read as the window opens and each time it comes forward. */
-function usePoppedOut(): readonly string[] {
+/** The other sessions popped out into windows of their own, read as the window opens and each time it comes forward; `own` is this window's. */
+function usePoppedOut(own: string): readonly string[] {
   const [popped, setPopped] = useState<readonly string[]>([]);
   useEffect(() => {
     const read = () => void window.agentBoard.windows.poppedOut().then(setPopped, () => {});
@@ -303,7 +302,7 @@ function usePoppedOut(): readonly string[] {
     window.addEventListener('focus', read);
     return () => window.removeEventListener('focus', read);
   }, []);
-  return popped;
+  return popped.filter((id) => id !== own);
 }
 
 /**

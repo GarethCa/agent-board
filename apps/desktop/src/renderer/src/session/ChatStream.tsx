@@ -4,6 +4,7 @@ import { plural } from '@agent-board/daemon/text-words';
 import { HarnessMark } from '../board/HarnessMark';
 import { Button } from '../ui';
 import { AgentMessage, HiddenAgents } from './AgentMessage';
+import { useSkillLength } from './agent-skills';
 import { PressMessage } from './PressMessage';
 import { Markdown } from './Markdown';
 import { chatItems, duration, msBetween, toolKind, toolLine, toolWhole, type ChatItem, type SubagentMessage, type ToolCall } from './chat';
@@ -113,26 +114,28 @@ export function StreamItem({ item, last }: { item: ChatItem; last: boolean }) {
 const NO_RECORDS: readonly SentRecord[] = [];
 
 /** A message of the user's own: its images and files over its words, as when it was sent. */
-function UserMessage({ text, at }: { text: string; at?: string }) {
-  const { sessionId, sentRecords = NO_RECORDS } = useChatSetting();
+function UserMessage({ text, skill = 0, at }: { text: string; skill?: number; at?: string }) {
+  const { sessionId, harness, sentRecords = NO_RECORDS } = useChatSetting();
   const { words, attachments } = useMemo(() => attachmentsIn({ session: sessionId, text, at }, sentRecords) ?? { words: text, attachments: [] }, [sessionId, text, at, sentRecords]);
+  // Claude Code's transcript says which skill a message ran; Codex's has only the words.
+  const named = useSkillLength(sessionId, harness, words, harness === 'codex');
   return (
     <div className="chat-user" data-testid="chat-user" data-short={isShort(words)} data-at={at}>
       {attachments.length > 0 && <SentAttachments attachments={attachments} />}
-      {words !== '' && <OwnWords text={words} />}
+      {words !== '' && <OwnWords text={words} skill={skill > 0 && words.startsWith(text.slice(0, skill)) ? skill : named} />}
     </div>
   );
 }
 
-/** What a message of the user's own says, folded past a few lines. */
-export function OwnWords({ text }: { text: string }) {
-  return <LongText of="user" text={text} lines={OWN_LINES} />;
+/** What a message of the user's own says, folded past a few lines, the skill's name that its first `skill` characters are marked. */
+export function OwnWords({ text, skill }: { text: string; skill?: number }) {
+  return <LongText of="user" text={text} lines={OWN_LINES} skill={skill} />;
 }
 
 /** A message the user typed, or one another agent sent, drawn apart. */
 function SaidMessage({ item }: { item: Extract<ChatItem, { kind: 'user' }> }) {
   if (item.from !== undefined) return <AgentMessage text={item.text} from={item.from} at={item.at} />;
-  return item.press === undefined ? <UserMessage text={item.text} at={item.at} /> : <PressMessage press={item.press} at={item.at} />;
+  return item.press === undefined ? <UserMessage text={item.text} skill={item.skill} at={item.at} /> : <PressMessage press={item.press} at={item.at} />;
 }
 
 function AssistantMessage({ text, at }: { text: string; at?: string }) {
@@ -326,7 +329,7 @@ export function CallDetail({ call, whole = false }: { call: ToolCall; whole?: bo
 function SubagentThread({ call, detailed }: { call: ToolCall; detailed: boolean }) {
   const setting = useChatSetting();
   const agentId = call.result?.agentId;
-  const transcript = useTranscript(true, () => window.agentBoard.agents.subagentTranscript(setting.sessionId, call.id, agentId), { follow: call.result === undefined });
+  const transcript = useTranscript(true, (since, generation) => window.agentBoard.agents.subagentTranscript(setting.sessionId, call.id, agentId, since, generation), { follow: call.result === undefined });
   const items = useMemo(() => (transcript?.status === 'ok' ? chatItems(transcript.entries) : []), [transcript]);
   const inner = useMemo(
     () => ({ style: setting.style, harness: 'claude' as const, sessionId: setting.sessionId, onOpenLink: setting.onOpenLink, atWork: call.result === undefined, subagent: true }),

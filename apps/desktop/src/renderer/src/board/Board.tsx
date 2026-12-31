@@ -107,10 +107,11 @@ import {
   type SurfaceMove,
   type TabMove,
 } from '../session/shell-moves';
-import { boardDrop, isSimulatorDrag, simulatorDrop } from '../session/window-drags';
+import { isOwn } from '../session/own-halves';
+import { boardDrop, goesBack, isSimulatorDrag, simulatorDrop } from '../session/window-drags';
 import { surfaceKey } from '@agent-board/daemon/window-layout';
 import { documentSurfaceOf, gateSurfaceOf, liveShellCount, planSurfaceOf, pullRequestSurfaceOf, tabSurface } from '../session/tabs';
-import { shownWindow } from '../windows/session-windows';
+import { poppedOut as poppedOutSessions, shownWindow } from '../windows/session-windows';
 import { doBoardAgentAction } from '../windows/pop-out-actions';
 import { BoardBackdrop } from './BoardBackdrop';
 import { HuddleBoard, useBoardLevel } from './HuddleBoard';
@@ -193,7 +194,7 @@ import { IssueCardDialog } from './IssueCardDialog';
 import { closeBox, openBox, openIfNone, zoneChanged, type NewAgentBox, type NewAgentFor } from './new-agent-box';
 import { IssueCardContext, type IssueCardActions } from './items/IssueNode';
 import { minimapLook } from './minimap';
-import { rebasedReplaces } from './node-replace';
+import { rebasedReplaces, replaceBases } from './node-replace';
 import { runOnceCreated } from './once-created';
 import { droppedLayout, withSavedLayout, withZone } from './zone-nodes';
 import { fitsToSave } from './zone-fit';
@@ -225,6 +226,8 @@ import { BoardWindowsContext } from './agent-view/AgentView';
 import { poppedOutOf, popUpEnded, popUpHelpers, popUpPlan, popUpShown, whiteboardTab } from './agent-popup';
 import { focusTile, pulseTile } from './tile-attention';
 import { crewFrames, crewMoves, frameableTiles, landingRects, withCrewFollowing } from './crews';
+import { useControlsAwayKey } from './controls-away';
+import { usePart, usePartDrawn } from './board-parts';
 import { restoreViewSettings, setViewSetting, useViewSettings } from './view-settings';
 import { ConnectionCountsContext, drawnEdges, edgeCounts, nextConnectionsView, shownEdges, typingInTile } from './connections-view';
 import { railOf, withRailSelected } from './rails';
@@ -266,8 +269,8 @@ import { arrangeBoard as arrangeBoardLayout } from '@agent-board/daemon/arrange-
 import { tidyLoose as tidyLooseLayout, tidyZone as tidyZoneLayout } from '@agent-board/daemon/board-tidy';
 import { rowItemPlan, rowItemsOf, rowObstacles } from '@agent-board/daemon/zone-top-row';
 import { LinkIssueDialog } from './LinkIssueDialog';
-import { ClockDialog, type ClockEditing } from './ClockDialog';
-import { clockData, clockTethers } from './clocks';
+import { ClockDialog } from './ClockDialog';
+import { clockData, clockTethers, type ClockEditing } from './clocks';
 import { ClockBoardContext, type ClockBoard } from './items/ClockNode';
 import { useClockStatuses } from './use-clocks';
 import { GateCommandDialog } from '../gate/GateCommandDialog';
@@ -283,7 +286,7 @@ import { useBoardData, type SavedView } from './use-board-data';
 import { showDeleted, showKept } from '../chrome/deleted-toast';
 import { agentTitle, shellTitle, useBoardWindows, type KeptOnBoard } from './use-board-windows';
 import { useExpandedTiles } from './use-expanded-tiles';
-import { boxedCorner, clearRooms, coveredView, fitView, followView, topChrome, UNCOVERED } from './view-follow';
+import { clearRooms, coveredView, fitView, followExpanded, topChrome, UNCOVERED } from './view-follow';
 import { DEFAULT_REPRESENTATION, RepresentationProvider } from './representations';
 import { TileNode } from './TileNode';
 import { TileMenuBoardContext } from './tile-menu-board';
@@ -611,7 +614,8 @@ function BoardView() {
   // Read when ⌘K opens a reviewer beside its pull request.
   const rounds = useReviews();
   /** The view settings every window shares: what a double-click opens, how agent notes look, which connections and tethers are drawn. */
-  const { clickOpens, connections, tethers, agentNoteLook, huddlesOpenAs } = useViewSettings();
+  const { clickOpens, connections, agentNoteLook, huddlesOpenAs } = useViewSettings();
+  const tethers = usePartDrawn('tethers');
   const connectionsRef = useRef(connections);
   connectionsRef.current = connections;
   const cycleConnections = useCallback(() => setViewSetting('connections', nextConnectionsView(connectionsRef.current)), []);
@@ -681,13 +685,9 @@ function BoardView() {
    */
   const applyNodeChanges = useCallback(
     (changes: NodeChange<BoardNode>[]) => {
-      const bases = new Map<string, BoardNode>();
-      const { nodeLookup } = flowStore.getState();
+      const bases = replaceBases(changes, flowStore.getState().nodeLookup);
       for (const change of changes) {
         if (change.type === 'position' && change.position !== undefined) placed.current.set(change.id, change.position);
-        if (change.type !== 'replace') continue;
-        const base = nodeLookup.get(change.id)?.internals.userNode;
-        if (base !== undefined) bases.set(change.id, base);
       }
       setNodes((current) => applyFlowNodeChanges(withCrewFollowing(rebasedReplaces(changes, bases, current), current), current));
     },
@@ -727,19 +727,16 @@ function BoardView() {
   const { flowToScreenPosition, getInternalNode, getNodes, getZoom, screenToFlowPosition, setViewport, updateNodeData } = useReactFlow<BoardNode>();
 
   const container = useRef<HTMLDivElement>(null);
-  /**
-   * The parts of the view nothing is drawn over: clear of the side panels open over the board (the Captain's pane, Edge
-   * rules) and of the minimap and the zoom bar in its corner. Everything the board brings into view lands in one. With
-   * `boxed`, the corner chrome counts as one box (`boxedCorner`), as expanding a tile in place keeps clear of.
-   */
-  const clearView = useCallback(
-    (boxed = false) => {
-      const { width, height, domNode } = flowStore.getState();
-      const covered = domNode === null || container.current === null ? UNCOVERED : coveredView(domNode, container.current);
-      return clearRooms({ width, height }, boxed ? boxedCorner(covered) : covered);
-    },
-    [flowStore],
-  );
+  /** What is drawn over the view: the side panels open over the board (the Captain's pane, Edge rules), and the minimap and the zoom bar in its corner. */
+  const coveredNow = useCallback(() => {
+    const { domNode } = flowStore.getState();
+    return domNode === null || container.current === null ? UNCOVERED : coveredView(domNode, container.current);
+  }, [flowStore]);
+  /** The parts of the view nothing is drawn over. Everything the board brings into view lands in one. */
+  const clearView = useCallback(() => {
+    const { width, height } = flowStore.getState();
+    return clearRooms({ width, height }, coveredNow());
+  }, [flowStore, coveredNow]);
   /**
    * Brings a part of the board into view, zooming out if it must but never in. Not `fitView({ nodes })`: that waits for
    * the node to be measured, and a node off-screen is culled, so never measured, and the view jumps to the board's origin.
@@ -1314,7 +1311,7 @@ function BoardView() {
           // Its footer holds its one ask: it opens clear of the minimap, the zoom bar and the side panels, not under them,
           // nor under the toolbar.
           const top = domNode === null || container.current === null ? 0 : topChrome(domNode, container.current);
-          const next = followView(rect, { x, y, zoom }, { width, height, minZoom }, clearView(true), top);
+          const next = followExpanded(rect, { x, y, zoom }, { width, height, minZoom }, coveredNow(), top);
           if (next === undefined) return;
           expandedTrace.noteView('followExpand');
           void setViewport(next, { duration: motionDuration(tokenNumber('--motion-base')) });
@@ -1480,7 +1477,12 @@ function BoardView() {
       scheduleAgent(agent) {
         const clockId = agent.schedule?.clockId;
         const clock = clockId === undefined ? undefined : nodesRef.current.find((node) => node.id === `${ITEM_NODE_PREFIX}${clockId}`);
-        setClockEditing(clock !== undefined && isItemNode(clock) ? { clockId: clockId!, data: clock.data.item.data } : { agent });
+        if (clock !== undefined && isItemNode(clock)) return setClockEditing({ clockId: clockId!, data: clock.data.item.data });
+        // A daemon from before it could say starts the prompt empty.
+        void window.agentBoard.agents.typedTask(agent.sessionId).then(
+          (typedTask) => setClockEditing({ agent, typedTask }),
+          () => setClockEditing({ agent, typedTask: null }),
+        );
       },
 
       setMuted: (sessionId, muted) =>
@@ -1673,7 +1675,7 @@ function BoardView() {
         }
       },
     }),
-    [openAgent, minimiseWindow, openShell, showWindow, poppedOut, popOut, deleteAgent, deleteShell, dismissExternal, askDelete, restartAgent, getNodes, getInternalNode, flowStore, clearView, setViewport, report, setNotice, history, nameOf, showZoneName, expand, bringTileToFront, collapse, setHuddleView, sizeTile, setUnfolded, resizeExpandedTile, agentHeard, lifecycleOnce, dropStart, boardLevel.open, leftBehindBy, toBoardOfItem, showTab],
+    [openAgent, minimiseWindow, openShell, showWindow, poppedOut, popOut, deleteAgent, deleteShell, dismissExternal, askDelete, restartAgent, getNodes, getInternalNode, flowStore, coveredNow, setViewport, report, setNotice, history, nameOf, showZoneName, expand, bringTileToFront, collapse, setHuddleView, sizeTile, setUnfolded, resizeExpandedTile, agentHeard, lifecycleOnce, dropStart, boardLevel.open, leftBehindBy, toBoardOfItem, showTab],
   );
 
   const restartBanner = useRestartBanner(agents, shells, tileActions);
@@ -1940,12 +1942,23 @@ function BoardView() {
     if (draggingTab === undefined) dropOver.set(undefined);
   }, [draggingTab]);
 
+  /** Whether a tab let go at `point` goes back, as `goesBack` says. */
+  const goesBackAt = (drag: TabDrag, point: { x: number; y: number }): boolean => {
+    const under = document.elementFromPoint(point.x, point.y);
+    return goesBack(drag, {
+      agentTile: under?.closest('[data-testid="expanded-tile"]') != null && ownerAtPoint(point.x, point.y)?.kind === 'agent',
+      dimmed: under?.matches('[data-testid="agent-popup-scrim"]') === true,
+      popped: poppedOut(drag.from.id),
+    });
+  };
+
   /**
    * Where a tab or pane dropped at `point` (on the screen) goes: into the tabs of the window or tile under it, or onto
    * the board as a shell tile centred there. Dropped on a window that won't take it (its own), it stays. A tab that is
    * only a place in a window goes as `boardDrop` says (slice 4).
    */
   const shellDropped = (drag: TabDrag, point: { x: number; y: number }) => {
+    if (goesBackAt(drag, point)) return;
     if (isSimulatorDrag(drag)) {
       const overWindow = document.elementFromPoint(point.x, point.y)?.closest(`${SESSION_SURFACES}, [data-testid="agent-popup"]`) != null;
       const put = simulatorDrop(drag, overWindow);
@@ -3264,6 +3277,7 @@ function BoardView() {
   const [setUps, setSetUps] = useState(0);
 
   // Where the cheat sheet opens: in a session window or expanded tile, on the one tile or card selected, or on the board.
+  useControlsAwayKey();
   const cheatSheet = useCheatSheet(
     useCallback((): SheetContext => {
       if (document.activeElement?.closest('[data-testid="agent-popup"]') != null) return 'pop-up';
@@ -3462,7 +3476,7 @@ function BoardView() {
   const popOutDragged = (drag: TabDrag, at: ScreenPoint) => {
     if (drag.kind === 'surface') {
       const { surface, from } = drag;
-      if (surface.kind === 'own') {
+      if (isOwn(surface)) {
         const target = windowTargetOf(from);
         if (target !== undefined) popOut(target, at);
         return;
@@ -3781,6 +3795,7 @@ function BoardView() {
   );
 
   const masterPanel = useMasterPanel();
+  const captainShown = usePart('captain');
   const openSettings = () => void window.agentBoard.setup.openSettings().catch(report('open Settings'));
   // The board's items as they are drawn: the master's panel shows its latest digest note.
   const boardItems = useMemo(() => nodes.filter(isItemNode).map((node) => node.data.item), [nodes]);
@@ -4136,12 +4151,12 @@ function BoardView() {
       ...connectorEdges(connectors, nodeIds, selectedConnectors),
       ...briefEdges(nodes, agents),
       ...agentNoteTethers(nodes),
-      ...masterRails(nodeIds, agents),
+      ...masterRails(nodeIds, agents, captainShown),
       ...clockTethers(nodes, clockStatuses),
       // Its tiles as React Flow measured them, as each rail is drawn from (`useLine`): a token's slot is by the side its rail ends on.
       ...flowEdges(flow.edges, nodeIds, flow.selected, { live: flow.live, names: agentNames, ready, rectOf: (sessionId) => rectOf(tileNodeId('agent', sessionId)) }),
     ];
-  }, [connectors, nodes, selectedConnectors, agents, flow.edges, flow.selected, flow.live, rectOf, clockStatuses]);
+  }, [connectors, nodes, selectedConnectors, agents, flow.edges, flow.selected, flow.live, rectOf, clockStatuses, captainShown]);
   // With some hidden, the hovered tile shows its own, unless it is being typed in; the rest are told how many.
   // What a shelved zone folded into its stacks is hidden, and so are the lines to it.
   const hiddenKey = drawn.flatMap((node) => (node.hidden === true ? [node.id] : [])).join('\n');
@@ -4347,7 +4362,7 @@ function BoardView() {
         event.preventDefault();
         event.dataTransfer.dropEffect = 'move';
         const owner = ownerAtPoint(event.clientX, event.clientY);
-        dropOver.set(owner !== undefined && landsOn(drag, owner) ? dropKey(owner) : undefined);
+        dropOver.set(owner !== undefined && landsOn(drag, owner) && !goesBackAt(drag, { x: event.clientX, y: event.clientY }) ? dropKey(owner) : undefined);
       }}
       onDragLeave={(event) => {
         // Off the window, the tile or window it was over is no longer shown.
@@ -5105,7 +5120,7 @@ function BoardView() {
                     key={`${popUpAgent.sessionId} ${poppedUp?.opening}`}
                     agent={popUpAgent}
                     helpers={popUpHelpersHeld}
-                    popped={popUpHelpersHeld === undefined ? undefined : poppedOutOf(popUpHelpersHeld, windows)}
+                    popped={[...poppedOutSessions(windows)]}
                     on={poppedUp?.on}
                     reached={poppedUp?.reached}
                     nodeId={tileNodeId('agent', popUpAgent.sessionId)}

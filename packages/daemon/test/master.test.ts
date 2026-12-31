@@ -269,6 +269,17 @@ describe('the Captain', () => {
     expect(agent).toMatchObject({ master: false, roleName: 'master' });
   });
 
+  it('flags the user, not a lead, with what it asks for', async () => {
+    const { client } = await masterDaemon();
+    const master = await client.call('master.start', SIZE);
+    await until(client, master.sessionId, atPrompt);
+
+    await client.call('session.write', { sessionId: master.sessionId, data: 'Flag: Which PR goes first?\r' });
+
+    const flagged = await until(client, master.sessionId, (agent) => agent.flag !== null);
+    expect(flagged).toMatchObject({ master: true, flag: { to: 'user', reason: 'Which PR goes first?' } });
+  });
+
   it('goes to the origin on a board with no zones', () => {
     expect(masterPosition([])).toEqual({ x: 0, y: 0 });
   });

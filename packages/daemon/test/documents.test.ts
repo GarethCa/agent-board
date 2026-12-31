@@ -1,7 +1,7 @@
-import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readFileSync, realpathSync, renameSync, statSync, symlinkSync, unlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { showDoc, type BoardSession } from '../src/board-ops.ts';
 import { documentTitle } from '../src/document-names.ts';
 import { createDocumentHost } from '../src/documents.ts';
@@ -186,6 +186,17 @@ describe('documents an agent shows the user', () => {
   it('refuses a named pipe, never waiting on it', () => {
     const { host, worktree } = documents();
     expect(() => host.show('s1', { path: namedPipe(join(worktree, 'pipe.md')) })).toThrow(/can't show .*pipe\.md/);
+  });
+
+  it('names the real folder when it has no permission to save there', () => {
+    const { host, file } = documents();
+    const path = realpathSync(file('plan.md', 'one\n'));
+    const { id } = host.show('s1', { path });
+    const folder = dirname(path);
+    chmodSync(folder, 0o500);
+    onTestFinished(() => chmodSync(folder, 0o700));
+    expect(() => host.save(id, 'two\n', 1)).toThrow(new RegExp(`can't save it: writing in the folder ${folder} failed: permission denied$`));
+    expect(host.read(id)).toMatchObject({ version: 1, text: 'one\n' });
   });
 
   it('never waits on a shown file replaced by a named pipe', () => {

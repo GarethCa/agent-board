@@ -23,6 +23,12 @@ describe('what renaming a tab changes', () => {
     expect(named['session:agent:agent-2']).toEqual({ field: 'Agent name', value: 'Review it', target: { kind: 'agent', sessionId: 'agent-2' } });
   });
 
+  it("is the agent's own name on both its chat's tab and its terminal's, in two sides", () => {
+    const named = names([], [{ kind: 'own-view', view: 'terminal' }]);
+    expect(named['own-view']).toEqual({ field: 'Agent name', value: 'Fix the login', target: { kind: 'agent', sessionId: 'agent-1' } });
+    expect(named['own-view']).toEqual(named['own']);
+  });
+
   it("is a shell tab's pane's name, a blank one going back to the shell's", () => {
     const named = names([shell('zsh', pane('p1')), shell('zsh 2', pane('p2', 'logs'))]);
     expect(named['shell:zsh']).toEqual({ field: 'Shell name', value: 'zsh', automatic: 'zsh', target: { kind: 'pane', shellId: 'zsh', sessionId: 'p1' } });

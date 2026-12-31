@@ -1756,6 +1756,47 @@ describe('a crew of two makers, on its crew branch', () => {
     expect(behind.flags.at(-1)!.reason).toMatch(/but https:\/\/github\.com\/acme\/web\/pull\/7, the open pull request of the crew branch impl-branch-crew, is at another commit than the one just pushed: check it before you merge it$/);
   });
 
+  it('flags a merge of two names that are one to the disk on the builder with both and what works, not to merge it there', async () => {
+    const clash = ['zdocs', 'Zdocs/x'] as const;
+    const error = 'could not merge into its files: zdocs and Zdocs/x are the same name on this disk, so git can check out only one of them';
+    const board = crewBoard({ crewBranches: { merges: { 'ui-branch': [{ error, clash }] } } });
+    await toTheEnd(board);
+    expect(board.flags.at(-1)!.reason).toMatch(
+      /^The .* crew couldn't merge ui's branch: zdocs and Zdocs\/x are one name on this disk\. Don't merge it yourself, git would lose one: have its maker rename or remove one, commit, then hand off again$/,
+    );
+    // Its maker renames one and hands off: the merge is made this time.
+    await board.update('reviewer-1', { state: 'running', workFinishedAt: null });
+    board.tick();
+    await board.handOff('reviewer-1');
+    await board.review('reviewer-3', APPROVE);
+    expect(board.git.filter((each) => each === 'merge ui-branch')).toHaveLength(2);
+    expect(board.loop.list()[0]).toMatchObject({ stopped: 'ready-to-merge' });
+  });
+
+  it.each([
+    { what: 'whole when they fit', clash: ['packages/daemon/src/Note.ts', 'packages/daemon/src/note.ts'], named: /: packages\/daemon\/src\/Note\.ts and packages\/daemon\/src\/note\.ts are/ },
+    { what: 'by their end when that is where they differ', clash: [`packages/${'deep/'.repeat(40)}Note.ts`, `packages/${'deep/'.repeat(40)}note.ts`], named: /: …[a-z/]+\/deep\/Note\.ts and …[a-z/]+\/deep\/note\.ts are/ },
+    { what: 'from where they differ when that is far from their end', clash: [`packages/Src/${'deep/'.repeat(40)}a.ts`, `packages/src/${'deep/'.repeat(40)}a.ts`], named: /: …Src\/deep\/[a-z/]+… and …src\/deep\/[a-z/]+… are/ },
+  ])('names both files, and what to do, within the limit of a flag: $what', async ({ clash: [one = '', other = ''], named }) => {
+    const board = crewBoard({ crewBranches: { merges: { 'ui-branch': [{ error: `could not merge into its files: ${one} and ${other} are the same name`, clash: [one, other] }] } } });
+    await toTheEnd(board);
+    const { reason } = board.flags.at(-1)!;
+    expect(reason).toMatch(named);
+    expect(reason).toMatch(/then hand off again$/);
+    expect(reason.length).toBeLessThanOrEqual(MAX_FLAG_LENGTH);
+  });
+
+  it('warns first of a config that changed during such a merge, whole, and still says not to merge it there', async () => {
+    const error =
+      "the repo's own config came to set merge.unpicked.driver as the board went to merge, after its check, which names a program git may have run. Find what wrote it; a key of your own goes in your global ~/.gitconfig.";
+    const board = crewBoard({ crewBranches: { merges: { 'ui-branch': [{ error, clash: ['Note', 'note'], config: true }] } } });
+    await toTheEnd(board);
+    const shown = board.flags.at(-1)!.reason.slice(0, MAX_FLAG_LENGTH);
+    expect(shown).toContain("couldn't merge ui's branch (don't merge it yourself): the repo's own config came to set");
+    expect(shown).toContain(error);
+    expect(shown).not.toContain('merge it there yourself');
+  });
+
   it('sends on a maker’s hand-off the same as before once its merge failed, as the flag asks', async () => {
     const board = crewBoard({ crewBranches: { merges: { 'ui-branch': [{ error: 'index.lock exists' }] } } });
     await toTheEnd(board);

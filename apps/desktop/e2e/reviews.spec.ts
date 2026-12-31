@@ -78,16 +78,40 @@ test("a reviewer spawned from an implementer's tile leaves its doc and ends; the
     await viewer.getByTestId('review-round').first().click();
     await expect(viewer.getByTestId('review-verdict')).toContainText('Changes requested');
 
+    // Dragged to an edge it is beside the terminal, on the round being read and as far down it; and so on the other edge.
+    const panes = win.getByTestId('window-panes');
+    // The Review hides them while it is the row's.
+    const body = win.locator('[data-testid="window-panes"]:visible, [data-testid="session-window-cover"]');
+    const dragTo = async (x: number) => {
+      const [tab, over] = [(await win.getByRole('tab', { name: /^Review/ }).boundingBox())!, (await body.boundingBox())!];
+      await window.mouse.move(tab.x + 20, tab.y + tab.height / 2);
+      await window.mouse.down();
+      await window.mouse.move(over.x + over.width * x, over.y + over.height / 2, { steps: 16 });
+      await window.mouse.up();
+      await expect(panes).toHaveAttribute('data-panes', '2');
+      await expect(viewer).toHaveCount(1);
+      await expect(win.getByTestId('session-terminal')).toBeVisible();
+      await expect(viewer.getByTestId('review-verdict')).toContainText('Changes requested');
+    };
+    await dragTo(0.97);
+    const down = await viewer.getByTestId('review-doc').evaluate((doc) => {
+      doc.scrollTop = 40;
+      return doc.scrollTop;
+    });
+    await dragTo(0.03);
+    await expect.poll(() => viewer.getByTestId('review-doc').evaluate((doc) => doc.scrollTop)).toBe(down);
+
     // Dismissing an earlier round leaves the tab open on the latest.
     await viewer.getByRole('button', { name: 'Dismiss' }).click();
     await expect(viewer.getByRole('button', { name: 'Dismiss' })).toBeDisabled();
-    await expect(win.getByRole('tab', { name: 'Review · round 2' })).toHaveAttribute('aria-selected', 'true');
+    await expect(win.getByRole('tab', { name: /^Review/ })).toHaveAttribute('aria-selected', 'true');
 
     // Dismissed, the latest round's tab closes and its reviewer goes; its doc stays.
     await viewer.getByTestId('review-round').last().click();
     await viewer.getByRole('button', { name: 'Dismiss' }).click();
-    // Its tab goes from the row.
-    await expect(win.getByRole('tab', { name: /^Review · round/ })).toHaveCount(0);
+    // Its tab goes, with its side.
+    await expect(panes).toHaveAttribute('data-panes', '1');
+    await expect(win.getByRole('tab', { name: /^Review/ })).toHaveCount(0);
     await expect(reviewer).toHaveCount(0);
     expect((await rounds(window)).map((round) => [round.round, round.status, round.dismissedAt !== null])).toEqual([
       [1, 'ready', true],

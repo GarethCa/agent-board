@@ -74,8 +74,7 @@ function sidePanels(board: HTMLElement, edge: DOMRect): { left: number; right: n
 
 /**
  * `covered` with its corner chrome boxed together: one box from the furthest left piece's left and the highest one's top
- * to the view's lower right. Expanding a tile in place keeps clear of that box, as it did before the pieces were kept
- * apart: panning a big tile into the step between the minimap and the zoom bar would move it, for a few pixels of room.
+ * to the view's lower right. What `followExpanded` keeps a tile clear of first.
  */
 export function boxedCorner(covered: Covered): Covered {
   if (covered.corner.length === 0) return covered;
@@ -209,6 +208,18 @@ export function followView(tile: Rect, viewport: Viewport, view: { width: number
     if (best === undefined || next.zoom > best.zoom || (next.zoom === best.zoom && moved(next) < moved(best))) best = next;
   }
   return best === undefined ? undefined : whole(best);
+}
+
+/**
+ * Where the view goes to show a tile just expanded in place, as `followView` has it, with `covered` over the view. It
+ * keeps clear of the corner chrome as one box: panning a big tile into the step between the minimap and the zoom bar
+ * would move it, for a few pixels of room. Only when that would zoom the view out is the step used too, as a tile at its
+ * first size fits a default window nowhere else.
+ */
+export function followExpanded(tile: Rect, viewport: Viewport, view: { width: number; height: number; minZoom: number }, covered: Covered, top = 0): Viewport | undefined {
+  const boxed = followView(tile, viewport, view, clearRooms(view, boxedCorner(covered)), top);
+  if (boxed === undefined || boxed.zoom === viewport.zoom) return boxed;
+  return followView(tile, viewport, view, clearRooms(view, covered), top);
 }
 
 /**

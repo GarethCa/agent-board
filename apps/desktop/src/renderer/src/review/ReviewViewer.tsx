@@ -1,4 +1,4 @@
-import { useState } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { Check, ChevronDown, CircleAlert, CircleCheck, Columns2, FileCode, GitMerge, GitPullRequest, Play, Send } from 'lucide-react';
 import type { Agent, ReviewRound } from '@agent-board/daemon/protocol';
 import { mergeBlocked, openFindings, parseReviewDoc, SEVERITIES, startBlocked, type ReviewFinding } from '@agent-board/daemon/review-doc';
@@ -11,6 +11,7 @@ import { pullRequestSurfaceOf, reviewSurfaceOf } from '../session/tabs';
 import { useAction } from '../use-action';
 import { shortWhen } from '../when';
 import { SEVERITY_LABEL } from './blocks/review-words';
+import { holdReviewPlace, keepReviewPlace, reviewPlace } from './review-place';
 
 /** What a round's rail entry says it came to. */
 function outcome(round: ReviewRound): { label: string; tone: 'approve' | 'changes' | 'pending' | 'failed' } {
@@ -37,7 +38,13 @@ interface ReviewViewerProps {
  */
 export function ReviewViewer({ implementer, rounds, onDismissed }: ReviewViewerProps) {
   const latest = rounds.at(-1)!;
-  const [pickedId, setPickedId] = useState<string>();
+  // From where it was read last, in the row or a side it has just left.
+  const [pickedId, setPickedId] = useState(() => reviewPlace(implementer.sessionId, rounds.length).picked);
+  useEffect(() => holdReviewPlace(implementer.sessionId), [implementer.sessionId]);
+  const pick = (id: string) => {
+    setPickedId(id);
+    keepReviewPlace(implementer.sessionId, rounds.length, { picked: id });
+  };
   const round = rounds.find((known) => known.id === pickedId) ?? latest;
   const cap = useAction();
   return (
@@ -70,7 +77,7 @@ export function ReviewViewer({ implementer, rounds, onDismissed }: ReviewViewerP
               className="review-round"
               aria-current={known.id === round.id}
               data-testid="review-round"
-              onClick={() => setPickedId(known.id)}
+              onClick={() => pick(known.id)}
             >
               <b>Round {known.round}</b>
               <span className="review-round-verdict" data-tone={tone}>
@@ -84,13 +91,18 @@ export function ReviewViewer({ implementer, rounds, onDismissed }: ReviewViewerP
           );
         })}
       </nav>
-      <ReviewDoc round={round} />
+      <ReviewDoc key={round.id} implementer={implementer.sessionId} rounds={rounds.length} round={round} />
       <ReviewActions implementer={implementer} rounds={rounds} round={round} onDismissed={round.id === latest.id ? onDismissed : undefined} />
     </div>
   );
 }
 
-function ReviewDoc({ round }: { round: ReviewRound }) {
+function ReviewDoc({ implementer, rounds, round }: { implementer: string; rounds: number; round: ReviewRound }) {
+  const scroller = useRef<HTMLElement>(null);
+  useLayoutEffect(() => {
+    if (scroller.current) scroller.current.scrollTop = reviewPlace(implementer, rounds).down.get(round.id) ?? 0;
+    // Where it opens; it is the reader's from then on.
+  }, []);
   if (round.status === 'reviewing') {
     return (
       <article className="review-doc" aria-label={`Round ${round.round}`}>
@@ -109,7 +121,7 @@ function ReviewDoc({ round }: { round: ReviewRound }) {
   const open = openFindings(doc);
   const left = SEVERITIES.filter((severity) => open[severity] > 0).map((severity) => `${open[severity]} ${severity}`);
   return (
-    <article className="review-doc" aria-label={`Round ${round.round}`} data-testid="review-doc">
+    <article className="review-doc" aria-label={`Round ${round.round}`} data-testid="review-doc" ref={scroller} onScroll={(event) => keepReviewPlace(implementer, rounds, { round: round.id, down: event.currentTarget.scrollTop })}>
       {doc.title !== null && <h4>{doc.title}</h4>}
       <div className="review-meta">Round {round.round}</div>
       {doc.verdict !== null && (

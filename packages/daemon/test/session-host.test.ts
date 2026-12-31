@@ -169,6 +169,22 @@ describe('session host', () => {
   });
 });
 
+describe('a session finishing its exit', () => {
+  it('is told until its last screen is saved, and never for a live or an ended one', async () => {
+    const { sessions, session, fake } = host({ scrollbackDir: tempDataDir() });
+    fake.emit(session.id, 'no such model');
+    expect(sessions.ending(session.id)).toBeUndefined();
+
+    fake.exit(session.id, 1);
+    const ending = sessions.ending(session.id);
+    expect(ending).toBeInstanceOf(Promise);
+    await expect(ending).resolves.toMatchObject({ id: session.id, exitCode: 1 });
+    expect(sessions.savedScreen(session.id)?.data).toContain('no such model');
+    expect(sessions.ending(session.id)).toBeUndefined();
+    expect(fake.calls).toEqual([]);
+  });
+});
+
 describe('sessions stopped by a restart', () => {
   const stoppedByRestart = (db: DatabaseSync) =>
     (db.prepare('SELECT stopped_by_restart AS stopped FROM sessions ORDER BY rowid').all() as { stopped: number }[]).map((row) => row.stopped);

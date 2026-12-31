@@ -179,6 +179,19 @@ describe("a window's surfaces", () => {
     expect(surfaces.map((each) => each.surface)).toEqual([{ kind: 'own' }, { kind: 'shell', shellId: 'zsh' }, session('agent', 'agent-2'), session('shell', 'tile')]);
   });
 
+  it("has an agent's chat and terminal as two tabs while they are in two sides, named after it beside another agent", () => {
+    const named = { ...targets, agents: [{ ...agent, name: 'Fern' } as Agent, ...targets.agents.filter((each) => each.sessionId !== agent.sessionId)] };
+    const half: Surface = { kind: 'own-view', view: 'terminal' };
+    const labels = (shown: Surface[]) => windowSurfaces(byAgent, [], shown, named).map((each) => [each.key, each.label, each.kind]);
+    expect(labels([half])).toEqual([['own', 'Chat', 'tab'], ['own-view', 'Terminal', 'own-view']]);
+    expect(labels([half, session('agent', 'agent-2')]).slice(0, 2)).toEqual([['own', 'Fern chat', 'tab'], ['own-view', 'Fern terminal', 'own-view']]);
+  });
+
+  it("has no such tab in a shell tile's window", () => {
+    const tile = shell('tile', pane('p1'), { owner: null });
+    expect(windowSurfaces({ kind: 'shell', shell: tile }, [tile], [{ kind: 'own-view', view: 'chat' }], targets).map((each) => each.key)).not.toContain('own-view');
+  });
+
   it('shows the pull requests its layout holds, each as PR and its number', () => {
     const pr: Surface = { kind: 'pr', repo: 'acme/app', number: 41 };
     const surfaces = windowSurfaces(byAgent, [], [pr, session('agent', 'agent-2')], targets);

@@ -2,7 +2,7 @@ import { Section, Segmented, Switch } from '../ui';
 import { useMenuSectionOpen } from './board-menu-fold';
 import { CharacterMotionControl, CharacterStyleChoices } from './CharactersSetting';
 import { MODE_OPTIONS, useAppearance } from './appearance-mode';
-import { useUsageOnBoard } from './usage-on-board';
+import { setPart, usePart } from '../board/board-parts';
 
 /** A change that failed leaves the control as the setting still is; the board menu has no place to say so, so the console does. */
 const report = (action: string) => (error: unknown) => console.error(`Could not ${action}`, error);
@@ -13,7 +13,7 @@ const report = (action: string) => (error: unknown) => console.error(`Could not 
  */
 export function QuickSettings() {
   const { appearance, pick } = useAppearance(report);
-  const [usageOnBoard, setUsageOnBoard] = useUsageOnBoard();
+  const usageOnBoard = usePart('usage');
   const [open, setOpen] = useMenuSectionOpen('quick-settings');
 
   return (
@@ -34,7 +34,7 @@ export function QuickSettings() {
           <CharacterStyleChoices />
           <CharacterMotionControl />
         </div>
-        <Switch label="Show usage on the board" checked={usageOnBoard} onChange={(event) => setUsageOnBoard(event.target.checked)} />
+        <Switch label="Show usage on the board" checked={usageOnBoard} onChange={(event) => setPart('usage', event.target.checked)} />
       </div>
     </Section>
   );

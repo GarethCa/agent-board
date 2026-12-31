@@ -1,4 +1,4 @@
-import type { ReactNode } from 'react';
+import type { DragEvent, ReactNode } from 'react';
 import { cx } from './cx';
 import { Tooltip } from './Tooltip';
 
@@ -10,6 +10,8 @@ export interface SegmentedOption<T extends string> {
   tooltip?: ReactNode;
   /** Holds it in a pointer or focus state, for the component gallery. */
   preview?: 'hover' | 'focus';
+  /** What dragging it does, for one that can be dragged somewhere: hears its drag start and end. */
+  drag?: { start(event: DragEvent): void; end(event: DragEvent): void } | undefined;
 }
 
 interface SegmentedProps<T extends string> {
@@ -38,6 +40,9 @@ export function Segmented<T extends string>({ options, value, onChange, classNam
             disabled={disabled}
             aria-pressed={option.id === value}
             data-preview={option.preview}
+            draggable={option.drag !== undefined}
+            onDragStart={option.drag?.start}
+            onDragEnd={option.drag?.end}
             onClick={() => option.id !== value && onChange(option.id)}
           >
             {option.icon}

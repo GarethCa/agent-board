@@ -2,7 +2,7 @@
 // and the tethers that join it to the agent it messages, or to the fresh agent its run started.
 import type { Edge, Node } from '@xyflow/react';
 import { cronWords, looksStuck, parseCron, skipsWords } from '@agent-board/daemon/cron';
-import { CLOCK_ACTIONS, CLOCK_RESULTS, HARNESSES, isDay, type ClockData, type ClockOffUntil, type ClockRun, type ClockStatus } from '@agent-board/daemon/protocol';
+import { CLOCK_ACTIONS, CLOCK_RESULTS, HARNESSES, isDay, type Agent, type ClockData, type ClockOffUntil, type ClockRun, type ClockStatus } from '@agent-board/daemon/protocol';
 import { isItemNode, type ItemNodeType } from './items/items';
 import { TETHER_EDGE_TYPE } from './items/agent-note-tethers';
 import { dayHasCome, dayLabel, whenLabel } from './schedule';
@@ -13,6 +13,18 @@ const STRIP_RUNS = 10;
 const HOUR_MS = 60 * 60_000;
 const DAY_MS = 24 * HOUR_MS;
 const CLOCK_TETHER_PREFIX = 'clock-tether:';
+
+/**
+ * What the clock editor edits: a clock on the board, or a new one for an agent, made beside its tile when saved, with
+ * the task typed for that agent, or null for none.
+ */
+export type ClockEditing = { clockId: string; data: Record<string, unknown> } | { agent: Agent; typedTask: string | null };
+
+/** The data the clock editor opens on. A new clock messages its agent, with the task typed for it: never an issue's words. */
+export function editedClock(editing: ClockEditing): ClockData {
+  if ('clockId' in editing) return clockData(editing.data);
+  return { ...clockData({}), agent: editing.agent.sessionId, prompt: editing.typedTask ?? '' };
+}
 
 /** A clock's data, with a new clock's defaults for anything missing or of the wrong type. */
 export function clockData(data: Record<string, unknown>): ClockData {

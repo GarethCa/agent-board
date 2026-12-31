@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { appendFileSync, existsSync, mkdirSync, readdirSync, readFileSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { basename, dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, vi } from 'vitest';
@@ -220,6 +220,32 @@ describe('Claude agents', () => {
     expect((await client.call('agent.typeFirstPrompt', { sessionId: agent.sessionId })).untypedPrompt).toBeNull();
     await recorder.waitForText(agent.sessionId, '> Tidy the docs');
     await expect(client.call('agent.typeFirstPrompt', { sessionId: agent.sessionId })).rejects.toThrow('has no first prompt waiting to be typed');
+  });
+
+  it('types a command at a clear prompt without Enter, and nothing after words the user typed there', async () => {
+    const { client, recorder } = await agentDaemon('output');
+    const zone = await addZone(client, tempRepo());
+    const { sessionId } = await spawnAttached(client, zone.id);
+    await recorder.waitForAgent(sessionId, (a) => a.state === 'idle');
+    const type = (command: string) => client.call('agent.typeCommand', { sessionId, command });
+
+    await client.call('session.write', { sessionId, data: 'fix the' });
+    expect(await type('/config')).toBe(false);
+    await client.call('session.write', { sessionId, data: '\x15' });
+    expect(await type('/config')).toBe(true);
+    // The command is a line of the user's now: a second is not typed after it.
+    expect(await type('/usage')).toBe(false);
+    for (const command of ['config', '/', '/config\r', '/config now']) await expect(type(command)).rejects.toThrow('command must be');
+    expect(recorder.events.some(isHook(sessionId, 'UserPromptSubmit'))).toBe(false);
+  });
+
+  it('types a command at an agent in the middle of a turn', async () => {
+    const { client, recorder } = await agentDaemon('output', { hangTool: true });
+    const zone = await addZone(client, tempRepo());
+    const { sessionId } = await spawnAttached(client, zone.id, 'Tidy the docs');
+    await untilState(recorder, sessionId, 'running');
+    expect(await client.call('agent.typeCommand', { sessionId, command: '/config' })).toBe(true);
+    await recorder.waitForText(sessionId, '/config');
   });
 
   it('says the board hears nothing from an agent given up on as starting with no hook, until its first hook', async () => {
@@ -782,6 +808,48 @@ describe('Claude agents', () => {
       `is waiting on a question or dialog of its own, "${notice}": answer it in its terminal`,
     );
     expect(recorder.screenText(agent.sessionId)).not.toContain('Also lint');
+  });
+
+  describe('stopped mid-turn on an ask dismissed in its terminal, which no hook tells of', () => {
+    it("moves to idle from Claude's ask to use the computer at its idle prompt, and takes a message", async () => {
+      const { client, recorder } = await agentDaemon('computer-use');
+      const zone = await addZone(client, tempRepo());
+      const agent = await spawnAttached(client, zone.id, 'Check the window');
+      await untilState(recorder, agent.sessionId, 'needs-permission');
+      // The fake takes Ctrl-C at its dialog as Claude takes Esc there.
+      await client.call('session.write', { sessionId: agent.sessionId, data: '\x03' });
+      await untilState(recorder, agent.sessionId, 'idle');
+      await client.call('agent.answer', { sessionId: agent.sessionId, text: 'Check it again' });
+      await recorder.waitForAgent(agent.sessionId, (a) => a.lastMessage === 'Done: Check it again.');
+    });
+
+    it("moves to idle from Claude's ask to use the computer with its idle prompt lost too, once it is quiet for long enough", async () => {
+      const clock = createFakeClock(new Date());
+      const { client, recorder } = await agentDaemon('computer-use', { clock, idleNotifyMs: 600_000 });
+      const zone = await addZone(client, tempRepo());
+      const agent = await spawnAttached(client, zone.id, 'Check the window');
+      await untilState(recorder, agent.sessionId, 'needs-permission');
+      await client.call('session.write', { sessionId: agent.sessionId, data: '\x03' });
+      await recorder.waitForText(agent.sessionId, 'Interrupted');
+      clock.advance(QUIET_TURN_MS);
+      await untilState(recorder, agent.sessionId, 'idle');
+    });
+
+    it('moves to idle from a question, which holds merged work out of Done no longer', async () => {
+      const clock = createFakeClock(new Date());
+      // Its Stop lost, word that it needs input comes in what the daemon takes for its turn.
+      const { client, recorder } = await agentDaemon('output', { clock, idleNotifyMs: 600_000, loseStopHooks: 1, idleNeedsInputMs: 100 });
+      const zone = await addZone(client, tempRepo());
+      const agent = await spawnAttached(client, zone.id, 'Tidy the docs');
+      await recorder.waitForAgent(agent.sessionId, (a) => a.state === 'waiting' && a.askingMidTurn === true);
+      const path = String((await untilHook(recorder, agent.sessionId, 'SessionStart')).payload.transcript_path);
+      await vi.waitFor(async () => expect(turnEndedInTranscript(await readTranscriptTail(path))).toBe(true), { timeout: 10_000 });
+      const interruption = { type: 'user', message: { role: 'user', content: [{ type: 'text', text: '[Request interrupted by user]' }] } };
+      appendFileSync(path, `${JSON.stringify(interruption)}\n`);
+      clock.advance(QUIET_TURN_MS);
+      const idle = await recorder.waitForAgent(agent.sessionId, (a) => a.state === 'idle');
+      expect(idle.askingMidTurn).toBeUndefined();
+    });
   });
 
   describe('whose Stop was lost', () => {
@@ -3175,6 +3243,30 @@ describe.each<Harness>(['claude', 'codex'])('the session window controls, for a 
     const after = recorder.events.length;
     await client.call('agent.answer', { sessionId: agent.sessionId, text: 'carry on' });
     await untilState(recorder, agent.sessionId, 'thinking', after);
+  }, 15_000);
+
+  it.runIf(harness === 'claude')("leaves a running workflow's subagents running past an interrupt, until the workflow ends", async () => {
+    const { client, recorder, home } = await agentDaemon('output', { stepDelayMs: 300 });
+    const told = join(home, 'hook-address');
+    mkdirSync(join(home, '.claude'), { recursive: true });
+    const tell = `printf '%s\\n%s' "$${HOOK_URL_ENV}" "$${HOOK_TOKEN_ENV}" > '${told}'`;
+    writeFileSync(join(home, '.claude', 'settings.json'), JSON.stringify({ hooks: { UserPromptSubmit: [{ hooks: [{ type: 'command', command: tell }] }] } }));
+    const zone = await addZone(client, tempRepo());
+    const agent = await spawnAttached(client, zone.id, 'Run the tests', harness);
+    await untilState(recorder, agent.sessionId, 'thinking');
+    await expect.poll(() => (existsSync(told) ? readFileSync(told, 'utf8').split('\n').length : 0)).toBe(2);
+    const [url, token] = readFileSync(told, 'utf8').split('\n') as [string, string];
+    const post = (event: string, fields: object) =>
+      fetch(url, { method: 'POST', headers: { authorization: `Bearer ${token}`, 'content-type': 'application/json' }, body: JSON.stringify({ hook_event_name: event, ...fields }) });
+    const launched = { status: 'async_launched', taskType: 'local_workflow', taskId: 'w1', runId: 'wf_1a2b-c', workflowName: 'Sweep' };
+    await post('PostToolUse', { tool_name: 'Workflow', tool_use_id: 't1', tool_response: launched });
+    await post('SubagentStart', { agent_id: 'a1', agent_type: 'workflow-subagent' });
+    await post('SubagentStart', { agent_id: 'a2', agent_type: 'Explore' });
+
+    const { subagents } = await client.call('agent.interrupt', { sessionId: agent.sessionId });
+    expect(subagents.map(({ id, state, stopped }) => [id, state, stopped])).toEqual([['a1', 'running', undefined], ['a2', 'done', true]]);
+    await post('PostToolUse', { tool_name: 'TaskStop', tool_input: { task_id: 'w1' } });
+    await expect.poll(async () => (await client.call('agent.list'))[0]!.subagents[0]).toMatchObject({ id: 'a1', state: 'done', stopped: true });
   }, 15_000);
 
   it('interrupts a turn waiting on a permission prompt, releasing its held hook', async () => {

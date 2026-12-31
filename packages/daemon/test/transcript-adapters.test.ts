@@ -54,6 +54,40 @@ describe('the Claude adapter', () => {
     });
   });
 
+  describe('a command the user sent', () => {
+    const line = (content: unknown, more: object = {}) => JSON.stringify({ type: 'user', version: '2.1.347', message: { role: 'user', content }, ...more });
+    const skill = (name: string, args?: string) =>
+      `<command-message>${name}</command-message>\n<command-name>/${name}</command-name>${args === undefined ? '' : `\n<command-args>${args}</command-args>`}`;
+    const session = (name: string, args = '') =>
+      `<command-name>/${name}</command-name>\n            <command-message>${name}</command-message>\n            <command-args>${args}</command-args>`;
+
+    test("shows a skill as it was typed, saying how much of it is its name, and none of the skill's own text", () => {
+      const body = line([{ type: 'text', text: 'Base directory for this skill: /tmp/x' }], { isMeta: true });
+      expect(parse('claude', [line(skill('tidy-branch', 'since main,\nand keep <b>tags</b>')), body]).entries).toEqual([
+        { kind: 'user', text: '/tidy-branch since main,\nand keep <b>tags</b>', skill: 12 },
+      ]);
+      expect(parse('claude', [line([{ type: 'text', text: skill('kit:check', '') }])]).entries).toEqual([{ kind: 'user', text: '/kit:check', skill: 10 }]);
+      expect(parse('claude', [line(skill('tidy-branch'))]).entries).toEqual([{ kind: 'user', text: '/tidy-branch', skill: 12 }]);
+    });
+
+    test("keeps the session's own commands hidden, with their output, and a block that only looks like a skill", () => {
+      const output = line('<local-command-stdout>Compacted</local-command-stdout>');
+      expect(parse('claude', [line(session('compact')), output, line(session('model', 'opus')), output]).entries).toEqual([]);
+      expect(parse('claude', [line('<command-message>tidy-branch</command-message> and no name')]).entries).toEqual([]);
+    });
+
+    test('is a prompt taken as it was typed, so one typed before a restart is known again', () => {
+      expect(promptsIn('claude', line(skill('tidy-branch', 'since main')))).toEqual(['/tidy-branch since main']);
+      expect(promptsIn('claude', line([{ type: 'text', text: session('compact') }]))).toEqual(['/compact']);
+    });
+
+    test("is a prompt taken with its plugin's name and without, for a plugin's skill only", () => {
+      expect(promptsIn('claude', line(skill('kit:check', 'the page: all of it')))).toEqual(['/kit:check the page: all of it', '/check the page: all of it']);
+      expect(promptsIn('claude', line(skill('check', 'kit:page')))).toEqual(['/check kit:page']);
+      expect(promptsIn('claude', line('/kit:check is a skill'))).toEqual(['/kit:check is a skill']);
+    });
+  });
+
   test('reads the conversation from a recorded transcript, leaving out what the TUI hides', () => {
     const { entries, unsupported } = parse('claude', claude);
     expect(unsupported).toBeUndefined();

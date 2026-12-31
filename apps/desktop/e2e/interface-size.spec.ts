@@ -93,6 +93,50 @@ test('draws every window at the size picked, at once and after a relaunch, and n
   }
 });
 
+test("⌘+, ⌘− and ⌘0 step it on the board, in a popped-out window and in Settings, and size a terminal's text with the focus in it", async () => {
+  const isMac = process.platform === 'darwin';
+  const [larger, smaller, reset] = isMac ? ['Meta+Equal', 'Meta+Minus', 'Meta+Digit0'] : ['Control+Shift+Equal', 'Control+Shift+Minus', 'Control+Shift+Digit0'];
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, SHELL_ENV);
+  try {
+    const zoom = async (page: Page) => (await osWindow(app, page)).zoom;
+    await newShell(window);
+    const opening = app.waitForEvent('window');
+    await clickPopOut(sessionWindow(window));
+    const popped = await opening;
+    const terminal = popped.getByTestId('session-terminal').first();
+    await terminal.click();
+    await expect(terminal.locator('.xterm-helper-textarea')).toBeFocused();
+    const rowHeight = () => terminal.locator('.xterm-rows > div').first().evaluate((row) => (row as HTMLElement).offsetHeight);
+    await expect.poll(rowHeight).toBeGreaterThan(0);
+    const before = await rowHeight();
+    await popped.keyboard.press(larger!);
+    await popped.keyboard.press(larger!);
+    await expect.poll(rowHeight).toBeGreaterThan(before);
+    expect(await zoom(popped)).toBe(1);
+
+    await terminal.locator('.xterm-helper-textarea').evaluate((element) => (element as HTMLElement).blur());
+    await popped.keyboard.press(larger!);
+    await expect.poll(() => zoom(popped)).toBe(1.25);
+    await expect.poll(() => zoom(window)).toBe(1.25);
+
+    await window.evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+    await window.keyboard.press(larger!);
+    await expect.poll(() => zoom(window)).toBe(1.5);
+
+    const settings = await openSettings(window, 'general.appearance');
+    await expect(sizeButton(settings, 150)).toHaveAttribute('aria-pressed', 'true');
+    await settings.keyboard.press(smaller!);
+    await expect(sizeButton(settings, 125)).toHaveAttribute('aria-pressed', 'true');
+    await settings.keyboard.press(reset!);
+    await expect(sizeButton(settings, 100)).toHaveAttribute('aria-pressed', 'true');
+    await expect.poll(() => zoom(popped)).toBe(1);
+  } finally {
+    await app.close().catch(() => {});
+    await removeDataDir(dataDir);
+  }
+});
+
 test('at another size, a web tab stays over its area with its page at 100%, and Ask Claude draws the box it is given', async () => {
   const server = await serveWebPages();
   const dataDir = tempDataDir();

@@ -1,6 +1,7 @@
 import { getViewportForBounds, type Rect, type Viewport } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
-import { boxedCorner, clearRooms, coveredView, FIT_MARGIN, fitBelowChrome, fitPadding, fitView, followView, topChrome, UNCOVERED } from './view-follow';
+import { EXPANDED_SIZE } from './expanded';
+import { boxedCorner, clearRooms, coveredView, FIT_MARGIN, fitBelowChrome, fitPadding, fitView, followExpanded, followView, topChrome, UNCOVERED } from './view-follow';
 
 // A 1280 × 800 board at zoom 1, the board's origin at the view's top left.
 const view = { width: 1280, height: 800, minZoom: 0.1 };
@@ -131,6 +132,51 @@ describe('followView: where the view goes to show a tile just opened in place', 
     expect(tile.x * next.zoom + next.x).toBeGreaterThanOrEqual(0);
     expect((tile.x + tile.width) * next.zoom + next.x).toBeLessThanOrEqual(view.width);
     expect((tile.y + tile.height) * next.zoom + next.y).toBeLessThanOrEqual(view.height);
+  });
+});
+
+describe('followExpanded: where the view goes to show a tile expanded in place', () => {
+  // As the app draws them in a window of the default size, with the minimap on.
+  const covered = { ...UNCOVERED, corner: [{ x: 1080, y: 618, width: 200, height: 182 }, { x: 1017, y: 747, width: 263, height: 53 }] };
+  const toolbar = 56;
+
+  it.each([
+    { x: 300, y: 180 },
+    { x: 900, y: 500 },
+    { x: -600, y: -400 },
+  ])('opens a tile at its first size in a default window with no zoom out, from $x, $y', (from) => {
+    const tile = { ...from, ...EXPANDED_SIZE };
+    const next = followExpanded(tile, atOrigin, view, covered, toolbar)!;
+    expect(next.zoom).toBe(1);
+    // Left of the minimap, above the zoom bar and below the toolbar.
+    expect(tile.x + next.x).toBeGreaterThanOrEqual(0);
+    expect(tile.x + next.x + tile.width).toBeLessThanOrEqual(1080);
+    expect(tile.y + next.y).toBeGreaterThanOrEqual(toolbar);
+    expect(tile.y + next.y + tile.height).toBeLessThanOrEqual(747);
+  });
+
+  it('keeps a tile that fits beside the zoom bar clear of all the corner, as one box', () => {
+    const tile = { x: 300, y: 180, width: 960, height: 600 };
+    const next = followExpanded(tile, atOrigin, view, covered, toolbar)!;
+    expect(next).toEqual(followView(tile, atOrigin, view, clearRooms(view, boxedCorner(covered)), toolbar));
+    expect(next.zoom).toBe(1);
+    expect(tile.x + next.x + tile.width).toBeLessThanOrEqual(1017);
+  });
+
+  it('leaves a tile that is in the step between the minimap and the zoom bar already', () => {
+    expect(followExpanded({ x: 30, y: 100, ...EXPANDED_SIZE }, atOrigin, view, covered, toolbar)).toBeUndefined();
+  });
+
+  it('zooms out in a window with no room for the tile anywhere', () => {
+    const small = { width: 900, height: 600, minZoom: 0.1 };
+    const chrome = { ...UNCOVERED, corner: [{ x: 700, y: 418, width: 200, height: 182 }, { x: 637, y: 547, width: 263, height: 53 }] };
+    const tile = { x: 300, y: 180, ...EXPANDED_SIZE };
+    const next = followExpanded(tile, atOrigin, small, chrome, toolbar)!;
+    expect(next.zoom).toBeLessThan(1);
+    expect(tile.x * next.zoom + next.x).toBeGreaterThanOrEqual(0);
+    expect((tile.x + tile.width) * next.zoom + next.x).toBeLessThanOrEqual(small.width);
+    expect(tile.y * next.zoom + next.y).toBeGreaterThanOrEqual(toolbar);
+    expect((tile.y + tile.height) * next.zoom + next.y).toBeLessThanOrEqual(547);
   });
 });
 

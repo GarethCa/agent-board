@@ -9,6 +9,7 @@ import type { Agent, AgentState, PermissionPrompt } from '../src/protocol.ts';
 import type { RunStart } from '../src/schedules.ts';
 import { createReviewPageStore, reviewFor } from '../src/review-page.ts';
 import { createReviewPresses, pressSender } from '../src/review-presses.ts';
+import { promptsIn } from '../src/transcript-adapters.ts';
 import { createFakeClock } from './fake-clock.ts';
 
 interface Row extends DeliveryRow {
@@ -1535,19 +1536,19 @@ describe('messages waiting for a turn to end', () => {
     expect(store.all()).toEqual([]);
   });
 
-  /** A daemon whose 'First' was typed and its Enter pressed as it shut down, before the turn it started was seen. */
-  const shutDownMidSend = async () => {
+  /** A daemon whose `text` was typed and its Enter pressed as it shut down, before the turn it started was seen. */
+  const shutDownMidSend = async (text = 'First') => {
     const store = memoryStore();
     const first = setup([row('a')], undefined, store);
     const heard: string[] = [];
-    first.deliveries.queueAfterTurn('a', { ...waiting('First', heard), from: 'lead' });
+    first.deliveries.queueAfterTurn('a', { ...waiting(text, heard), from: 'lead' });
     first.deliveries.queueAfterTurn('a', waiting('Second', heard));
     first.deliveries.deliverAfterTurn('a');
     await flush();
     first.deliveries.outputSeen('a');
     await first.advance(150);
     expect(first.writes).toEqual([
-      ['a', 'First'],
+      ['a', text],
       ['a', '\r'],
     ]);
     first.deliveries.ended('a', true);
@@ -1555,13 +1556,27 @@ describe('messages waiting for a turn to end', () => {
     await first.advance(10_000);
     expect(first.undelivered).toEqual([]);
     // Both stay in the outbox, the one typed marked so, and each is told it is kept.
-    expect(heard.slice(0, 3)).toEqual(['First: typing', 'First: still waiting', 'Second: still waiting']);
+    expect(heard.slice(0, 3)).toEqual([`${text}: typing`, `${text}: still waiting`, 'Second: still waiting']);
     expect(store.all().map(({ text, typed }) => ({ text, typed }))).toEqual([
-      { text: 'First', typed: { path: '/transcript.jsonl', at: 0 } },
+      { text, typed: { path: '/transcript.jsonl', at: 0 } },
       { text: 'Second', typed: undefined },
     ]);
     return store;
   };
+
+  it("delivers a plugin's skill typed without its plugin's name before a restart, without typing it again", async () => {
+    const store = await shutDownMidSend('/check the page');
+    const again = setup([row('a')], undefined, store);
+    const content = '<command-message>kit:check</command-message>\n<command-name>/kit:check</command-name>\n<command-args>the page</command-args>';
+    again.transcript.push(...promptsIn('claude', JSON.stringify({ type: 'user', message: { role: 'user', content } })));
+    again.deliveries.deliverAfterTurn('a');
+    await again.land('a');
+    expect(again.writes).toEqual([
+      ['a', 'Second'],
+      ['a', '\r'],
+    ]);
+    expect(store.all()).toEqual([]);
+  });
 
   it('delivers one typed as the daemon was killed mid-send without typing it again, once its transcript shows it taken up', async () => {
     const store = await shutDownMidSend();

@@ -6,6 +6,7 @@ import { permissionPrompt, planPending, questionPrompt, type Agent, type Undeliv
 import { stepsWaitLine, toolSummary, WAITS_IN_NEEDS_YOU, waitsOnBoard } from '../../../shared/needs-you';
 import { Button, IconButton, usePendingAction, type IconButtonProps, type MenuEntry } from '../ui';
 import { cx } from '../ui/cx';
+import { usePart } from './board-parts';
 import { MoreMenu } from './MoreMenu';
 import { askTitle, tileDialogOf } from './quick-ask';
 import { twoStep, TWO_STEP_MS, type TwoStep, type TwoStepEvent } from './two-step';
@@ -19,9 +20,10 @@ export function MutedBell() {
   );
 }
 
-/** The Captain's badge on its tile's top edge, in every design: nothing on any other agent's. */
+/** The Captain's badge on its tile's top edge, in every design: nothing on any other agent's, or with the Captain turned off. */
 export function CaptainBadge({ agent }: { agent: Pick<Agent, 'master'> }) {
-  if (!agent.master) return null;
+  const shown = usePart('captain');
+  if (!agent.master || !shown) return null;
   return (
     <span className="hybrid-tile-master-badge" data-testid="master-badge">
       CAPTAIN

@@ -2,7 +2,7 @@ import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
 import { basename, isAbsolute, join, relative } from 'node:path';
-import { issuePrompt, shortIssueId, TRACKER_PROVIDERS } from '@agent-board/tracker';
+import { shortIssueId, TRACKER_PROVIDERS, type TrackerIssue } from '@agent-board/tracker';
 import type { AgentRecordStore } from './agent-records.ts';
 import { createAgentStarts, type AgentStarts, type NewStart, type StartProgress } from './agent-starts.ts';
 import type { FolderPlace, SpawnUsed, AgentHost, AgentHostOptions, AgentRow, BranchReviewRow, ZoneRow } from './agent-types.ts';
@@ -44,11 +44,12 @@ import {
   type SpawnAgentParams,
   type TerminalSize,
 } from './protocol.ts';
+import { issuePrompt, issueThenTask, storedPrompt, typedIssuePrompt } from './issue-prompt.ts';
 import { BRANCH_CONFIG, projectConfigPaths } from './project-config.ts';
 import { folderPath, issueZoneOf, type IssueKeyTracker } from './repo-zone.ts';
 import { checkNamedTemplate, fillTemplate, roleChoice, type TemplateValues } from './role-templates.ts';
 import { RpcMethodError } from './rpc.ts';
-import { ownLeadingMark } from './sender-marker.ts';
+import { ownLeadingMark, startsAsCommand } from './sender-marker.ts';
 import { sessionEnv, type SessionHost } from './sessions.ts';
 import { shellQuote } from './shell-words.ts';
 import { promptLine } from './terminal-input.ts';
@@ -93,9 +94,18 @@ const ticketLabel = (issue: string): string => {
   return key === null ? typed.replace(/^https?:\/\//i, '') : key[1]!.toUpperCase();
 };
 
-/** An issue no linked tracker could read, handed to the agent as typed for it to look up with its own tools. */
-const typedIssuePrompt = (issue: string): string =>
-  `Your ticket is ${promptLine(issue)}. The board has no linked tracker that can read it: look it up with your own tools (a Linear or GitHub MCP server, or \`gh\`) before you start.`;
+/** What a tile says of the work on an issue: its description, else its ID, title and link. */
+export const issueWords = (issue: TrackerIssue): string => issue.description.trim() || `${issue.id}: ${issue.title}\n${issue.url}`;
+
+/** The issue the agent is linked to now, if any. */
+const rowIssue = (row: AgentRow): Pick<LinkedIssue, 'provider' | 'id'> | null =>
+  row.issue_provider !== null && row.issue_id !== null ? { provider: row.issue_provider, id: row.issue_id } : null;
+
+/** Whether an agent has the issue it was started with, or still none; and, where its task is its issue's words, those same words. */
+const sameIssue = (started: AgentRow, now: AgentRow): boolean =>
+  started.issue_provider === now.issue_provider &&
+  started.issue_id === now.issue_id &&
+  (now.issue_words !== 1 || (started.issue_title === now.issue_title && started.description === now.description));
 
 /** Where a new agent's issue is read from: a zone's tracker, by the zone's id, or the tracker its key names. */
 type IssueSource = string | IssueKeyTracker;
@@ -325,8 +335,12 @@ export function createAgentSpawns(
   launch(spec: LaunchSpec): boolean;
   /** The agents being started, before they are agents. */
   pending: Pick<AgentStarts, 'has' | 'retry' | 'update' | 'dismiss' | 'dismissIn'>;
-  /** The first message the agent was started with, if any, while it is on the board. */
-  firstMessage(sessionId: string): string | undefined;
+  /**
+   * The first message for the agent's start to be tried again with, while it is on the board: the very one it was started
+   * with, or, its issue changed since, the same but for its task, made again for the issue it has now. Undefined when it
+   * had none, or another daemon started it.
+   */
+  firstMessage(row: AgentRow): string | undefined;
   /**
    * The template of `choice`, a role for the running agent, filled in for it as its start would have filled it (its
    * issue, branch, worktree and the review it does), trimmed: empty when its role has no template. A reviewer's round
@@ -344,10 +358,10 @@ export function createAgentSpawns(
   const boardPath = boardDefaultPath(db);
   const insertRow = db.prepare(
     `INSERT INTO agents (session_id, zone_id, repo_root, codex_bypass_hook_trust, model, effort, role, role_name, name, description,
-       branch, worktree, state, issue_provider, issue_id, issue_title, issue_url, x, y, z, review_of, base_commit,
+       branch, worktree, state, issue_provider, issue_id, issue_title, issue_url, issue_words, x, y, z, review_of, base_commit,
        owns_worktree, harness_session_id, spawned_by, reviews_branch, reviews_head, board_id)
      VALUES (:sessionId, :zoneId, :repoRoot, :bypassHookTrust, :model, :effort, :role, :roleName, :name, :description,
-       :branch, :worktree, 'idle', :issueProvider, :issueId, :issueTitle, :issueUrl, :x, :y, :z, :reviewOf, :baseCommit,
+       :branch, :worktree, 'idle', :issueProvider, :issueId, :issueTitle, :issueUrl, :issueWords, :x, :y, :z, :reviewOf, :baseCommit,
        :ownsWorktree, :harnessSessionId, :spawnedBy, :reviewsBranch, :reviewsHead, :boardId)`,
   );
   /** Adds a started agent's row, idle until its SessionStart hook says it runs. */
@@ -370,6 +384,7 @@ export function createAgentSpawns(
       issueId,
       issueTitle,
       issueUrl,
+      issueWords: agent.issueWords === true ? 1 : 0,
       x: agent.position?.x ?? null,
       y: agent.position?.y ?? null,
       z: agent.position?.z ?? null,
@@ -643,7 +658,7 @@ export function createAgentSpawns(
     const own = agent.sessionId === undefined ? -1 : all.findLastIndex((review) => review.session_id === agent.sessionId);
     const earlier = own === -1 ? all : all.slice(0, own);
     const previous = earlier.at(-1);
-    const implementerIssue = implementer?.issue_provider != null && implementer.issue_id !== null ? { provider: implementer.issue_provider, id: implementer.issue_id } : null;
+    const implementerIssue = implementer === undefined ? null : rowIssue(implementer);
     const issue = agent.issue ?? implementerIssue;
     return {
       // With no issue, "none": never its branch, which reads as an issue it isn't.
@@ -698,8 +713,8 @@ export function createAgentSpawns(
 
   const starts = createAgentStarts(options.broadcast);
 
-  /** The first message each agent was started with, for a retry of a start whose harness exited before its first hook. */
-  const firstMessages = new Map<string, string>();
+  /** Each agent's first message as its row now has it, for a retry of a start whose harness exited before its first hook. */
+  const firstMessages = new Map<string, (row: AgentRow) => string>();
   /** Whether each Claude agent's latest session got our `FORCE_HYPERLINK=1` (`DaemonSettings.clickableLinks`), by session id. */
   const hyperlinked = new Map<string, boolean>();
 
@@ -1060,18 +1075,19 @@ export function createAgentSpawns(
       progress.step('launch', 'now');
       // The tile shows the issue already: describe the work by the typed task, else the issue's own description.
       const description =
-        prompt.trim() || fromIssue?.issue.description.trim() || task || (reviews === null ? '' : `Reviews ${reviews.branch}`);
+        prompt.trim() || (fromIssue && issueWords(fromIssue.issue)) || task || (reviews === null ? '' : `Reviews ${reviews.branch}`);
       // A role's template comes first, filled in for this agent; then the issue, then what was typed.
       const templateZone = zoneId ?? repoZoneFor(null, repoRoot)?.id ?? null;
-      const template =
-        choice === null || params.noTemplate === true
-          ? ''
-          : fillTemplate(
-              params.template ?? options.roleTemplates.body(templateZone, repoRoot, choice),
-              crewValues(templateValues({ repoRoot, branch, worktree, reviews, issue: fromIssue?.issue ?? null }), used?.crewReview),
-            ).trim();
-      // A named role's template may be an orchestrator's: checked as its text, filled in, whoever starts the agent.
-      if (choice?.name != null) checkNamedTemplate(choice.name, template);
+      const templateBody = choice === null || params.noTemplate === true ? '' : (params.template ?? options.roleTemplates.body(templateZone, repoRoot, choice));
+      const valuesFor = (issue: Pick<LinkedIssue, 'provider' | 'id'> | null) => templateValues({ repoRoot, branch, worktree, reviews, issue });
+      const filledWith = (values: TemplateValues): string => {
+        const filled = fillTemplate(templateBody, values).trim();
+        // A named role's template may be an orchestrator's: checked as its text, filled in, whoever starts the agent.
+        if (choice?.name != null) checkNamedTemplate(choice.name, filled);
+        return filled;
+      };
+      const values = templateBody === '' ? undefined : crewValues(valuesFor(fromIssue?.issue ?? null), used?.crewReview);
+      const template = values === undefined ? '' : filledWith(values);
       if (used !== undefined) {
         used.template =
           template === ''
@@ -1080,7 +1096,8 @@ export function createAgentSpawns(
               ? `the crew prefab's ${choice!.name} template`
               : options.roleTemplates.describe(templateZone, repoRoot, choice!);
       }
-      const firstMessage = mark + [template, configNote, task].filter(Boolean).join('\n\n');
+      const messageOf = (template: string, task: string | undefined) => mark + [template, configNote, task].filter(Boolean).join('\n\n');
+      const firstMessage = messageOf(template, task);
       const bypassHookTrust = zoneBypassHookTrust(zoneId, repoRoot);
       const roleName = choice?.name ?? null;
 
@@ -1127,6 +1144,7 @@ export function createAgentSpawns(
         branch,
         worktree,
         issue: fromIssue?.issue ?? null,
+        issueWords: fromIssue !== undefined && prompt.trim() === '',
         position: tile.position === null ? null : { ...tile.position, z: frontZ(db) },
         baseCommit,
         ownsWorktree: owns,
@@ -1135,7 +1153,16 @@ export function createAgentSpawns(
       });
       reservedNames.delete(id);
       if (firstMessage !== '') {
-        firstMessages.set(id, firstMessage);
+        const started = getRow(id)!;
+        firstMessages.set(id, (row) => {
+          // A typed command that was the whole message stays so, as in `storedPrompt`: an issue before it would make it text.
+          if (sameIssue(started, row) || (firstMessage === prompt.trim() && startsAsCommand(firstMessage))) return firstMessage;
+          const now = values === undefined ? '' : filledWith({ ...values, issue: valuesFor(rowIssue(row)).issue });
+          if (row.issue_words !== 0) return messageOf(now, storedPrompt(row));
+          // The issue it has now, then what the user typed: whole, as the row's description of it is cut. `typed` is
+          // left out: it names the issue the agent was started on.
+          return messageOf(now, issueThenTask(row, prompt.trim().slice(mark.length)));
+        });
         options.promptQueued(id);
       }
       // What it is for, as `setStatus` keeps it: one line, cut to the cap.
@@ -1196,11 +1223,11 @@ export function createAgentSpawns(
 
     pending: starts,
 
-    firstMessage: (sessionId) => firstMessages.get(sessionId),
+    firstMessage: (row) => firstMessages.get(row.session_id)?.(row),
 
     roleTemplate(row, choice, crewReview) {
       const zoneId = row.zone_id ?? repoZoneFor(null, row.repo_root)?.id ?? null;
-      const issue = row.issue_provider !== null && row.issue_id !== null ? { provider: row.issue_provider, id: row.issue_id } : null;
+      const issue = rowIssue(row);
       const reviews = row.reviews_branch === null ? null : { branch: row.reviews_branch };
       const values = templateValues({ repoRoot: row.repo_root, branch: row.branch, worktree: row.worktree, reviews, issue, sessionId: row.session_id });
       return fillTemplate(options.roleTemplates.body(zoneId, row.repo_root, choice), crewValues(values, crewReview)).trim();
@@ -1618,6 +1645,8 @@ interface NewAgentRow {
   branch: string;
   worktree: string;
   issue?: LinkedIssue | null;
+  /** Its description is the issue's own text, not what was typed for it. */
+  issueWords?: boolean;
   position: { x: number; y: number; z: number | null } | null;
   reviewOf?: string;
   baseCommit: string | null;

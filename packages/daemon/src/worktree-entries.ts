@@ -50,10 +50,13 @@ function placeOf(path: string): string {
 /** Whether both paths lead to the same place on disk. */
 export const samePlace = (one: string, other: string): boolean => placeOf(one) === placeOf(other);
 
+/** Far longer than any path: a file git keeps one in is never larger. */
+const MAX_LINE_BYTES = 64 * 1024;
+
 /** The one line of a file git keeps a path in; undefined for anything but a plain file, reached through no link. */
 function lineOf(path: string): string | undefined {
   try {
-    return withPlainFile(path, (file) => readFileSync(file, 'utf8')).replace(/[\r\n]+$/, '');
+    return withPlainFile(path, (file, stat) => (stat.size > MAX_LINE_BYTES ? undefined : readFileSync(file, 'utf8')))?.replace(/[\r\n]+$/, '');
   } catch {
     return undefined;
   }
@@ -133,6 +136,24 @@ export function entryNamedBy(worktree: string, entries: readonly WorktreeEntry[]
   if (names === undefined) return undefined;
   const place = placeOf(resolve(folder, names));
   return entries.find((entry) => entry.id === place);
+}
+
+/**
+ * The main checkout of the repo that the folder at `worktree`, a real path, is a linked worktree of; undefined for any
+ * other folder. The repo's entry must name the worktree back, so a `.git` file alone can't point to a repo of its choice.
+ */
+export function mainCheckoutOf(worktree: string): string | undefined {
+  try {
+    const names = /^gitdir: (.+)$/s.exec(lineOf(join(worktree, '.git')) ?? '')?.[1];
+    if (names === undefined) return undefined;
+    const entry = realpathSync(resolve(worktree, names));
+    const back = lineOf(join(entry, 'gitdir'));
+    if (back === undefined || !samePlace(dirname(resolve(entry, back)), worktree)) return undefined;
+    const [entries, git] = [dirname(entry), dirname(dirname(entry))];
+    return basename(entries) === 'worktrees' && basename(git) === '.git' ? dirname(git) : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 /**

@@ -67,18 +67,19 @@ export function foldAgentMessages(items: ChatItem[], includeAgents: boolean): Ch
 /** Who a sender is, as far as the board still knows them: what their character looks like. */
 export interface SenderLook {
   harness: Harness;
+  /** It is the Captain, and the Captain is on (Settings › Board › What shows): off, it looks like any other agent. */
   master: boolean;
 }
 
 /** The agent a sender's ref (`agent:` and the start of its session id) names, if the board still has it. */
-export function senderLook(agents: readonly Agent[], ref: string): SenderLook | undefined {
+export function senderLook(agents: readonly Agent[], ref: string, captainOn: boolean): SenderLook | undefined {
   const agent = agents.find((each) => ref === agentRefOf(each.sessionId));
-  return agent && { harness: agent.harness, master: agent.master };
+  return agent && { harness: agent.harness, master: agent.master && captainOn };
 }
 
 /**
- * The colour family of a sender's bubble: the Captain's teal, or its harness's colour (Claude's when it is gone); a
- * clock's or the board's, `board`, a neutral grey.
+ * What kind of sender a bubble is from: the Captain, or an agent by its harness (Claude's when it is gone), all in the
+ * theme's one tint for agents; a clock or the board, `board`, in a neutral grey.
  */
 export type SenderTone = 'captain' | Harness | 'board';
 

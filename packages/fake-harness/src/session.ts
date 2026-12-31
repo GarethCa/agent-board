@@ -192,8 +192,10 @@ export interface Transcript {
   toolResult(id: string, response: unknown, isError: boolean): void;
   /** The file a command left running in the background writes its output to, its folder made (Claude). */
   taskOutput?(taskId: string): string;
-  /** Writes the subagent's own transcript, started by the call `toolUseId`, and returns its path. */
-  subagent(agentId: string, agentType: string, task: string, result: string, toolUseId: string): string;
+  /** Notes the subagent's task and the call `toolUseId` that started it, as it starts (Claude). */
+  subagentStarts?(agentId: string, agentType: string, task: string, toolUseId: string): void;
+  /** Writes the subagent's own transcript, and returns its path. */
+  subagent(agentId: string, agentType: string, task: string, result: string): string;
   turnComplete(turnId: string, lastMessage: string): void;
   /** The plan's usage limit stopped the turn (Codex's `token_count`, naming the limit reached). */
   rateLimited?(turnId: string): void;
@@ -272,6 +274,8 @@ export interface Dialect {
 export type Invocation =
   | { reply: string; stream?: 'stdout' | 'stderr'; exitCode?: number; /** Says it, then waits until it is stopped. */ hangs?: boolean }
   | { print: PrintRequest }
+  /** Answers each line of its stdin with the lines this gives, until its stdin ends. */
+  | { serve(line: string): object[] }
   | { dialect: Omit<Dialect, 'stepDelayMs' | 'idleNotifyMs' | 'typeMs' | 'demo'>; prompt: string | undefined; warnings?: string[]; /** Its account's folder. */ configDir: string };
 
 const MATCH_FIELD: Record<string, string> = {
@@ -289,6 +293,10 @@ const MATCH_FIELD: Record<string, string> = {
 };
 
 const SESSION_SCOPED = new Set(['SessionStart', 'SessionEnd']);
+
+/** The skill whose call needs the user to let Claude use the computer, and the text it asks that by. */
+export const COMPUTER_USE_SKILL = 'computer-use';
+const COMPUTER_USE_ASK = 'Claude wants to use your computer';
 
 /** Claude's tool that asks the user to approve its plan before it leaves plan mode. */
 export const PLAN_TOOL = 'ExitPlanMode';
@@ -843,6 +851,7 @@ export class FakeSession {
     if (this.dialect.demo) this.printLines([demo.toolHeading(this.dialect.harness, agentType, { description: task }, this.dialect.cwd)]);
     else this.print(`● ${this.dialect.subagentToolName}(${agentType}: ${task})\n`);
     await this.fire('PreToolUse', { tool_name: this.dialect.subagentToolName, tool_input: input, tool_use_id: id });
+    this.dialect.transcript.subagentStarts?.(agentId, agentType, task, id);
     await this.fire('SubagentStart', { agent_id: agentId, agent_type: agentType });
     await this.pause();
     if (typeof result === 'function') {
@@ -850,7 +859,7 @@ export class FakeSession {
       if (!this.dialect.demo) this.print(`${result}\n`);
     }
     if (this.dialect.demo) this.printLines(demo.toolResult(this.dialect.harness, agentType, {}, result, this.dialect.cwd));
-    const agentTranscriptPath = this.dialect.transcript.subagent(agentId, agentType, task, result, id);
+    const agentTranscriptPath = this.dialect.transcript.subagent(agentId, agentType, task, result);
     await this.fire('SubagentStop', {
       stop_hook_active: false,
       agent_id: agentId,
@@ -1390,6 +1399,16 @@ export class FakeSession {
 
   private async askPermission(name: string, input: Record<string, unknown>, inside?: SubagentScope): Promise<boolean> {
     if (this.allowedForSession.has(name)) return true;
+    if (name === 'Skill' && input.skill === COMPUTER_USE_SKILL) {
+      this.print(`${COMPUTER_USE_ASK} (y/n) `);
+      if (this.dialect.notificationEvents) await this.fire('Notification', { message: COMPUTER_USE_ASK, notification_type: 'agent_needs_input' });
+      try {
+        return /^y(es)?$/i.test((await this.readLine())?.trim() ?? '');
+      } catch (error) {
+        if (error instanceof TurnInterrupted) this.dialect.transcript.interruptedForToolUse?.();
+        throw error;
+      }
+    }
     const fields: Record<string, unknown> = { ...inside, tool_name: name, tool_input: input };
     // Claude suggests the rule its "don't ask again" would add; `FAKE_HARNESS_PERMISSION_SUGGESTIONS=1` has the fake do too.
     // `none` asks as Claude does where only a person may allow the call (its own safety check): with no suggestions, and

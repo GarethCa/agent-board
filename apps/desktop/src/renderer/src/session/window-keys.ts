@@ -1,7 +1,7 @@
 // A session window's own keys for its panes and tabs, read from a key press. Pure, so both platforms are tested.
 import type { SplitDirection } from '@agent-board/daemon/pane-layout';
-import { isMac as mac, paneFocusShortcut, windowShortcut } from '../keys';
-import { keyText, pressed } from '../keys/registry';
+import { isMac as mac, paneFocusShortcut, paneMoveShortcut } from '../keys';
+import { digitPressed, keyText, pressed, type KeyPress as RegistryKeyPress } from '../keys/registry';
 import type { Direction } from './pane-geometry';
 
 export type WindowPaneKey =
@@ -10,27 +10,35 @@ export type WindowPaneKey =
   | { kind: 'close' }
   | { kind: 'split'; direction: SplitDirection }
   | { kind: 'tab'; digit: number }
-  | { kind: 'focus'; direction: Direction };
+  | { kind: 'focus'; direction: Direction }
+  | { kind: 'move'; direction: Direction }
+  | { kind: 'bigger' };
 
-type KeyPress = Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'code'>;
+type KeyPress = Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'code'> & Pick<RegistryKeyPress, 'key'>;
 
 /**
  * What a key press asks of the window's panes: ⌘T a new tab in the focused pane, ⇧⌘T the last closed tab back (macOS only), ⌘W close its tab, ⌘D split it beside
  * (⇧⌘D below), ⌘1–9 pick its tabs, ⌘⌥ and an arrow move to the pane that way. Off macOS the same with Ctrl+Shift, and
- * Ctrl+Shift+Alt+D below and Ctrl+Shift+Alt and an arrow, as Shift is already the chord's. Undefined for any other key.
+ * Ctrl+Shift+Alt+D below and Ctrl+Shift+Alt and an arrow, as Shift is already the chord's. In an agent's screen (`sides`),
+ * ⌃⌘ (Shift+Alt off macOS) and an arrow moves the tab that way, and ⇧⌘↵ (Ctrl+Shift+Enter) makes the side bigger; in any
+ * other window those are the terminal's. Undefined for any other key.
  */
-export function windowPaneKey(event: KeyPress, isMac = mac): WindowPaneKey | undefined {
+export function windowPaneKey(event: KeyPress, isMac = mac, sides = false): WindowPaneKey | undefined {
   const direction = paneFocusShortcut(event, isMac);
   if (direction !== undefined) return { kind: 'focus', direction };
   const on = { isMac };
+  if (sides) {
+    const way = paneMoveShortcut(event, isMac);
+    if (way !== undefined) return { kind: 'move', direction: way };
+    if (pressed('window.biggerSide', event, on)) return { kind: 'bigger' };
+  }
   if (pressed('window.splitBelow', event, on)) return { kind: 'split', direction: 'vertical' };
   if (pressed('window.newTab', event, on)) return { kind: 'newTab' };
   if (pressed('window.reopenTab', event, on)) return { kind: 'reopen' };
   if (pressed('window.closeTab', event, on)) return { kind: 'close' };
   if (pressed('window.splitBeside', event, on)) return { kind: 'split', direction: 'horizontal' };
-  const key = windowShortcut(event, isMac);
-  const digit = key === undefined ? undefined : /^Digit([1-9])$/.exec(key)?.[1];
-  return digit === undefined ? undefined : { kind: 'tab', digit: Number(digit) };
+  const digit = digitPressed('window', event, on);
+  return digit === undefined ? undefined : { kind: 'tab', digit };
 }
 
 /** Whether a key press runs the agent's gate: ⌘⇧G on macOS, Ctrl+Shift+G elsewhere, where Ctrl+Shift is the window's chord. */

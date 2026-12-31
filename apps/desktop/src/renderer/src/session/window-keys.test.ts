@@ -22,6 +22,15 @@ describe("a session window's pane keys", () => {
     expect(mac('ArrowRight', { altKey: true })).toEqual({ kind: 'focus', direction: 'right' });
     expect(mac('KeyX')).toBeUndefined();
     expect(windowPaneKey(press('KeyD', { ctrlKey: true }), true)).toBeUndefined();
+    expect(mac('Digit3', { shiftKey: true })).toBeUndefined();
+    expect(mac('Digit3', { altKey: true })).toBeUndefined();
+  });
+
+  it("leave ⌘- and ⌘_ to the text and interface size, on a French keyboard where they are digits' keys", () => {
+    const typed = (key: string, code: string) => windowPaneKey({ ...press(code, { metaKey: true }), key }, true);
+    expect(typed('-', 'Digit6')).toBeUndefined();
+    expect(typed('_', 'Digit8')).toBeUndefined();
+    expect(typed('é', 'Digit2')).toEqual({ kind: 'tab', digit: 2 });
   });
 
   it('are Ctrl+Shift elsewhere, with Ctrl+Shift+Alt+D below and Ctrl+Shift+Alt arrows, leaving Ctrl alone to the terminal', () => {
@@ -50,6 +59,27 @@ describe('Run gate', () => {
     expect(isRunGateKey(key({ metaKey: true, shiftKey: true, code: 'KeyD' }), true)).toBe(false);
     expect(runGateShortcut(true)).toBe('⌘⇧G');
     expect(runGateShortcut(false)).toBe('Ctrl+Shift+G');
+  });
+});
+
+describe("the keys for the sides of an agent's screen", () => {
+  it('are ⌃⌘ arrows and ⇧⌘↵ on macOS, Shift+Alt arrows and Ctrl+Shift+Enter elsewhere', () => {
+    expect(windowPaneKey(press('ArrowRight', { metaKey: true, ctrlKey: true }), true, true)).toEqual({ kind: 'move', direction: 'right' });
+    expect(windowPaneKey(press('ArrowUp', { shiftKey: true, altKey: true }), false, true)).toEqual({ kind: 'move', direction: 'up' });
+    const enter = (keys: object) => ({ ...press('Enter', keys), key: 'Enter' });
+    expect(windowPaneKey(enter({ metaKey: true, shiftKey: true }), true, true)).toEqual({ kind: 'bigger' });
+    expect(windowPaneKey(enter({ ctrlKey: true, shiftKey: true }), false, true)).toEqual({ kind: 'bigger' });
+    // ⌘↵ sends, and ⇧↵ is a new line.
+    for (const keys of [{ metaKey: true }, { shiftKey: true }]) expect(windowPaneKey(enter(keys), true, true)).toBeUndefined();
+  });
+
+  it("are the terminal's in any other window, and leave the other way's modifiers alone", () => {
+    expect(windowPaneKey(press('ArrowLeft', { metaKey: true, ctrlKey: true }), true)).toBeUndefined();
+    expect(windowPaneKey(press('ArrowLeft', { shiftKey: true, altKey: true }), false)).toBeUndefined();
+    expect(windowPaneKey({ ...press('Enter', { ctrlKey: true, shiftKey: true }), key: 'Enter' }, false)).toBeUndefined();
+    expect(windowPaneKey(press('ArrowLeft', { shiftKey: true, altKey: true }), true, true)).toBeUndefined();
+    expect(windowPaneKey(press('ArrowLeft', { metaKey: true, altKey: true }), true, true)).toEqual({ kind: 'focus', direction: 'left' });
+    expect(windowPaneKey(press('ArrowLeft', { ctrlKey: true, shiftKey: true, altKey: true }), false, true)).toEqual({ kind: 'focus', direction: 'left' });
   });
 });
 

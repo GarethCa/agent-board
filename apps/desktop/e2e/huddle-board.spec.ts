@@ -87,7 +87,7 @@ test("a huddle's tile zooms into its own board, with its helpers and a note on i
     await expect(board).toBeVisible();
 
     // The chat's tile has a box to message the huddle: keys typed there edit the message, Esc leaves the board open, and Enter sends it.
-    const message = board.getByTestId('huddle-board-chat').getByRole('textbox', { name: 'Message to the agent' });
+    const message = board.getByTestId('huddle-board-chat').getByLabel('Message to the agent');
     await expect(message).toHaveAttribute('placeholder', 'Message the huddle…');
     await message.click();
     await window.keyboard.type('A first go');
@@ -114,6 +114,20 @@ test("a huddle's tile zooms into its own board, with its helpers and a note on i
       .toBeDefined();
     expect(await window.evaluate(async (id) => (await globalThis.window.agentBoard.agents.list()).find((agent) => agent.sessionId === id)!.position, helper.sessionId)).toEqual(before);
 
+    // A note added by a double-click closes on a click away, and a double-click on it opens it for typing again.
+    const pane = board.locator('.react-flow__pane');
+    const editor = board.getByLabel('Note text');
+    await pane.dblclick({ position: { x: 130, y: 300 } });
+    await editor.fill('Check the dark');
+    await pane.click({ position: { x: 130, y: 500 } });
+    await expect(editor).toBeHidden();
+    await board.getByTestId('sticky').filter({ hasText: 'Check the dark' }).dblclick();
+    await expect(editor).toBeFocused();
+    await window.keyboard.type(' theme');
+    await window.keyboard.press('Escape');
+    await expect(editor).toBeHidden();
+    await expect(board).toBeVisible();
+
     // Out by the breadcrumb, in again, and out by Esc.
     await window.getByTestId('huddle-board-back').click();
     await expect(board).toBeHidden();
@@ -121,6 +135,7 @@ test("a huddle's tile zooms into its own board, with its helpers and a note on i
     await expect.poll(() => window.evaluate(() => globalThis.window.agentBoard.view.get('board.level'))).toBeNull();
     await openAsBoard(window, chat.sessionId);
     await expect(board).toBeVisible();
+    await expect(board.getByText('Check the dark theme')).toBeVisible();
     await window.keyboard.press('Escape');
     await expect(board).toBeHidden();
 
@@ -131,6 +146,7 @@ test("a huddle's tile zooms into its own board, with its helpers and a note on i
     second = await launch(dataDir, env);
     await expect(second.window.getByTestId('huddle-board')).toBeVisible({ timeout: 30_000 });
     await expect(second.window.getByTestId('huddle-board').getByText('Make the dot 8 px on dark')).toBeVisible();
+    await expect(second.window.getByTestId('huddle-board').getByText('Check the dark theme')).toBeVisible();
     // The helper is drawn where it was dragged to: its saved place on the huddle's board.
     const place = await second.window.evaluate(async (id) => (await globalThis.window.agentBoard.agents.list()).find((agent) => agent.sessionId === id)!.huddlePlace, helper.sessionId);
     expect(place).toBeDefined();

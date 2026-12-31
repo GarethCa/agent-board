@@ -36,6 +36,9 @@ export function reviewedOf<T extends { sessionId: string }>(who: readonly T[], r
   return each.find((one) => one.agent.sessionId === asked) ?? each.find((one) => showsReviewTab(one.rounds, false)) ?? each[0];
 }
 
+/** The review still asked for (`reviewedOf`) once `dismissed`'s is dismissed: any other agent's stays as it was. */
+export const askedAfterDismiss = (asked: string | undefined, dismissed: string): string | undefined => (asked === dismissed ? undefined : asked);
+
 /** The pull request a reviewer reviews, and where its latest round is: being written, failed, or ready with its findings. */
 export type ReviewedPullRequest = { surface: PullRequestSurface } & ({ status: 'reviewing' } | { status: 'failed' } | { status: 'ready'; findings: number });
 

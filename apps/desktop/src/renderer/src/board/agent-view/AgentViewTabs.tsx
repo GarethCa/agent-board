@@ -4,11 +4,13 @@ import { HUMAN_STATUS_LABELS, humanStatus } from '@agent-board/daemon/human-stat
 import { lookShown } from '@agent-board/daemon/character';
 import { ChevronDown, MessageSquare, SquareTerminal } from 'lucide-react';
 import type { PaneRow } from '../../session/SessionBody';
+import { SidesContext } from '../../session/side-entries';
 import { NOTHING_TO_REOPEN, ReopenContext } from '../../session/reopen-entry';
 import { agentTabName, hasOwnName } from '../../session/tab-name';
 import { TabNameField, useSaveTabName } from '../../session/TabRename';
-import { ROW_TAB_TYPE, TabStrip, type StripTab } from '../../session/TabStrip';
-import { simulatorDrag } from '../../session/window-drags';
+import type { TabDrag } from '../../session/shell-moves';
+import { TabStrip, type StripTab } from '../../session/TabStrip';
+import { agentOfDrag, simulatorDrag } from '../../session/window-drags';
 import { useNeedsYouShows } from '../../needs-you-setting';
 import { agentPill } from '../../states';
 import { Menu, type MenuEntry } from '../../ui';
@@ -38,6 +40,9 @@ const MORE_GUESS = 56;
 /** How wide a tab is taken to be, in px, before it has been drawn to measure. */
 const TAB_GUESS = 140;
 
+/** A body showing one agent. */
+const NO_SIDES: readonly string[] = [];
+
 /** The room a tab's ⋯ or × takes, kept on each tab that isn't on, so the row holds still as the tab that is on moves. */
 const TabEndSlot = () => <span className="agent-popup-tab-end-slot" aria-hidden />;
 
@@ -54,6 +59,18 @@ const WhiteboardMarkOn = ({ id, title, onRename }: { id: string; title: string; 
     <WhiteboardTabMore id={id} title={title} onRename={onRename} />
   </>
 );
+
+/** What a view's tab says in the strip of a side: its icon, and a whiteboard's dot, ⋯ and name field as in the row. */
+export function viewTabInSide(id: string, label: string, { on, renaming, rename }: { on: boolean; renaming: boolean; rename(on: boolean): void }): Partial<StripTab> {
+  const whiteboard = whiteboardOfTab(id);
+  const icon = viewIcon(id as PopUpView['key']);
+  if (whiteboard === undefined) return { icon };
+  return {
+    icon,
+    mark: on ? <WhiteboardMarkOn id={whiteboard} title={label} onRename={() => rename(true)} /> : <WhiteboardMark id={whiteboard} />,
+    ...(renaming ? { editing: <WhiteboardTabRename id={whiteboard} title={label} onDone={() => rename(false)} /> } : {}),
+  };
+}
 
 /**
  * The row of tabs: the Board, then each agent with its character, its name, "chat" on the chat's, and a tooltip
@@ -75,11 +92,12 @@ export function AgentViewTabs({
   ownLabel,
   paneRow,
   menuOf = NO_MENU_HOOKS,
-  sides,
+  sides = NO_SIDES,
+  rowTabDragOf,
+  viewOfDrag,
   beside = [],
   renaming,
   onRenamed,
-  onDragKey,
   label,
   onSelect,
   onClose,
@@ -100,15 +118,17 @@ export function AgentViewTabs({
   paneRow?: PaneRow | undefined;
   /** What an agent's menu does that only the pop-up can. */
   menuOf?(agent: Agent): PopUpMenuHooks;
-  /** Split, the agents on each side: both their tabs are on, with a "left" and a "right" pill. */
-  sides?: { left: string; right: string } | undefined;
+  /** While the body shows several agents, which: each one's tab is on. */
+  sides?: readonly string[] | undefined;
+  /** What an agent's or a view's tab drags as, onto an edge of the body or out of the app; none in a gallery. */
+  rowTabDragOf?: ((key: string) => TabDrag | undefined) | undefined;
+  /** The view a drag carries, by its key here: a tab of the row, or one out of a side of the body. */
+  viewOfDrag?: ((drag: TabDrag) => string | undefined) | undefined;
   /** The agents its + offers to open beside the one shown. */
   beside?: readonly BesideChoice[];
   /** The agent whose tab is renamed in place, if one is. */
   renaming?: string | undefined;
   onRenamed?(): void;
-  /** The tab being dragged in the row, as the drag starts, then none as it ends: the body takes it to show where it drops. */
-  onDragKey?(key: string | undefined): void;
   active: string;
   from: string | undefined;
   /** The views it has, which + offers: opening one, or going to its tab when it is open (`open`). */
@@ -152,12 +172,12 @@ export function AgentViewTabs({
     if (ownLabel !== undefined && !helper)
       return { id: key, label: ownLabel, icon: ownLabel === 'Chat' ? <MessageSquare /> : <SquareTerminal />, title: agent.name, closable: false, closeHint: '' };
     const status = humanStatus(agent, shows).status;
-    const side = sides?.left === key ? 'left' : sides?.right === key ? 'right' : undefined;
+    const inBody = sides.includes(key);
     return {
       id: key,
       label: agent.name,
       title: `${agent.name}: ${HUMAN_STATUS_LABELS[status]} ${sinceLabel(agent.stateSince, now)}`,
-      beside: side !== undefined,
+      beside: inBody,
       // A huddle's helper, opened from its Board, closes again with × while it is on; one kept in the row has none.
       closable: helper && kept !== true && key === active,
       closeHint: helper && kept !== true ? `Close ${agent.name}` : '',
@@ -167,10 +187,10 @@ export function AgentViewTabs({
         ) : (
           <TileCharacter harness={agent.harness} {...lookShown(poseOfPill(agentPill(agent, shows).state), agent)} style={style} height={TAB_CHARACTER_HEIGHT} />
         ),
-      ...(side !== undefined ? { pill: side } : isChat ? { pill: 'chat' } : {}),
+      ...(isChat ? { pill: 'chat' } : {}),
       mark: (
         <>
-          {key === active || side !== undefined ? <TabMoreMenu agent={agent} menu={menuOf(agent)} /> : <TabEndSlot />}
+          {key === active || inBody ? <TabMoreMenu agent={agent} menu={menuOf(agent)} /> : <TabEndSlot />}
           {/* A helper's × slot while it is off, so turning it on moves no tab. */}
           {helper && kept !== true && key !== active ? <TabEndSlot /> : null}
         </>
@@ -195,7 +215,7 @@ export function AgentViewTabs({
       // Its slot exactly while no × is drawn, so one that can't be closed keeps its width too.
       ...(shell.id === active && shell.closable ? {} : { mark: <TabEndSlot /> }),
     });
-  const [context, setContext] = useState<({ agent: Agent } | { whiteboard: string; title: string }) & { at: { x: number; y: number } }>();
+  const [context, setContext] = useState<({ agent: Agent } | { whiteboard: string; title: string }) & { tab: string; at: { x: number; y: number } }>();
   const box = useRef<HTMLDivElement>(null);
   const { folded, asking: moreAsks } = useFold(box, tabs, active);
   const showing = tabs.filter((tab) => !folded.includes(tab.id));
@@ -211,73 +231,80 @@ export function AgentViewTabs({
     .filter((tab) => folded.includes(tab.id))
     .map((tab) => ({ label: tab.label, onSelect: () => onSelect(tab.id), ...(tab.ask ? { detail: 'asks' } : {}) }));
   const rowKeys = new Set(row.map((each) => each.key));
+  // Shells stay after the agents: only the views and agents move.
+  const moveInRow = (key: string, index: number) => onMove(key, Math.min(placeOf(index), row.length));
   return (
     <ReopenContext.Provider value={paneRow?.reopen ?? NOTHING_TO_REOPEN}>
-      <div
-        ref={box}
-        className="agent-popup-tabs"
-        data-testid="agent-popup-tabs"
-        data-split={sides !== undefined || undefined}
-        onDragStart={(event) => onDragKey?.(event.dataTransfer.getData(ROW_TAB_TYPE) || undefined)}
-        onDragEnd={() => onDragKey?.(undefined)}
-      >
-        <TabStrip
-          tabs={showing}
-          active={active}
-          from={from}
-          label={label}
-          onSelect={onSelect}
-          onAltSelect={(key) => {
-            const agent = agentOf(key);
-            if (agent !== undefined) onOpenWindow(agent);
-          }}
-          onClose={onClose}
-          nameWeb={paneRow?.nameWeb}
-          panelId={() => panelId}
-          dragOf={rowDragOf(
-            shells.map((shell) => shell.id),
-            paneRow?.dragOf,
-            (key) => (ownId !== undefined && simulators.some((each) => each.id === key && each.away !== true) ? simulatorDrag(key.slice(SIMULATOR_KEY.length), ownId) : undefined),
-          )}
-          // A shell tab, dropped from another window or the board, or along the row, lands among the shells in the body.
-          drop={
-            paneRow === undefined
-              ? undefined
-              : { accepts: paneRow.accepts, onDrop: (drag, index) => paneRow.drop(drag, rowShellIndex(order, showingIds, shells.length, index)) }
-          }
-          // Shells stay after the agents: only the views and agents move.
-          reorder={(key, index) => rowKeys.has(key) && onMove(key, Math.min(placeOf(index), row.length))}
-          onContextMenu={(key, at) => {
-            const agent = agentOf(key);
-            const whiteboard = whiteboardOfTab(key);
-            if (agent !== undefined) setContext({ agent, at });
-            else if (whiteboard !== undefined) setContext({ whiteboard, title: tabs.find((tab) => tab.id === key)?.label ?? key, at });
-            else return false;
-            return true;
-          }}
-          trailing={
-            <span className="agent-popup-row-end">
-              {more.length > 0 && (
-                <Menu align="end" entries={more}>
-                  <button
-                    type="button"
-                    className="agent-popup-more"
-                    data-testid="agent-popup-more"
-                    data-ask={moreAsks || undefined}
-                    title={moreAsks ? "The tabs that don't fit; some ask for you" : "The tabs that don't fit"}
-                  >
-                    {moreAsks && <span className="agent-popup-more-ask" data-testid="agent-popup-more-ask" aria-hidden />}+{more.length}
-                    <ChevronDown aria-hidden />
-                  </button>
-                </Menu>
-              )}
-              <PopupPlus paneRow={paneRow} views={views} open={open} whiteboards={whiteboards} beside={beside} onSelect={onSelect} />
-            </span>
-          }
-        />
-        {context !== undefined && 'whiteboard' in context && <WhiteboardTabContextMenu id={context.whiteboard} title={context.title} at={context.at} onRename={() => setRenamingWhiteboard(context.whiteboard)} onClose={() => setContext(undefined)} />}
-        {context !== undefined && 'agent' in context && <TabContextMenu agent={context.agent} menu={menuOf(context.agent)} at={context.at} onClose={() => setContext(undefined)} />}
-      </div>
+      <SidesContext.Provider value={(key) => paneRow?.sidesFor(key)}>
+        <div
+          ref={box}
+          className="agent-popup-tabs"
+          data-testid="agent-popup-tabs"
+          data-split={sides.length > 0 || undefined}
+        >
+          <TabStrip
+            tabs={showing}
+            active={active}
+            from={from}
+            label={label}
+            onSelect={onSelect}
+            onAltSelect={(key) => {
+              const agent = agentOf(key);
+              if (agent !== undefined) onOpenWindow(agent);
+            }}
+            onClose={onClose}
+            nameWeb={paneRow?.nameWeb}
+            panelId={() => panelId}
+            dragOf={rowDragOf(
+              shells.map((shell) => shell.id),
+              paneRow?.dragOf,
+              (key) => (rowKeys.has(key) ? rowTabDragOf?.(key) : ownId !== undefined && simulators.some((each) => each.id === key && each.away !== true) ? simulatorDrag(key.slice(SIMULATOR_KEY.length), ownId) : undefined),
+            )}
+            // An agent's or a view's tab moves along the row, and a view's comes back to it out of a side. A shell tab, dropped from another window or the board, or along the row,
+            // lands among the shells in the body.
+            drop={{
+              accepts: (drag) => rowKeys.has(agentOfDrag(drag) ?? '') || viewOfDrag?.(drag) !== undefined || paneRow?.accepts(drag) === true,
+              onDrop: (drag, index) => {
+                const agent = agentOfDrag(drag);
+                const view = viewOfDrag?.(drag);
+                if (agent !== undefined && rowKeys.has(agent)) moveInRow(agent, index);
+                else if (view !== undefined) moveInRow(view, index);
+                else paneRow?.drop(drag, rowShellIndex(order, showingIds, shells.length, index));
+              },
+            }}
+            reorder={(key, index) => rowKeys.has(key) && moveInRow(key, index)}
+            onContextMenu={(key, at) => {
+              const agent = agentOf(key);
+              const whiteboard = whiteboardOfTab(key);
+              if (agent !== undefined) setContext({ tab: key, agent, at });
+              else if (whiteboard !== undefined) setContext({ tab: key, whiteboard, title: tabs.find((tab) => tab.id === key)?.label ?? key, at });
+              else return false;
+              return true;
+            }}
+            trailing={
+              <span className="agent-popup-row-end">
+                {more.length > 0 && (
+                  <Menu align="end" entries={more}>
+                    <button
+                      type="button"
+                      className="agent-popup-more"
+                      data-testid="agent-popup-more"
+                      data-ask={moreAsks || undefined}
+                      title={moreAsks ? "The tabs that don't fit; some ask for you" : "The tabs that don't fit"}
+                    >
+                      {moreAsks && <span className="agent-popup-more-ask" data-testid="agent-popup-more-ask" aria-hidden />}+{more.length}
+                      <ChevronDown aria-hidden />
+                    </button>
+                  </Menu>
+                )}
+                <PopupPlus paneRow={paneRow} views={views} open={open} whiteboards={whiteboards} beside={beside} onSelect={onSelect} />
+              </span>
+            }
+          />
+          {context !== undefined && 'whiteboard' in context && <WhiteboardTabContextMenu tab={context.tab} id={context.whiteboard} title={context.title} at={context.at} onRename={() => setRenamingWhiteboard(context.whiteboard)} onClose={() => setContext(undefined)} />}
+          {context !== undefined && 'agent' in context && <TabContextMenu id={context.tab} agent={context.agent} menu={menuOf(context.agent)} at={context.at} onClose={() => setContext(undefined)} />}
+        </div>
+      </SidesContext.Provider>
     </ReopenContext.Provider>
   );
 }

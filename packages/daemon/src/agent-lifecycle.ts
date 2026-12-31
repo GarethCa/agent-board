@@ -10,6 +10,7 @@ import { transaction } from './db-transaction.ts';
 import type { createDeliveries } from './deliveries.ts';
 import { isRunningSomething as defaultIsRunningSomething } from './foreground.ts';
 import type { createHookStates } from './hook-states.ts';
+import { storedPrompt } from './issue-prompt.ts';
 import { invalidParams } from './params.ts';
 import type { PermissionHolds } from './permissions.ts';
 import { AGENT_ERROR, INTERRUPTIBLE_STATES, type Agent, type Harness, type SessionState, type TerminalSize } from './protocol.ts';
@@ -102,13 +103,14 @@ interface AgentLifecycleOptions
     | 'onRemoving'
     | 'onTurnGone'
     | 'endTabs'
+    | 'deleteHeld'
     | 'beforeWorktreeRemoved'
     | 'worktreesDir'
     | 'isRunningSomething'
     | 'broadcast'
     | 'log'
   > {
-  sessions: Pick<SessionHost, 'kill' | 'forget' | 'list' | 'shellHarnessNow' | 'savedScreen' | 'createShell' | 'shellState'>;
+  sessions: Pick<SessionHost, 'kill' | 'ending' | 'forget' | 'list' | 'shellHarnessNow' | 'savedScreen' | 'createShell' | 'shellState'>;
   getRow(sessionId: string): AgentRow | undefined;
   get(sessionId: string): Agent | undefined;
   /** The agent, or an invalid-params error if there is none. */
@@ -163,11 +165,11 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   /**
    * Starts the ended agent again with `prompt` as its first message, as a relaunch does, unless what Wake refuses
    * stands in its way (`wakeRefusal`, never forced: nobody is there to ask). A refusal only the user could overrule
-   * says so (`askUser`). A promise only when its pane dropped into a shell, which it looks at first; one started
-   * meanwhile is busy.
+   * says so (`askUser`). A promise only when its pane dropped into a shell, which it looks at first, or when its session
+   * is still finishing its exit, which it waits for; one started meanwhile is busy.
    */
   wake(row: AgentRow, prompt: string | undefined, why: string, codexSessionId?: string | null, retry?: boolean): RunStart | Promise<RunStart>;
-  /** Whether a wake is looking at the agent's shell before it starts it again: it shows ended until it has. */
+  /** Whether a wake is looking at the agent's shell, or waits for its exit, before it starts it again: it shows ended until it has. */
   isWaking(sessionId: string): boolean;
   /** Why the agent's harness can't be launched in its worktree now (it is gone, or its harness isn't found), if so. */
   launchRefusal(sessionId: string): string | undefined;
@@ -242,7 +244,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   /** Per ended agent, the live login shell its pane dropped into; and per such shell, its agent. */
   const fallbackShells = new Map<string, string>();
   const fallbackOwners = new Map<string, string>();
-  /** Agents a wake is starting again, while it looks at the shell their pane dropped into first. */
+  /** Agents a wake is starting again, while it looks at the shell their pane dropped into, or waits for their exit to finish. */
   const waking = new Set<string>();
   /** Agents being deleted, whose pane drops into no shell. */
   const deleting = new Set<string>();
@@ -275,6 +277,8 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
 
   /** Why the agent's harness can't be launched in its worktree, if so (before anything is launched). */
   const launchRefusal = (row: AgentRow): string | undefined => {
+    // Its row stays until its worktree has gone: started now, it would be left running with no tile.
+    if (deleting.has(row.session_id)) return 'the agent has been deleted';
     if (cleaning.has(row.session_id)) return 'its worktree is being cleaned up';
     // Even if the folder is back: whatever is there now is not the agent's.
     if (row.cleaned_up !== null) return 'its worktree was cleaned up once its pull request merged';
@@ -323,16 +327,20 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
       // Its daemon closed while its shell was looked at: nothing is launched after shutdown.
       if (closed) return { started: false, reason: 'the daemon is closing' };
       if (refusal !== undefined) return { started: false, reason: refusal.reason, ...(refusal.askUser === undefined ? {} : { askUser: true }) };
-      // Read again after a look at its shell: deleted, or started by another wake, meanwhile.
+      // Read again after a look at its shell or a wait for its exit: deleted, or started by another wake, meanwhile.
       const now = getRow(sessionId);
-      if (now === undefined) return { started: false, reason: 'the agent has been deleted' };
+      if (now === undefined || options.deleteHeld?.(sessionId) === true) return { started: false, reason: 'the agent has been deleted' };
       if (now.ended_at === null) return { started: false, reason: 'it was started meanwhile', busy: true };
       return relaunch(now, prompt, why, codexSessionId);
     };
     const refusal = wakeRefusal(agent, false, retry);
-    if (!(refusal instanceof Promise)) return go(refusal);
+    // A shell its pane drops into as that exit finishes is not looked at: nobody has typed in it, and the relaunch ends it.
+    const ending = sessions.ending(sessionId);
+    if (!(refusal instanceof Promise) && (refusal !== undefined || ending === undefined)) return go(refusal);
     waking.add(sessionId);
-    return refusal.then(go).finally(() => waking.delete(sessionId));
+    return Promise.all([refusal, ending])
+      .then(([refused]) => go(refused))
+      .finally(() => waking.delete(sessionId));
   };
 
   /**
@@ -375,7 +383,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
     // resume types nothing a turn has already had: only a task that never reached it.
     const task =
       prompt ??
-      (noConversation ? (row.description !== '' && !(quiet && row.had_turn === 1) ? row.description : undefined) : carryOn ? CONTINUE_LINE : undefined);
+      (noConversation ? (quiet && row.had_turn === 1 ? undefined : storedPrompt(row)) : carryOn ? CONTINUE_LINE : undefined);
     let bypassed: boolean;
     try {
       bypassed = options.launch({
@@ -455,7 +463,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
   const startAfresh = (sessionId: string) => {
     void sessions.kill(sessionId, 'a fresh start').then(() => {
       const row = getRow(sessionId);
-      if (row === undefined || row.ended_at === null) return;
+      if (row === undefined || row.ended_at === null || options.deleteHeld?.(sessionId) === true) return;
       const started = relaunch(row, undefined, "afresh: Codex couldn't resume its conversation", null);
       if (!started.started) {
         options.log(`could not start ${sessionId} afresh: ${started.reason}`);
@@ -796,21 +804,28 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
       const left = agent.ownsWorktree ? undefined : await leftOf(sessionId);
       // Forced or not, and before anything of it is ended: its worktree could not go.
       const goes = agent.ownsWorktree ? agent.worktree : left?.path;
+      // Another delete may have waited too long for this one, and removed the agent: a new one may have its path by then.
+      const isGone = () => getRow(sessionId) === undefined;
       if (!keepWorktree && goes !== undefined) {
         await checkNoneInside(repoRoot, goes).catch((error: Error) => {
+          if (isGone()) return;
           throw new Error(`${agent.name}: ${error.message}`, { cause: error });
         });
       }
       if (!force && !keepWorktree) {
         const reason = agent.ownsWorktree ? await unsavedWork(repoRoot, agent.worktree, agent.ownedBranch) : left?.why;
-        if (reason !== undefined) throw new RpcMethodError(AGENT_ERROR.unsavedWork, `${agent.name}: ${reason}`);
+        if (reason !== undefined && !isGone()) throw new RpcMethodError(AGENT_ERROR.unsavedWork, `${agent.name}: ${reason}`);
       }
+      if (isGone()) return;
       stopGuard(sessionId);
       deleting.add(sessionId);
       try {
-        if (agent.endedAt === null) await sessions.kill(sessionId, `its delete for ${why}`);
+        // Read again: it may have ended, or been started again, while its worktree was looked at. One still finishing its
+        // exit is waited for, or its last screen would be saved after it was forgotten.
+        if (getRow(sessionId)?.ended_at === null || sessions.ending(sessionId) !== undefined) await sessions.kill(sessionId, `its delete for ${why}`);
         await endFallbackShell(sessionId, `delete for ${why}`);
         await options.endTabs?.(sessionId);
+        if (isGone()) return;
         if (agent.reviews !== null) keepReview(sessionId, agent.worktree);
         // An agent adopted in the user's own folder takes nothing of theirs with it.
         if (agent.ownsWorktree && !keepWorktree) {
@@ -824,9 +839,13 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
         else if (left !== undefined && left.why === undefined) {
           await removeLeft(repoRoot, left.path, agent.ownedBranch).catch((error: Error) => options.log(`left ${left.path}: ${error.message}`));
         }
+      } catch (error) {
+        if (!isGone()) throw error;
+        options.log(`a delete of ${sessionId} failed after another had removed it: ${(error as Error).message}`);
       } finally {
         deleting.delete(sessionId);
       }
+      if (isGone()) return;
       options.onRemoving(sessionId);
       const cleaned = cleanedUpOf(getRow(sessionId)?.cleaned_up ?? null);
       if (cleaned !== undefined) rmSync(cleaned.keptIn, { recursive: true, force: true });

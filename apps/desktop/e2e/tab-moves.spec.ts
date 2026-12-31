@@ -409,8 +409,20 @@ test("a tab dropped on the edge of a pane in another agent's window splits it th
     await agentTile(window, impl!.sessionId).dblclick();
     const implWindow = expandedAgent(window, impl!.sessionId);
     await implWindow.getByTestId('session-terminal').first().click();
+    // At its first size there is room for two sides with its shelves open, and none to cut one of those again: refused, saying why.
+    await expect(implWindow.getByTestId('agent-shelves')).toBeVisible();
     await window.keyboard.press(windowKey('d'));
     await expect(panesOf(implWindow)).toHaveCount(2);
+    await expect(panesOf(implWindow).nth(1).getByTestId('session-tab')).toHaveText(['sh']);
+    await window.keyboard.press(windowKey('d'));
+    const notice = window.getByRole('list', { name: 'Notifications' }).getByRole('listitem').filter({ hasText: 'No room: a side needs 40 columns.' });
+    await expect(notice).toBeVisible();
+    await expect(panesOf(implWindow)).toHaveCount(2);
+    expect(await shells(window)).toHaveLength(1);
+    // Closed by hand: it lies over the board's top, where a tile's tabs can be, and would take the drag below.
+    await notice.getByRole('button', { name: 'Dismiss' }).click();
+    await expect(notice).toHaveCount(0);
+    await shownViews(implWindow).nth(1).getByTestId('session-terminal').click();
     await window.keyboard.press(windowKey('t'));
     await expect(panesOf(implWindow).nth(1).getByTestId('session-tab')).toHaveText(['sh', 'sh 2']);
     const moved = (await shells(window)).find((shell) => shell.owner?.id === impl!.sessionId && shell.name === 'sh')!;

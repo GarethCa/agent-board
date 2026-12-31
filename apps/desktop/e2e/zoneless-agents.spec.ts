@@ -108,7 +108,7 @@ test('an agent starts with no task, from the dialog and from the Agent tool: idl
     await browseForZone(window);
     await zoneNamed(window, 'monorepo').getByRole('button', { name: 'New agent' }).click();
     const form = window.getByRole('dialog', { name: 'New agent' });
-    await expect(form.getByLabel('Task')).toHaveAttribute('placeholder', /leave it empty/);
+    await expect(form.getByLabel('Task')).toHaveAttribute('placeholder', /type \/ for a skill/);
     await form.getByRole('button', { name: 'Start' }).click();
     await expect(form).toBeHidden();
     await expect(tile(window)).toHaveCount(2);
@@ -122,7 +122,7 @@ test('an agent starts with no task, from the dialog and from the Agent tool: idl
     // A message typed to one makes it run.
     await tile(window).first().dblclick();
     await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
-    const composer = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
+    const composer = sessionWindow(window).getByLabel('Message to the agent');
     await composer.fill('start on this');
     await composer.press('Enter');
     await expect(tile(window).first()).toHaveAttribute('data-state', /^(running|thinking)$/);

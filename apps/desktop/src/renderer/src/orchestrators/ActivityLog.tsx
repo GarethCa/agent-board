@@ -14,6 +14,8 @@ export interface Activity {
   /** Reads the page of lines older than these. */
   readOlder(): void;
   busy: boolean;
+  /** Whether the daemon has answered for this agent, or failed to: until then, having no lines says nothing. */
+  read: boolean;
   error?: string;
 }
 
@@ -26,6 +28,7 @@ export function useActivity(orchestratorId: string | undefined): Activity {
   const [older, setOlder] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string>();
+  const [readOf, setReadOf] = useState<string>();
   // Subscribed before the list: a line that crossed it is added again on top.
   useEffect(() => {
     let backlog: OrchestratorActivity[] | undefined = [];
@@ -33,6 +36,7 @@ export function useActivity(orchestratorId: string | undefined): Activity {
     setLines([]);
     setOlder(false);
     setError(undefined);
+    setReadOf(undefined);
     if (orchestratorId === undefined) return;
     const unsubscribe = window.agentBoard.orchestrators.onLogged(({ entry }) => {
       if (backlog !== undefined) backlog.push(entry);
@@ -43,11 +47,13 @@ export function useActivity(orchestratorId: string | undefined): Activity {
         if (cancelled) return;
         setLines(backlog!.reduce((current, entry) => withLogged(current, orchestratorId, entry), listed as readonly OrchestratorActivity[]));
         setOlder(mayHaveOlder(listed.length));
+        setReadOf(orchestratorId);
         backlog = undefined;
       },
       (failure: unknown) => {
         if (cancelled) return;
         setError(`could not read its activity: ${errorMessage(failure)}`);
+        setReadOf(orchestratorId);
         backlog = undefined;
       },
     );
@@ -72,7 +78,7 @@ export function useActivity(orchestratorId: string | undefined): Activity {
       )
       .finally(() => setBusy(false));
   }, [orchestratorId, oldest]);
-  return { lines, older, readOlder, busy, error };
+  return { lines, older, readOlder, busy, read: orchestratorId === undefined || readOf === orchestratorId, error };
 }
 
 /**
@@ -81,7 +87,7 @@ export function useActivity(orchestratorId: string | undefined): Activity {
  * Reads and waits change nothing, so the daemon doesn't log them (ADR-0011).
  */
 export function ActivityLog({ orchestrator, activity, titled = true }: { orchestrator: Agent; activity: Activity; titled?: boolean }) {
-  const { lines, older, readOlder, busy, error } = activity;
+  const { lines, older, readOlder, busy, read, error } = activity;
   const count = (
     <span className="activity-log-count" data-testid="activity-count">
       {older ? `latest ${lines.length}` : lines.length}
@@ -98,7 +104,9 @@ export function ActivityLog({ orchestrator, activity, titled = true }: { orchest
         <div className="activity-log-float">{count}</div>
       )}
       {error !== undefined && <ErrorText>{error}</ErrorText>}
-      {lines.length === 0 ? (
+      {lines.length === 0 && !read ? (
+        <p className="activity-log-empty">Reading its activity…</p>
+      ) : lines.length === 0 ? (
         <p className="activity-log-empty">Nothing yet. The agents it starts, messages, stops and closes show here, with the edges it makes and the hand-offs it sends, and anything it tries and is refused.</p>
       ) : (
         <ol className="activity-log-lines">

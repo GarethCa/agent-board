@@ -221,6 +221,11 @@ export interface SessionHost {
    */
   resize(sessionId: string, size: TerminalSize, by: SessionSubscriber): void;
   /**
+   * While an ended session finishes its exit (its last screen being saved), what resolves once it has: until then it
+   * can't be started again under its id. Undefined for a live session, and for one all gone.
+   */
+  ending(sessionId: string): Promise<SessionInfo> | undefined;
+  /**
    * Ends the session (SIGHUP, then SIGKILL after a grace period) and resolves once it has exited. A session that is
    * already exiting resolves the same way. `why` says what had the daemon end it, for the log line of its exit.
    */
@@ -651,6 +656,8 @@ export function createSessionHost(options: SessionHostOptions): SessionHost {
       if (session === undefined) return Promise.resolve(null);
       return new Promise((resolve) => session.model.write('', () => resolve(lastScreenLine(session.model))));
     },
+
+    ending: (sessionId) => exiting.get(sessionId)?.exited,
 
     screenLines(sessionId) {
       const session = sessions.get(sessionId);

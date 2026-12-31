@@ -72,7 +72,7 @@ test("⌘⌫ in a terminal clears its line and doesn't delete the selected tile,
     await expect(window.locator('.react-flow__node.selected')).toHaveCount(1);
 
     // Control: Backspace with the board focused does ask to delete the selected tile, so the checks above could fail.
-    await window.getByTestId('expanded-tile').locator('.session-window-head').click();
+    await window.getByTestId('expanded-tile').locator('.session-window-head-fill').click();
     await window.keyboard.press('Escape');
     await expect(window.getByTestId('expanded-tile')).toHaveCount(0);
     await shell.click();

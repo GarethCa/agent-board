@@ -39,6 +39,12 @@ describe('the board keys, ⌘1–9', () => {
     expect(boardDigit(boards, press('Digit0'), true)).toBeUndefined();
   });
 
+  it("leave ⌘- to the interface size, on a French keyboard where it is a digit's key", () => {
+    const boards = [1, 2, 3, 4, 5, 6].map((digit) => board(`${digit}`, digit));
+    expect(boardDigit(boards, press('Digit6', { key: '-' }), true)).toBeUndefined();
+    expect(boardDigit(boards, press('Digit2', { key: 'é' }), true)?.id).toBe('2');
+  });
+
   it('are Ctrl and a digit off macOS', () => {
     expect(boardDigit([board('a', 0)], press('Digit1', { metaKey: false, ctrlKey: true }), false)?.id).toBe('a');
   });

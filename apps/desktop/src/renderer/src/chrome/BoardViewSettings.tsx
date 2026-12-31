@@ -71,20 +71,6 @@ export function ConnectionsSetting() {
   );
 }
 
-/** Settings › Board › Connections: whether the board draws its tethers, the saved default the View menu's Show Tethers also sets. */
-export function TethersSetting() {
-  const { tethers } = useViewSettings();
-  return (
-    <Fieldset legend="Show tethers">
-      <Switch label="Show tethers" checked={tethers} onChange={(event) => setViewSetting('tethers', event.currentTarget.checked)} />
-      <Hint>
-        The faint lines from the Captain to the orchestrators it watches, from a schedule to the agents it starts, and from an agent&apos;s notes, documents, plans and to-do lists
-        to it. Off, they aren&apos;t drawn, but the links stay: a schedule still starts its agent. An orchestrator&apos;s crew shows in its frame while the orchestrator is hovered or selected.
-      </Hint>
-    </Fieldset>
-  );
-}
-
 /** Settings › Board › Agent notes: whether a note an agent writes is a typed card or a cut of its terminal. */
 export function AgentNoteLookSetting() {
   const { agentNoteLook } = useViewSettings();

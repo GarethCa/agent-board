@@ -42,6 +42,15 @@ describe('perching subagents on a tile', () => {
     expect(perch([subagent('a', 'done', LEAVE_MS)], NOW).perched).toEqual([]);
   });
 
+  it('lets a failed subagent leave as a finished one does, though the daemon keeps it until the next message', () => {
+    expect(ids(perch([subagent('a', 'failed', LEAVE_MS - 1)], NOW).perched)).toEqual(['a']);
+    expect(perch([subagent('a', 'failed', LEAVE_MS)], NOW)).toEqual({ perched: [], overflow: 0 });
+    // Nor does one long failed crowd out the live, or the ones leaving now.
+    const kept = Array.from({ length: MAX_PERCHED + 1 }, (_, i) => subagent(`f${i}`, 'failed', 3_600_000));
+    expect(perch([...kept, subagent('live'), subagent('b', 'done', 10)], NOW)).toMatchObject({ overflow: 0, nextChangeInMs: LEAVE_MS - 10 });
+    expect(ids(perch([...kept, subagent('live'), subagent('b', 'done', 10)], NOW).perched)).toEqual(['live', 'b']);
+  });
+
   it('leaves a finishing subagent in its place, so no character swaps places', () => {
     expect(ids(perch([subagent('a', 'done', 10), subagent('b')], NOW).perched)).toEqual(['a', 'b']);
   });

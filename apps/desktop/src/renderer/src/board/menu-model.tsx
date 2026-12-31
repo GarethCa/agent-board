@@ -322,11 +322,11 @@ function clockEntries(agent: Agent, actions: Pick<AgentMenuActions, 'scheduleAge
 
 /** How an open agent splits beside another, in its pop-up or window. */
 export interface BesideInput {
-  /** The agents it can be split beside, each opening the split with that agent on the right; none where it can't be split. */
+  /** The agents it can be split beside, each opening in a side of its own; none where it can't be split. */
   openBeside?: readonly BesideChoice[] | undefined;
   /** Opens this agent beside the one shown, on another agent's tab; undefined where it can't. */
   openBesideThis?: (() => void) | undefined;
-  /** Ends the split, on the tab of one side of it; undefined outside a split. */
+  /** Closes the side this agent is in, beside the one shown; undefined for an agent in no side of its own. */
   closeSide?: (() => void) | undefined;
 }
 
@@ -347,8 +347,8 @@ export const popOutEntry = ({ agent, actions }: Pick<AgentMenuInput, 'agent' | '
 
 /** Open beside… on an agent that is open, Open beside on another's tab, or Close this side in a split. */
 export function besideEntries({ openBeside = [], openBesideThis, closeSide }: BesideInput): ModelEntry[] {
-  if (closeSide !== undefined) return [{ id: 'close-side', label: 'Close this side', icon: <Columns2 />, hint: 'ends the split', onSelect: closeSide }];
-  if (openBesideThis !== undefined) return [{ id: 'open-beside', label: 'Open beside', icon: <Columns2 />, hint: 'splits the pop-up, this agent on the right', onSelect: openBesideThis }];
+  if (closeSide !== undefined) return [{ id: 'close-side', label: 'Close this side', icon: <Columns2 />, hint: 'its agent keeps running', onSelect: closeSide }];
+  if (openBesideThis !== undefined) return [{ id: 'open-beside', label: 'Open beside', icon: <Columns2 />, hint: 'in a side of its own', onSelect: openBesideThis }];
   if (openBeside.length === 0) return [];
   return [{ id: 'open-beside', label: 'Open beside…', icon: <Columns2 />, detail: 'split', entries: openBeside.map((each) => ({ id: `beside-${each.id}`, label: each.label, onSelect: each.onSelect })) }];
 }

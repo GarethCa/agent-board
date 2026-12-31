@@ -3,7 +3,7 @@ import { join } from 'node:path';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { waitsForYou, type Agent, type AgentUpdatedEvent } from '../src/protocol.ts';
-import { claudeEndedTasks } from '../src/transcript-adapters.ts';
+import { claudeTaskEnds } from '../src/transcript-adapters.ts';
 import { createWorkflows, type Workflows } from '../src/workflows.ts';
 import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
@@ -22,7 +22,7 @@ describe('the background tasks a transcript line says ended', () => {
     ['quoted in a message', enqueued(`Look: ${notice('w1')}`), []],
     ['in what the model says', JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: notice('w1') }] } }), []],
     ['half written', enqueued(notice('w1')).slice(0, -5), []],
-  ])('%s', (_, line, ended) => expect(claudeEndedTasks(line)).toEqual(ended));
+  ])('%s', (_, line, ended) => expect(claudeTaskEnds(line).map(({ taskId }) => taskId)).toEqual(ended));
 });
 
 describe('the workflows an agent runs', () => {

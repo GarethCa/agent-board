@@ -41,7 +41,7 @@ test('an ended agent is deleted from the right-click menu, keeping its worktree 
     await expanded.getByTestId('session-terminal').click();
     await window.keyboard.press('Control+D');
     await expect(expanded.getByTestId('agent-exit-banner')).toContainText('Done. Wake carries on this conversation.');
-    await expanded.locator('.session-window-head').click();
+    await expanded.locator('.session-window-head-fill').click();
     await window.keyboard.press('Escape');
     await expect(expanded).toHaveCount(0);
     await expect.poll(async () => (await agents(window))[0]?.endedAt).not.toBeNull();
@@ -173,7 +173,7 @@ test('⌫ inside a session window never deletes its session, even with focus in 
     await expect(window.getByRole('alertdialog')).toHaveCount(0);
 
     // The tile stays selected behind its window: a ⌫ pressed after clicking the window's header is not for the tile.
-    await sessionWindow(window).locator('.session-window-head').click();
+    await sessionWindow(window).locator('.session-window-head-fill').click();
     await window.keyboard.press('Backspace');
     await expect(sessionWindow(window)).toBeVisible();
     await expect(shellTiles(window)).toHaveCount(1);

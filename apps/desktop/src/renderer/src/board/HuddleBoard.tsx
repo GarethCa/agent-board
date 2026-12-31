@@ -1,12 +1,11 @@
 import { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ComponentType, type MouseEvent, type ReactNode } from 'react';
 import { ChevronLeft, ChevronRight, Expand, LayoutDashboard, MessageSquare, Ticket } from 'lucide-react';
-import { applyNodeChanges, PanOnScrollMode, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow, useStoreApi, type Node, type NodeChange, type NodeProps, type NodeTypes } from '@xyflow/react';
+import { PanOnScrollMode, ReactFlow, ReactFlowProvider, useNodesInitialized, useReactFlow, useStoreApi, type Node, type NodeChange, type NodeProps, type NodeTypes } from '@xyflow/react';
 import type { Agent, BoardItem, HuddleBoardPlace } from '@agent-board/daemon/protocol';
 import { VIEW_KEYS } from '../../../shared/view-saver';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { useEscStep } from '../keys/esc-ladder';
-import { useMenuBarAction } from '../keys/menu-bar-bridge';
-import { useMinimapShown } from '../chrome/minimap-shown';
+import { PartActions } from '../chrome/PartActions';
 import { BoardMinimap } from '../chrome/ZoomControls';
 import { isTyping } from '../keys/typing';
 import { Button, ContextMenu, Island } from '../ui';
@@ -15,10 +14,11 @@ import { BoardBackdrop } from './BoardBackdrop';
 import { minimapLook } from './minimap';
 import { patched } from './editing/use-history';
 import { ITEM_KINDS, ITEM_NODE_TYPES } from './items/kinds';
+import { replaceBases } from './node-replace';
 import { itemKindLabel } from './items/kind-labels';
 import { ItemActionsContext, isItemNode, nodeSelector, withItem, withItemChange, withoutItem, type ItemActions, type ItemNodeType } from './items/items';
 import { withRotation } from './items/Rotatable';
-import { boardLevelFrom, MEMBER_PREFIX, MEMBER_SIZE, memberNodeId, memberPlaces, savedLevel, shownLevel, stillHeld, huddleMembers, type HeldPlace, type HuddleBoardFocus } from './huddle-board';
+import { boardLevelFrom, MEMBER_SIZE, memberNodeId, memberPlaces, savedLevel, shownLevel, stillHeld, huddleMembers, withHuddleNodeChanges, type HeldPlace, type HuddleBoardFocus } from './huddle-board';
 import { HELPER_ICONS, OneButton } from './huddle-parts';
 import { HuddleWatchesMenu, WatchIcons } from './HuddleWatches';
 import { ClickOpensContext, TileActionsContext, type TileActions } from './tile';
@@ -34,6 +34,7 @@ import { expandedTrace, FIT_NOTED_MS } from './expanded-trace';
 import { clearRooms, coveredView, fitView, UNCOVERED } from './view-follow';
 import { helperIcon, huddleFace, huddleRounds, type HelperIcon, type HuddleFace } from './huddle';
 import { FrostBadge } from './FrostMark';
+import { usePart } from './board-parts';
 import { useViewSettings } from './view-settings';
 
 /**
@@ -109,6 +110,8 @@ interface HuddleBoardProps {
   agents: readonly Agent[];
   /** The name of the board the huddle is on, which the breadcrumb starts with; "Board" without one. */
   boardName?: string;
+  /** Whether it takes the keyboard as it opens; in a side of an agent's screen the side gives it. */
+  takesKeys?: boolean;
   /** Zooms back out to the main board. */
   onLeave(): void;
   onOpenAgent(agent: Agent): void;
@@ -157,11 +160,11 @@ export function ClickOpensFromSettings({ children }: { children: ReactNode }) {
   return <ClickOpensContext value={clickOpens}>{children}</ClickOpensContext>;
 }
 
-function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onError, desk, focus, shownItems, inPopUp = false, expanded: expandedAtFirst, expandedMember }: HuddleBoardProps) {
+function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onError, desk, focus, shownItems, inPopUp = false, takesKeys = true, expanded: expandedAtFirst, expandedMember }: HuddleBoardProps) {
   const shows = useNeedsYouShows();
   const look = useMemo(() => minimapLook(shows), [shows]);
   const { screenToFlowPosition, getInternalNode, setViewport } = useReactFlow();
-  const flowStore = useStoreApi();
+  const flowStore = useStoreApi<HuddleBoardNode>();
   const members = useMemo(() => huddleMembers(chatId, agents), [chatId, agents]);
   const chat = members[0];
   const helpers = useMemo(() => members.slice(1), [members]);
@@ -271,11 +274,10 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
     pulseTile(focus.nodeId, duration);
   }, [focus, focusHere, getInternalNode, setViewport, flowStore]);
   const onNodesChange = useCallback((changes: NodeChange<HuddleBoardNode>[]) => {
-    const kept = changes.filter((change) => change.type !== 'remove' && change.type !== 'add' && change.type !== 'replace');
-    const isMember = (change: NodeChange<HuddleBoardNode>) => 'id' in change && change.id.startsWith(MEMBER_PREFIX);
-    setMemberNodes((known) => applyNodeChanges(kept.filter(isMember), known) as MemberNode[]);
-    setItems((known) => known && (applyNodeChanges(kept.filter((change) => !isMember(change)), known) as ItemNodeType[]));
-  }, []);
+    const bases = replaceBases(changes, flowStore.getState().nodeLookup);
+    setMemberNodes((known) => withHuddleNodeChanges<HuddleBoardNode>(known, changes, bases) as MemberNode[]);
+    setItems((known) => known && (withHuddleNodeChanges<HuddleBoardNode>(known, changes, bases) as ItemNodeType[]));
+  }, [flowStore]);
 
   const itemActions = useMemo<ItemActions>(
     () => ({
@@ -313,10 +315,9 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
     [chatId, onError],
   );
 
-  // The minimap shows this level while it is shown: on or off for every level at once, and View › Minimap turns it here.
+  // The minimap shows this level while it is shown: on or off for every level at once, and View › Show turns it here.
   // A still board (the gallery's) always shows it, so its picture doesn't hang on the setting.
-  const [minimap, setMinimap] = useMinimapShown();
-  useMenuBarAction('minimap', () => setMinimap(!minimap), minimap);
+  const minimap = usePart('minimap');
 
   useEscStep(
     'level',
@@ -377,8 +378,8 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
   const shown = chat !== undefined;
   const still = shownItems !== undefined;
   useEffect(() => {
-    if (shown && !still && !root.current?.contains(document.activeElement)) root.current?.focus({ preventScroll: true });
-  }, [chatId, shown, still]);
+    if (shown && !still && takesKeys && !root.current?.contains(document.activeElement)) root.current?.focus({ preventScroll: true });
+  }, [chatId, shown, still, takesKeys]);
 
   if (chat === undefined || face === undefined) return null;
 
@@ -386,6 +387,7 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
     <div
       ref={root}
       className="huddle-board"
+      data-takes-keys
       tabIndex={-1}
       data-in-pop-up={inPopUp || undefined}
       data-testid="huddle-board"
@@ -481,6 +483,7 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
               proOptions={{ hideAttribution: true }}
             >
               <BoardBackdrop gap={desk.gap} size={desk.size} />
+              {!still && <PartActions />}
               {(minimap || still) && <BoardMinimap look={look} label="Minimap of the huddle’s board" />}
             </ReactFlow>
           </ItemActionsContext>
@@ -559,7 +562,7 @@ function MemberTile({ id, data, selected }: NodeProps<MemberNode>) {
         <span className="huddle-board-tile-line">{face.line ?? face.title}</span>
         {/* Typing here messages the huddle's chat; the tile neither drags nor zooms from it, nor opens on a double-click. */}
         <div className="huddle-board-composer nodrag nowheel" onDoubleClick={stopPropagation}>
-          <Composer agent={agent} placeholder="Message the huddle…" />
+          <Composer agent={agent} placeholder="Message the huddle…" onShowTerminal={undefined} compact />
         </div>
         <span className="huddle-board-chat-foot">
           <span className="huddle-state" data-kind={face.wordKind}>

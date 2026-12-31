@@ -399,6 +399,8 @@ describe('a huddle’s own ask on a Porthole or Shelf tile', () => {
     expect(calmFace(asking, SHOWS)).toMatchObject({ status: 'needs-you', action: { label: 'Answer' } });
     expect(huddleStatus(own(asking), 'needs-you')).toBe('needs-you');
     expect(huddleGlanceFace(asked, own(asking))).toMatchObject({ status: 'needs-you', state: asked.state, word: asked.word, action: asked.action });
+    const stopped = chat('stopped-by-restart', { endedAt: '2026-10-22T12:00:00.000Z', watch: watch({ news: [news('checks', 'checks passed')] }) });
+    expect(huddleGlanceFace(glanceFace(stopped, SHOWS), own(stopped))).toMatchObject({ status: 'paused', state: 'paused', word: 'Paused', action: { kind: 'wake', label: 'Wake' } });
   });
 
   it('says Classic’s words on a glance tile, quiet in colour, with the huddle’s line and no action of its own', () => {

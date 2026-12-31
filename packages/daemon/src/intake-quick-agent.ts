@@ -195,7 +195,7 @@ function decisionOf(stdout: string, stderr: string, code: number | null, config:
 }
 
 /** `env` less the board's session variables, so the model's run reaches nothing of the board. */
-function quietEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+export function quietEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
   const out = { ...env };
   for (const name of BOARD_VARS) delete out[name];
   return out;

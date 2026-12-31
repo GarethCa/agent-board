@@ -901,6 +901,14 @@ button.chat-doing[aria-expanded='true'] > svg {
   font-size: inherit;
 }
 
+/* Another agent's message has the same room, corners and text as the user's own. */
+:is([data-style='column'], [data-style='thread'], [data-style='hover'], [data-style='chips'], [data-style='folded']) > .chat-beat > .chat-agent > .chat-agent-bubble,
+[data-style='folded'] > .chat-turn > .chat-beat > .chat-agent > .chat-agent-bubble {
+  padding: var(--space-2-5) var(--space-4);
+  border-radius: var(--radius-chat-agent-roomy);
+  font-size: inherit;
+}
+
 :is([data-style='column'], [data-style='thread'], [data-style='hover'], [data-style='chips'], [data-style='folded']) > .chat-beat[data-part='act'] + .chat-beat:not([data-part='act']) {
   margin-top: var(--space-3-5);
 }
@@ -914,12 +922,6 @@ button.chat-doing[aria-expanded='true'] > svg {
   padding: var(--space-1) var(--chat-side) var(--space-3-5);
   border-top: 0;
   background: var(--window-bg);
-}
-
-/* Under a split, a line between it and the panes it sits below. */
-.composer[data-chat-look]:where(:not([data-chat-look='cards']))[data-across-panes] {
-  padding-top: var(--space-2-5);
-  border-top: 1px solid var(--window-line);
 }
 
 .composer:is([data-chat-look='column'], [data-chat-look='thread'], [data-chat-look='hover'], [data-chat-look='chips'], [data-chat-look='folded']) .composer-field {

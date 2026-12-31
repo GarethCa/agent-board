@@ -110,7 +110,7 @@ for (const { theme, suffix } of THEMES) {
       await expect(gallery.getByTestId('huddle-board-back')).toHaveText('My board');
       await expect(gallery.getByTestId('huddle-board-watches').getByTestId('huddle-watch-icon')).toHaveCount(2);
       await expect(gallery.getByTestId('huddle-board-chat').getByTestId('huddle-board-open')).toHaveText('Open');
-      await expect(gallery.getByTestId('huddle-board-chat').getByRole('textbox', { name: 'Message to the agent' })).toHaveAttribute('placeholder', 'Message the huddle…');
+      await expect(gallery.getByTestId('huddle-board-chat').getByLabel('Message to the agent')).toHaveAttribute('placeholder', 'Message the huddle…');
       await expect(gallery.getByTestId('huddle-board-helper')).toHaveCount(3);
       await expect(gallery.getByText('sam: make the dot 8 px on dark.')).toBeVisible();
       // The minimap is always on a still board: shot once it draws the chat, the three helpers and the note.

@@ -7,6 +7,7 @@ import { ConfigError, mergeHooks, readHooksFile, validateMatchers, type HooksCon
 import { codexMcpServers } from './mcp.ts';
 import { parseTomlValue } from './toml.ts';
 import { appendJsonl, readJsonlFile } from './jsonl.ts';
+import { codexAppServer } from './codex-app-server.ts';
 import type { ConversationMessage, Invocation, Transcript } from './session.ts';
 import { toolOutput } from './tool-output.ts';
 
@@ -31,7 +32,7 @@ const PERMISSION_MODE_EVENTS = new Set([
 ]);
 
 /**
- * Reads the same inputs the real `codex` reads: its flags, the `exec` and `resume <id>` subcommands, `hooks.json`
+ * Reads the same inputs the real `codex` reads: its flags, the `exec` and `resume <id>` subcommands, `app-server` for its list of skills, `hooks.json`
  * from `$CODEX_HOME` (default `~/.codex`) and `.codex/` at the git root, and `-c hooks.<Event>=[…]` overrides. Like
  * Codex, non-managed hooks only run once trusted; the fake has no `/hooks` review, so they run only with
  * `--dangerously-bypass-hook-trust`. `config.toml` hooks are not read.
@@ -46,6 +47,7 @@ export function codexInvocation(argv: string[], env: NodeJS.ProcessEnv, processC
       : { reply: 'Not logged in', stream: 'stderr', exitCode: 1 };
   }
   if (args.positionals[0] === 'login' && args.positionals.length === 1) return signIn('codex', env);
+  if (args.positionals[0] === 'app-server') return codexAppServer(env);
   const subcommand = ['exec', 'e', 'resume'].includes(args.positionals[0] ?? '') ? args.positionals.shift() : undefined;
   const resumeId = subcommand === 'resume' && !hasFlag(args, '--last') ? args.positionals.shift() : undefined;
   const cwd = stringFlag(args, '-C', '--cd') ?? processCwd;

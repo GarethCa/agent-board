@@ -69,8 +69,8 @@ for (const { theme, suffix } of THEMES) {
         await expect(own).toHaveAttribute('data-state', scenario === 'rate-limit' ? 'rate-limited' : /waiting|idle/, { timeout: TURN_MS });
       }
       await window.evaluate(() => globalThis.window.agentBoard.view.set('usageOnBoard', true));
-      // A window reads the setting again when it comes to the front.
-      await window.evaluate(() => globalThis.dispatchEvent(new Event('focus')));
+      // The window that saved it isn't told of it: it reads it as it opens.
+      await window.reload();
       const meter = window.getByTestId('usage-pill');
       // Every harness's reading is in before the shots, not only the first's.
       await expect(meter).toHaveText(label);

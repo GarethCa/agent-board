@@ -1280,6 +1280,34 @@
   pointer-events: none;
 }
 
+/* A box over the control it is in, with an arrow to it (`InfoBox`), and what it measures that control by. */
+.ui-info-box {
+  z-index: var(--layer-tooltip);
+  box-sizing: border-box;
+  width: max-content;
+  padding: var(--space-2-25) var(--space-3);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-toast);
+  background: var(--raised);
+  color: var(--text-soft);
+  box-shadow: var(--shadow-tooltip);
+  font-family: var(--font-sans);
+  font-size: var(--font-size-md);
+  line-height: var(--leading-snug);
+  pointer-events: none;
+  animation: ui-fade var(--motion-fast) var(--ease-out);
+}
+
+.ui-info-box-arrow {
+  fill: var(--raised);
+}
+
+.ui-info-box-anchor {
+  position: absolute;
+  inset: 0;
+  pointer-events: none;
+}
+
 /* Text under a small caps label, in a raised card below the object it is about (`HoverCard`). */
 .ui-hover-card {
   z-index: var(--layer-tooltip);
@@ -1983,6 +2011,7 @@ button.ui-row:focus-visible {
   .ui-menu,
   .ui-popover,
   .ui-tooltip,
+  .ui-info-box,
   .ui-hover-card,
   .ui-toast {
     animation: none;

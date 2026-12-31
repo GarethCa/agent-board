@@ -43,6 +43,17 @@ describe('the Settings window’s groups', () => {
       // Added since: the cards along the top of zones folded.
       'foldRowCards',
       'dock',
+      // Added since: the other parts of the board that turn off.
+      'showTools',
+      'showZones',
+      'showHelp',
+      'showUsage',
+      'showZoom',
+      'showMinimap',
+      'showZoneButtons',
+      'showFooters',
+      'showCaptain',
+      'whiteboardMarks',
       'agentNoteLook',
       // Added since: whether docs agents show are put on the board.
       'newAgentsOn',
@@ -131,7 +142,8 @@ describe('the Settings window’s groups', () => {
     expect(home('characterMotion')).toBe('general.design');
     expect(home('todoLook')).toBe('general.design');
     expect(home('tileDesign')).toBe('general.design');
-    expect(home('tethers')).toBe('board.connections');
+    expect(home('tethers')).toBe('board.shows');
+    expect(home('dock')).toBe('board.shows');
   });
 
   it('have no empty group or section', () => {

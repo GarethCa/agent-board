@@ -38,6 +38,9 @@ import type {
   HarnessModels,
   AgentRecordKind,
   AgentRemovedEvent,
+  AgentSkill,
+  SkillsPlace,
+  SkillUses,
   AgentStart,
   AgentStartEndedEvent,
   AgentStartingEvent,
@@ -1060,9 +1063,10 @@ export interface WebTabsApi {
   /**
    * Makes the tab's page, hidden until `setBounds` places it, and loads `url`. `onState` hears how it is doing and `onKey`
    * the window's own shortcuts pressed in it. `private` gives it a partition of its own, as does Keep logins between
-   * sessions being off. Returns the function that takes the page away; a partition of its own keeps its data until `forget`.
+   * sessions being off. `sides` says it is in an agent's screen: the keys for its sides are the window's then, else the
+   * page's. Returns the function that takes the page away; a partition of its own keeps its data until `forget`.
    */
-  open(tabId: string, url: string, listeners: { onState(state: WebTabState): void; onKey(key: WebTabKey): void }, options?: { private?: boolean }): () => void;
+  open(tabId: string, url: string, listeners: { onState(state: WebTabState): void; onKey(key: WebTabKey): void }, options?: { private?: boolean; sides?: boolean }): () => void;
   /**
    * Makes a page for an agent's HTML plan, as `open` does for a web page: served from memory, offline, going
    * nowhere and opening nothing (`plan-lockdown.ts`). `forget` lets its page go.
@@ -1345,11 +1349,17 @@ export const AGENT_IPC = {
   subagentTranscript: 'agent:subagentTranscript',
   shellOutput: 'agent:shellOutput',
   workflow: 'agent:workflow',
+  skills: 'agent:skills',
+  skillsAt: 'agent:skillsAt',
+  skillUses: 'agent:skillUses',
+  skillUsed: 'agent:skillUsed',
+  typedTask: 'agent:typedTask',
   interrupt: 'agent:interrupt',
   continueOnCredits: 'agent:continueOnCredits',
   carryOn: 'agent:carryOn',
   sendUnsent: 'agent:sendUnsent',
   clearUnsent: 'agent:clearUnsent',
+  typeCommand: 'agent:typeCommand',
   typeFirstPrompt: 'agent:typeFirstPrompt',
   trustFolder: 'agent:trustFolder',
   resendUndelivered: 'agent:resendUndelivered',
@@ -1448,12 +1458,22 @@ export interface AgentsApi {
   clearChatIndex(): Promise<void>;
   /** The disk the agents' worktrees take, and the merged ones still there; ask again while it is `measuring` (`worktree.usage`). */
   worktreeUsage(): Promise<WorktreeUsage>;
-  /** A Claude subagent's conversation, started by the agent's call `toolUseId`. */
-  subagentTranscript(sessionId: string, toolUseId: string, agentId?: string): Promise<TranscriptChunk>;
+  /** A Claude subagent's conversation, started by the agent's call `toolUseId`, from entry `since` of `generation` on. */
+  subagentTranscript(sessionId: string, toolUseId: string, agentId: string | undefined, since: number, generation?: number): Promise<TranscriptChunk>;
   /** The last lines of the shell the agent's call `toolUseId` left running, for a person who opened it (`agent.shellOutput`). */
   shellOutput(sessionId: string, toolUseId: string): Promise<ShellOutput>;
   /** What the workflow the agent's call `toolUseId` launched is at, for a person who opened it (`agent.workflow`). */
   workflow(sessionId: string, toolUseId: string): Promise<WorkflowRun>;
+  /** The skills and commands an agent has: its project's, its account's and its plugins' (`agent.skills`). */
+  skills(sessionId: string): Promise<AgentSkill[]>;
+  /** Those an agent started there would have (`agent.skillsAt`). */
+  skillsAt(place: SkillsPlace): Promise<AgentSkill[]>;
+  /** How many times each skill and command was sent from the board (`agent.skillUses`). */
+  skillUses(): Promise<SkillUses[]>;
+  /** Counts one more use of a skill or command, by its name alone (`agent.skillUsed`). */
+  skillUsed(name: string): Promise<void>;
+  /** The task typed for the agent, or null when its description is anything else (`agent.typedTask`). */
+  typedTask(sessionId: string): Promise<string | null>;
   /** Interrupts the agent's turn, as Ctrl-C in its terminal would; resolves with it idle at its prompt. */
   interrupt(sessionId: string): Promise<Agent>;
   /** Resumes the rate-limited agent's turn on usage credits, as its harness offers; resolves with it once its turn starts. */
@@ -1467,6 +1487,8 @@ export interface AgentsApi {
   sendUnsent(sessionId: string): Promise<Agent>;
   /** Clears the message typed at the agent's prompt and never sent (`Agent.unsent`); resolves with the agent. */
   clearUnsent(sessionId: string): Promise<Agent>;
+  /** Types a command at the agent's prompt, without Enter, unless something is there already; whether it did (`agent.typeCommand`). */
+  typeCommand(sessionId: string, command: string): Promise<boolean>;
   /** Types the first prompt its session never said it was up for (`Agent.untypedPrompt`); resolves with the agent. */
   typeFirstPrompt(sessionId: string): Promise<Agent>;
   /** Answers Claude's trust screen with `Yes, I trust this folder` (`Agent.trustFolder`); resolves with the agent. */
@@ -1897,12 +1919,13 @@ export interface ScreenPoint {
 /**
  * What is dragged out of a session window's strip: a tab (its shell, whole), one pane of a
  * split, or a tab that is only a place in its window (its own session's, a pull request, a web page, another session),
- * by its surface; and the window it is dragged from.
+ * by its surface; and the window it is dragged from. `row` marks a view of the row over an agent's panes: no pane has
+ * it, so no other window can take it.
  */
 export type TabDrag =
   | { kind: 'tab'; shellId: string; from: ShellOwner }
   | { kind: 'pane'; shellId: string; sessionId: string; from: ShellOwner }
-  | { kind: 'surface'; surface: Surface; from: WindowOwner };
+  | { kind: 'surface'; surface: Surface; from: WindowOwner; row?: true };
 
 /** A move of a shell: whole, or a pane out of its split into a shell of its own. */
 export type ShellMove = { kind: 'tab'; shellId: string; to: ShellPlace } | { kind: 'pane'; shellId: string; sessionId: string; to: ShellPlace };

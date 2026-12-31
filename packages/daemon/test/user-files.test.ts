@@ -1,6 +1,6 @@
 import { chmodSync, linkSync, mkdirSync, readFileSync, readdirSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { isInside, rewriteWhole, withPlainFile } from '../src/user-files.ts';
 import { namedPipe, tempDataDir } from './helpers.ts';
 
@@ -77,10 +77,148 @@ describe('rewriting a plain file', () => {
         symlinkSync(outside, docs);
         return 'the user’s';
       }),
-    ).toThrow('ENOENT');
+    ).toThrow(`the folder ${docs} is gone: it was moved or deleted since the file was shown`);
     expect(() => rewriteWhole(join(worktree, 'docs', 'plan.md'), () => 'the user’s')).toThrow('its path goes through a link');
     expect(readFileSync(join(outside, 'plan.md'), 'utf8')).toBe('outside');
     expect(readdirSync(outside)).toEqual(['plan.md']);
+  });
+
+  /** What a refused `save` says, word for word. */
+  const refusalOf = (save: () => unknown): string => {
+    try {
+      save();
+    } catch (error) {
+      return (error as Error).message;
+    }
+    throw new Error('it was not refused');
+  };
+  /** Takes the permissions of the folder or file at `path` down to `mode` until the test ends. */
+  const restrict = (path: string, mode: number) => {
+    const before = statSync(path).mode;
+    chmodSync(path, mode);
+    onTestFinished(() => chmodSync(path, before));
+  };
+
+  it('names the real folder or file it has no permission for, and never the path or the file it writes through', () => {
+    const { docs, path } = folders();
+    restrict(docs, 0o500);
+    expect(refusalOf(() => rewriteWhole(path, () => 'the user’s'))).toBe(`writing in the folder ${docs} failed: permission denied`);
+    chmodSync(docs, 0o600);
+    expect(refusalOf(() => rewriteWhole(path, () => 'the user’s'))).toBe(`reading the file ${path} failed: permission denied`);
+    chmodSync(docs, 0o300);
+    expect(refusalOf(() => rewriteWhole(path, () => 'the user’s'))).toBe(`opening the folder ${docs} failed: permission denied`);
+    chmodSync(docs, 0o700);
+    restrict(path, 0o000);
+    expect(refusalOf(() => rewriteWhole(path, () => 'the user’s'))).toBe(`reading the file ${path} failed: permission denied`);
+    expect(readdirSync(docs)).toEqual(['plan.md']);
+  });
+
+  it('says so of a file it cannot put the new one over, and leaves nothing beside it', () => {
+    const { docs, path } = folders();
+    const refusal = refusalOf(() =>
+      rewriteWhole(path, () => {
+        rmSync(path);
+        mkdirSync(join(path, 'inside'), { recursive: true });
+        return 'the user’s';
+      }),
+    );
+    expect(refusal).toBe(`replacing the file ${path} failed: illegal operation on a directory`);
+    expect(readdirSync(docs)).toEqual(['plan.md']);
+  });
+
+  it('says why the write failed, not why what it wrote could not be cleared away', () => {
+    const { docs, path } = folders();
+    restrict(docs, 0o700);
+    // With no permission for the folder at all, clearing away fails too.
+    const refusal = refusalOf(() =>
+      rewriteWhole(path, () => {
+        chmodSync(docs, 0o000);
+        return 'the user’s';
+      }),
+    );
+    expect(refusal).toBe(`writing in the folder ${docs} failed: permission denied`);
+  });
+
+  it('says the folder is gone, whenever it went', () => {
+    const gone = (docs: string) => `the folder ${docs} is gone: it was moved or deleted since the file was shown`;
+    const before = folders();
+    rmSync(before.docs, { recursive: true });
+    expect(refusalOf(() => rewriteWhole(before.path, () => 'the user’s'))).toBe(gone(before.docs));
+
+    // As it is opened: macOS's path to it leads nowhere then.
+    const opened = folders();
+    const deleted = refusalOf(() =>
+      rewriteWhole(opened.path, () => 'the user’s', () => {
+        rmSync(opened.docs, { recursive: true });
+        return join(opened.outside, 'missing');
+      }),
+    );
+    expect(deleted).toBe(gone(opened.docs));
+
+    // Linux's path still leads to a deleted folder, which holds nothing: a folder moved and emptied stands in for one.
+    const linux = folders();
+    const moved = join(linux.worktree, 'moved');
+    const emptied = refusalOf(() =>
+      rewriteWhole(linux.path, () => 'the user’s', () => {
+        renameSync(linux.docs, moved);
+        rmSync(join(moved, 'plan.md'));
+        return moved;
+      }),
+    );
+    expect(emptied).toBe(gone(linux.docs));
+    expect(readdirSync(moved)).toEqual([]);
+
+    const during = folders();
+    const midway = refusalOf(() =>
+      rewriteWhole(during.path, () => {
+        rmSync(during.docs, { recursive: true });
+        return 'the user’s';
+      }),
+    );
+    expect(midway).toBe(gone(during.docs));
+  });
+
+  it('does not call the folder gone when it can not look for it', () => {
+    const { worktree, docs, path } = folders();
+    onTestFinished(() => chmodSync(worktree, 0o700));
+    const save = () =>
+      rewriteWhole(path, () => {
+        rmSync(docs, { recursive: true });
+        chmodSync(worktree, 0o000);
+        return 'two';
+      });
+    expect(save).toThrow(`writing in the folder ${docs} failed: no such file or directory`);
+  });
+
+  it('names the file when its name is too long to save it, and leaves it as it was', () => {
+    const { docs } = folders();
+    const long = join(docs, `${'a'.repeat(230)}.md`);
+    writeFileSync(long, 'one');
+    expect(() => rewriteWhole(long, () => 'two')).toThrow(new Error(`the file ${long} can't be saved from here: its name is too long`));
+    expect(readFileSync(long, 'utf8')).toBe('one');
+    expect(readdirSync(docs)).toHaveLength(2);
+  });
+
+  it('says the file is gone when only it is', () => {
+    const { docs, path } = folders();
+    rmSync(path);
+    expect(refusalOf(() => rewriteWhole(path, () => 'the user’s'))).toBe('the file is gone: it was moved or deleted since it was shown');
+    expect(readdirSync(docs)).toEqual([]);
+  });
+
+  it('hands on the very error `rewrite` throws, a system one too', () => {
+    const { outside, path } = folders();
+    for (const thrown of [new Error('it changed'), Object.assign(new Error('ENOENT: its own words'), { errno: -2, code: 'ENOENT', syscall: 'open', path: join(outside, 'x') })]) {
+      let caught: unknown;
+      try {
+        rewriteWhole(path, () => {
+          throw thrown;
+        });
+      } catch (error) {
+        caught = error;
+      }
+      expect(caught).toBe(thrown);
+    }
   });
 
   it('leaves the file as it was when nothing can be made of it', () => {

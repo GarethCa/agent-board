@@ -462,6 +462,7 @@ const WORKS_ON_TEMP_COPIES: Record<string, string> = {
   'scripts/deadline/check-local.test.ts': 'runs scripts/check-local.sh, a full gate',
   'scripts/knip-worktree/knip-worktree.test.ts': 'reads the file list for the knip wrapper, a gate file',
   'packages/daemon/test/config-hooks.test.ts': 'lists the temp repos it made',
+  'packages/daemon/test/crew-branches.test.ts': 'lists the temp repos it made',
   'packages/daemon/test/images-and-links.test.ts': 'lists the daemon data dir it made',
   'packages/daemon/test/lazy-fetch.test.ts': 'lists the temp clones it made',
   'scripts/gate-stamp/check-local.test.ts': 'runs scripts/check-local.sh, a full gate',

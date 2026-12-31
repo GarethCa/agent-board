@@ -16,7 +16,8 @@ import { checkPathsInside, walkFolders } from './folder-walk.ts';
  * place. Each file is made anew at its own name, which fails if anything is there, a link too; one in its way is set aside
  * first. Nothing there is ever given a second name with `link`: on macOS that follows a link swapped in at the first, and
  * whoever writes in the folder could then change the file it leads to. Those set aside are looked at once more when all are
- * in, as they may have been written to by then, and only then deleted, with each folder that leaves empty. When anything
+ * in, as they may have been written to by then, and only then deleted, with each folder that leaves empty, but for one
+ * that `made` has, empty too: that is a repo's. When anything
  * fails before that, each step is undone, the last first: what can't go back to its name, as somebody saved something
  * there, stays beside it, and `note` says so. Once deleting has begun nothing is undone, as all that was brought is in: one
  * that can't be deleted, or was written to by then, stays beside its place, and what is printed names it.
@@ -105,6 +106,8 @@ const put = (gone, seen) => {
     trail.push(String(name));
   };
   const asides = new Set();
+  // The folders the checkout has, by id: none of them is deleted as it empties.
+  const kept = new Set();
   // Those deleted: on a disk that takes two names for one, a file may be both deleted and brought.
   const dropped = new Set();
   const holds = (name, was) => stampOf(name)?.[0] === was[0];
@@ -149,7 +152,7 @@ const put = (gone, seen) => {
     trail.push(name);
     if (rest.length > 0 || found.isDirectory()) {
       // Last of all, and only when it is empty then, as with git: a submodule's folder is one of these too.
-      did(name, { finish: () => rmdirSync(name) });
+      did(name, { finish: () => { if (!kept.has(idOf(at(name)))) rmdirSync(name); } });
     } else {
       const was = seen[path];
       if (was === undefined) fail('CHANGED');
@@ -211,7 +214,10 @@ const put = (gone, seen) => {
         trail.push(String(name));
         if (unless(['EEXIST'], () => mkdirSync(name))) did(name, { undo: () => unless(['ENOENT', 'ENOTEMPTY', 'EEXIST'], () => rmdirSync(name)) });
         trail.pop();
-        within(name, () => bring(source, path + '/'));
+        within(name, () => {
+          kept.add(here());
+          bring(source, path + '/');
+        });
       } else {
         trail.push(String(name));
         place(entry, source, name, seen[path]);

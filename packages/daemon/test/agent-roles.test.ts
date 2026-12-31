@@ -118,7 +118,7 @@ describe('an agent started in a role', () => {
     const agent = await client.call('agent.spawn', { zoneId: zone.id, role: 'implementer', issueId, prompt: 'And mind the tests', ...SIZE });
 
     const prompt = await firstPrompt(recorder, agent.sessionId);
-    expect(prompt.startsWith(`Implement ${issueId} on ${agent.branch} in ${agent.worktree}.\n\n${issueId}: `)).toBe(true);
+    expect(prompt.startsWith(`Implement ${issueId} on ${agent.branch} in ${agent.worktree}.\n\nYour issue is ${issueId} (`)).toBe(true);
     expect(prompt.endsWith('\n\nAnd mind the tests')).toBe(true);
   });
 

@@ -5,7 +5,7 @@ import { Fieldset, Hint, Segmented } from '../ui';
 const DOCK_OPTIONS = DOCK_MODES.map((id) => ({ id, label: DOCK_LABELS[id] }));
 
 /**
- * Settings › Board › Opening tiles › Dock: what the dock along the board's bottom edge holds. Every window follows a pick at once.
+ * Settings › Board › What shows › Dock: what the dock along the board's bottom edge holds. Every window follows a pick at once.
  * Whatever the dock leaves out is still found in ⌘K's Windows group and the Window menu.
  */
 export function DockSetting({ onError }: { onError: (action: string) => (error: unknown) => void }) {

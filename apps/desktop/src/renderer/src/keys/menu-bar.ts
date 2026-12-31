@@ -42,6 +42,8 @@ export function acceleratorOf(chord: Chord, isMac: boolean): string | undefined 
       return `CommandOrControl+${shift || !isMac ? 'Shift+' : ''}${key}`;
     case 'pane':
       return isMac ? `CommandOrControl+Alt+${key}` : `CommandOrControl+Shift+Alt+${key}`;
+    case 'move':
+      return isMac ? `Control+CommandOrControl+${key}` : `Shift+Alt+${key}`;
     case 'control':
       return `Control+${shift ? 'Shift+' : ''}${key}`;
   }
@@ -55,13 +57,13 @@ export interface WindowKeys {
 
 /**
  * The keys each kind of window handles. The board's window has them all. A session window popped out has its own keys,
- * the switcher, the cheat sheet and Park a thought; Settings has only Park a thought, and the Overview none. The menu
- * bar greys the rest, and a web tab keeps them for its page. A window that gains a key's handler gains it here too.
+ * the switcher, the cheat sheet, Park a thought and the interface size; Settings has only the last two, and the
+ * Overview none. The menu bar greys the rest, and a web tab keeps them for its page. A window that gains a key's handler gains it here too.
  */
 export const WINDOW_KEYS = {
   board: { sections: ['tile', 'move', 'make', 'edit', 'window', 'dialog'] },
-  popOut: { sections: ['window', 'dialog'], keys: ['move.spotlight', 'move.cheatSheetAnywhere', 'move.parkThought'] },
-  settings: { sections: [], keys: ['move.parkThought'] },
+  popOut: { sections: ['window', 'dialog'], keys: ['move.spotlight', 'move.cheatSheetAnywhere', 'move.parkThought', 'move.interfaceSize'] },
+  settings: { sections: [], keys: ['move.parkThought', 'move.interfaceSize'] },
   overview: { sections: [] },
 } as const satisfies Record<string, WindowKeys>;
 
@@ -162,14 +164,14 @@ export function pressOf(entry: KeyBinding, isMac: boolean): KeyboardEventInit {
   const text = chord.text === undefined ? undefined : (TEXT_KEYS[chord.text] ?? chord.text);
   const fromCode = chord.code === undefined ? undefined : (/^Key([A-Z])$/.exec(chord.code)?.[1]?.toLowerCase() ?? /^Digit(\d)$/.exec(chord.code)?.[1] ?? CODE_NAMES[chord.code]);
   const command = chord.mod !== undefined;
-  const shift = chord.shift === true || (!isMac && (chord.mod === 'window' || chord.mod === 'pane'));
+  const shift = chord.shift === true || (!isMac && (chord.mod === 'window' || chord.mod === 'pane' || chord.mod === 'move'));
   return {
     key: chord.key ?? fromCode ?? text ?? '',
     ...(chord.code === undefined ? {} : { code: chord.code }),
     metaKey: isMac && command && chord.mod !== 'control',
-    ctrlKey: (!isMac && command) || chord.mod === 'control',
+    ctrlKey: chord.mod === 'move' ? isMac : (!isMac && command) || chord.mod === 'control',
     shiftKey: shift,
-    altKey: chord.mod === 'pane',
+    altKey: chord.mod === 'pane' || (!isMac && chord.mod === 'move'),
     bubbles: true,
     cancelable: true,
   };

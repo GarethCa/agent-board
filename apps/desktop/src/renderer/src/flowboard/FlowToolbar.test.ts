@@ -15,7 +15,7 @@ const buttons = (html: string) => [...html.matchAll(/<button[^>]*aria-label="([^
 describe('a flow board’s toolbar', () => {
   it('is the main board’s centre island, with the flow tools in place of New agent and Shell', () => {
     const html = toolbar();
-    expect(html).toMatch(/class="ui-island create-toolbar island-top-centre"/);
+    expect(html).toMatch(/class="ui-island create-toolbar board-control island-top-centre"/);
     const shown = /^(.*?)<span class="create-toolbar-drawing-folded">/.exec(html)![1]!;
     expect(buttons(shown)).toEqual(['Select', 'Hand', 'Source', 'Rule', 'Quick agent', 'Router', 'Limit', 'More to add']);
     const folded = /<span class="create-toolbar-drawing-folded">(.*)/.exec(html)![1]!;

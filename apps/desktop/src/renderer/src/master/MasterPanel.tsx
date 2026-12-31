@@ -171,7 +171,7 @@ function CaptainChat({ master, runs, focusRequest, look, onOpenAgent, onOpenPlan
         <ChatView agent={master} widthPlace="board" active onShowTerminal={() => onOpenAgent(master)} runs={runs} onOpenLink={onOpenLink} onOpenPlan={() => onOpenPlan(master)} shellTray={shellTray.chat} />
       </div>
       <ShellTray {...shellTray.tray} />
-      <Composer agent={master} placeholder="Ask the Captain…" focusRequest={focusRequest} look={look} />
+      <Composer agent={master} placeholder="Ask the Captain…" focusRequest={focusRequest} look={look} onShowTerminal={undefined} />
     </>
   );
 }

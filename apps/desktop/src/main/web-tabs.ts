@@ -100,6 +100,8 @@ interface WebTab {
   plan: boolean;
   /** Whether its page has a partition of its own, in memory, rather than the shared session. */
   own: boolean;
+  /** Whether it is in an agent's screen, whose window takes the keys for its sides from the page. */
+  sides: boolean;
 }
 
 /** How a kind of page is opened and held: what it loads, what it says of what it stopped, and its lockdown. */
@@ -346,7 +348,7 @@ export function registerWebTabIpc({
       },
     });
     window.contentView.addChildView(view);
-    const tab: WebTab = { view, window, owner, asked: kind.asked, problem: undefined, offered: undefined, passkey: passkeyNotice(() => tell(tabId, tab)), plan: kind.plan, own };
+    const tab: WebTab = { view, window, owner, asked: kind.asked, problem: undefined, offered: undefined, passkey: passkeyNotice(() => tell(tabId, tab)), plan: kind.plan, own, sides: true };
     tabs.set(key, tab);
     place(tab, placed.get(key) ?? null);
 
@@ -393,7 +395,7 @@ export function registerWebTabIpc({
       // A window gone, or not loaded yet, has no keys to hand over: the page keeps them.
       if (tab.owner.isDestroyed() || !URL.canParse(tab.owner.getURL())) return;
       // The keys the tab's window handles, by the query it opened with: a session window of its own has no Captain.
-      const action = webKey(key, undefined, extended(), windowKeysFor(new URL(tab.owner.getURL()).searchParams));
+      const action = webKey(key, undefined, extended(), windowKeysFor(new URL(tab.owner.getURL()).searchParams), tab.sides);
       if (action === undefined) {
         if (key.type === 'keyDown' && !tab.owner.isDestroyed()) pageKept(tab.owner, key);
         return;
@@ -416,8 +418,10 @@ export function registerWebTabIpc({
   ipcMain.handle(WEB_TAB_IPC.open, async (event, tabId: unknown, url: unknown, options: unknown) => {
     if (typeof tabId !== 'string' || !TAB_ID.test(tabId)) throw new Error(`not a web tab's id: ${String(tabId)}`);
     if (typeof url !== 'string' || !isWebTabUrl(url)) throw new Error(blocked(String(url)));
-    const isPrivate = typeof options === 'object' && options !== null && (options as { private?: unknown }).private === true;
-    await openView(event, tabId, { url, private: isPrivate });
+    const { private: isPrivate, sides } = (options ?? {}) as { private?: unknown; sides?: unknown };
+    await openView(event, tabId, { url, private: isPrivate === true });
+    const tab = tabOf(event, tabId);
+    if (tab !== undefined) tab.sides = sides === true;
   });
 
   // An agent's HTML plan, from the renderer, which read it from the daemon: drawn as a web tab's page is, but

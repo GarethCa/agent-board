@@ -5,6 +5,7 @@ import { listsOnBoard } from '../board/current-board';
 import { useCurrentBoard } from '../board/use-current-board';
 import { useNeedsYouShows } from '../needs-you-setting';
 import { useLiveLists } from '../windows/use-live-lists';
+import { usePart } from '../board/board-parts';
 import { filterCounts, overviewColumns, overviewThreads, type GroupSort, type OverviewFilter, type ProjectSort, when } from './overview-model';
 import { OverviewLegend, OverviewToolbar } from './OverviewToolbar';
 import { ProjectColumn } from './ProjectColumn';
@@ -66,7 +67,8 @@ export function OverviewView({ agents, zones, shows, seenAt, now, onMarkSeen }: 
   // Board order holds still: columns that moved by themselves would pull the eye from the card being read.
   const [projects, setProjects] = useState<ProjectSort>('board');
 
-  const threads = useMemo(() => overviewThreads(agents, { shows, seenAt }), [agents, shows, seenAt]);
+  const captain = usePart('captain');
+  const threads = useMemo(() => overviewThreads(agents, { shows, seenAt, captain }), [agents, shows, seenAt, captain]);
   const counts = useMemo(() => filterCounts(threads), [threads]);
   const columns = useMemo(() => overviewColumns(threads, zones, { filter, query, groups, projects }), [threads, zones, filter, query, groups, projects]);
   const shown = columns.reduce((sum, column) => sum + column.groups.reduce((inColumn, group) => inColumn + group.threads.length, 0), 0);

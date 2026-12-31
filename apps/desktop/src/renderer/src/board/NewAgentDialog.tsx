@@ -22,6 +22,9 @@ import { RepoChip, repoParam, type RepoValue } from './RepoField';
 import { useCheckoutWarning } from './checkout-warning';
 import { keyText } from '../keys/registry';
 import { useAction } from '../use-action';
+import { countUse } from '../session/agent-skills';
+import { listBoxProps, SkillInk, SkillList, SkillListSays } from '../session/SkillList';
+import { useTaskSkills } from './task-skills';
 import { parseEnvLines } from './launch-env';
 import { huddleParams, kindOptions, kindToRemember, rememberedKindFrom, type SheetKind } from './new-agent-kind';
 
@@ -173,6 +176,13 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
   const [launchError, setLaunchError] = useState<string>();
   const launchEnv = parseEnvLines(envText);
   const task = useRef<HTMLTextAreaElement>(null);
+  const skills = useTaskSkills({
+    place: { harness, zoneId: zone?.id ?? null, account: harness === 'claude' ? zone?.claudeAccount : zone?.codexAccount, repo: reviewed !== undefined ? { path: reviewed.repoRoot } : group ? repoParam(repo) : undefined },
+    first: role !== null ? 'role' : issue !== undefined ? 'issue' : undefined,
+    text: prompt,
+    setText: setPrompt,
+    field: task,
+  });
   const { busy, error, setError, run } = useAction();
   const [step, setStep] = useState<Step>({ kind: 'form' });
 
@@ -214,6 +224,7 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
       },
       (sessionId) => {
         if (options.bypassNoticeShown) markBypassNoticeSeen();
+        countUse(skills.named);
         if (crewable) rememberKind(kindToRemember(kind));
         onStarted(sessionId, issue !== undefined);
       },
@@ -380,17 +391,37 @@ export function NewAgentDialog({ zone, boardStart = null, agents, issue: initial
               }
             />
           )}
+          {skills.led !== undefined && <SkillInk ref={skills.ink} className="ui-textarea new-agent-ink" text={prompt} led={skills.led} />}
           <Textarea
             ref={task}
             rows={5}
             aria-label="Task"
             value={prompt}
-            placeholder={issue === undefined ? 'What should it do? Or leave it empty and type in the terminal' : 'Anything to add to the issue?'}
+            className="new-agent-words"
+            placeholder={issue !== undefined ? 'Anything to add to the issue?' : skills.offered ? 'What should it do? Or type / for a skill' : 'What should it do? Or leave it empty and type in the terminal'}
             autoFocus
-            onChange={(event) => setPrompt(event.target.value)}
+            onChange={(event) => {
+              skills.changed(event);
+              setPrompt(event.target.value);
+            }}
+            onKeyDown={(event) => {
+              if (skills.takes(event)) event.preventDefault();
+            }}
+            onBlur={skills.onBlur}
+            onScroll={(event) => skills.ink.current?.scrollTo({ top: event.currentTarget.scrollTop })}
+            {...(skills.offered && listBoxProps(skills.view))}
+            // Esc is the list's from the first /, before the list is drawn: it closes that, not the card.
+            data-own-escape={skills.view === undefined ? undefined : ''}
           />
+          {skills.offered && <SkillListSays view={skills.view} />}
+          {skills.view !== undefined && <SkillList view={skills.view} field={task} box={task} inTask />}
           <SetupPickers setup={setup} onChange={setSetup} />
         </div>
+        {skills.note !== undefined && (
+          <Hint className="ui-hint-warning" data-testid="skill-note" role="status">
+            <TriangleAlert aria-hidden /> <span>{skills.note}</span>
+          </Hint>
+        )}
         {placeChip !== null && (
           <ChipRow>
             {group && (

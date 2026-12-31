@@ -42,7 +42,7 @@ for (const harness of ['Claude', 'Codex'] as const) {
       await expect(chat.getByTestId('chat-assistant')).toHaveText(['Which database should I use, Postgres or SQLite?']);
 
       // It grows as the agent works: the reply, its tool call as one line, and what it said after.
-      const composer = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
+      const composer = sessionWindow(window).getByLabel('Message to the agent');
       await composer.fill('Postgres');
       await composer.press('Enter');
       await expect(chat.getByTestId('chat-user')).toHaveText(['Pick a database', 'Postgres']);
@@ -147,7 +147,7 @@ test("the chat's message box sends a message of several lines, and the agent's M
     await expect(chat.getByTestId('chat-assistant').last().locator('code')).toHaveText('src/cli.ts');
 
     // Shift+Enter makes a new line; Enter sends both lines as one message.
-    const box = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
+    const box = sessionWindow(window).getByLabel('Message to the agent');
     await box.click();
     await box.pressSequentially('Fix the TODO');
     await box.press('Shift+Enter');
@@ -286,7 +286,7 @@ test("an expanded tile shows the chat from the switch in its header, and the cho
 
     await view.getByRole('button', { name: 'Chat' }).click();
     await expect(chat.getByTestId('chat-assistant')).toHaveText(['Which database should I use, Postgres or SQLite?']);
-    const composer = expanded.getByRole('textbox', { name: 'Message to the agent' });
+    const composer = expanded.getByLabel('Message to the agent');
     await composer.fill('Postgres');
     await composer.press('Enter');
     await expect(chat.getByTestId('chat-user')).toHaveText(['Pick a database', 'Postgres']);
@@ -329,7 +329,7 @@ test("an expanded tile's chat renders the agent's Markdown and opens its links w
       (globalThis as { __opened?: string[] }).__opened = opened;
       shell.openExternal = async (url: string) => void opened.push(url);
     });
-    const box = expanded.getByRole('textbox', { name: 'Message to the agent' });
+    const box = expanded.getByLabel('Message to the agent');
     await box.fill('https://example.com/docs');
     await box.press('Enter');
     const link = chat.getByTestId('chat-assistant').last().getByRole('link', { name: 'https://example.com/docs' });
@@ -402,7 +402,7 @@ test("a sent message shows in the chat at once, the transcript's writes render w
     });
     const times = () => window.evaluate(() => (globalThis as { __times?: { sent?: number; shown?: number; written?: number } }).__times!);
 
-    const composer = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
+    const composer = sessionWindow(window).getByLabel('Message to the agent');
     await composer.fill('Postgres');
     await composer.press('Enter');
     // Then the transcript's copy takes its place: the one bubble, once.
@@ -459,7 +459,7 @@ test('a message sent while the agent is in a turn shows at once as queued, and a
     await expect(chat.getByTestId('chat-assistant').last()).toContainText('STATUS: done', { timeout: TURN_MS });
 
     // Its next turn sleeps for five seconds in a shell.
-    const composer = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
+    const composer = sessionWindow(window).getByLabel('Message to the agent');
     await composer.fill('Work slowly');
     await composer.press('Enter');
     await expect(chat.getByTestId('chat-user').last()).toHaveText('Work slowly');
@@ -502,7 +502,7 @@ test("a long message from the chat's message box folds, opens in full and reache
     const lines = Array.from({ length: 20 }, (_, index) => `Point ${index}: keep the words of this long message as they were written.`);
     const message = lines.join('\n');
     expect(message.length).toBeGreaterThan(800);
-    const composer = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
+    const composer = sessionWindow(window).getByLabel('Message to the agent');
     await composer.fill(message);
     await composer.press('Enter');
 

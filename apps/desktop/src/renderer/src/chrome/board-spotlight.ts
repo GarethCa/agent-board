@@ -1,11 +1,12 @@
 import type { Surface } from '@agent-board/daemon/window-layout';
 import type { ClickOpens } from '../board/click-opens';
+import { keptUndrawn } from '../session/dropped-layout';
 import type { SpotlightPlace } from './Spotlight';
 import type { BoardSubject } from './spotlight-results';
 
 /**
  * Where ⌘K was pressed in the board's window: the board, the session window shown over it, an expanded tile with the
- * focus, by its node id (`agent:<session id>` or `shell:<id>`, as a row's key) and its agent's session or shell's id,
+ * focus, by its node id (`agent:<session id>` or `shell:<id>`, as a row's key; `member:<session id>` on a huddle's board) and its agent's session or shell's id,
  * or the pop-up, by its agent's session id.
  */
 export type BoardContext = { kind: 'board' } | { kind: 'window'; id: string } | { kind: 'expanded'; nodeId: string; id: string } | { kind: 'popup'; id: string };
@@ -34,10 +35,24 @@ export const popUpPick = (subject: BoardSubject, windowed: boolean): string | un
 
 /**
  * ⌘K in an expanded tile: ↵ shows the tile picked on the board, ⌘↵ opens it, and picking the tile's own
- * session only closes the switcher. With nothing to say what opens beside, every pull request, page or session does,
- * in the tile.
+ * session only closes the switcher. A pull request, page or shell opens beside, in the tile, and so does an agent in a
+ * shell's; an agent's tile (`agents`) draws no other agent.
  */
-export const expandedPlace = (nodeId: string, id: string): SpotlightPlace<BoardContext> => ({ context: { kind: 'expanded', nodeId, id }, mode: 'show', current: nodeId });
+export const expandedPlace = (nodeId: string, id: string, agents: boolean): SpotlightPlace<BoardContext> => ({
+  context: { kind: 'expanded', nodeId, id },
+  mode: 'show',
+  current: nodeId,
+  opensBeside: (surface) => !(agents && keptUndrawn(surface, { ownAgentOnly: true, popped: [] })),
+});
+
+/**
+ * What ⇧↵ opens beside in a session window: everything, but in an agent's not an agent that is out in a window of its
+ * own (`popped`), whose window comes forward as ↵ brings it.
+ */
+export const windowOpensBeside =
+  (agents: boolean, popped: readonly string[]) =>
+  (surface: Surface): boolean =>
+    !(agents && keptUndrawn(surface, { ownAgentOnly: false, popped }));
 
 /**
  * The session a pull request, page or session picked opens in as a tab: the session window's, or the expanded tile's,

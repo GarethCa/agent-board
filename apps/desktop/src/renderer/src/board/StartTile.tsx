@@ -82,7 +82,8 @@ function useSpareSteps(key: string): RefCallback<HTMLElement> {
       if (tile.getClientRects().length === 0) return;
       for (const row of spare) row.style.display = '';
       const foot = tile.querySelector(':scope > .hybrid-tile-footer');
-      const footer = foot?.getBoundingClientRect();
+      // Turned off (What shows), it isn't drawn, and takes no room.
+      const footer = foot?.getClientRects().length ? foot.getBoundingClientRect() : undefined;
       const inside = tile.getBoundingClientRect().bottom - parseFloat(getComputedStyle(tile).paddingBottom);
       const rows = [...(element.parentElement?.children ?? [element])].filter((row) => row !== foot);
       const above = Math.max(...rows.map((row) => row.getBoundingClientRect().bottom));

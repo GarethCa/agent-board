@@ -15,24 +15,81 @@ The mapping is in `packages/daemon/src/claude-state.ts`.
   next prompt moves it on, so `failed` doesn't always mean the process has ended. A rate-limited agent stays so
   through its `idle_prompt`: Claude still shows its rate-limit menu, or `continue` at its prompt, until a turn starts.
 - Hooks that land after the process exited (in flight when it was killed) are ignored.
+- `Notification` `permission_prompt` → needs-permission. `idle_prompt` and `agent_needs_input` → waiting, except the
+  `agent_needs_input` that says `Claude wants to use your computer`: it asks for approval of computer use, with no
+  `PermissionRequest` and no `permission_prompt`, so it → needs-permission too. It counts as one pending prompt, held
+  until the agent's own next hook that isn't a `Notification`: a subagent's hooks and its `idle_prompt` come with it still
+  up. Stuck watch flags it as it does a permission prompt. It is kept in memory only, and answered in the terminal.
 - `Notification`s other than `permission_prompt`, `idle_prompt` and `agent_needs_input` leave the state alone, as do
   `SubagentStart`/`SubagentStop` and any event the mapping doesn't know.
 
 ## Subagents
 
-In `packages/daemon/src/subagents.ts`.
+In `packages/daemon/src/subagents.ts`, and for what only Claude's records say, `subagent-records.ts`.
 
-- `SubagentStart` adds a running subagent (`agent_id`, `agent_type`) to its agent; `SubagentStop` marks it `done` with
-  `last_assistant_message` as its result. A finished subagent stays on the agent for 10 s so its tile can show it
-  leave. After that the daemon no longer reports it. There is no timer: it is pruned whenever the agent is next read
-  or hooked, so no broadcast says it went (the tile has long stopped drawing it).
-- Hooks fired inside a subagent carry its `agent_id` and move it through their harness's agent mapping. They still move the
-  parent agent as before.
-- The parent's `Stop` makes still-running subagents `idle` (background subagents outlive the turn); its `StopFailure`
-  makes them rate-limited or failed. When the parent's process exits, its live subagents end with it: `failed` if the
-  agent failed, otherwise `done`.
+The rules for a Claude subagent, by what is known of it. *Foreground*: its call hasn't returned. *Background*: its call
+returned with it launched. *Workflow*: a workflow's script started it (`workflow-subagent`), and that workflow runs.
+*Resumed*: it ended, and started again under the same id. `test/subagent-rules.test.ts` has a test for each cell.
+
+| What happens | Foreground | Background | Workflow | Resumed |
+|---|---|---|---|---|
+| It makes a call | `doing` it | `doing` it | `doing` it | `doing` it |
+| Its `SubagentStop` | done | done | done | done |
+| Its own `StopFailure`, with or without a `SubagentStop` after | failed | failed | failed | failed |
+| Its own rate limit | rate-limited, live | rate-limited, live | rate-limited, live | rate-limited, live |
+| Its call returns `completed` | done | – | – | – |
+| Its call fails, or is interrupted | failed, or stopped | – | – | – |
+| The agent's `Stop`, or a next message to it | stopped, or goes on if the live subagent that started it does | goes on | goes on | goes on |
+| Esc | stopped, or goes on if the live subagent that started it does | goes on | goes on | goes on |
+| The agent's turn ends with no word | done, or goes on if the live subagent that started it does | goes on | goes on | goes on |
+| Its hooks after Esc (they never move the agent) | only its result | move it | move it | move it |
+| A `TaskStop` of it | – | stopped | – | stopped |
+| The notice of its end | – | done, failed or stopped | – | done, failed or stopped |
+| A notice older than its start | – | nothing | – | nothing |
+| The agent's last workflow ends | – | – | stopped | – |
+| The agent's process exits | stopped | stopped | stopped | stopped |
+| Once ended: its `SubagentStart` | resumed | resumed | resumed | resumed |
+| Once ended: a call it makes within 2 s | nothing | nothing | nothing | nothing |
+| Once ended: a call it makes later | resumed | resumed | resumed | resumed |
+| Once failed: the user's next message | goes | goes | goes | goes |
+
+- *Stopped* is `done` with `stopped: true`. Every end sets `endedAt`, but for its own `StopFailure`, which leaves it null
+  until its `SubagentStop`.
+- A resumed one gets a new `startedAt` and loses its old end, and keeps its task, call and parent. It counts as in the
+  background, whatever it was before.
+- Two assumptions, neither seen in a recorded hook: that Claude runs a resumed one in the background (its docs say so of a
+  subagent sent a message), and that a hook more than 2 s after an end is of new work, not a late one (a chosen limit).
+- A launch whose result is still to come at Esc is waited for: a call that asked for the background, or a workflow's. It
+  goes on once the result lands, and is stopped if the call fails, or hasn't returned by the agent's next `Stop` or message.
+  A call that asked for nothing is taken for a foreground one, and its subagent goes on again if it lands as launched.
+- A subagent that another one waits for is stopped as that one ends or fails. One it launched in the
+  background goes on past its end.
+- `SubagentStart` adds a running subagent (`agent_id`, `agent_type`) to its agent; `SubagentStop` gives it
+  `last_assistant_message` as its result.
+- Hooks fired inside a subagent carry its `agent_id` and move it through their harness's agent mapping, its own
+  `StopFailure` too. They still move the parent agent as before, but not after Esc.
+- Its own `PreToolUse` says what it is `doing`: the tool, and on what in a few plain words. That goes as the call ends.
+- When the parent's process exits as `failed`, its live subagents are `failed` too. Under Codex none is `stopped`: they are
+  `done`, and Esc ends them all.
+- A finished or stopped subagent stays on the agent for 10 s so its tile can show it leave; after that the daemon no longer
+  reports it. A failed one stays until the user's next message to the agent: not another agent's, the board's, or Claude's
+  notice of a task's end. There is no timer: they are pruned whenever the agent is next read or hooked, so no broadcast
+  says one went (the tile has long stopped drawing it).
 - Subagents live in the daemon's memory only, on the `Agent` it sends clients. They can't outlive the daemon, as their
   agent's session can't.
+
+For the agents agent-board starts under Claude, the records add:
+
+- **Task and call.** The `.meta.json` beside its transcript gives its `description` and the `toolUseId` of the call that
+  started it. It is looked for a few times over the first 4 s. The hooks of that call give the `parentId`, when a subagent
+  made it.
+- **`background`.** Whether that call returned with it launched (`async_launched`) or `completed`. `completed` ends it too,
+  whether or not its `SubagentStop` came. One found live with its call no longer running was started again, so it is in the
+  background.
+- **How it ended.** `SubagentStop` doesn't say. A call that fails makes its subagent `failed`, or `stopped` when it was
+  interrupted, also when the file that names the call is read only later. A `TaskStop` makes it `stopped`. For one in the
+  background, the notice Claude queues in the agent's transcript says so (`task-ends.ts`, read only while one runs). A
+  notice written before the subagent last started is of an earlier end, and is left out.
 
 ## External sessions
 
@@ -231,6 +288,9 @@ In `packages/daemon/src/hook-states.ts`, `claude-state.ts` and `agents.ts`.
   (its transcript shows the turn under way) and stays. One left waiting is looked at again every `QUIET_TURN_MS`, as a
   dialog closed in its terminal brings no hook, but the log says so once until its next hook: a question may stay up
   for hours.
+- Esc at a question asked mid-turn, or at the approval of computer use, ends the turn with no hook. The transcript then
+  ends in Claude's `[Request interrupted by user…]`, so the daemon reads it at the agent's `idle_prompt` and again
+  whenever the quiet-turn net looks, and moves the agent to idle. With no such line the ask is still up, and it stays.
 - The daemon log says why each agent went `waiting`: the hook, its notification type and message, and whether its
   turn had ended. A message refused for a question of its own quotes that question and says to answer it in its
   terminal. No board action answers it yet.

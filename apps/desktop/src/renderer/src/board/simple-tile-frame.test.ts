@@ -6,9 +6,11 @@ import { createElement, type FunctionComponent } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it } from 'vitest';
 import type { Agent } from '@agent-board/daemon/protocol';
+import { HybridTile } from './HybridTile';
 import { PortholeTile } from './PortholeTile';
 import { ShelfTile } from './ShelfTile';
 import { galleryAgent } from './TileGallery';
+import { restoreViewSettings } from './view-settings';
 
 type TileProps = { id: string; selected: boolean; agent: Agent; implementer?: Agent };
 // Each design, and the row its head draws in: a reviewer's mark is in it, as these designs have no reviewer's outline.
@@ -19,6 +21,42 @@ const DESIGNS: [string, FunctionComponent<TileProps>, string][] = [
 const agent = (more: Partial<Agent> = {}): Agent => ({ ...galleryAgent('running'), subagents: [], pullRequests: [], lastMessage: null, ...more });
 const draw = (Tile: FunctionComponent<TileProps>, shown: Agent, implementer?: Agent) =>
   renderToStaticMarkup(createElement(Tile, { id: `agent:${shown.sessionId}`, selected: false, agent: shown, implementer }));
+
+const css = readFileSync(join(import.meta.dirname, '../app.css'), 'utf8');
+const ClassicTile: FunctionComponent<TileProps> = ({ id, agent }) =>
+  createElement(HybridTile, { id, tile: { label: agent.name, harness: agent.harness, agent } } as never);
+
+describe.each([...DESIGNS.map(([design, Tile]) => [design, Tile] as const), ['Classic', ClassicTile] as const])('with tile footers off, a tile in %s', (_design, Tile) => {
+  /** The marks app.css spares, as the tile's own element carries them. */
+  const spared = [.../:root\[data-no-footers\] \.hybrid-tile:not\(([^)]*)\)/.exec(css)![1]!.matchAll(/\[([^\]]*)\]/g)].map(([, mark]) => mark!.replaceAll("'", '"'));
+  const keepsFooter = (shown: Agent) => {
+    const root = /<div[^>]*data-testid="agent-tile"[^>]*>/.exec(draw(Tile, shown))![0];
+    return spared.some((mark) => root.includes(` ${mark}`));
+  };
+  const { state, permissions } = galleryAgent('needs-permission');
+  const asking: Partial<Agent> = { state, permissions };
+
+  it('keeps its footer while the agent needs you, seen or not, and only then', () => {
+    expect(keepsFooter(agent({ ...asking, seen: false }))).toBe(true);
+    expect(keepsFooter(agent({ ...asking, seen: true }))).toBe(true);
+    expect(keepsFooter(agent())).toBe(false);
+  });
+});
+
+describe.each([...DESIGNS.map(([design, Tile]) => [design, Tile] as const), ['Classic', ClassicTile] as const])('the Captain’s tile in %s', (_design, Tile) => {
+  it('is marked as its own', () => {
+    expect(draw(Tile, agent({ master: true }))).toContain('data-master="true"');
+  });
+
+  it('is like any other agent’s for a Captain that is turned off', () => {
+    restoreViewSettings({ captain: false });
+    try {
+      expect(draw(Tile, agent({ master: true }))).toBe(draw(Tile, agent({ master: false })));
+    } finally {
+      restoreViewSettings({ captain: true });
+    }
+  });
+});
 
 describe.each(DESIGNS)('an agent’s tile in %s', (design, Tile, head) => {
   it('wears the Captain’s badge on the Captain alone', () => {
@@ -89,7 +127,6 @@ describe.each(DESIGNS)('a %s tile’s foot', (_design, Tile) => {
 });
 
 it('shortens a full Porthole or Shelf foot’s repo first, then its ticket, so its pull request keeps its number', () => {
-  const css = readFileSync(join(import.meta.dirname, '../app.css'), 'utf8');
   const repo = Number(/\.glance-tile \.glance-tile-repo \{\s*flex: 0 (\d+) auto;/.exec(css)?.[1]);
   const ticket = Number(/:is\(\.porthole-meta, \.shelf-tile-band\) \.ui-chip\.glance-tile-ticket \{\s*flex-shrink: (\d+);/.exec(css)?.[1]);
   expect(ticket).toBeGreaterThan(1);
@@ -99,7 +136,6 @@ it('shortens a full Porthole or Shelf foot’s repo first, then its ticket, so i
 });
 
 it('ends a Porthole or Shelf tile’s next run in an ellipsis while there is useful room, and keeps its age whole', () => {
-  const css = readFileSync(join(import.meta.dirname, '../app.css'), 'utf8');
   expect(/^\.glance-age \{([^}]*)\}/m.exec(css)?.[1]).toMatch(/flex: none;\s*white-space: nowrap;/);
   const nextRun = /^\.glance-next-run \{([^}]*)\}/m.exec(css)?.[1];
   // The room it needs to stay on the age's line, and its one line, cut short with an ellipsis.

@@ -416,7 +416,7 @@ export function recordWork(worktree: string): Promise<string> {
 }
 
 /** Whether the disk `worktree` is on takes names that differ only in case for one, as macOS's does: its `.git` is there in capitals too. */
-async function diskIgnoresCase(worktree: string): Promise<boolean> {
+export async function diskIgnoresCase(worktree: string): Promise<boolean> {
   const [own, capitals] = await Promise.all(['.git', '.GIT'].map((name) => lstat(join(worktree, name)).catch(() => undefined)));
   return own !== undefined && capitals !== undefined && own.dev === capitals.dev && own.ino === capitals.ino;
 }
@@ -674,27 +674,38 @@ async function filesIn(folder: string): Promise<number> {
 }
 
 /**
- * Two of `files` that can't both be on the disk git checked them out on, in the folder `made`, if any: two names it takes for
- * one, or a file and a folder of another.
+ * Two of `files`, which git checked out in the folder `made`, that can't both be on this disk, if any: git leaves only one,
+ * and says nothing. It takes their names for one, or that of a file for a folder of the other. Each of `repos`, the repos
+ * inside, is a folder, but one that holds only its own files: another's would be written among them. Those that aren't in
+ * `made` are to be beside the others where they go, and are taken for no other's.
  */
-async function clash(made: string, files: readonly string[]): Promise<[string, string] | undefined> {
-  const folders = files.flatMap((file) => file.split('/').map((_, at, names) => names.slice(0, at + 1).join('/')));
-  const ids = await diskIds(made, folders);
-  const nameOf = (path: string) => ids.get(path) ?? samePath(path);
+export async function clashIn(made: string, files: readonly string[], repos: readonly string[] = []): Promise<[string, string] | undefined> {
+  const withFolders = [...files, ...repos].flatMap((path) => path.split('/').map((_, at, names) => names.slice(0, at + 1).join('/')));
+  const ids = await diskIds(made, withFolders);
+  const nameOf = (path: string) => ids.get(path) ?? path;
   const byName = new Map<string, string>();
   for (const file of files) {
     const other = byName.get(nameOf(file));
     if (other !== undefined) return [other, file];
     byName.set(nameOf(file), file);
   }
-  for (const file of files) {
-    for (let folder = dirname(file); folder !== '.'; folder = dirname(folder)) {
-      const other = byName.get(nameOf(folder));
-      if (other !== undefined) return [other, file];
+  const reposByName = new Map<string, string>();
+  for (const repo of repos) {
+    const other = reposByName.get(nameOf(repo)) ?? byName.get(nameOf(repo));
+    if (other !== undefined) return [other, repo];
+    reposByName.set(nameOf(repo), repo);
+  }
+  for (const path of [...files, ...repos]) {
+    for (let folder = dirname(path); folder !== '.'; folder = dirname(folder)) {
+      const other = byName.get(nameOf(folder)) ?? reposByName.get(nameOf(folder));
+      if (other !== undefined) return [other, path];
     }
   }
   return undefined;
 }
+
+/** Why git can't check out the two that `clashIn` found. */
+export const whyClash = ([one, other]: readonly [string, string]) => `${one} and ${other} are the same name on this disk, so git can check out only one of them`;
 
 /** Whether git left each of `files` in the folder `made`, through no link, and nothing else: two whose names are one to the disk leave one. */
 async function holdsAll(made: string, files: readonly string[]): Promise<boolean> {
@@ -750,8 +761,8 @@ async function restoreNow(worktree: string, tree: string, base: string, scratch:
     if (changed !== undefined) throw new Error(`${changed}${why === undefined ? '' : ` (and the restore: ${why.message})`}`);
     if (why !== undefined) throw why;
     if (!(await holdsAll(checkout.made, files))) {
-      const two = await clash(checkout.made, files);
-      throw new Error(`couldn't put the work back: ${two === undefined ? 'git did not check out each of its files' : `${two[0]} and ${two[1]} are the same name on this disk, so git can check out only one of them`}`);
+      const clash = await clashIn(checkout.made, files);
+      throw new Error(`couldn't put the work back: ${clash === undefined ? 'git did not check out each of its files' : whyClash(clash)}`);
     }
     const bring = filesToBring(worktree, id, { made: checkout.made, gone: inWay, lists: checkout.lists }, PUT_TIMEOUT_MS);
     // Before what is lost is read again, so a file saved after that is seen to have changed, and stops this.

@@ -39,6 +39,7 @@ vi.mock('./HuddleWatches', () => ({ HuddleWatchesPopover: () => null }));
 const { AgentViewMenu, NO_MENU_HOOKS, TabContextMenu, TabMoreMenu, HuddleMoreMenu } = await import('./agent-view/AgentViewMenu');
 const { AgentContextMenu } = await import('./agent-tile-menu');
 const { useBoardMenu } = await import('./use-board-menu');
+const { ToastProvider } = await import('../ui');
 
 const pr: PullRequest = { number: 7, title: 'Fix it', url: 'https://github.com/o/r/pull/7', state: 'open', checks: 'passing' };
 const agent: Agent = { ...galleryAgent('running'), name: 'Builder', worktree: '/w/builder', pullRequests: [pr] };
@@ -58,7 +59,7 @@ describe("each agent ⋯ asks for its own place's rows", () => {
     const tab = rowsOf(createElement(TabMoreMenu, { agent, menu: NO_MENU_HOOKS() }));
     expect(top(tab)).toEqual(['interrupt', 'pop-out', 'rename', 'run', 'agent', 'delete']);
     expect(tab).toContain('agent/pr-7');
-    const rightClick = rowsOf(createElement(TabContextMenu, { agent, menu: NO_MENU_HOOKS(), at: { x: 0, y: 0 }, onClose: () => {} }));
+    const rightClick = rowsOf(createElement(TabContextMenu, { id: agent.sessionId, agent, menu: NO_MENU_HOOKS(), at: { x: 0, y: 0 }, onClose: () => {} }));
     // Reopen closed tab, the right-click's own row, has no id.
     expect(rightClick.filter((id) => id !== undefined)).toEqual(tab);
     expect(drawn.entries.slice(-4)).toMatchObject(['separator', { label: 'Reopen closed tab' }, 'separator', { id: 'delete' }]);
@@ -101,7 +102,7 @@ describe("each agent ⋯ asks for its own place's rows", () => {
       const { tileBoard } = useBoardMenu(options as unknown as Parameters<typeof useBoardMenu>[0]);
       return createElement(TileMenuBoardContext, { value: tileBoard }, createElement(GivenReviews, { rounds: [reviewing] }, children));
     }
-    const onBoard = (element: ReturnType<typeof createElement>) => rowsOf(createElement(OnBoard, null, element));
+    const onBoard = (element: ReturnType<typeof createElement>) => rowsOf(createElement(ToastProvider, null, createElement(OnBoard, null, element)));
     /** Its first rows, down to the first line, and the rows of Board that show another tile. */
     const parts = (ids: readonly string[]) => ({
       first: top(ids).slice(0, top(ids).findIndex((id) => id === 'expand' || id === 'pop-out')).filter((id) => id !== 'open'),

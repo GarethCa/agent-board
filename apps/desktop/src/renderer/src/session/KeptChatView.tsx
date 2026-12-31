@@ -3,6 +3,7 @@ import { createRoot } from 'react-dom/client';
 import { TooltipProvider } from '../ui';
 import { ChatView, type ChatViewProps } from './ChatView';
 import { keepingOffScreen, letGoWhenTurnedOff, timing } from './keep-off-screen';
+import { backTo, keptReading } from './chat-reading';
 import { keptChats, type KeptChat } from './kept-chats';
 
 /** How many chat views a page keeps parked: past it, the longest unseen is let go. */
@@ -42,7 +43,11 @@ function chatRoot(sessionId: string): ChatRoot {
     enter(pane) {
       pane.appendChild(element);
       const scroller = log();
-      if (scroller !== null && top !== undefined) scroller.scrollTop = top;
+      if (scroller === null || top === undefined) return;
+      scroller.scrollTop = top;
+      // In a pane of another width the same words are further up or down.
+      const reading = keptReading(sessionId).get();
+      if (reading) backTo(scroller, reading);
     },
     leave() {
       top = log()?.scrollTop;

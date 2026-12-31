@@ -25,7 +25,7 @@ const draw = (view: Parameters<typeof renderToStaticMarkup>[0]) => renderToStati
 const strip = () => createElement(TabStrip, { tabs: [], active: '', onSelect: () => {}, onClose: () => {}, adds } as unknown as Parameters<typeof TabStrip>[0]);
 const showBeside = vi.fn();
 const button = (more: Partial<Parameters<typeof SplitButton>[0]> = {}) =>
-  createElement(SplitButton, { split: undefined, paneRow: { adds: () => adds, split }, inTile: false, beside: [{ id: 'b', label: 'Reviewer', onSelect: showBeside }] as never, onEnd: () => {}, ...more });
+  createElement(SplitButton, { split: false, paneRow: { adds: () => adds, split }, inTile: false, beside: [{ id: 'b', label: 'Reviewer', onSelect: showBeside }] as never, onEnd: () => {}, ...more });
 
 beforeEach(() => {
   vi.clearAllMocks();

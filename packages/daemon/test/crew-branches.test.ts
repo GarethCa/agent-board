@@ -1,8 +1,10 @@
 // A crew's own branch and worktree (ADR-0026), on temporary repos: cut from the builder's branch, makers' branches
 // merged into it with a merge commit, a conflict told with the files it is in, and removed with the crew.
 import { execFileSync } from 'node:child_process';
-import { chmodSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
 import { dirname, join } from 'node:path';
+import { setTimeout as sleep } from 'node:timers/promises';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { createFakeGitHub, FAKE_GITHUB_STATE, type FakeGitHubPullRequest } from '@agent-board/tracker/testing';
 import { gitCrewBranches, openCrewPullRequest, PullRequestAtAnotherCommit, upstreamMakers, type CrewBranch } from '../src/crew-branches.ts';
@@ -234,6 +236,24 @@ describe("a crew's branch", () => {
     expect(existsSync(join(crew.worktree, 'plain'))).toBe(false);
   });
 
+  it('merges into a branch with two files whose names are not text, and read the same', async () => {
+    const repo = tempRepo();
+    const made = (args: string[], input?: Buffer) => execFileSync('git', ['-C', repo, ...args], { input, encoding: 'utf8' }).trim();
+    const blob = made(['hash-object', '-w', '--stdin'], Buffer.from('odd\n'));
+    const odd = [0xfe, 0xff].map((byte) => Buffer.concat([Buffer.from(`100644 blob ${blob}\todd`), Buffer.from([byte, 0])]));
+    const treeOf = (from: string, ...more: Buffer[]) => made(['mktree', '-z'], Buffer.concat([execFileSync('git', ['-C', repo, 'ls-tree', '-z', from]), ...more]));
+    const branches = gitCrewBranches(tempDataDir());
+    const crew = await branches.cut(repo, 'main');
+    // Not in a commit it is cut from: not every disk can hold them, and git would check none out.
+    const base = made(['commit-tree', '-p', 'main', '-m', 'odd', treeOf('main', ...odd)]);
+    git(crew.worktree, 'update-ref', `refs/heads/${crew.branch}`, base);
+    git(crew.worktree, 'read-tree', base);
+    git(repo, 'branch', 'api', made(['commit-tree', '-p', base, '-m', 'api', treeOf(base, Buffer.from(`100644 blob ${blob}\tplain\0`))]));
+
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ merged: true, files: ['plain'] });
+    expect(readFileSync(join(crew.worktree, 'plain'), 'utf8')).toBe('odd\n');
+  });
+
   it('leaves a merge somebody left half-done in its crew worktree as it is, and says so', async () => {
     const repo = makersRepo();
     commit(repo, 'api', 'shared.ts', 'export const a = 1;\n');
@@ -407,6 +427,332 @@ function commitHooks(repo: string, branch: string, marks: string) {
   git(repo, '-c', 'core.hooksPath=/dev/null', 'commit', '--quiet', '-m', `${branch}: hooks`);
   git(repo, 'checkout', '--quiet', 'main');
 }
+
+/** Whether the disk the tests' repos are on takes names in another case for the same one, as macOS's does. */
+const oneCase = [tmpdir().toUpperCase(), tmpdir().toLowerCase()].every((path) => existsSync(path));
+
+/** What a commit has at a path: a file's text, a link's target, another repo's commit, or nothing any more. */
+type Entry = { file: string; runs?: true } | { link: string } | { repo: string } | 'gone';
+
+/** Commits `entries` to `branch`, by their exact names: as objects, since this disk can't hold two that differ only in case. */
+function commitExactly(repo: string, branch: string, entries: Record<string, Entry>) {
+  const run = (args: string[], input?: string) => execFileSync('git', ['-C', repo, '-c', 'core.ignorecase=false', ...args], { input, encoding: 'utf8' }).trim();
+  const blob = (text: string) => run(['hash-object', '-w', '--stdin'], text);
+  run(['read-tree', branch]);
+  // Those that go first: a file may take the place of a folder.
+  for (const [path, entry] of Object.entries(entries).sort(([, one], [, other]) => Number(other === 'gone') - Number(one === 'gone'))) {
+    if (entry === 'gone') run(['update-index', '--force-remove', path]);
+    else run(['update-index', '--add', '--cacheinfo', 'file' in entry ? `${entry.runs ? '100755' : '100644'},${blob(entry.file)},${path}` : 'link' in entry ? `120000,${blob(entry.link)},${path}` : `160000,${entry.repo},${path}`]);
+  }
+  git(repo, 'update-ref', `refs/heads/${branch}`, run(['commit-tree', '-p', branch, '-m', branch, run(['write-tree'])]));
+}
+
+/** What the crew's branch has as a maker's is cut from it, and what the maker's then makes of it. */
+interface Clash {
+  what: string;
+  there: Record<string, Entry>;
+  brought: Record<string, Entry>;
+}
+
+/** All that is in a crew worktree, each with its text or target, and what git says of it. */
+function stateOf({ repoRoot, branch, worktree }: CrewBranch) {
+  const files = readdirSync(worktree, { recursive: true, encoding: 'utf8' }).filter((path) => path !== '.git').sort();
+  const holds = (path: string) => {
+    const found = lstatSync(join(worktree, path));
+    return found.isSymbolicLink() ? `-> ${readlinkSync(join(worktree, path))}` : found.isDirectory() ? 'folder' : readFileSync(join(worktree, path), 'utf8');
+  };
+  return { files: files.map((path) => [path, holds(path)]), head: git(repoRoot, 'rev-parse', branch), index: git(worktree, 'ls-files', '--stage', '-v'), status: git(worktree, 'status', '--porcelain') };
+}
+
+/**
+ * Git tells a file from its index by its size and time, to the second, and reads it only when the index is no later than
+ * that. So a change of the same length, saved in the second the index was written in, shows only while the index keeps its time.
+ */
+describe('a change of the same length, saved in the second the index was written in', () => {
+  /** A crew with a file `f` that says `one`, and `more`, and a maker's branch `api` that brings another file. */
+  async function crewWithFile(more: Record<string, Entry> = {}) {
+    const repo = makersRepo();
+    commitExactly(repo, 'main', { f: { file: 'one\n' }, ...more });
+    git(repo, 'branch', '--force', 'api', 'main');
+    commitExactly(repo, 'api', { plain: { file: 'api\n' } });
+    const branches = gitCrewBranches(tempDataDir());
+    const crew = await branches.cut(repo, 'main');
+    return { repo, branches, crew, file: join(crew.worktree, 'f') };
+  }
+  const secondOf = (path: string) => Math.floor(lstatSync(path).ctimeMs / 1000);
+  const nextSecond = () => sleep(1005 - (Date.now() % 1000));
+  const changedIn = (crew: CrewBranch) => git(crew.worktree, 'diff-files', '--name-only');
+  /** The index of the crew worktree. */
+  const indexOf = (crew: CrewBranch) => git(crew.worktree, 'rev-parse', '--path-format=absolute', '--git-path', 'index');
+
+  /** Saves the file as it was, has the index know it, and changes it, all in one second; and waits for the next. */
+  async function changeInOneSecond(crew: CrewBranch, file: string) {
+    for (;;) {
+      await nextSecond();
+      writeFileSync(file, 'one\n');
+      const second = secondOf(file);
+      git(crew.worktree, 'update-index', '--refresh');
+      const indexed = secondOf(indexOf(crew));
+      writeFileSync(file, 'two\n');
+      if (indexed === second && secondOf(file) === second) break;
+    }
+    await nextSecond();
+    expect(changedIn(crew)).toBe('f');
+  }
+
+  it('is still seen after a merge that was put back, and the next merge waits on it', async () => {
+    const { repo, crew, branches, file } = await crewWithFile();
+    await changeInOneSecond(crew, file);
+    const lock = join(repo, '.git', 'refs', 'heads', `${crew.branch}.lock`);
+    writeFileSync(lock, '');
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringMatching(/^could not move main-crew: (?!.*put back)/s) });
+    expect(changedIn(crew)).toBe('f');
+    rmSync(lock);
+    commitExactly(repo, 'api', { f: { file: 'api\n' } });
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ waits: ['f'] });
+    expect(readFileSync(file, 'utf8')).toBe('two\n');
+  });
+
+  /** Has the merge's `nth` refresh of its index end late: the file is as it was when git looks, and changed in the same second. */
+  function changeInRefresh(nth: number, file: string) {
+    const runs = join(tempDataDir(), 'runs');
+    gitRunsBefore('update-index -q --refresh', (git) => `
+      echo run >> '${runs}'
+      if [ "$(grep -c run '${runs}')" -eq ${nth} ]; then
+        while :; do
+          second=$(date +%s); while [ "$(date +%s)" = "$second" ]; do :; done
+          second=$(date +%s); printf 'one\\n' > '${file}'; ${git} "$@"; printf 'two\\n' > '${file}'
+          [ "$(date +%s)" = "$second" ] && break
+        done
+        sleep 1.1; exit 0
+      fi`);
+    return () => readFileSync(runs, 'utf8').split('\n').length - 1;
+  }
+
+  it('is still seen after a merge it was saved during', async () => {
+    const { crew, branches, file } = await crewWithFile();
+    const runs = changeInRefresh(1, file);
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ merged: true, files: ['plain'] });
+    expect(runs()).toBeGreaterThan(1);
+    expect(changedIn(crew)).toBe('f');
+  });
+
+  it.runIf(oneCase)("has git's own trial refuse the merge, when some names are left out of that", async () => {
+    const { repo, crew, branches, file } = await crewWithFile({ note: { file: 'one\n' }, Note: { file: 'one\n' } });
+    commitExactly(repo, 'api', { f: { file: 'api\n' }, note: 'gone' });
+    const runs = changeInRefresh(2, file);
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringMatching(/^could not merge into its files: .*'f' not uptodate/s) });
+    expect(runs()).toBe(2);
+    expect(readFileSync(file, 'utf8')).toBe('two\n');
+  });
+});
+
+describe.runIf(oneCase)('a merge of names that are one to the disk', () => {
+  /** A crew cut from a `main` that has `there`, and a maker's branch `api` that then makes `brought` of it. */
+  async function crewOf(there: Record<string, Entry>, brought: Record<string, Entry>) {
+    const repo = makersRepo();
+    commitExactly(repo, 'main', there);
+    git(repo, 'branch', '--force', 'api', 'main');
+    commitExactly(repo, 'api', brought);
+    const branches = gitCrewBranches(tempDataDir());
+    return { repo, branches, crew: await branches.cut(repo, 'main') };
+  }
+
+  it.each<Clash & { names: string[] }>([
+    { what: 'a link and a folder it brings', there: {}, brought: { zdocs: { link: 'docs' }, 'Zdocs/x': { file: 'x\n' } }, names: ['zdocs', 'Zdocs/x'] },
+    { what: 'two files it brings', there: {}, brought: { note: { file: 'one\n' }, Note: { file: 'two\n' } }, names: ['Note', 'note'] },
+    { what: 'two files with the same text it brings', there: {}, brought: { note: { file: 'one\n' }, Note: { file: 'one\n' } }, names: ['Note', 'note'] },
+    { what: 'two files whose names differ in more than case', there: {}, brought: { 'stra\u00dfe': { file: 'one\n' }, STRASSE: { file: 'two\n' } }, names: ['STRASSE', 'stra\u00dfe'] },
+    { what: 'files in two folders it brings', there: {}, brought: { 'dir/x': { file: 'one\n' }, 'Dir/x': { file: 'two\n' } }, names: ['Dir/x', 'dir/x'] },
+    { what: 'a file it brings and one there', there: { Note: { file: 'there\n' } }, brought: { note: { file: 'api\n' } }, names: ['Note', 'note'] },
+    { what: 'a file it brings and one there with the same text', there: { Note: { file: 'there\n' } }, brought: { note: { file: 'there\n' } }, names: ['Note', 'note'] },
+    { what: 'a link it brings and a folder there', there: { 'Zdocs/x': { file: 'x\n' } }, brought: { zdocs: { link: 'docs' } }, names: ['zdocs', 'Zdocs/x'] },
+    { what: 'a folder it brings and a link there', there: { zdocs: { link: 'docs' } }, brought: { 'Zdocs/x': { file: 'x\n' } }, names: ['zdocs', 'Zdocs/x'] },
+    { what: 'a file it brings and a repo there', there: { Sub: { repo: '1'.repeat(40) } }, brought: { sub: { file: 'api\n' } }, names: ['sub', 'Sub'] },
+    { what: 'a file and a repo it brings', there: {}, brought: { sub: { file: 'api\n' }, Sub: { repo: '1'.repeat(40) } }, names: ['sub', 'Sub'] },
+    { what: 'a file in a folder that is a repo by another case', there: { Sub: { repo: '1'.repeat(40) } }, brought: { 'sub/x': { file: 'api\n' } }, names: ['Sub', 'sub/x'] },
+    { what: 'a repo it brings and a file in its folder by another case', there: { 'sub/x': { file: 'x\n' } }, brought: { Sub: { repo: '1'.repeat(40) } }, names: ['Sub', 'sub/x'] },
+    { what: 'a repo in the folder of another by another case', there: { Sub: { repo: '1'.repeat(40) } }, brought: { 'sub/in': { repo: '2'.repeat(40) } }, names: ['Sub', 'sub/in'] },
+    { what: 'two repos', there: { Sub: { repo: '1'.repeat(40) } }, brought: { sub: { repo: '2'.repeat(40) } }, names: ['Sub', 'sub'] },
+  ])('is refused, naming them, with nothing touched: $what', async ({ there, brought, names }) => {
+    const { crew, branches } = await crewOf(there, { ...brought, plain: { file: 'api\n' } });
+    const before = stateOf(crew);
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: `could not merge into its files: ${names.join(' and ')} are the same name on this disk, so git can check out only one of them`, clash: names });
+    expect(stateOf(crew)).toEqual(before);
+  });
+
+  it.each<Clash>([
+    { what: 'a file renamed in case only', there: { 'README.md': { file: 'read\n' } }, brought: { 'README.md': 'gone', 'Readme.md': { file: 'read\n' } } },
+    { what: 'a file renamed in case only, and changed', there: { 'README.md': { file: 'read\n' } }, brought: { 'README.md': 'gone', 'Readme.md': { file: 'more\n' } } },
+    { what: 'one file of a folder renamed in case only', there: { 'dir/x': { file: 'x\n' }, 'dir/y': { file: 'y\n' } }, brought: { 'dir/x': 'gone', 'Dir/x': { file: 'x\n' } } },
+    { what: 'a link that takes the place of a folder of another case', there: { 'Zdocs/x': { file: 'x\n' } }, brought: { 'Zdocs/x': 'gone', zdocs: { link: 'docs' } } },
+    { what: 'a repo inside it', there: {}, brought: { sub: { repo: '1'.repeat(40) } } },
+    { what: 'a repo in the folder a file is in, by another case', there: { 'in/x': { file: 'x\n' } }, brought: { 'In/sub': { repo: '1'.repeat(40) } } },
+    { what: 'a file beside two there with the same text', there: { note: { file: 'one\n' }, Note: { file: 'one\n' } }, brought: { plain: { file: 'api\n' } } },
+  ])('is made, with nothing missing: $what', async ({ there, brought }) => {
+    const { crew, branches } = await crewOf(there, brought);
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ merged: true, files: Object.keys(brought).sort() });
+    expect(stateOf(crew)).toMatchObject({ status: '' });
+  });
+
+  /** Clean-ups: what the disk has of those there as git checked them out, or once `first` was too, and all it has once merged. */
+  const cleanUps: (Clash & { first?: string; left: [string, string][] })[] = [
+    { what: 'one of two files with the same text', there: { note: { file: 'one\n' }, Note: { file: 'one\n' } }, brought: { note: 'gone' }, left: [['Note', 'one\n']] },
+    { what: 'the other of two files with the same text', there: { note: { file: 'one\n' }, Note: { file: 'one\n' } }, brought: { Note: 'gone' }, left: [['note', 'one\n']] },
+    { what: 'one of two files, whose text the disk has', there: { note: { file: 'one\n' }, Note: { file: 'two\n' } }, brought: { note: 'gone' }, left: [['Note', 'two\n']] },
+    { what: 'one of two files, where the disk has the text of the other', there: { note: { file: 'one\n' }, Note: { file: 'two\n' } }, first: 'Note', brought: { note: 'gone' }, left: [['Note', 'two\n']] },
+    { what: 'one of two files that differ only in mode', there: { note: { file: 'one\n' }, Note: { file: 'one\n', runs: true } }, brought: { note: 'gone' }, left: [['Note', 'one\n']] },
+    { what: 'one of two files, with the other changed', there: { note: { file: 'one\n' }, Note: { file: 'two\n' } }, brought: { note: 'gone', Note: { file: 'both\n' } }, left: [['Note', 'both\n']] },
+    { what: 'one of two files whose names differ in more than case', there: { 'stra\u00dfe': { file: 'one\n' }, STRASSE: { file: 'one\n' } }, brought: { 'stra\u00dfe': 'gone' }, left: [['STRASSE', 'one\n']] },
+    { what: 'two of three files', there: { note: { file: '1\n' }, Note: { file: '2\n' }, NOTE: { file: '3\n' } }, brought: { note: 'gone', NOTE: 'gone' }, left: [['Note', '2\n']] },
+    { what: 'one of three files with the same text', there: { note: { file: '1\n' }, Note: { file: '1\n' }, NOTE: { file: '1\n' } }, brought: { note: 'gone' }, left: [['Note', '1\n']] },
+    { what: 'two files and brings one of the same name', there: { note: { file: '1\n' }, Note: { file: '2\n' } }, brought: { note: 'gone', Note: 'gone', NOTE: { file: '3\n' } }, left: [['NOTE', '3\n']] },
+    { what: 'two files', there: { note: { file: 'one\n' }, Note: { file: 'two\n' } }, brought: { note: 'gone', Note: 'gone' }, left: [] },
+    { what: 'a file in one of two folders', there: { 'dir/x': { file: 'one\n' }, 'Dir/x': { file: 'two\n' }, 'Dir/y': { file: 'y\n' } }, brought: { 'dir/x': 'gone' }, left: [['Dir', 'folder'], ['Dir/x', 'two\n'], ['Dir/y', 'y\n']] },
+    { what: 'a file whose name a link has', there: { note: { file: 'one\n' }, Note: { link: 'plain' } }, brought: { note: 'gone' }, left: [['Note', '-> plain']] },
+    { what: 'a link whose name a file has', there: { note: { link: 'plain' }, Note: { file: 'one\n' } }, brought: { note: 'gone' }, left: [['Note', 'one\n']] },
+    { what: 'a file whose name a folder has', there: { note: { file: 'one\n' }, 'Note/x': { file: 'x\n' }, 'Note/y': { file: 'y\n' } }, brought: { note: 'gone' }, left: [['Note', 'folder'], ['Note/x', 'x\n'], ['Note/y', 'y\n']] },
+    { what: 'a file whose name a folder there has', there: { note: { file: 'one\n' }, 'Note/x': { file: 'x\n' } }, first: 'Note/x', brought: { note: 'gone' }, left: [['Note', 'folder'], ['Note/x', 'x\n']] },
+    { what: 'a folder whose name a link has', there: { 'Docs/x': { file: 'x\n' }, docs: { link: 'plain' } }, brought: { 'Docs/x': 'gone' }, left: [['docs', '-> plain']] },
+    { what: 'a folder there whose name a link has', there: { 'Docs/x': { file: 'x\n' }, docs: { link: 'plain' } }, first: 'Docs/x', brought: { 'Docs/x': 'gone' }, left: [['docs', '-> plain']] },
+    { what: 'a file whose name a repo has', there: { sub: { file: 'one\n' }, Sub: { repo: '1'.repeat(40) } }, brought: { sub: 'gone' }, left: [['Sub', 'folder']] },
+    { what: 'the one file in the folder a repo has, by another case', there: { Sub: { repo: '1'.repeat(40) }, 'sub/x': { file: 'x\n' } }, brought: { 'sub/x': 'gone' }, left: [['Sub', 'folder']] },
+    { what: 'the one file in a folder and brings a repo of its name', there: { 'sub/x': { file: 'x\n' } }, brought: { 'sub/x': 'gone', sub: { repo: '1'.repeat(40) } }, left: [['sub', 'folder']] },
+    { what: 'the one file in a folder and brings a repo of its name, by another case', there: { 'sub/x': { file: 'x\n' } }, brought: { 'sub/x': 'gone', Sub: { repo: '1'.repeat(40) } }, left: [['sub', 'folder']] },
+  ];
+  /** A crew as `crewOf` makes it, whose worktree has `first` checked out last, if any. */
+  async function crewToCleanUp({ there, brought, first }: (typeof cleanUps)[number]) {
+    const made = await crewOf(there, brought);
+    if (first !== undefined) git(made.crew.worktree, 'checkout-index', '--force', first);
+    return made;
+  }
+
+  it.each(cleanUps)('is made when it deletes $what, with those that stay on the disk', async (row) => {
+    const { crew, branches } = await crewToCleanUp(row);
+    const others = readdirSync(tempRepo(), { recursive: true, encoding: 'utf8' });
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ merged: true, files: Object.keys(row.brought).sort() });
+    const { files, status } = stateOf(crew);
+    expect({ left: files.filter(([path]) => !others.includes(path!)), status }).toEqual({ left: row.left, status: '' });
+  });
+
+  it.each(cleanUps)('puts all back when it deletes $what, and its branch can not be moved', async (row) => {
+    const { repo, crew, branches } = await crewToCleanUp(row);
+    const before = stateOf(crew);
+    writeFileSync(join(repo, '.git', 'refs', 'heads', `${crew.branch}.lock`), '');
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringMatching(/^could not move main-crew: (?!.*put back)/s) });
+    expect(stateOf(crew)).toEqual(before);
+  });
+
+  it.each([
+    { texts: 'the same text', Note: 'one\n' },
+    { texts: 'different texts', Note: 'two\n' },
+  ])('waits on a change in the one file the disk has for two with $texts, though it deletes one', async ({ Note }) => {
+    const { crew, branches } = await crewOf({ note: { file: 'one\n' }, Note: { file: Note } }, { note: 'gone' });
+    writeFileSync(join(crew.worktree, 'note'), 'mine\n');
+    const before = stateOf(crew);
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ waits: ['Note', 'note'] });
+    expect(stateOf(crew)).toEqual(before);
+  });
+
+  it('waits on a change in a file it deletes, in the folder of a repo that is not checked out, by another case', async () => {
+    const { crew, branches } = await crewOf({ Sub: { repo: '1'.repeat(40) }, 'sub/x': { file: 'x\n' } }, { 'sub/x': 'gone' });
+    writeFileSync(join(crew.worktree, 'sub', 'x'), 'mine\n');
+    const before = stateOf(crew);
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ waits: ['sub/x'] });
+    expect(stateOf(crew)).toEqual(before);
+  });
+
+  it('waits on a change in a file it deletes, in a repo checked out inside it, by another case', async () => {
+    const repo = makersRepo();
+    const inside = repoInside(repo);
+    commitExactly(repo, 'main', { 'Vendor/new': { file: 'there\n' } });
+    git(repo, 'branch', '--force', 'api', 'main');
+    commitExactly(repo, 'api', { 'Vendor/new': 'gone' });
+    const branches = gitCrewBranches(tempDataDir());
+    const crew = await branches.cut(repo, 'main');
+    const vendor = join(crew.worktree, 'vendor');
+    rmSync(vendor, { recursive: true });
+    git(crew.worktree, 'clone', '--quiet', inside.path, 'vendor');
+    writeFileSync(join(vendor, 'new'), 'mine\n');
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ waits: ['Vendor/new'] });
+    expect(readFileSync(join(vendor, 'new'), 'utf8')).toBe('mine\n');
+  });
+
+  it('waits on a change that is only staged, in one of two it deletes', async () => {
+    const { crew, branches } = await crewOf({ note: { file: 'one\n' }, Note: { file: 'two\n' } }, { note: 'gone' });
+    git(crew.worktree, 'checkout-index', '--force', 'Note');
+    writeFileSync(join(crew.repoRoot, 'staged'), 'staged\n');
+    git(crew.worktree, 'update-index', '--cacheinfo', `100644,${git(crew.repoRoot, 'hash-object', '-w', 'staged')},note`);
+    const before = stateOf(crew);
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ waits: ['note'] });
+    expect(stateOf(crew)).toEqual(before);
+  });
+
+  it.each(['merge-tree --write-tree', 'read-tree -m -u'])('leaves a change saved in the one file of two just before its %s, and is not made', async (command) => {
+    const { crew, branches } = await crewOf({ note: { file: 'one\n' }, Note: { file: 'two\n' } }, { note: 'gone' });
+    gitRunsBefore(command, () => `printf mine > '${join(crew.worktree, 'note')}'`);
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringMatching(/^could not merge into its files: /) });
+    expect(readFileSync(join(crew.worktree, 'note'), 'utf8')).toBe('mine');
+    expect(git(crew.repoRoot, 'rev-parse', crew.branch)).toBe(git(crew.repoRoot, 'rev-parse', 'main'));
+  });
+
+  it("leaves somebody's own file in a folder that a file that stays would replace, and is not made", async () => {
+    const { crew, branches } = await crewOf({ note: { file: 'one\n' }, 'Note/x': { file: 'x\n' } }, { 'Note/x': 'gone' });
+    git(crew.worktree, 'checkout-index', '--force', 'Note/x');
+    writeFileSync(join(crew.worktree, 'Note', 'own'), 'mine\n');
+    const before = stateOf(crew);
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringMatching(/^could not merge into its files(?!, some of which)/) });
+    expect(stateOf(crew)).toEqual(before);
+  });
+
+  it('writes no file in a repo checked out inside it, by another case of its name', async () => {
+    const repo = makersRepo();
+    const inside = repoInside(repo);
+    git(repo, 'branch', '--force', 'api', 'main');
+    commitExactly(repo, 'api', { 'Vendor/new': { file: 'api\n' } });
+    const branches = gitCrewBranches(tempDataDir());
+    const crew = await branches.cut(repo, 'main');
+    const vendor = join(crew.worktree, 'vendor');
+    git(vendor, 'clone', '--quiet', inside.path, '.');
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringContaining('vendor and Vendor/new'), clash: ['vendor', 'Vendor/new'] });
+    expect(git(vendor, 'status', '--porcelain')).toBe('');
+    expect(git(crew.worktree, 'status', '--porcelain')).toBe('');
+  });
+
+  it('puts back two that were there before, with the same text, when its branch can not be moved', async () => {
+    const both: Record<string, Entry> = { note: { file: 'one\n' }, Note: { file: 'one\n' } };
+    const { repo, crew, branches } = await crewOf(both, { note: 'gone', Note: 'gone' });
+    const before = stateOf(crew);
+    writeFileSync(join(repo, '.git', 'refs', 'heads', `${crew.branch}.lock`), '');
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringMatching(/^could not move main-crew: (?!.*put back)/s) });
+    expect(stateOf(crew)).toEqual(before);
+  });
+
+  it('is made when a sparse checkout leaves both out', async () => {
+    const { crew, branches } = await crewOf({ 'in/a': { file: 'a\n' }, 'out/Note': { file: 'there\n' } }, { 'out/note': { file: 'api\n' }, 'in/b': { file: 'b\n' } });
+    git(crew.worktree, 'sparse-checkout', 'set', 'in');
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ merged: true, files: ['in/b', 'out/note'] });
+    expect(stateOf(crew)).toMatchObject({ files: [['in', 'folder'], ['in/a', 'a\n'], ['in/b', 'b\n']], status: '' });
+  });
+
+  it('is refused with what the config came to name, when that changed too, and still with both names', async () => {
+    const { repo, crew, branches } = await crewOf({}, { note: { file: 'one\n' }, Note: { file: 'two\n' } });
+    gitWritesBefore('merge-tree --write-tree', repo, 'merge.unpicked.driver', '/bin/evil');
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({
+      error: expect.stringMatching(/^the repo's own config came to set merge\.unpicked\.driver as the board went to merge(?!.*same name)/),
+      clash: ['Note', 'note'],
+      config: true,
+    });
+  });
+
+  it('is refused when one there is marked as left out, but is on the disk', async () => {
+    const { crew, branches } = await crewOf({ Note: { file: 'there\n' } }, { note: { file: 'api\n' } });
+    git(crew.worktree, 'update-index', '--skip-worktree', 'Note');
+    const before = stateOf(crew);
+    expect(await branches.merge(crew, 'api', 'Merge api')).toEqual({ error: expect.stringContaining('Note and note are the same name'), clash: ['Note', 'note'] });
+    expect(stateOf(crew)).toEqual(before);
+  });
+});
 
 describe("a maker's own git hooks", () => {
   it("never run as the crew merges the maker's branch", async () => {

@@ -1,15 +1,18 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { CircleAlert } from 'lucide-react';
 import type { Agent } from '@agent-board/daemon/protocol';
+import { usePart } from '../board/board-parts';
 import { Button, EmptyState } from '../ui';
 import { foldAgentMessages, senderLook, type SenderLook } from './agent-message';
 import { agentAtWork, chatItems, type ChatItem, type RunsChoice } from './chat';
 import { holdAgentMessages, setIncludeAgents, useIncludeAgents } from './chat-filter';
 import { liveCallId, liveState } from './chat-live';
 import { ChatPlace, heldStill, onceDrawn } from './chat-place';
+import { holdReading, keptReading } from './chat-reading';
 import { ChatSettingContext, useChatSetting, type ChatSetting } from './chat-parts';
 import { useChatStyle } from './chat-style';
 import { chatWidthStyle, useDrawnChatWidth, type WidthPlace } from './chat-width';
+import { useSkillLength } from './agent-skills';
 import { AttachmentRow } from './AttachmentRow';
 import { ChatDoing, ChatPrompt, isPrompt, LiveCard } from './ChatLive';
 import { CHAT_LOOKS, type ChatLook } from './chat-looks';
@@ -49,6 +52,8 @@ export interface ChatViewProps {
   onPromptSeen?(seen: PromptSeen): void;
   /** The Background card under the chat, which its background commands' badges open; without it they have none. */
   shellTray?: ChatShellTray;
+  /** It is its agent's own screen's chat: the reader's place in it is kept for the next one drawn, as the chat changes side. */
+  keeps?: boolean;
 }
 
 /**
@@ -61,7 +66,7 @@ export interface ChatViewProps {
  * strict mode and tooltips and nothing else: its tree reads no other context from around it (no toasts), or it fails
  * only there.
  */
-export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOpenLink, onOpenPlan, onPromptSeen, shellTray }: ChatViewProps) {
+export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOpenLink, onOpenPlan, onPromptSeen, shellTray, keeps = false }: ChatViewProps) {
   const { sessionId, harness, name } = agent;
   const transcript = useTranscript(active, (since, generation) => window.agentBoard.agents.transcript(sessionId, since, generation), {
     // The daemon says when the transcript changes; a change of state (its hooks) may come before it can watch the file.
@@ -73,7 +78,8 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
   });
   // The conversation's scroller, once it shows.
   const [log, setLog] = useState<HTMLDivElement | null>(null);
-  const [place] = useState(() => new ChatPlace());
+  const [place] = useState(() => new ChatPlace(keeps ? keptReading(sessionId) : undefined));
+  useLayoutEffect(() => (keeps ? holdReading(sessionId) : undefined), [keeps, sessionId]);
   // The agent re-renders this on every hook; the items change only with the transcript.
   const items = useMemo(() => (transcript?.status === 'ok' ? chatItems(transcript.entries) : []), [transcript]);
   // What was sent from the message box, shown until the transcript shows it, then swapped for its copy in one render.
@@ -97,6 +103,7 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
     if (atWork && !wasAtWork.current) sentMessages.turnStarted(sessionId);
     wasAtWork.current = atWork;
   }, [sessionId, atWork]);
+  useEffect(() => sentMessages.dropUnseen(sessionId, waiting, atWork), [sessionId, atWork, waiting]);
   // The runs opened or closed by a click since Expand all or Collapse all was last pressed: a press clears them.
   const [toggles, setToggles] = useState<{ at: number; open: ReadonlyMap<string, boolean> }>({ at: runs.at, open: NO_TOGGLES });
   const toggled = toggles.at === runs.at ? toggles.open : NO_TOGGLES;
@@ -134,7 +141,10 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
 
   // Follows the conversation while the reader is at its end; leaves them be while they read back.
   useLayoutEffect(() => {
-    if (log) place.gained(log);
+    if (!log) return;
+    // What was just sent can be drawn before the conversation has been read.
+    if (transcript !== undefined) place.begins(log);
+    place.gained(log);
   }, [log, place, transcript, waiting, active, live?.kind, style]);
   // And while it shrinks, as when the Captain's For you is dragged taller, or what it holds grows after it is drawn, as
   // when a live row gains its button: a resize moves no scroll position.
@@ -231,6 +241,7 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
     <Beat key={message.id} part="user">
       <SentBubble
         message={message}
+        agent={agent}
         label={sentLabel(message, agent)}
         onRetry={() => void recordSending(sessionId, message.shown, () => sentMessages.retry(sessionId, message.id, atWork))}
         onDrop={() => {
@@ -274,6 +285,7 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
         role="log"
         aria-label={`Conversation with ${name}`}
         onScroll={(event) => place.scrolled(event.currentTarget)}
+        onScrollEnd={(event) => place.note(event.currentTarget)}
         onClickCapture={(event) => {
           const held = event.target instanceof Element ? heldStill(event.target) : undefined;
           if (held) onceDrawn(event.currentTarget, place.pressed(event.currentTarget, held.still, held.opens));
@@ -301,12 +313,18 @@ function showAt(place: ChatPlace, target: Element): void {
 /**
  * Who the senders of the agents' messages in a chat are, as far as the board still has them, for their bubbles'
  * characters. Only a chat that holds such a message listens to the agents, and its children re-render only when
- * one of those senders changes, not with every hook of every agent.
+ * one of those senders changes or the Captain is turned on or off, not with every hook of every agent.
  */
 function WithSenders({ refs, children }: { refs: string[]; children: ReactNode }) {
   const setting = useChatSetting();
   const { agents } = useLiveAgents();
-  const key = refs.map((ref) => `${ref} ${senderLook(agents ?? [], ref)?.harness ?? ''} ${senderLook(agents ?? [], ref)?.master ?? ''}`).join('\n');
+  const captainOn = usePart('captain');
+  const key = refs
+    .map((ref) => {
+      const look = senderLook(agents ?? [], ref, captainOn);
+      return `${ref} ${look?.harness ?? ''} ${look?.master ?? ''}`;
+    })
+    .join('\n');
   const senderLookOf = useMemo(() => {
     const looks = new Map(
       key.split('\n').map((line): [string, SenderLook | undefined] => {
@@ -325,13 +343,14 @@ function WithSenders({ refs, children }: { refs: string[]; children: ReactNode }
  * daemon has answered it can be discarded (the bubble only: what was delivered stays delivered); one that failed can
  * be sent again.
  */
-function SentBubble({ message, label, onRetry, onDrop }: { message: SentMessage; label: string; onRetry(): void; onDrop(): void }) {
+function SentBubble({ message, agent, label, onRetry, onDrop }: { message: SentMessage; agent: Agent; label: string; onRetry(): void; onDrop(): void }) {
   const failed = message.status === 'failed';
   const { words, attachments } = message.shown ?? { words: message.text, attachments: [] };
+  const skill = useSkillLength(agent.sessionId, agent.harness, words);
   return (
     <div className="chat-user chat-sent" data-testid="chat-sent" data-short={isShort(words)} data-failed={failed}>
       <AttachmentRow attachments={attachments} />
-      {words !== '' && <OwnWords text={words} />}
+      {words !== '' && <OwnWords text={words} skill={skill} />}
       <span className="chat-sent-status">
         {failed && <CircleAlert className="chat-tool-icon" aria-hidden />}
         <span data-testid="chat-sent-status">{label}</span>

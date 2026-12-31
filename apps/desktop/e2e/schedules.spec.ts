@@ -20,6 +20,8 @@ test("an agent's Schedule… puts a clock beside its tile, joined to it: the age
 
     await tileAction(tile(page), 'Schedule', 'Agent');
     const dialog = page.getByRole('dialog', { name: 'Clock' });
+    // A new clock opens on the task typed for its agent.
+    await expect(dialog.getByLabel('Each run sends it')).toHaveValue('Check the build');
     await dialog.getByLabel(/^Cron/).fill('0 25 * * *');
     await expect(dialog.getByTestId('schedule-preview')).toContainText('hour');
     await expect(dialog.getByRole('button', { name: 'Save' })).toBeDisabled();
@@ -33,7 +35,7 @@ test("an agent's Schedule… puts a clock beside its tile, joined to it: the age
     const clock = page.getByTestId('clock');
     await expect(clock.locator('.clock-words')).toHaveText('Daily 06:30');
     await expect(clock.getByTestId('clock-detail')).toHaveText(/^→ Check the build · next (tomorrow )?06:30$/);
-    // Its tether to the agent is drawn only while View › Show Tethers is on, which it isn't by default.
+    // Its tether to the agent is drawn only while View › Show › Tethers is on, which it isn't by default.
     await expect(page.getByTestId('clock-tether')).toHaveCount(0);
     await showTethers(page);
     await expect(page.getByTestId('clock-tether')).toHaveCount(1);

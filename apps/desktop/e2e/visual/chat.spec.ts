@@ -72,7 +72,7 @@ for (const { theme, scheme } of [{ theme: 'light', scheme: 'light' }, { theme: '
       await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
       const chat = sessionWindow(window).getByTestId('chat-view');
       await expect(chat.getByTestId('chat-assistant').last()).toContainText('Found one TODO', { timeout: TURN_MS });
-      const box = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
+      const box = sessionWindow(window).getByLabel('Message to the agent');
       await box.fill('Fix the TODO\nAdd a test');
       await box.press('Enter');
       await expect(chat.getByRole('heading', { name: 'The plan' })).toBeVisible({ timeout: TURN_MS });
@@ -122,11 +122,13 @@ for (const look of CHAT_LOOKS) {
         await leaveView(window);
         const chat = sessionWindow(window).getByTestId('chat-frame');
         await expect(chat.getByTestId('chat-live')).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
-        const box = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
+        const box = sessionWindow(window).getByLabel('Message to the agent');
         await box.fill('Ask permission');
         await box.press('Enter');
         await expect(chat.getByTestId('chat-live')).toHaveAttribute('data-live', 'permission', { timeout: TURN_MS });
         await headerShows(window, 'needs-permission', 'needs permission');
+        // The first turn's subagent is over: its robot shows a tick on the message box for 5 s, then goes.
+        await expect(sessionWindow(window).getByTestId('subagent-robot')).toHaveCount(0, { timeout: TURN_MS });
         // The pointer off the View button it pressed, so its tooltip, shown or not by the time of the shot, is not in it.
         await window.mouse.move(VIEWPORT.width - 4, VIEWPORT.height / 2);
         await pinRandomText(window);
@@ -151,7 +153,7 @@ for (const look of CHAT_LOOKS) {
         await window.getByTestId('master-start').click();
         const panel = window.getByTestId('master-panel');
         await expect(panel.getByTestId('chat-live')).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
-        const ask = panel.getByRole('textbox', { name: 'Message to the agent' });
+        const ask = panel.getByLabel('Message to the agent');
         await ask.fill('Hit the rate limit');
         await ask.press('Enter');
         await expect(panel.getByTestId('chat-live')).toHaveAttribute('data-live', 'rate-limited', { timeout: TURN_MS });
@@ -196,7 +198,7 @@ test("a failed call opened in Thread, the bar over a chat scrolled away from its
     await session.getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
     const chat = session.getByTestId('chat-frame');
     const live = chat.getByTestId('chat-live');
-    const box = session.getByRole('textbox', { name: 'Message to the agent' });
+    const box = session.getByLabel('Message to the agent');
     await expect(live).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
     const shoot = async (name: string) => {
       // The pointer off what it pressed last.

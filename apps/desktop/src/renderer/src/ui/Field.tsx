@@ -56,7 +56,7 @@ export function Fieldset({ legend, children, className, ...rest }: FieldsetHTMLA
 }
 
 /** A line that says what a control is for, outside a Field. */
-export function Hint({ children, className, ...rest }: { children: ReactNode; className?: string; id?: string; 'data-testid'?: string }) {
+export function Hint({ children, className, ...rest }: { children: ReactNode; className?: string; id?: string; role?: 'status'; 'data-testid'?: string }) {
   return (
     <p className={cx('ui-hint', className)} {...rest}>
       {children}

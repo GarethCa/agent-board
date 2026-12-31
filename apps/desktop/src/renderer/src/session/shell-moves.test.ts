@@ -2,7 +2,7 @@ import type { DragEvent } from 'react';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import type { PaneLayout } from '@agent-board/daemon/pane-layout';
 import type { Shell, ShellOwner } from '@agent-board/daemon/protocol';
-import { dropMove, endDrag, foreignFolder, placeOf, startDrag, surfaceMoveChanges, tabDrag, tabMoveChanges, tilesFirst, type TabDrag } from './shell-moves';
+import { dragKey, dropMove, endDrag, foreignFolder, placeOf, startDrag, surfaceMoveChanges, tabDrag, tabMoveChanges, tilesFirst, type TabDrag } from './shell-moves';
 
 const agentA: ShellOwner = { kind: 'agent', id: 'agent-a' };
 const agentB: ShellOwner = { kind: 'agent', id: 'agent-b' };
@@ -66,6 +66,24 @@ describe('a drag', () => {
     expect(tabDrag()).toEqual(drag);
     next.dispatchEvent(new Event('dragend'));
     vi.runAllTimers();
+  });
+});
+
+describe('dragKey', () => {
+  const own = (from: ShellOwner): TabDrag => ({ kind: 'surface', surface: { kind: 'own' }, from });
+
+  it("tells one agent's own tab from another's in the same row, so only the one dragged fades", () => {
+    expect(dragKey(own(agentA))).toBe(dragKey(own({ ...agentA })));
+    expect(dragKey(own(agentA))).not.toBe(dragKey(own(agentB)));
+  });
+
+  it("tells its chat's tab from its terminal's, in two sides, and from another agent's", () => {
+    const half = (from: ShellOwner): TabDrag => ({ kind: 'surface', surface: { kind: 'own-view', view: 'chat' }, from });
+    expect(new Set([half(agentA), half(agentB), own(agentA)].map(dragKey)).size).toBe(3);
+  });
+
+  it('names a shell the same as a tab and as a surface', () => {
+    expect(dragKey({ kind: 'tab', shellId: 'sh', from: agentA })).toBe(dragKey({ kind: 'surface', surface: { kind: 'shell', shellId: 'sh' }, from: agentA }));
   });
 });
 

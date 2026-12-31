@@ -41,6 +41,7 @@ import { createTodoHost } from './todos.ts';
 import { REMOVE_MEMORIES, saveRemovedMemories, tellRemovedMemories } from './removed-memories.ts';
 import { agentNoteAuthor } from './agent-notes.ts';
 import { createOrchestratorHost, type OrchestratorHost } from './orchestrators.ts';
+import { stopCodexSkills } from './codex-skills.ts';
 import { connectorHandlers, connectorReader } from './connectors.ts';
 import { commandPlan } from './flow-approvals.ts';
 import { createConditionChecker, createShellRunner } from './flow-conditions.ts';
@@ -153,6 +154,8 @@ import { createSimulatorTabs } from './simulator-tabs.ts';
 import { createSimulatorTiles, type SimulatorTiles } from './simulator-tiles.ts';
 import { createSimulators, type SimulatorsOptions } from './simulators.ts';
 import { createClockHost } from './clocks.ts';
+import { agentSkillHandlers } from './agent-skills.ts';
+import { skillUseHandlers } from './skill-uses.ts';
 import { createHarnessModels } from './codex-models.ts';
 import { createClockTemplateHost } from './clock-templates.ts';
 import { boardToolsOnly, createSettings, defaultEffort } from './settings.ts';
@@ -1885,6 +1888,15 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       ...usage.handlers<SessionSubscriber & BoardConnection>(),
       ...accounts.handlers<SessionSubscriber & BoardConnection>(),
       'harness.models': () => harnessModels(),
+      ...agentSkillHandlers<SessionSubscriber & BoardConnection>({
+        agent: (sessionId) => agents.get(sessionId),
+        zone: (id) => zoneTable.find(id),
+        accounts,
+        harnessPaths,
+        env: harnessEnv,
+        noProject: paths.dataDir,
+      }),
+      ...skillUseHandlers<SessionSubscriber & BoardConnection>(db),
       // The user's Delete: forced, or keeping the worktree, its helpers go the same way; else unsaved work refuses it.
       'agent.delete': async (params) => {
         const p = paramsObject(params);
@@ -2226,7 +2238,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         for (const client of clients.keys()) client.destroy();
         // Kill the sessions once no client can start more: nothing would own their PTYs once we are gone. The user
         // didn't stop them, so they are stopped by restart, and the app offers to resume them.
-        const closing: Promise<unknown>[] = [new Promise((resolve) => server.close(resolve)), ingress!.close(), sessions.killAll({ stoppedByRestart: true })];
+        const closing: Promise<unknown>[] = [new Promise((resolve) => server.close(resolve)), ingress!.close(), sessions.killAll({ stoppedByRestart: true }), atMost5s(stopCodexSkills())];
         await Promise.all(closing);
         asks.close();
         removeAsks.close();

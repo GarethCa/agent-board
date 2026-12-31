@@ -57,11 +57,14 @@ for (const { theme, suffix } of THEMES) {
       await expect(expanded).toHaveAttribute('data-pinned', 'true');
       const expandedHead = expanded.locator('.expanded-tile-head');
       await expect(expandedHead.locator('.session-window-name')).toHaveAttribute('title', new RegExp(`^${LONG_NAME}`));
+      // Keep open doesn't move the board, and the tile runs past the window's edge: wider for this shot, to hold its whole header.
+      await window.setViewportSize({ ...VIEWPORT, width: VIEWPORT.width + 100 });
       await expandedHead.hover();
       expect(await outside(expandedHead, expanded)).toEqual([]);
       await window.mouse.move(4, 4);
       await pinRandomText(window);
       await shootAtRest(window, expandedHead, `long-title-expanded-header${suffix}.png`);
+      await window.setViewportSize(VIEWPORT);
 
       await expandedHead.locator('.session-window-head-fill').dblclick({ force: true });
       const popup = window.getByTestId('agent-popup');

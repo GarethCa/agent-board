@@ -357,8 +357,13 @@ export const EXPANDED_HIDDEN_VIEW_KEY = 'expandedTiles.hidden';
 /** The view state key the board keeps the size each tile was last let go at while expanded under, by `tileSizeKey`: it opens at that size again. */
 export const EXPANDED_SIZES_VIEW_KEY = 'expandedTiles.sizes';
 
-/** An expanded tile's size when it first opens: room for a terminal to read and its details strip. */
-export const EXPANDED_TILE_SIZE: Size = { width: 960, height: 600 };
+/**
+ * An expanded tile's size when it first opens: wide enough to split side by side with the sidebar open, at the default
+ * text size. Its border takes 2 px, the sidebar 316, and each side the 350 a split asks for: 40 columns of 7.8 px,
+ * padding and a scrollbar. That is 1018, and 2 more are spare, as a cell measures a hair over 7.8. A side's own border
+ * isn't counted, so it may show a column fewer. The app's `side-measure.test.ts` holds it to what a split asks for.
+ */
+export const EXPANDED_TILE_SIZE: Size = { width: 1020, height: 600 };
 
 /** The view state key the board keeps the tiles let overlap an expanded one under: pairs of node ids, dropped and onto. */
 export const OVERLAPS_VIEW_KEY = 'expandedTiles.overlaps';

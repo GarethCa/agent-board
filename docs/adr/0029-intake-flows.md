@@ -172,9 +172,11 @@ A flow lives on a flow board, and each huddle and queue outcome names the zone i
   ends on a step of the flow's own, at no node. Reasons are one line, at most 300 characters.
 - **Item text is data.** Title, sender and link are cut to one line that fits; a body or fields over 64 KB are refused;
   control characters are stripped. In a prompt or a job, every other format character (a zero-width joiner, a
-  soft hyphen, a byte-order mark, a direction mark) is dropped too, as an agent's prompt may hold none. No item is put into a command. A prompt or a job gets it only as quoted material
-  under the flow's mark, with the board's mark brackets in it swapped for look-alikes, so no line of it passes for a
-  sender's mark; a decider that calls a model gets it the same way.
+  soft hyphen, a byte-order mark, a direction mark) is dropped too, as an orchestrator's prompt may hold none. (The
+  quote of an issue, or of a comment on a ticket or pull request, comes through no flow, and keeps the zero-width joiner
+  and non-joiner, which words and emoji are written with.) No item is put into a command. A prompt or a job gets it only
+  as quoted material under the flow's mark, with the board's mark brackets in it swapped for look-alikes, so no line of
+  it passes for a sender's mark; a decider that calls a model gets it the same way.
 - **A paused flow keeps collecting but runs nothing.** The item already in a step finishes. A flow keeps at most 500
   items still to run, waiting their turn or at a limit, paused or not; past that, the oldest of them (but the one the
   flow runs now) is dropped with a reason and a line in the log.

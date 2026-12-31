@@ -731,6 +731,61 @@ test('a whiteboard put on the board with its tool opens in a pop-up to draw on, 
   }
 });
 
+test("a key pressed right after the Esc that ends a note's typing is the whiteboard's: an arrow moves the note, and Esc leaves it with the pop-up open", async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, {});
+  try {
+    const popup = window.getByTestId('whiteboard-full');
+    const sheet = popup.getByTestId('whiteboard-sheet');
+    const pane = await settledBox(window.locator('.react-flow__pane').first());
+    await window.keyboard.press('w');
+    await window.mouse.click(pane.x + pane.width / 4, pane.y + pane.height / 2);
+    const at = await settledBox(window.getByTestId('whiteboard-frame'));
+    await window.mouse.dblclick(at.x + at.width / 2, at.y + at.height * 0.7);
+    await expect(sheet).toBeFocused();
+    await sheet.getByTestId('whiteboard-toolbar').getByRole('button', { name: 'Sticky note', exact: true }).click();
+    const note = await placeOn(sheet, 0.5, 0.5);
+    await window.mouse.click(note.x, note.y);
+    const typed = sheet.getByRole('textbox', { name: 'Note text', exact: true });
+    await expect(typed).toBeFocused();
+    await window.keyboard.type('Pay once');
+    const id = await window.evaluate(async () => (await globalThis.window.agentBoard.whiteboards.list())[0]!.id);
+    await expect.poll(() => saved(window, id)).toContain('sticky');
+    const noteLeft = () => window.evaluate(async (asked) => (await globalThis.window.agentBoard.whiteboards.read(asked)).items.find(({ kind }) => kind === 'sticky')!.x, id);
+    const left = await noteLeft();
+
+    /** Presses Esc, then `key` while the window is still busy with it, so that nothing the app put off comes between them. */
+    const escThen = async (key: string) => {
+      await window.evaluate(() => {
+        const busy = (event: KeyboardEvent) => {
+          if (event.key !== 'Escape') return;
+          globalThis.window.removeEventListener('keydown', busy, true);
+          const until = performance.now() + 300;
+          while (performance.now() < until);
+        };
+        globalThis.window.addEventListener('keydown', busy, true);
+      });
+      await Promise.all([window.keyboard.press('Escape'), window.keyboard.press(key)]);
+    };
+    // Softly, so that a run without the one still says how the other does.
+    const softly = expect.configure({ soft: true });
+    await escThen('ArrowRight');
+    await expect(typed).toHaveCount(0);
+    await softly.poll(noteLeft).toBe(left + 1);
+
+    await expect(sheet).toBeFocused();
+    await window.keyboard.press('Enter');
+    await expect(typed).toBeFocused();
+    await escThen('Escape');
+    await expect(typed).toHaveCount(0);
+    await softly(sheet.locator('[data-own-escape]')).toHaveCount(0);
+    await softly(popup).toBeVisible();
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
 test('a blank whiteboard is started from its frame, with a card to type in or by asking an agent on its board', async () => {
   const { repo, env } = scratch('output');
   const dataDir = tempDataDir();

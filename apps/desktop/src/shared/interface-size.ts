@@ -11,6 +11,15 @@ export function isInterfaceSize(value: unknown): value is InterfaceSize {
   return INTERFACE_SIZES.includes(value as InterfaceSize);
 }
 
+/** What a press of the size keys asks for, a terminal's text and the interface alike. */
+export type SizeChange = 'bigger' | 'smaller' | 'reset';
+
+/** The size one press away from `size`: the next of the sizes, itself at either end, or the default for a reset. */
+export function steppedInterfaceSize(size: InterfaceSize, change: SizeChange): InterfaceSize {
+  if (change === 'reset') return DEFAULT_INTERFACE_SIZE;
+  return INTERFACE_SIZES[INTERFACE_SIZES.indexOf(size) + (change === 'bigger' ? 1 : -1)] ?? size;
+}
+
 /** The setting as saved, read back untyped: 100% unless it is one of the sizes. */
 export function interfaceSizeFrom(saved: unknown): InterfaceSize {
   return isInterfaceSize(saved) ? saved : DEFAULT_INTERFACE_SIZE;

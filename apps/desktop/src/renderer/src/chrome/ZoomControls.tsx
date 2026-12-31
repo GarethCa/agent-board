@@ -6,25 +6,25 @@ import type { MinimapLook } from '../board/minimap';
 import { fitBelowChrome } from '../board/view-follow';
 import { useMenuBarAction } from '../keys/menu-bar-bridge';
 import { Button, Island, IslandSeparator, ToolButton } from '../ui';
-import { useMinimapShown } from './minimap-shown';
+import { setPart, usePart } from '../board/board-parts';
+import { PartActions } from './PartActions';
 import { UsagePill } from './UsagePill';
-import { useUsageOnBoard } from './usage-on-board';
-import { ViewPopover, type ViewPopoverProps } from './ViewPopover';
+import { ViewPopover } from './ViewPopover';
 
 /**
  * The bottom-right island (chrome C): zoom out, the zoom (a click fits the board), zoom in, snapping to the grid, and
- * the minimap's toggle, with the minimap over it, and the usage pill first when Settings › Usage shows it here. The View button opens the popover of view settings.
+ * the minimap's toggle, with the minimap over it, and the usage pill first when it is on. The View button opens the popover of what shows
+ *, and stays while the zoom's buttons are off.
  */
 export function ZoomControls({
   look,
   grid,
   onGrid,
-  ...view
 }: {
   look: MinimapLook;
   grid: boolean;
   onGrid(): void;
-} & ViewPopoverProps) {
+}) {
   const flow = useReactFlow();
   // Noted for the expanded-tile trace: these are the user's, though the board makes the move.
   const zoomIn = () => {
@@ -41,30 +41,37 @@ export function ZoomControls({
     expandedTrace.noteView('zoomToFit');
     return fitBelowChrome(flow, store.getState(), options);
   };
-  const [minimap, setMinimap] = useMinimapShown();
-  const [usageOnBoard] = useUsageOnBoard();
-  // View's zoom, snapping and minimap items do what these do.
+  const minimap = usePart('minimap');
+  const usage = usePart('usage');
+  const buttons = usePart('zoom');
+  // View's zoom and snapping items do what these do, while the buttons are off too.
   useMenuBarAction('zoomIn', () => void zoomIn());
   useMenuBarAction('zoomOut', () => void zoomOut());
   useMenuBarAction('zoomToFit', () => void fitView({ maxZoom: 1 }));
   useMenuBarAction('snapToGrid', onGrid, grid);
-  useMenuBarAction('minimap', () => setMinimap(!minimap), minimap);
-  useMenuBarAction('tethers', () => view.onTethers(!view.tethers), view.tethers);
-  useMenuBarAction('whiteboardMarks', () => view.onMarks(!view.marks), view.marks);
   return (
     <>
+      <PartActions />
       {minimap && (
         <BoardMinimap look={look} label="Minimap" />
       )}
-      <Island className="zoom-controls island-bottom-right" role="group" aria-label="Zoom">
-        {usageOnBoard && <UsagePill separated />}
-        <ToolButton size="sm" icon={<Minus />} label="Zoom out" onClick={() => void zoomOut()} />
-        <ZoomLevel onFit={() => void fitView({ maxZoom: 1 })} />
-        <ToolButton size="sm" icon={<Plus />} label="Zoom in" onClick={() => void zoomIn()} />
-        <IslandSeparator />
-        <ViewPopover {...view} />
-        <ToolButton size="sm" icon={<Grid3x3 />} label="Snap to grid" hint={grid ? 'Stop snapping to the grid' : 'Snap what you drag to the grid'} pressed={grid} onClick={onGrid} />
-        <ToolButton size="sm" icon={<MapIcon />} label="Minimap" hint={minimap ? 'Hide the minimap' : 'Show the minimap'} pressed={minimap} onClick={() => setMinimap(!minimap)} />
+      <Island className="zoom-controls board-control island-bottom-right" role="group" aria-label="Zoom">
+        {usage && <UsagePill separated />}
+        {buttons && (
+          <>
+            <ToolButton size="sm" icon={<Minus />} label="Zoom out" onClick={() => void zoomOut()} />
+            <ZoomLevel onFit={() => void fitView({ maxZoom: 1 })} />
+            <ToolButton size="sm" icon={<Plus />} label="Zoom in" onClick={() => void zoomIn()} />
+            <IslandSeparator />
+          </>
+        )}
+        <ViewPopover />
+        {buttons && (
+          <>
+            <ToolButton size="sm" icon={<Grid3x3 />} label="Snap to grid" hint={grid ? 'Stop snapping to the grid' : 'Snap what you drag to the grid'} pressed={grid} onClick={onGrid} />
+            <ToolButton size="sm" icon={<MapIcon />} label="Minimap" hint={minimap ? 'Hide the minimap' : 'Show the minimap'} pressed={minimap} onClick={() => setPart('minimap', !minimap)} />
+          </>
+        )}
       </Island>
     </>
   );
@@ -89,7 +96,7 @@ export const BoardMinimap = memo(function BoardMinimap({ look, label }: { look: 
   const nodeClassName = useCallback((node: Node) => (look.marked(node) ? MARKED : ''), [look]);
   return (
     <MiniMap
-      className="board-minimap"
+      className="board-minimap board-control"
       style={MINIMAP_SIZE}
       pannable
       zoomable

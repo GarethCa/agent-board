@@ -1,5 +1,5 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { SPACING_GAPS } from '@agent-board/daemon/board-layout';
+import { EXPANDED_TILE_SIZE, SPACING_GAPS } from '@agent-board/daemon/board-layout';
 import { rmSync } from 'node:fs';
 import { centreOf, drag, dragBy, nodeRect, overlap, type Rect, run, settledBox, viewSettled, viewTransform } from './board-helpers.ts';
 import { expandedTile, runRow, agents, launch, sessionWindow, setClickOpens, SHELL_ENV, spawnAgent, tile, tileAction, TURN_MS, zones, minimiseWindow } from './agent-helpers.ts';
@@ -77,8 +77,8 @@ const shellsAt = (page: Page, places: readonly { x: number; y: number }[]) =>
 /** The node of the shell tile with id `shellId`. */
 const shellNode = (page: Page, shellId: string) => page.locator(`.react-flow__node[data-id="shell:${shellId}"]`);
 
-/** An expanded tile's width when it first opens, on the board (`EXPANDED_SIZE`). */
-const EXPANDED_WIDTH = 960;
+/** An expanded tile's width when it first opens, on the board. */
+const EXPANDED_WIDTH = EXPANDED_TILE_SIZE.width;
 
 /** The expanded tile's width on the board, unscaled by the zoom: its node's. */
 const boardWidthOf = (page: Page) =>
@@ -657,6 +657,10 @@ test("expanding the centre tile of a zone's 3×3 grid pushes the tiles right of 
 
     await shellNode(window, idOf('B2')).dblclick();
     await expect(expandedTile(window)).toHaveCount(1);
+    // The board draws only the tiles in view, and it pans to the one that opened: frame them all once it stops.
+    await viewSettled(window);
+    await window.getByRole('button', { name: /^Fit view/ }).click();
+    await viewSettled(window);
     await expect.poll(async () => (await drawn()).B2.width).toBeGreaterThan(home.B2.width);
     const open = (await drawn()).B2;
     const grew = { x: open.width - home.B2.width, y: open.height - home.B2.height };
@@ -764,6 +768,10 @@ test("expanding a tile in a zone with room to spare leaves the zone's size alone
 
     await shellNode(window, ids[0]!).dblclick();
     await expect(expandedTile(window)).toHaveCount(1);
+    // The board draws only the tiles in view, and it pans to the one that opened: frame them all once it stops.
+    await viewSettled(window);
+    await window.getByRole('button', { name: /^Fit view/ }).click();
+    await viewSettled(window);
     await expect.poll(async () => (await nodeRect(shellNode(window, ids[0]!))).width).toBe(EXPANDED_WIDTH);
     // The others go clear of it, inside the zone, which keeps its size.
     await expect

@@ -80,6 +80,8 @@ interface TabStripProps {
   reorder?(id: string, index: number): void;
   /** The tab the user came from, marked with a quiet line so one click (or ⌘[) goes back to it. */
   from?: string | undefined;
+  /** A double-click on the strip where it has no tab and no button. */
+  onEmptyDoubleClick?: (() => void) | undefined;
   /** Opens a tab's own menu at the pointer, for a right-click on it: false for a tab with none, which gets the strip's (Rename, Close). */
   onContextMenu?(id: string, at: { x: number; y: number }): boolean;
   /** Names web tab `id`, in its window's layout: a blank name takes its name off. */
@@ -88,9 +90,9 @@ interface TabStripProps {
 
 /**
  * What a tab dragged along a strip that reorders carries: its id, with its own type, so nothing else (the board, a
- * window) takes it. A pop-up's panes take it too, to show it there.
+ * window) takes it.
  */
-export const ROW_TAB_TYPE = 'application/x-agent-board-row-tab';
+const ROW_TAB_TYPE = 'application/x-agent-board-row-tab';
 
 /** Whether a tab drags along its strip, one that reorders: not one that drags as itself (a shell, out of an agent view's row). */
 export const movesAlong = (reorders: boolean, drag: TabDrag | undefined): boolean => reorders && drag === undefined;
@@ -109,7 +111,7 @@ export interface TabAdds extends PaneOffers {
  * switch. A tab closes by its ×, shown on hover and on the tab showing, or a middle-click. A tab dragged along the
  * strip, from another, or from another window lands where a slot shows.
  */
-export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect, onClose, label = 'Terminal tabs', adds, panelId, dragOf, drop, trailing, reorder, from, onContextMenu, nameWeb }: TabStripProps) {
+export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect, onClose, label = 'Terminal tabs', adds, panelId, dragOf, drop, trailing, reorder, from, onContextMenu, onEmptyDoubleClick, nameWeb }: TabStripProps) {
   const list = useRef<HTMLDivElement>(null);
   /** The tab whose menu the strip has open, and the one it is renaming in place. */
   const [menu, setMenu] = useState<{ id: string; at: { x: number; y: number } }>();
@@ -152,6 +154,14 @@ export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect,
       data-testid="session-tabs"
       data-focused={focused || undefined}
       data-drop-over={(over !== undefined && accepting) || undefined}
+      // Else the double-click also selects the first word of what is under the strip.
+      onMouseDown={onEmptyDoubleClick && ((event) => event.detail > 1 && (event.target === event.currentTarget || event.target === list.current) && event.preventDefault())}
+      onDoubleClick={
+        onEmptyDoubleClick &&
+        ((event) => {
+          if (event.target === event.currentTarget || event.target === list.current) onEmptyDoubleClick();
+        })
+      }
       onDragOver={(event) => {
         if (!accepting) return;
         event.preventDefault();
@@ -279,6 +289,7 @@ export function TabStrip({ tabs, active, focused = false, onSelect, onAltSelect,
       {trailing}
       {menu !== undefined && menuTab !== undefined && (
         <TabMenu
+          id={menuTab.id}
           label={menuTab.label}
           at={menu.at}
           onRename={menuTab.rename && (() => setRenaming(menuTab.id))}

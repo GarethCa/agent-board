@@ -252,6 +252,7 @@ const ACTIVITY = {
   older: false,
   readOlder: () => {},
   busy: false,
+  read: true,
 };
 
 export function ShelvesGallery() {

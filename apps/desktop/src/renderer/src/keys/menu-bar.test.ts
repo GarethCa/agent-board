@@ -26,7 +26,7 @@ describe('a chord as an accelerator', () => {
   });
 
   it('gives a bare key, a range or a held key none', () => {
-    for (const id of ['make.agent', 'move.connections', 'edit.front', 'tile.rename', 'window.tab', 'window.paneFocus', 'edit.snapTurn'] as const) {
+    for (const id of ['make.agent', 'move.connections', 'edit.front', 'tile.rename', 'window.tab', 'window.paneFocus', 'window.moveTab', 'edit.snapTurn'] as const) {
       expect(acceleratorOf(binding(id).keys[0]!, true), id).toBeUndefined();
     }
   });
@@ -98,12 +98,14 @@ describe('the keys the menu bar shows', () => {
       expect(can(id, at(WINDOW_KEYS.overview)), id).toBe(false);
       expect(can(id, at(WINDOW_KEYS.board)), id).toBe(true);
     }
-    // Settings has Park a thought; the Overview has nothing of its own.
-    expect(can('move.parkThought', at(WINDOW_KEYS.settings))).toBe(true);
-    expect(can('move.parkThought', at(WINDOW_KEYS.overview))).toBe(false);
+    // Settings has Park a thought and the interface size; the Overview has nothing of its own.
+    for (const id of ['move.parkThought', 'move.interfaceSize'] as const) {
+      expect(can(id, at(WINDOW_KEYS.settings)), id).toBe(true);
+      expect(can(id, at(WINDOW_KEYS.overview)), id).toBe(false);
+    }
     // A session window of its own: its keys, the switcher and the cheat sheet, but not the board's Captain.
     const popOut: MenuBarWhere = { ...at(WINDOW_KEYS.popOut), session: true };
-    for (const id of ['window.splitBeside', 'window.closeTab', 'move.spotlight', 'move.cheatSheetAnywhere', 'move.parkThought'] as const) expect(can(id, popOut), id).toBe(true);
+    for (const id of ['window.splitBeside', 'window.closeTab', 'move.spotlight', 'move.cheatSheetAnywhere', 'move.parkThought', 'move.interfaceSize'] as const) expect(can(id, popOut), id).toBe(true);
     expect(can('move.master', popOut)).toBe(false);
     // A session window's keys stay greyed in Settings, as it is none.
     expect(can('window.closeTab', { ...at(WINDOW_KEYS.settings), session: true })).toBe(false);

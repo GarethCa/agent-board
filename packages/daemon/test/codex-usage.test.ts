@@ -61,12 +61,19 @@ describe("a Codex rollout's plan usage", () => {
       count(5, limits(0, { primary: { used_percent: 4, window_minutes: null } })),
       JSON.stringify({ timestamp: 'yesterday', type: 'event_msg', payload: { type: 'token_count', rate_limits: limits(0) } }),
       JSON.stringify({ type: 'event_msg', payload: { type: 'token_count', rate_limits: limits(0) } }),
-      count(-3600, limits(0)),
       event(5, { type: 'token_count', info: null }),
     ];
     for (const line of bad) expect(usage([good, line]), line).toMatchObject({ windows: [{ used: 33 }], readAt: NOW - 600_000 });
     expect(usage(bad)).toBeUndefined();
     expect(usage([])).toBeUndefined();
+  });
+
+  it('is none written before the clock was set back: not one still to come, nor any above it', () => {
+    const before = [count(600, limits(33)), count(-3600, limits(40, REACHED))];
+    expect(readCodexRollout(before, { now: NOW })).toEqual({});
+    expect(usage([...before, count(5, limits(41))])).toMatchObject({ windows: [{ used: 41 }], readAt: NOW - 5000 });
+    // A clock a little behind the one that wrote the line is not one set back.
+    expect(usage([count(600, limits(33)), count(-60, limits(40))])).toMatchObject({ windows: [{ used: 40 }], readAt: NOW });
   });
 
   it("leaves out another model's own limit, which is not the plan's", () => {

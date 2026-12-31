@@ -286,7 +286,7 @@ test("a stopped agent's banner says why and offers Wake, which carries it on", a
   const { dir, repo, env } = scratch('waiting');
   try {
     const window = await stoppedAgentWindow(dir, repo, env, dataDir, apps);
-    const composer = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
+    const composer = sessionWindow(window).getByLabel('Message to the agent');
     const view = sessionWindow(window).getByRole('group', { name: 'View' });
     await expect(sessionWindow(window).getByTestId('agent-blocked-banner')).toContainText('Stopped by a restart');
     await expect(composer).toHaveCount(0);

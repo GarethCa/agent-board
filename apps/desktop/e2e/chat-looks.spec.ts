@@ -146,7 +146,7 @@ test('a long message of yours folds until Show all, and a prompt scrolled out of
     await expect(live).toHaveAttribute('data-live', 'done', { timeout: TURN_MS });
     await expect(chat.getByTestId('chat-user-more')).toHaveCount(0);
 
-    const box = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
+    const box = sessionWindow(window).getByLabel('Message to the agent');
     // The fake agent's input stops short of a kilobyte.
     await box.fill(Array.from({ length: 40 }, (_, line) => `Line ${line + 1} of it`).join('\n'));
     await box.press('Enter');
@@ -328,7 +328,7 @@ test('the message box has its Send label, with a hint in the Column look and a p
     await expect(composer.getByLabel('Message to the agent')).toHaveAttribute('placeholder', /^Message /);
 
     // The same box in Column, what a chat starts as, and in Cards: the + at its left, one size with Send.
-    const add = composer.getByRole('button', { name: 'Add images or files' });
+    const add = composer.getByRole('button', { name: 'Add files, or use a skill' });
     await expect(add).toBeVisible();
     await pickChatLook(sessionWindow(window), 'Cards');
     await expect(add).toBeVisible();

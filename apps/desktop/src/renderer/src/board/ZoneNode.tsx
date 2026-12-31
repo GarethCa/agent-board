@@ -5,6 +5,7 @@ import { NodeResizeControl, ResizeControlVariant, type ControlPosition, type Nod
 import { Broom, ChevronDown, CircleDot, Ellipsis, GitBranch, Link2, ListPlus, Plus, X } from 'lucide-react';
 import { Chip, EditableName, Menu, useRenaming } from '../ui';
 import { folderLabel } from './folders';
+import { usePartDrawn } from './board-parts';
 import { TAB_AT_REST, TAB_FOLD_ORDER, TAB_ORDER, bindEntries, cleanUpHint, newAgentMenu, tidyBlocked, tidyMenu, zoneMenu, zoneTabEntries, zoneTabRows, type ZoneBindingActions, type ZoneTabChip } from './menu-model';
 import { zoneResizeMin } from './zone-resize-min';
 import { useSavedOnRelease } from './use-saved-on-release';
@@ -331,10 +332,13 @@ function OpenZone({
       chip: <TidyChips zone={zone} binding={binding} clusters={clusters} />,
     },
   ];
-  const foldable = TAB_FOLD_ORDER.filter((key) => chips.some((chip) => chip.key === key));
+  // With zone buttons off, all but a clone's Cancel are left to the zone's menu, on a right-click.
+  const buttons = usePartDrawn('zoneButtons');
+  const off = new Set<ZoneTabChip>(buttons ? [] : TAB_FOLD_ORDER.filter((key) => key !== 'cancel-clone'));
+  const foldable = TAB_FOLD_ORDER.filter((key) => !off.has(key) && chips.some((chip) => chip.key === key));
   const landings = useLandings(zone.id);
   const { stripRef, tabRef, folded } = useZoneTabFold(foldable, landings.length > 0);
-  const unfolded = TAB_ORDER.flatMap((key) => chips.filter((chip) => chip.key === key && !folded.has(key)));
+  const unfolded = TAB_ORDER.flatMap((key) => chips.filter((chip) => chip.key === key && !folded.has(key) && !off.has(key)));
   const tools = unfolded.filter(({ key }) => !TAB_AT_REST.has(key));
   // Its New crew lists the library as it is now, and this zone is drawn only when something of its own changes.
   usePrefabs();
@@ -343,7 +347,7 @@ function OpenZone({
   const menu = zoneMenu({
     zone,
     simulators,
-    tabRows: zoneTabRows(tabEntries, folded),
+    tabRows: zoneTabRows(tabEntries, off.size === 0 ? folded : new Set([...folded, ...off])),
     themeFill: themeFillOpacity(),
     rename: renaming.startSoon,
     stageBoard,
@@ -411,7 +415,7 @@ function OpenZone({
           {slots(unfolded.filter(({ key }) => TAB_AT_REST.has(key)))}
           {/* The tools and ⋯ after them take no room at rest, so nothing on the tab moves as they show (app.css). With every
               tool folded, ⋯ is on the tab at rest: the same element, so an open menu stays open as they fold. */}
-          <span className={tools.length > 0 ? 'zone-tab-tools' : 'zone-tab-slot'}>
+          {buttons && <span className={tools.length > 0 ? 'zone-tab-tools' : 'zone-tab-slot'}>
             {slots(tools)}
             <Menu key="options" entries={menu} head={zone.name}>
               <Chip
@@ -425,7 +429,7 @@ function OpenZone({
                 }
               />
             </Menu>
-          </span>
+          </span>}
         </div>
         <ZoneFlowChip landings={landings} />
       </div>

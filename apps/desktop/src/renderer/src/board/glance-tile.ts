@@ -76,7 +76,7 @@ function glanceStateOf(status: HumanStatus, agent: Pick<Agent, 'state' | 'endedA
       return agent.endedAt === null ? 'idle' : 'done';
     case 'paused':
       // At its prompt with its work under review: a reviewer's implementer still works.
-      return state === 'hibernated' ? 'paused' : state === 'rate-limited' ? 'limit' : 'review';
+      return state === 'hibernated' || state === 'stopped-by-restart' ? 'paused' : state === 'rate-limited' ? 'limit' : 'review';
     case 'scheduled':
       return 'scheduled';
   }

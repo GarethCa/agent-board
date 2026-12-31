@@ -1055,6 +1055,36 @@ test('the compact window setting: Off by default, then a custom window with its 
 /** The groups shot here: all but the ones some builds cut. */
 const SHOT_GROUPS = SETTINGS_GROUPS.filter((group) => !CUT_SETTINGS_GROUPS.includes(group.id));
 
+/** The zoom bar's View popover: the levels as pictures, a new user's own mix under them, and the board's islands in Calm and in Hidden. */
+for (const { theme, suffix } of THEMES) {
+  test(`the View popover and the board in Calm, ${theme}`, async () => {
+    const shots = [`view-popover${suffix}`, `board-calm${suffix}`, `board-hidden${suffix}`];
+    needsBaselines(...shots);
+    const dataDir = tempDataDir();
+    const { app, window } = await launch(dataDir, { ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme }, RENDER_ARGS);
+    try {
+      await window.emulateMedia({ colorScheme: theme });
+      await expect.poll(() => window.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+      await pinFonts(window);
+      await window.getByRole('button', { name: 'View', exact: true }).click();
+      const view = window.getByRole('dialog', { name: 'View', exact: true });
+      await expect(view.getByRole('button', { name: 'Your mix' })).toHaveAttribute('aria-pressed', 'true');
+      await shootAtRest(window, view, `view-popover${suffix}.png`);
+      await view.getByRole('button', { name: 'Calm' }).click();
+      await expect(window.getByRole('button', { name: 'Zoom In' })).toHaveCount(0);
+      await window.keyboard.press('Escape');
+      await expect(view).toBeHidden();
+      await shootAtRest(window, window.locator('body'), `board-calm${suffix}.png`);
+      await window.keyboard.press(process.platform === 'darwin' ? 'Meta+.' : 'Control+Shift+Period');
+      await expect(window.getByRole('toolbar', { name: 'Create' })).toBeHidden();
+      await shootAtRest(window, window.locator('body'), `board-hidden${suffix}.png`);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
+}
+
 /** The Settings window on each of its groups' pages, the Background service row with its Restart, and searching, light and dark. */
 for (const { theme, suffix } of THEMES) {
   test(`the Settings window on each group, ${theme}`, async () => {
@@ -1062,6 +1092,7 @@ for (const { theme, suffix } of THEMES) {
       ...SHOT_GROUPS.map((group) => `settings-window-${group.id}${suffix}`),
       `settings-window-advanced-service${suffix}`,
       `settings-window-board-tidying${suffix}`,
+      `settings-window-board-shows${suffix}`,
       `settings-window-search${suffix}`,
     ];
     needsBaselines(...shots);
@@ -1091,6 +1122,13 @@ for (const { theme, suffix } of THEMES) {
       await expect(tidying.getByText('Grid rows and pins', { exact: true })).toBeVisible();
       await pinRandomText(settings);
       await shootAtRest(settings, tidying, `settings-window-board-tidying${suffix}.png`);
+
+      // Board › What shows: each part's switch, by where it is, and the dock's three.
+      await openSettingsForShot(window, 'board.shows');
+      const shows = settings.locator('#settings-section-board-shows');
+      await expect(shows.getByRole('switch', { name: 'Whiteboard marks' })).toBeVisible();
+      await pinRandomText(settings);
+      await shootAtRest(settings, shows, `settings-window-board-shows${suffix}.png`);
 
       // Searching: the sidebar filtered to what holds "path", the page those sections with the matches highlighted.
       await settings.getByRole('searchbox', { name: 'Search settings' }).fill('path');

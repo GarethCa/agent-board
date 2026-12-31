@@ -12,7 +12,7 @@ import { huddleOf } from '../../whiteboard/whiteboard-moves';
 import { WhiteboardStoreContext, WritingDot } from '../../whiteboard/whiteboards';
 import { TileActionsContext } from '../tile';
 import { TileButton } from '../tile-parts';
-import { useViewSettings } from '../view-settings';
+import { usePartDrawn } from '../board-parts';
 import { CardResizer } from './CardSizing';
 import { ItemActionsContext, useOnlySelected, type ItemNodeType } from './items';
 import { useFullKey } from './ListCardNodeParts';
@@ -104,7 +104,7 @@ export const WhiteboardNode = memo(function WhiteboardNode({ id: nodeId, data, s
   const { update, remove } = useContext(ItemActionsContext);
   const { item } = data;
   const { whiteboardId: id = '' } = item.data as Partial<WhiteboardObjectData>;
-  const { whiteboardMarks } = useViewSettings();
+  const marks = usePartDrawn('marks');
   const { agents } = useContext(QueueBoardContext);
   const look = useStore((state) => frameLook(state.transform[2]));
   const element = useRef<HTMLDivElement>(null);
@@ -150,7 +150,7 @@ export const WhiteboardNode = memo(function WhiteboardNode({ id: nodeId, data, s
           />
         </NodeToolbar>
       )}
-      <WhiteboardFrame id={id} boardId={item.boardId} look={look} drawn={drawn} marks={whiteboardMarks} onOpen={open} />
+      <WhiteboardFrame id={id} boardId={item.boardId} look={look} drawn={drawn} marks={marks} onOpen={open} />
     </div>
   );
 });

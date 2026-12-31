@@ -2,9 +2,13 @@ import { execFileSync } from 'node:child_process';
 import { cpus, loadavg, userInfo } from 'node:os';
 import { fileURLToPath } from 'node:url';
 import { defineConfig, type ViteUserConfig } from 'vitest/config';
+import { PROCESS_WAIT_MS } from './packages/fake-harness/src/vitest/process-wait-ms.ts';
 import { chooseWorkers, type WorkerCounts } from './scripts/vitest-workers/workers.ts';
 
 const at = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
+
+/** The setup file that gives `vi.waitFor` and `vi.waitUntil` their limit, by wrapping them. */
+const PROCESS_WAITS = at('./packages/fake-harness/src/vitest/process-waits.ts');
 
 /**
  * The guards every Vitest run loads, wherever it starts: tests must never reach the real claude/codex, git's own repo,
@@ -16,15 +20,21 @@ export const GUARDS = {
   globalSetup: [at('./packages/fake-harness/src/vitest/global-setup.ts'), at('./scripts/vitest-workers/announce.ts')],
   setupFiles: [at('./packages/fake-harness/src/vitest/setup.ts'), at('./packages/tracker/src/vitest/setup.ts')],
   runner: at('./packages/fake-harness/src/vitest/watchdog.ts'),
+  // A wait that times out points at the test, not at the wrapper around it. Vitest takes this only here, not per project.
+  onStackTrace: (_error: unknown, frame: { file: string }): boolean => frame.file !== PROCESS_WAITS,
 };
 
 /**
  * Tests that run real processes: a daemon, git, the fake harnesses and a hook forwarder per hook. Alone one takes up
  * to about 1.5 s, but with the suite and other checks loading the machine it can take several times that, so
  * the 5 s a unit test gets is not enough. Nor is the 1 s an `expect.poll` gets by default: many wait for a process to
- * start.
+ * start. The setup file gives `vi.waitFor` and `vi.waitUntil` the same limit; it adds to the guards' own.
  */
-export const PROCESS_TEST_LIMITS = { testTimeout: 20_000, expect: { poll: { timeout: 10_000 } } };
+export const PROCESS_TEST_LIMITS = {
+  testTimeout: 20_000,
+  expect: { poll: { timeout: PROCESS_WAIT_MS } },
+  setupFiles: [PROCESS_WAITS],
+};
 
 /**
  * A package's own config, for `pnpm exec vitest` started in its folder: Vitest doesn't look above its folder for a

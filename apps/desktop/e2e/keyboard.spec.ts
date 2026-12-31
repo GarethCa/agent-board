@@ -7,6 +7,8 @@ import { openSettings, settingsSection } from './settings-helpers.ts';
 
 const sheet = (page: Page) => page.getByRole('dialog', { name: 'Keyboard' });
 const row = (page: Page, id: string) => sheet(page).locator(`[data-key="${id}"]`);
+/** The ids of the rows listed, in order. */
+const rows = (page: Page) => sheet(page).getByTestId('cheat-sheet-row').evaluateAll((all) => all.map((each) => each.getAttribute('data-key')));
 const here = (page: Page) => sheet(page).getByTestId('cheat-sheet-here');
 /** What the board has saved under a view key: it saves a moment after a change, so a reload must wait for it. */
 const saved = (page: Page, key: string) => page.evaluate((each) => globalThis.window.agentBoard.view.get(each), key);
@@ -32,7 +34,7 @@ test('? opens the cheat sheet for where it is pressed, ⌘/ from a terminal, and
     await expect(row(window, 'move.cheatSheetAnywhere')).toBeVisible();
     // Typing filters it; the board's single keys stay behind it.
     await window.keyboard.type('split');
-    await expect(sheet(window).getByTestId('cheat-sheet-row')).toHaveCount(2);
+    await expect.poll(() => rows(window)).toEqual(['window.splitBeside', 'window.splitBelow', 'window.moveTab']);
     await expect(window.getByTestId('sticky')).toHaveCount(0);
     await window.keyboard.press('Escape');
     await expect(sheet(window)).toBeHidden();

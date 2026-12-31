@@ -513,7 +513,7 @@ export function SessionWindowsLayer({
         </>
       )}
       {docked.length > 0 && (
-        <Island className="session-dock" role="navigation" aria-label="Dock" data-testid="session-dock">
+        <Island className="session-dock board-control" role="navigation" aria-label="Dock" data-testid="session-dock">
           <span className="session-dock-label" aria-hidden>
             Dock
           </span>

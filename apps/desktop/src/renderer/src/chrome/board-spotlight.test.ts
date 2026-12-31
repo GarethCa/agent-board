@@ -1,11 +1,33 @@
 import { describe, expect, it } from 'vitest';
-import { boardPlace, boardToPickOn, expandedPlace, opensOnOtherBoard, pendingPickStep, pickLanding, popUpPick, popUpPlace, tabHostOf, takesWindowRow, type BoardContext } from './board-spotlight';
+import { boardPlace, boardToPickOn, expandedPlace, opensOnOtherBoard, pendingPickStep, pickLanding, popUpPick, popUpPlace, tabHostOf, takesWindowRow, windowOpensBeside, type BoardContext } from './board-spotlight';
 import type { ClickOpens } from '../board/click-opens';
 import type { BoardSubject } from './spotlight-results';
 
+describe('⇧↵ in ⌘K, on an agent', () => {
+  const moss = { kind: 'session', target: { kind: 'agent', id: 'moss' } } as const;
+  const ivy = { kind: 'session', target: { kind: 'agent', id: 'ivy' } } as const;
+  const pr = { kind: 'pr', repo: 'a/b', number: 1 } as const;
+
+  it("opens nothing beside in an agent's expanded tile, which draws no other agent; a pull request still does", () => {
+    // On the board, and on its huddle's own.
+    for (const nodeId of ['agent:fern', 'member:fern']) {
+      const { opensBeside } = expandedPlace(nodeId, 'fern', true);
+      expect(opensBeside?.(moss)).toBe(false);
+      expect(opensBeside?.(pr)).toBe(true);
+    }
+    expect(expandedPlace('shell:s-1', 's-1', false).opensBeside?.(moss)).toBe(true);
+  });
+
+  it("opens it beside in an agent's window, unless it is out in a window of its own", () => {
+    const opens = windowOpensBeside(true, ['moss']);
+    expect([opens(moss), opens(ivy), opens(pr)]).toEqual([false, true, true]);
+    expect(windowOpensBeside(false, ['moss'])(moss)).toBe(true);
+  });
+});
+
 describe('⌘K in an expanded tile', () => {
   it('shows the tile picked on the board, and picking its own session only closes the switcher', () => {
-    expect(expandedPlace('agent:s-1', 's-1')).toEqual({ context: { kind: 'expanded', nodeId: 'agent:s-1', id: 's-1' }, mode: 'show', current: 'agent:s-1' });
+    expect(expandedPlace('agent:s-1', 's-1', true)).toMatchObject({ context: { kind: 'expanded', nodeId: 'agent:s-1', id: 's-1' }, mode: 'show', current: 'agent:s-1' });
   });
 
   it('opens a pull request or page as a tab of the tile, never from the board, which would open its window over it', () => {

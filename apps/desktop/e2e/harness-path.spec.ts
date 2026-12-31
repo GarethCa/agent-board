@@ -63,7 +63,7 @@ async function startsAndRestarts(setUp: (home: string, fake: string) => void) {
     await expandedTile(window).getByTestId('session-terminal').click();
     await window.keyboard.press('Control+D');
     await expect(expandedTile(window).getByTestId('agent-exit-banner')).toContainText('Done. Wake carries on this conversation.');
-    await expandedTile(window).locator('.session-window-head').click();
+    await expandedTile(window).locator('.session-window-head-fill').click();
     await window.keyboard.press('Escape');
     await expect(expandedTile(window)).toHaveCount(0);
     // Wake from the tile's footer, pressed twice: it restarts once, and the second press is no error.

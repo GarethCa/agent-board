@@ -1,4 +1,4 @@
-import type { Node, NodeChange } from '@xyflow/react';
+import type { InternalNode, Node, NodeChange } from '@xyflow/react';
 
 /**
  * React Flow's `updateNode`, `updateNodeData` and `setNodes` make each changed node whole, as a replace, from React Flow's
@@ -20,6 +20,16 @@ export function rebasedReplaces<N extends Node>(changes: NodeChange<N>[], bases:
     const now = byId.get(change.id);
     return base === undefined || now === undefined || now === base ? change : { ...change, item: rebased(change.item, base, now) };
   });
+}
+
+/** The copy React Flow made each replace in `changes` from, for `rebasedReplaces`: read as the changes come, before that copy catches up. */
+export function replaceBases<N extends Node>(changes: readonly NodeChange<N>[], nodeLookup: ReadonlyMap<string, InternalNode<N>>): Map<string, N> {
+  const bases = new Map<string, N>();
+  for (const change of changes) {
+    const base = change.type === 'replace' ? nodeLookup.get(change.id)?.internals.userNode : undefined;
+    if (base !== undefined) bases.set(base.id, base);
+  }
+  return bases;
 }
 
 /** `now`, with what `made` changed from `base`: its fields, and its data's, set or dropped. */

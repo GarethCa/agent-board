@@ -1,8 +1,8 @@
 import { afterAll, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { execFileSync } from 'node:child_process';
-import { mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { copyFileSync, mkdirSync, mkdtempSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
-import { join, resolve, sep } from 'node:path';
+import { join, resolve } from 'node:path';
 import { assertCoreConfigUnchanged, coreConfigOf, leakedGitVars, scrubGitEnv } from '../src/index.ts';
 import { removeTempDirs, tempDir } from './run-fake.ts';
 
@@ -17,6 +17,23 @@ function newRepo(): string {
   const repo = tempDir('git-guard-repo-');
   execFileSync('git', ['init', '--quiet', repo], { env: scrubGitEnv({ ...process.env }), stdio: 'ignore' });
   return repo;
+}
+
+/** A stand-in for a shared git folder, as the daemon makes them: a config of its own, and `objects` linked. */
+function copyFor(objects: string): string {
+  const copy = tempDir('git-guard-copy-');
+  writeFileSync(join(copy, 'config'), '[core]\n\tbare = false\n');
+  symlinkSync(objects, join(copy, 'objects'));
+  return copy;
+}
+
+/** The guard as a checkout at `dir` has it: a copy of its file there, which is how it knows whose it is. */
+async function guardIn(dir: string): Promise<(copy: string) => string[]> {
+  const src = join(dir, 'packages', 'guard', 'src');
+  mkdirSync(src, { recursive: true });
+  copyFileSync(join(import.meta.dirname, '../src/git-guard.ts'), join(src, 'git-guard.ts'));
+  const guard = (await import(join(src, 'git-guard.ts'))) as { leakedGitVars: typeof leakedGitVars };
+  return (copy) => guard.leakedGitVars({ GIT_COMMON_DIR: copy });
 }
 
 describe('git guard', () => {
@@ -37,20 +54,41 @@ describe('git guard', () => {
 
   it("lets git have a copy of a test repo's config as its GIT_COMMON_DIR, but not a repo's own folder, nor a copy for this checkout", () => {
     const repo = newRepo();
-    const copyFor = (objects: string) => {
-      const copy = tempDir('git-guard-copy-');
-      writeFileSync(join(copy, 'config'), '[core]\n\tbare = false\n');
-      symlinkSync(objects, join(copy, 'objects'));
-      return copy;
-    };
     const common = execFileSync('git', ['rev-parse', '--git-common-dir'], { encoding: 'utf8' }).trim();
     const leaked = (dir: string) => leakedGitVars({ GIT_COMMON_DIR: dir });
     expect(leaked(copyFor(join(repo, '.git', 'objects')))).toEqual([]);
     expect(leaked(join(repo, '.git'))).toEqual(['GIT_COMMON_DIR']);
-    // In the temp folder, this checkout looks like any test's repo.
-    if (!realpathSync(common).startsWith(realpathSync(tmpdir()) + sep)) expect(leaked(copyFor(resolve(common, 'objects')))).toEqual(['GIT_COMMON_DIR']);
+    expect(leaked(copyFor(resolve(common, 'objects')))).toEqual(['GIT_COMMON_DIR']);
     expect(leaked('/nowhere')).toEqual(['GIT_COMMON_DIR']);
     expect(leakedGitVars({ GIT_DIR: join(repo, '.git'), GIT_COMMON_DIR: copyFor(join(repo, '.git', 'objects')) })).toEqual(['GIT_DIR']);
+  });
+
+  it.each(['main', 'linked'])('refuses a copy for its own checkout in the temp folder too, from its %s worktree', async (which) => {
+    const [own, other] = [newRepo(), newRepo()];
+    const linked = join(tempDir('git-guard-linked-'), 'tree');
+    const env = scrubGitEnv({ ...process.env });
+    execFileSync('git', ['-C', own, '-c', 'user.name=t', '-c', 'user.email=t@example.com', 'commit', '--quiet', '--allow-empty', '-m', 'one'], { env });
+    execFileSync('git', ['-C', own, 'worktree', 'add', '--quiet', linked], { env, stdio: 'ignore' });
+    const leaked = await guardIn(which === 'main' ? own : linked);
+
+    expect(leaked(copyFor(join(own, '.git', 'objects')))).toEqual(['GIT_COMMON_DIR']);
+    // Through another copy's link as well.
+    expect(leaked(copyFor(join(copyFor(join(own, '.git', 'objects')), 'objects')))).toEqual(['GIT_COMMON_DIR']);
+    expect(leaked(copyFor(join(other, '.git', 'objects')))).toEqual([]);
+  });
+
+  it("refuses every copy when it can't tell which shared folder is its own checkout's", async () => {
+    const own = tempDir('git-guard-broken-');
+    writeFileSync(join(own, '.git'), 'gitdir: /nowhere/.git/worktrees/gone\n');
+    const leaked = await guardIn(own);
+
+    expect(leaked(copyFor(join(newRepo(), '.git', 'objects')))).toEqual(['GIT_COMMON_DIR']);
+  });
+
+  it("knows a test repo's config copy where its own files are in no checkout, as in a source download", async () => {
+    const leaked = await guardIn(tempDir('git-guard-download-'));
+
+    expect(leaked(copyFor(join(newRepo(), '.git', 'objects')))).toEqual([]);
   });
 
   it("lets git have the daemon's copy of an index as its GIT_INDEX_FILE, but not a repo's own index, nor one anywhere else", () => {

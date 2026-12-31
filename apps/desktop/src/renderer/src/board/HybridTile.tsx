@@ -70,7 +70,7 @@ import { canRestartLive, endedShellLabel } from '../session/RestartAgent';
 import { useReviews } from '../review/ReviewsProvider';
 import { roundsOf } from '../review/reviews';
 import { MoveToBoardContext } from './use-move-to-board';
-import { dropKey, dropOver as dropOverValue } from '../session/shell-moves';
+import { dropKey, useDropOver } from '../session/shell-moves';
 import { frostedClasses, pausedLine, shellWakeLabel, WAKE_ENDED_HINT, WAKE_HINT, WAKE_NOW_HINT, wakeAct } from './paused';
 import { FrostMark } from './FrostMark';
 import { externalMenu, shellMenu } from './menu-model';
@@ -84,6 +84,7 @@ import { ShellFolderChip } from './shell-parts';
 import { quickAskOf, tileDialogOf } from './quick-ask';
 import { TileQuickAsk } from './TileQuickAsk';
 import { TileDialogAsk } from './DialogQuickAsk';
+import { usePart } from './board-parts';
 import { pillShowsAge, sinceLabel, stateAge, tileDetails, tileHistory, tileProgress, timeToGo, type TileShows } from './tile-shows';
 import { useTileShows } from './view-settings';
 import { FLAT_STATES, reviewablePr, tileAbout, tileMark, footerFoldKey, tileNow, tileSince, tileTime, tileWord, type TileButton as OneButton } from './tile-headline';
@@ -140,7 +141,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const clickOpens = useContext(ClickOpensContext);
   /** Opens it as a double-click does: its pop-up by default. */
   const openAsClicked = () => openAgentTile(clickOpens, tileActions, id, agent);
-  const dropOver = dropOverValue.use();
+  const dropOver = useDropOver();
   const jobDrop = useJobDropOver() === agent.sessionId;
   const rounds = roundsOf(useReviews(), agent.sessionId);
   const latestRound = rounds.at(-1);
@@ -166,6 +167,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
   const { show: showFlow } = useContext(FlowLinksContext);
   // What the tile shows at rest: the quiet tile unless Settings › Board › Agent tiles turns parts back on; the rest is in its hover card.
   const look: TileShows = useTileShows();
+  const captain = usePart('captain');
   const { shown, overflow } = tileFooter(agent, shells.length, held, look, { issueInAbout: helpers !== undefined });
   const ranking = foldRanking(shown);
   const fitted = useFittedLines();
@@ -459,7 +461,7 @@ function AgentTile({ id, selected, agent, repo, from, crew, crewFlags, tabs, imp
       data-handoff={sending ? 'sending' : receiving ? 'receiving' : undefined}
       data-reviewer={agent.reviewOf !== null || undefined}
       data-orchestrator={crew !== undefined || undefined}
-      data-master={agent.master || undefined}
+      data-master={(agent.master && captain) || undefined}
       title={hoverCard !== undefined ? undefined : agentTileTip(clickOpens)}
       onDoubleClick={onDoubleClick}
     >
@@ -840,7 +842,7 @@ function ShellTile({ id, shell, selected }: { id: string; shell: Shell; selected
   const clickOpens = useContext(ClickOpensContext);
   const toBoard = useContext(MoveToBoardContext);
   const { renaming, clicks } = useTileRename(id, shell.name, (name) => rename({ kind: 'shell', shellId: shell.id }, name), selected);
-  const dropOver = dropOverValue.use();
+  const dropOver = useDropOver();
   const panes = paneIds(shell.layout).length;
   const live = panes - shell.endedPanes.length;
   const stopped = shell.stoppedPanes.length;

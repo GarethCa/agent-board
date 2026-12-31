@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react';
+import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { SelectionMode, useNodesInitialized, useReactFlow, useStore, useStoreApi, type FinalConnectionState, type ReactFlowProps } from '@xyflow/react';
 import { MAX_WHITEBOARD_IMAGE_BYTES, type Agent, type ConnectorSide, type WhiteboardChange, type WhiteboardView } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
@@ -13,6 +13,7 @@ import { useEscStep } from '../keys/esc-ladder';
 import { isTyping } from '../keys/typing';
 import { useToast } from '../ui';
 import { AuthorOutlines, SignatureCorner } from './Authors';
+import { createFocusBack } from './focus-back';
 import { hasHistory, HistoryStrip, useHistory } from './HistoryStrip';
 import { backWarning, standIns } from './mermaid-shapes';
 import { FirstDrawingContext } from './MermaidCard';
@@ -48,14 +49,21 @@ interface DrawingSheetProps {
 
 /** A whiteboard drawn on: its paper, its sections, its tools, its history, its keys, and what is dropped or pasted on it. */
 export function DrawingSheet({ view, agents, boardId, onOpenAgent, root }: DrawingSheetProps) {
-  const focus = useCallback(
-    (lost?: 'lost') => {
-      const sheet = root.current;
-      // What had the focus gone, it falls to something round the sheet: the pop-up, or the page.
-      if (lost === undefined || document.activeElement?.contains(sheet) !== false) sheet?.focus({ preventScroll: true });
-    },
-    [root],
+  const [{ give: focus, pressed: focusPressed }] = useState(() =>
+    createFocusBack({
+      take: () => root.current?.focus({ preventScroll: true }),
+      isLost: () => document.activeElement?.contains(root.current) !== false,
+      later: (act) => void setTimeout(act),
+    }),
   );
+  useEffect(() => {
+    window.addEventListener('keydown', focusPressed, true);
+    window.addEventListener('pointerdown', focusPressed, true);
+    return () => {
+      window.removeEventListener('keydown', focusPressed, true);
+      window.removeEventListener('pointerdown', focusPressed, true);
+    };
+  }, [focusPressed]);
   const drawing = useSheetEditing(view, focus);
   const [tool, setTool] = useState<SheetTool>('select');
   const framed = useRef(false);

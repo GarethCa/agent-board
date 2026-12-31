@@ -35,6 +35,22 @@ export function composerBlock(agent: Pick<Agent, 'endedAt' | 'state' | 'reviewOf
 }
 
 /**
+ * Opens a command only the agent's terminal shows: typed at its prompt, for the user to press Enter, and its terminal
+ * shown. Undefined, so none is listed, with no terminal to show, no free prompt to type at (one is up over it, it is
+ * still starting, a message waits there unsent, or it has ended or sleeps), or files attached, which would be left
+ * waiting in the box. The daemon also types nothing where the user has typed: the terminal then shows those words as they are.
+ */
+export function commandInTerminal(agent: Parameters<typeof composerBlock>[0] & Pick<Agent, 'sessionId' | 'unsent' | 'untypedPrompt' | 'trustFolder'>, attached: boolean, show: (() => void) | undefined): ((command: string) => void) | undefined {
+  if (show === undefined || attached || agent.state === 'hibernated' || composerBlock(agent) !== undefined) return undefined;
+  if (agent.state === 'starting' || agent.unsent !== null || agent.untypedPrompt !== null || agent.trustFolder !== null) return undefined;
+  return (command) => {
+    // Failed, there is nothing to undo: the terminal shows what is there.
+    window.agentBoard.agents.typeCommand(agent.sessionId, command).catch(() => {});
+    show();
+  };
+}
+
+/**
  * Has the harness ask in its terminal: lets go of each of `prompts` that only the board asks. One may just have been
  * answered or let go elsewhere, so it fails only when none could be.
  */

@@ -1,5 +1,5 @@
 import { systemClock, type Clock } from './clock.ts';
-import { compactingAfterHook, isOwnDialog, lastMessageAfterHook } from './claude-state.ts';
+import { compactingAfterHook, isComputerUseAsk, isOwnDialog, lastMessageAfterHook } from './claude-state.ts';
 import { stateAfterHook } from './harness-state.ts';
 import { onlyAPersonAllows, promptCounts, stateWithPrompts, type HookReply, type PermissionHolds } from './permissions.ts';
 import { STILL_WORKING, WAITING_FOR_YOU, type AgentState, type Harness, type SessionState, type Subagent } from './protocol.ts';
@@ -131,6 +131,14 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
   const waitsAtPrompt = new Set<string>();
   /** Agents waiting only because their idle prompt fired after a failed turn: still at their prompt. */
   const idleAfterFailure = new Set<string>();
+  /** Agents whose `waiting` came in the middle of a turn, by a question or dialog of their own (`askingMidTurn`). */
+  const askedMidTurn = new Set<string>();
+  /**
+   * Agents with an approval up that no permission request told of (`isComputerUseAsk`), each with when it asked. It
+   * counts as a pending prompt (`promptsUp`) until a hook of the agent's own turn says it moved on, or the turn is
+   * interrupted: neither a subagent's hook nor a notification answers it.
+   */
+  const approvals = new Map<string, number>();
   /** What each agent last said to the user (`lastMessageAfterHook`). */
   const lastMessages = new Map<string, string>();
   /** Since when each agent compacting its conversation has been at it (`compactingAfterHook`). */
@@ -261,6 +269,11 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
     starting.set(sessionId, { ...entry, since: clock.now(), cancel: clock.setTimer(() => giveUpStarting(sessionId), startingMaxMs), up: true });
   };
 
+  /** `promptCounts` of the agent's prompts, with an approval no permission request told of. */
+  const promptsUp = (sessionId: string) => {
+    const counts = promptCounts(permissions.prompts(sessionId));
+    return approvals.has(sessionId) ? { ...counts, pending: counts.pending + 1 } : counts;
+  };
   /** Whether the agent's last message asks the user something (`asksSomething`). */
   const asking = (sessionId: string) => asksSomething(lastMessages.get(sessionId));
   /** Whether the live agent sits at its prompt after a turn that failed, its idle prompt fired since or not. */
@@ -361,7 +374,11 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
     isUserQueued: (sessionId: string) => queuedByUser.has(sessionId),
 
     /** The agent's turn was seen to end with no hook of its own (`quiet-turns`): a line the user sent in it lapses soon. */
-    turnEndedQuietly: (sessionId: string) => queueTurnEnded(sessionId),
+    turnEndedQuietly(sessionId: string) {
+      askedMidTurn.delete(sessionId);
+      approvals.delete(sessionId);
+      queueTurnEnded(sessionId);
+    },
 
     /** Whether the agent's session has yet to send its first hook, with a first prompt queued. */
     isStarting: (sessionId: string) => starting.has(sessionId),
@@ -389,6 +406,17 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
      * its prompt asking nothing, as Claude's `agent_needs_input` during a turn would.
      */
     waitsAtPrompt: (sessionId: string) => waitsAtPrompt.has(sessionId),
+
+    /**
+     * Whether the live agent waits on a question or dialog that stopped it in the middle of a turn. Not one of Claude's
+     * own dialogs over the prompt of an agent whose turn is over: its work goes no further by an answer.
+     */
+    askingMidTurn: (row: Row) => row.ended_at === null && row.state === 'waiting' && askedMidTurn.has(row.session_id),
+
+    promptsUp,
+
+    /** When the live agent asked for the approval it waits on that no permission request told of; null with none up. */
+    approvalSince: (row: Row): number | null => (row.ended_at === null && row.state === 'needs-permission' ? (approvals.get(row.session_id) ?? null) : null),
 
     /**
      * The state a live agent with an enabled schedule shows: `scheduled` at its prompt, waiting for its next run, and
@@ -457,7 +485,15 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
         noMessage.delete(sessionId);
         drafts.delete(sessionId);
         dropQueued(sessionId);
-      } else if (isStale(sessionId, payload)) return undefined;
+      } else if (isStale(sessionId, payload)) {
+        // The agent stays as it is, but a Claude subagent in the background goes on past the interrupt, and so do its hooks.
+        if (row.harness === 'claude' && payload.agent_id !== undefined) {
+          const mine = subagents.of(sessionId);
+          const moved = subagentsAfterHook(mine, payload, new Date());
+          if (moved !== mine) save(row, row.state, moved, false);
+        }
+        return undefined;
+      }
       if (payload.agent_id === undefined && typeof payload.prompt_id === 'string') {
         if (isOfNewTurn(sessionId, payload)) noMessage.delete(sessionId);
         promptsSeen.set(sessionId, (promptsSeen.get(sessionId) ?? new Set()).add(payload.prompt_id));
@@ -510,7 +546,9 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       if (compactingSince === null) compacting.delete(sessionId);
       else compacting.set(sessionId, compactingSince);
       const next = subagentsAfterHook(subagents.of(sessionId), payload, new Date());
-      const counts = promptCounts(permissions.prompts(sessionId));
+      if (isComputerUseAsk(payload)) approvals.set(sessionId, approvals.get(sessionId) ?? clock.now());
+      else if (payload.agent_id === undefined && payload.hook_event_name !== 'Notification') approvals.delete(sessionId);
+      const counts = promptsUp(sessionId);
       // An agent started with no task, or resumed (woken, restarted) with no new prompt, has nothing to run yet: its
       // session starting leaves it idle for its next message. One whose first prompt is still to be typed sits idle at
       // its prompt for it. A prompt it was resumed with moves it on at its own hook.
@@ -530,6 +568,11 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       else if (state !== row.state || ownDialog) waitsAtPrompt.delete(sessionId);
       if (row.state === 'failed' && state === 'waiting' && !ownDialog) idleAfterFailure.add(sessionId);
       else if (state !== row.state || ownDialog) idleAfterFailure.delete(sessionId);
+      // An idle prompt that finds a turn under way is of one interrupted, which no hook tells of: it is at its prompt.
+      if (state === 'waiting' && row.state !== 'waiting') {
+        if (payload.notification_type !== 'idle_prompt' && !turnOver(row)) askedMidTurn.add(sessionId);
+        else askedMidTurn.delete(sessionId);
+      }
       if (state === 'waiting' && (row.state !== 'waiting' || dialogOverPrompt)) {
         const atItsPrompt = waitsAtPrompt.has(sessionId) || idleAfterFailure.has(sessionId);
         const up = ownDialog ? "a dialog of Claude's own up" : 'a question of its own up';
@@ -581,6 +624,8 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       interrupted.set(sessionId, new Set(promptsSeen.get(sessionId)));
       noMessage.add(sessionId);
       compacting.delete(sessionId);
+      askedMidTurn.delete(sessionId);
+      approvals.delete(sessionId);
     },
 
     /** Whether the agent's latest turn was interrupted, so the final message kept is of an earlier turn. */
@@ -608,6 +653,8 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       permissionSettled.delete(sessionId);
       interrupted.delete(sessionId);
       waitsAtPrompt.delete(sessionId);
+      askedMidTurn.delete(sessionId);
+      approvals.delete(sessionId);
       drafts.delete(sessionId);
       dropQueued(sessionId);
       compacting.delete(sessionId);
@@ -623,6 +670,8 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       promptsSeen.delete(sessionId);
       noMessage.delete(sessionId);
       waitsAtPrompt.delete(sessionId);
+      askedMidTurn.delete(sessionId);
+      approvals.delete(sessionId);
       drafts.delete(sessionId);
       dropQueued(sessionId);
       lastMessages.delete(sessionId);

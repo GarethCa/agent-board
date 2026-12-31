@@ -11,6 +11,7 @@ import { gpuTerminalsFrom } from '../session/terminal-gpu';
 import { keepTerminalsFrom } from '../session/kept-terminals';
 import { chatRunsShowFrom, type ChatRunsShow } from '../session/chat-runs-show';
 import { sameLook, tileShowsFrom, type TileShows } from './tile-shows';
+import { hiddenPartsFrom, myMixFrom, sameHidden, sameMix, type HideablePart, type PartsShown } from './parts-shown';
 import { huddlesOpenAsFrom, type HuddlesOpenAs } from './huddle-view';
 import { readingWidthFrom, type ReadingWidth } from '../doc/reading-width';
 
@@ -21,6 +22,16 @@ export interface ViewSettings {
   tethers: boolean;
   /** Whether a whiteboard on the board shows who drew what on it. */
   whiteboardMarks: boolean;
+  /** Whether the plan usage pill shows beside the zoom controls. */
+  usageOnBoard: boolean;
+  /** The parts of the board turned off, of those with no setting of their own here (board-parts.ts). */
+  hiddenParts: readonly HideablePart[];
+  /** Whether the Captain shows as one: its button, panel, tethers and badge. Off, its session is an ordinary agent's. No level changes it. */
+  captain: boolean;
+  /** The mix of parts to come back to from a level, if one was left. */
+  myMix: PartsShown | null;
+  /** Whether what shows was reached by pressing a level, a part or two changed since or not. */
+  fromLevel: boolean;
   agentNoteLook: AgentNoteLook;
   gpuTerminals: boolean;
   keepTerminals: boolean;
@@ -38,6 +49,11 @@ const SETTINGS = {
   connections: { key: VIEW_KEYS.connections, from: connectionsViewFrom },
   tethers: { key: VIEW_KEYS.tethers, from: tethersShownFrom },
   whiteboardMarks: { key: VIEW_KEYS.whiteboardMarks, from: whiteboardMarksFrom },
+  usageOnBoard: { key: VIEW_KEYS.usageOnBoard, from: (saved) => saved === true },
+  hiddenParts: { key: VIEW_KEYS.hiddenParts, from: hiddenPartsFrom },
+  captain: { key: VIEW_KEYS.captain, from: (saved) => saved !== false },
+  myMix: { key: VIEW_KEYS.myMix, from: myMixFrom },
+  fromLevel: { key: VIEW_KEYS.fromLevel, from: (saved) => saved === true },
   agentNoteLook: { key: VIEW_KEYS.agentNoteLook, from: agentNoteLookFrom },
   gpuTerminals: { key: VIEW_KEYS.gpuTerminals, from: gpuTerminalsFrom },
   keepTerminals: { key: VIEW_KEYS.keepTerminals, from: keepTerminalsFrom },
@@ -55,9 +71,12 @@ let current: ViewSettings = DEFAULT_VIEW_SETTINGS;
 let loaded = false;
 const listeners = new Set<() => void>();
 
-/** Whether a setting holds the same value: the tile look, an object, by its parts. */
+/** Whether a setting holds the same value: the ones that are objects, by their parts. */
 function same<Name extends keyof ViewSettings>(name: Name, a: ViewSettings[Name], b: ViewSettings[Name]): boolean {
-  return name === 'tileShows' ? sameLook(a as TileShows, b as TileShows) : a === b;
+  if (name === 'tileShows') return sameLook(a as TileShows, b as TileShows);
+  if (name === 'hiddenParts') return sameHidden(a as readonly HideablePart[], b as readonly HideablePart[]);
+  if (name === 'myMix') return sameMix(a as PartsShown | null, b as PartsShown | null);
+  return a === b;
 }
 
 /** Holds `next`, and tells the subscribers if any setting differs: `current` is a new object only then. */

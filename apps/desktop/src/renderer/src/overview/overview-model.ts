@@ -76,16 +76,16 @@ export interface OverviewColumn {
 const LOOSE_COLUMN = 'On the board';
 
 /**
- * Every agent the Overview shows, read for its category (`workCategory`). The master is left out: it is the one the
- * user talks to. So is a reviewer, unless it needs the user or is stuck: its work shows on the agent it reviews.
+ * Every agent the Overview shows, read for its category (`workCategory`). The Captain is left out: it is the one the
+ * user talks to. Turned off (`captain` false), it is an agent like any other, and listed. Left out too is a reviewer, unless it needs the user or is stuck: its work shows on the agent it reviews.
  */
-export function overviewThreads(agents: readonly Agent[], { shows, seenAt }: { shows: NeedsYouShows; seenAt: string }): OverviewThread[] {
+export function overviewThreads(agents: readonly Agent[], { shows, seenAt, captain }: { shows: NeedsYouShows; seenAt: string; captain: boolean }): OverviewThread[] {
   const seen = Date.parse(seenAt);
   const reviewersOf = new Map<string, Agent[]>();
   for (const agent of agents) if (agent.reviewOf !== null) reviewersOf.set(agent.reviewOf, [...(reviewersOf.get(agent.reviewOf) ?? []), agent]);
   const threads: OverviewThread[] = [];
   for (const agent of agents) {
-    if (agent.master) continue;
+    if (agent.master && captain) continue;
     const reading = workCategory(agent, { shows, reviewers: reviewersOf.get(agent.sessionId) ?? [] });
     if (agent.reviewOf !== null && reading.category !== 'needs-help' && reading.category !== 'blocked') continue;
     const since = reading.since ?? agent.stateSince;

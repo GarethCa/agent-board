@@ -95,6 +95,14 @@ export function nextStop(ratio: number, stops: readonly number[]): number {
   return stops[(at + 1) % stops.length]!;
 }
 
+/** The shares a divider of an agent's screen catches at, whatever its sides show. */
+const EVEN_SHARES = [1 / 2, 1 / 3, 2 / 3];
+
+/** A let-go divider's ratio, at half or a third when it is a few px off it, in a split `length` px long. */
+export function evenRatio(ratio: number, length: number): number {
+  return EVEN_SHARES.find((share) => Math.abs(share - ratio) * length <= SNAP_PX) ?? ratio;
+}
+
 /** A let-go divider's ratio, snapped to the terminal side's 120 columns when it is a few px off them. */
 export function snapRatio(ratio: number, sides: SplitSides): number {
   const stop = besideStop(sides);

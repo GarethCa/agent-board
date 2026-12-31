@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState, type ReactNode } from 'react';
-import { ContextMenu, MENU_FOCUS_RETURN_MS } from '../ui';
+import { tilePartAt, usePartRows } from '../chrome/PartMenu';
+import { ContextMenu, MENU_FOCUS_RETURN_MS, type MenuEntry } from '../ui';
 import { AgentContextMenu } from './agent-tile-menu';
 import type { TileMenuBoard } from './tile-menu-board';
 import { endOfNode } from './connectors/endpoints';
@@ -7,6 +8,7 @@ import { boardEntries, selectionEntries, type ContextActions } from './editing/c
 import type { useEditing } from './editing/use-editing';
 import { moveRequestOf } from './move-to-board';
 import type { MoveToBoard } from './use-move-to-board';
+import type { ListedPart } from './parts-shown';
 import type { TileNodeType } from './tile';
 import { isSessionTile, tileNodeId, type BoardNode } from './tiles';
 
@@ -73,7 +75,7 @@ interface BoardMenuOptions {
 }
 
 /** Where a right-click was, on the screen. */
-type MenuEvent = Pick<MouseEvent, 'clientX' | 'clientY' | 'preventDefault'>;
+type MenuEvent = Pick<MouseEvent, 'clientX' | 'clientY' | 'preventDefault' | 'target'>;
 
 /** The agent of an agent's tile, or undefined for any other node. */
 const agentOf = (node: BoardNode | undefined) => (node !== undefined && isSessionTile(node) ? node.data.agent : undefined);
@@ -127,7 +129,10 @@ export function useBoardMenu({
   moveToBoard,
 }: BoardMenuOptions) {
   /** The context menu open, where it was asked for and on what: the selection, one agent's tile, or empty board. */
-  const [contextMenu, setContextMenu] = useState<{ at: { x: number; y: number }; on: 'selection' | 'board' } | { at: { x: number; y: number }; on: 'agent'; nodeId: string }>();
+  const [contextMenu, setContextMenu] = useState<{ at: { x: number; y: number }; part?: ListedPart | undefined } & ({ on: 'selection' | 'board' } | { on: 'agent'; nodeId: string })>();
+  const partRows = usePartRows();
+  /** Hiding the part of the tile or zone that was right-clicked, after the menu's own rows. */
+  const more: MenuEntry[] = contextMenu?.part === undefined ? [] : ['separator', ...partRows(contextMenu.part)];
 
   /** Does `make` where the menu was opened, once it has handed the focus back. */
   const whereOpened = (make: (at: { x: number; y: number }) => void) => () => {
@@ -239,6 +244,7 @@ export function useBoardMenu({
           links={(nodeOf(contextMenu.nodeId) as TileNodeType).data}
           at={contextMenu.at}
           rename={() => setTimeout(() => requestRename(contextMenu.nodeId), MENU_FOCUS_RETURN_MS)}
+          more={more}
           onClose={close}
         />
       )
@@ -247,17 +253,17 @@ export function useBoardMenu({
         at={contextMenu.at}
         label={contextMenu.on === 'board' ? 'Board' : 'Selection'}
         entries={
-          contextMenu.on === 'board' ? boardEntries(contextActions) : selectionEntries(editing.selection(), selectedConnectors.size, contextActions)
+          contextMenu.on === 'board' ? boardEntries(contextActions) : [...selectionEntries(editing.selection(), selectedConnectors.size, contextActions), ...more]
         }
         onClose={close}
       />
     );
 
   /** The menu for the selection where it was right-clicked: an agent's own, when it is one agent's tile alone. */
-  const openOnSelection = (at: { x: number; y: number }, nodes: readonly BoardNode[], connectors: number) => {
+  const openOnSelection = (at: { x: number; y: number }, nodes: readonly BoardNode[], connectors: number, part?: ListedPart) => {
     const [first] = nodes;
-    if (first !== undefined && menuFor(nodes, connectors) === 'agent') setContextMenu({ at, on: 'agent', nodeId: first.id });
-    else setContextMenu({ at, on: 'selection' });
+    if (first !== undefined && menuFor(nodes, connectors) === 'agent') setContextMenu({ at, part, on: 'agent', nodeId: first.id });
+    else setContextMenu({ at, part, on: 'selection' });
   };
 
   return {
@@ -266,10 +272,11 @@ export function useBoardMenu({
     onNodeContextMenu: (event: MenuEvent, node: BoardNode) => {
       event.preventDefault();
       const at = { x: event.clientX, y: event.clientY };
-      if (node.selected === true) return openOnSelection(at, editing.selection().nodes, selectedConnectors.size);
+      const part = event.target instanceof Element ? tilePartAt(event.target) : undefined;
+      if (node.selected === true) return openOnSelection(at, editing.selection().nodes, selectedConnectors.size, part);
       // On something not selected, the menu is for it alone: selecting it drops any connector selected before.
       selectOnly(new Set([node.id]));
-      openOnSelection(at, [node], 0);
+      openOnSelection(at, [node], 0, part);
     },
     onSelectionContextMenu: (event: MenuEvent) => {
       event.preventDefault();

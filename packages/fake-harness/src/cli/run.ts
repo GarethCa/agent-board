@@ -3,6 +3,7 @@ import { existsSync, writeFileSync } from 'node:fs';
 import { flushCompileCache } from 'node:module';
 import { homedir } from 'node:os';
 import { join } from 'node:path';
+import { createInterface } from 'node:readline';
 import { readAccount } from '../accounts.ts';
 import { ConfigError } from '../hooks.ts';
 import type { HarnessName } from '../paths.ts';
@@ -36,6 +37,12 @@ export async function runFakeCli(harness: HarnessName, invoke: () => Invocation)
   }
   if ('print' in invocation) {
     await runPrint(invocation.print, process.env);
+    return;
+  }
+  if ('serve' in invocation) {
+    for await (const line of createInterface({ input: process.stdin })) {
+      for (const answer of invocation.serve(line)) process.stdout.write(`${JSON.stringify(answer)}\n`);
+    }
     return;
   }
   for (const warning of invocation.warnings ?? []) process.stderr.write(`${harness}: ${warning}\n`);

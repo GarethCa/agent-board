@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, ReviewRound } from '@agent-board/daemon/protocol';
-import { reviewedOf, reviewedPullRequests, roundsOf, showsReviewTab, withReviewChange } from './reviews';
+import { askedAfterDismiss, reviewedOf, reviewedPullRequests, roundsOf, showsReviewTab, withReviewChange } from './reviews';
 
 const round = (fields: Partial<ReviewRound> & Pick<ReviewRound, 'id' | 'round'>): ReviewRound => ({
   implementer: 'coder',
@@ -50,6 +50,11 @@ describe('reviewedOf', () => {
     const rounds = [round({ id: 'a', round: 1, dismissedAt }), round({ id: 'h', round: 1, implementer: 'helper' })];
     expect(reviewedOf([coder, helper], rounds, 'coder')).toEqual({ agent: coder, rounds: [rounds[0]] });
     expect(reviewedOf([coder, helper], rounds.slice(1), 'coder')?.agent).toBe(helper);
+  });
+  it('stays the one asked for as the review of another, in a side, is dismissed', () => {
+    const rounds = [round({ id: 'a', round: 1 }), round({ id: 'h', round: 1, implementer: 'helper' })];
+    expect(reviewedOf([coder, helper], rounds, askedAfterDismiss('helper', 'other'))?.agent).toBe(helper);
+    expect(reviewedOf([coder, helper], rounds, askedAfterDismiss('helper', 'helper'))?.agent).toBe(coder);
   });
 });
 

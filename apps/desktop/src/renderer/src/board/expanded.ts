@@ -14,7 +14,7 @@ export interface ExpandedTile {
 /** The expanded tiles, back to front: the last one is drawn over the others. */
 export type ExpandedTiles = readonly ExpandedTile[];
 
-/** An expanded tile's size when it first opens: room for a terminal to read and its details strip. */
+/** An expanded tile's size when it first opens: room for its sidebar and two sides beside it. */
 export const EXPANDED_SIZE = EXPANDED_TILE_SIZE;
 
 /** The smallest an expanded tile can be resized to, with its details strip and a usable terminal. */

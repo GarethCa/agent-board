@@ -24,6 +24,15 @@ describe("a key pressed in a web tab's page", () => {
     expect(webKey(press('ArrowLeft', { meta: true, alt: true }), true)).toEqual({ window: 'window.paneFocus' });
   });
 
+  it("hands the keys for an agent's sides to its screen, and leaves them to the page in any other window", () => {
+    const move = press('ArrowRight', { meta: true, control: true });
+    const bigger = { ...press('Enter', { meta: true, shift: true }), key: 'Enter' };
+    expect([move, bigger].map((key) => handed(webKey(key, true)))).toEqual(['window.moveTab', 'window.biggerSide']);
+    expect(handed(webKey(press('ArrowRight', { shift: true, alt: true }), false))).toBe('window.moveTab');
+    for (const key of [move, bigger]) expect(webKey(key, true, true, undefined, false)).toBeUndefined();
+    expect(webKey(press('KeyT', { meta: true }), true, true, undefined, false)).toEqual({ window: 'window.newTab' });
+  });
+
   it('hands ⌘J, the way out to its header, to the window on macOS and Ctrl+Shift+J elsewhere, never plain Ctrl+J', () => {
     expect(webKey(press('KeyJ', { meta: true }), true)).toEqual({ window: 'window.jumpOut' });
     expect(webKey(press('KeyJ', { control: true, shift: true }), false)).toEqual({ window: 'window.jumpOut' });
@@ -99,6 +108,21 @@ describe("the window's keys from the key list", () => {
     expect(handed(webKey(press('Slash', { meta: true }), true))).toBe('move.cheatSheetAnywhere');
   });
 
+  it("hands over a German keyboard's ⌘- and ⌘+ as the size keys, not the keys in their places", () => {
+    expect(handed(webKey(press('Slash', { meta: true, key: '-' }), true))).toBe('move.interfaceSize');
+    expect(handed(webKey(press('BracketRight', { meta: true, key: '+' }), true))).toBe('move.interfaceSize');
+  });
+
+  it('hands over the interface size keys, which no terminal is there to take, from any window that has them', () => {
+    for (const [code, key] of [['Equal', '='], ['Equal', '+'], ['Minus', '-'], ['Digit0', '0']] as const) {
+      expect(handed(webKey(press(code, { meta: true, key }), true)), key).toBe('move.interfaceSize');
+      expect(handed(webKey(press(code, { meta: true, key }), true, true, WINDOW_KEYS.popOut)), key).toBe('move.interfaceSize');
+      expect(webKey(press(code, { meta: true, key }), true, false), key).toBeUndefined();
+      expect(handed(webKey(press(code, { control: true, shift: true }), false)), key).toBe('move.interfaceSize');
+      expect(webKey(press(code, { control: true, key }), false), key).toBeUndefined();
+    }
+  });
+
   it("keeps a key that is off for the page: the extended keys' with the setting off", () => {
     for (const [code, key] of [['Escape', 'Escape'], ['F6', 'F6'], ['Tab', 'Tab']] as const) {
       expect(webKey(press(code, { meta: code === 'Escape', control: code === 'Tab', key }), true, false)).toBeUndefined();
@@ -107,10 +131,8 @@ describe("the window's keys from the key list", () => {
     expect(handed(webKey(press('KeyG', { meta: true, shift: true }), true, false))).toBe('window.runGate');
   });
 
-  it("keeps bare keys, the terminal's text size, the Overview and a document's keys for the page", () => {
+  it("keeps bare keys, the Overview and a document's keys for the page", () => {
     for (const key of ['Escape', 'Enter']) expect(webKey(press(key, { key }), true)).toBeUndefined();
-    expect(webKey(press('Equal', { meta: true, key: '+' }), true)).toBeUndefined();
-    expect(webKey(press('Digit0', { meta: true, key: '0' }), true)).toBeUndefined();
     expect(webKey(press('KeyO', { meta: true, shift: true, key: 'o' }), true)).toBeUndefined();
     // The app menu's own: Settings and Close Window, which the menu must still get.
     expect(webKey(press('Comma', { meta: true, key: ',' }), true)).toBeUndefined();

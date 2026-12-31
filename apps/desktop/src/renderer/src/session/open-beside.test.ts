@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { paneOfSurface, singlePane, windowPanes, type Surface, type WindowLayout } from '@agent-board/daemon/window-layout';
-import { placeBeside, placeBesideOf, sideOf, splitBeside, splitSurfaces } from './open-beside';
+import { placeBeside, placeBesideOf, placeWhereRoom, sideOf, splitBeside, splitSurfaces } from './open-beside';
 
 const own: Surface = { kind: 'own' };
 const pr: Surface = { kind: 'pr', repo: 'acme/app', number: 7 };
@@ -22,6 +22,7 @@ describe('opening a tab beside the focused pane', () => {
     });
     expect(next).toMatchObject({ type: 'split', direction: 'horizontal', ratio: 0.37, first: { id: 'p' }, second: { tabs: [pr], active: 'pr:acme/app#7' } });
     expect(sides).toEqual(['terminal page']);
+    expect(sideOf({ kind: 'own-view', view: 'chat' })).toBe('terminal');
   });
 
   it('moves a tab out of the focused pane into its own beside it', () => {
@@ -131,5 +132,39 @@ describe('what shows either side of a divider', () => {
 
   it('has none for a split gone', () => {
     expect(splitSurfaces(layout, 'gone')).toBeUndefined();
+  });
+});
+
+describe('opening a tab beside another where a side needs room', () => {
+  const layout: WindowLayout = { ...singlePane([own]), id: 'p' };
+  const place = () => ({ paneId: 'p', newId: ids(), ratioOf: () => 0.4, edge: 'right' as const, waiting: false, opening: false });
+  const splits = (next: WindowLayout) => (next.type === 'split' ? next.direction : 'none');
+
+  it('goes where it was asked to while there is room', () => {
+    expect(placeWhereRoom(layout, { surface: pr, beside: true }, place(), () => true)).toMatchObject({ layout: { direction: 'horizontal', ratio: 0.4 } });
+  });
+
+  it('goes on the other edge where only that has room, half and half', () => {
+    const below = placeWhereRoom(layout, { surface: pr, beside: true }, place(), (after) => splits(after) === 'vertical');
+    expect(below.layout).toMatchObject({ direction: 'vertical', ratio: 0.5, second: { tabs: [pr] } });
+    const right = placeWhereRoom(layout, { surface: pr, beside: true }, { ...place(), edge: 'bottom' }, (after) => splits(after) === 'horizontal');
+    expect(right.layout).toMatchObject({ direction: 'horizontal', ratio: 0.5 });
+  });
+
+  it('is still opened with room on neither, as a tab that shows', () => {
+    const none = (after: WindowLayout) => splits(after) === 'none';
+    expect(placeWhereRoom(layout, { surface: pr, beside: true }, place(), none)).toEqual({ layout: { type: 'pane', id: 'p', tabs: [own, pr], active: 'pr:acme/app#7' }, focused: 'p' });
+    expect(windowPanes(placeWhereRoom(layout, { surface: pr, beside: true, besideOf: review }, place(), none).layout)).toMatchObject([{ tabs: [own, review, pr], active: 'pr:acme/app#7' }]);
+  });
+
+  it('stays behind what an agent that waits shows, when the app opened it', () => {
+    const none = (after: WindowLayout) => splits(after) === 'none';
+    const placed = placeWhereRoom(layout, { surface: pr, beside: true, besideOf: review, unasked: true, besideUnasked: true }, { ...place(), waiting: true }, none);
+    expect(placed).toEqual({ layout: { type: 'pane', id: 'p', tabs: [own, review, pr], active: 'own' }, focused: undefined });
+  });
+
+  it('never puts a simulator below', () => {
+    const phone: Surface = { kind: 'simulator', udid: 'x' };
+    expect(windowPanes(placeWhereRoom(layout, { surface: phone, beside: true }, place(), (after) => splits(after) !== 'horizontal').layout)).toHaveLength(1);
   });
 });

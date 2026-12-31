@@ -77,6 +77,8 @@ export function createCloseKey(deps: CloseKeyDeps) {
 
 /** A view drawn over a window's panes, as ⌘W closes it: `close` undefined for one with no ×, a huddle's Board. */
 export interface CoveringView {
+  /** Its tab in the row, as `rowTabOf` names it, where it can go in a side. */
+  tab?: string | undefined;
   close: (() => void) | undefined;
 }
 

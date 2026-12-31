@@ -22,6 +22,6 @@
 
 **"Delete agent" stops short.** The agent's worktree has uncommitted changes, or its branch has commits no other branch has. Push or merge them, or confirm that you want them gone.
 
-**Start over.** Quit the app, stop the daemon and delete its data directory, then `rm -rf ~/Library/Application\ Support/agent-board`. Agent worktrees stay under `~/.agent-board/worktrees/` because they may hold unpushed work.
+**Start over.** This deletes your boards and settings for good, and ends every running session. Quit the app and stop the daemon, whose process id is in `daemon.lock` in the data folder. Then delete that folder: on macOS, `rm -rf ~/Library/Application\ Support/agent-board`; on Linux, `rm -rf ~/.config/agent-board`, or `$XDG_CONFIG_HOME/agent-board` if you set that. Agent worktrees stay under `~/.agent-board/worktrees/` because they may hold unpushed work.
 
 Anything else: search the [issues](https://github.com/GarethCa/agent-board/issues), and when you open one, include the build from the window title.

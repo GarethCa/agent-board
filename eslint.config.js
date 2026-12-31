@@ -1,4 +1,5 @@
 import js from '@eslint/js';
+import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 import globals from 'globals';
 
@@ -13,8 +14,14 @@ export default tseslint.config(
     rules: { '@typescript-eslint/no-import-type-side-effects': 'error' },
   },
   {
-    files: ['apps/desktop/src/renderer/**'],
+    files: ['apps/desktop/src/renderer/**', 'site/**'],
     languageOptions: { globals: { ...globals.browser } },
+  },
+  {
+    // A hook after an early return, or in a branch, breaks a screen only once that path is taken, and types don't see it.
+    files: ['apps/desktop/src/**'],
+    plugins: { 'react-hooks': reactHooks },
+    rules: { 'react-hooks/rules-of-hooks': 'error' },
   },
   {
     // Main answers only the app's own windows through the guard on ipcMain (main/ipc-guard.ts). A web contents' or a

@@ -184,7 +184,7 @@ export interface MenuActions extends AppMenuActions {
  * key-registry item runs its action in the focused window (`bar`) as if its key were pressed, so it routes by focus as
  * the key does; Agent and Project are the selection's own ⋯ menu. Items given a `role` take Electron's own
  * accelerators, which this template doesn't show, so the roles are trusted not to clash. No zoom roles: ⌘+ ⌘- ⌘0 are
- * the terminal text's, and board zoom has no key.
+ * the interface size's and a terminal text's, handled in the window, and board zoom has no key.
  */
 export function menuTemplate(
   options: { mac: boolean; packaged: boolean; name: string },

@@ -1,4 +1,5 @@
 import { STICK_DISTANCE, stillFollowing, type ScrollAt } from './chat-follow';
+import { backTo, readingOf, scaleOf, type KeptReading, type Rows } from './chat-reading';
 
 /** A part of the chat, and where its top is in the window. */
 export interface ChatPart {
@@ -25,9 +26,6 @@ const OPENERS = '[aria-expanded], summary, .chat-agents-hidden button';
 
 const toEnd = ({ scrollHeight, scrollTop, clientHeight }: ScrollAt) => scrollHeight - scrollTop - clientHeight;
 
-/** How many of the window's pixels one of the chat's own takes: a tile expanded on the board is drawn at its zoom. */
-const scaleOf = (log: ChatLog) => (log.offsetHeight > 0 && log.getBoundingClientRect().height / log.offsetHeight) || 1;
-
 /**
  * Where a chat is scrolled to: at the end of its conversation, which it follows, or where the reader left it. Opening or
  * closing something by hand moves nothing the reader was looking at, at the end too. After it the chat follows only while
@@ -40,11 +38,37 @@ export class ChatPlace {
   #lastTop = 0;
   /** While this is set the chat stays where a press left it, though it follows. */
   #held: Held | undefined;
+  /** Where the reader is, kept for the chat that takes this one's place. */
+  readonly #kept: KeptReading | undefined;
+  /** It has shown the conversation, so where it is scrolled to is where the reader is. */
+  #begun = false;
+
+  constructor(kept?: KeptReading) {
+    this.#kept = kept;
+  }
 
   /** The conversation gained something, or is drawn another way. */
   gained(log: ChatLog): void {
     this.#held = undefined;
     this.resized(log);
+  }
+
+  /** The conversation is drawn. The first time, it goes to where the reader was in the chat it took the place of. */
+  begins(log: ChatLog & Rows): void {
+    if (this.#begun) return;
+    this.#begun = true;
+    const reading = this.#kept?.get();
+    if (reading === undefined || !backTo(log, reading)) return;
+    this.leave();
+    this.#lastTop = log.scrollTop;
+  }
+
+  /**
+   * Notes where the reader is, once a scroll has ended: not on each frame of one, and not as the chat goes, when it may
+   * be behind another tab. A chat that isn't drawn has no rows to tell by.
+   */
+  note(log: ChatLog & Rows): void {
+    if (this.#begun && log.clientHeight > 0) this.#kept?.set(this.#follows ? undefined : readingOf(log));
   }
 
   /** The chat, or something in it, changed size. */

@@ -15,7 +15,7 @@ const draw = (tile?: Partial<AgentViewTile>) =>
       nodeId: 'agent:a1',
       onClose: () => {},
       root: createRef<HTMLElement>(),
-      splitting: { split: undefined, onSplit: () => {}, agents: [] },
+      splitting: { agents: [] },
       frame: {
         closer: createElement('button', { type: 'button' }, 'Collapse'),
         menuEnd: [],
@@ -61,7 +61,7 @@ describe("an agent's expanded tile, drawn as its pop-up", () => {
     expect(at('aria-label="More"')).toBeLessThan(at('>Collapse<'));
   });
 
-  it("has no tab row while it is one agent alone, and no split", () => {
+  it("has no tab row while it is one agent alone, and nothing to split it with", () => {
     const html = draw();
     expect(html).not.toContain('data-testid="agent-popup-tabs"');
     expect(html).not.toContain('data-testid="agent-popup-split"');
@@ -72,7 +72,7 @@ describe("an agent's expanded tile, drawn as its pop-up", () => {
     const source = readFileSync(join(import.meta.dirname, 'ExpandedTile.tsx'), 'utf8');
     const view = /<AgentView\b([\s\S]*?)\/>\s*\) :/.exec(source)?.[1] ?? '';
     expect(view).toContain('everyHelper');
-    expect(view).toContain('splitting={NO_SPLIT}');
+    expect(view).toContain('splitting={{ agents: [], popped, none: true }}');
     expect(view).not.toMatch(/\bboard=/);
   });
 

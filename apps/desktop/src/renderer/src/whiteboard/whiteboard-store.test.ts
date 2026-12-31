@@ -113,6 +113,16 @@ describe('the whiteboards every window follows', () => {
     expect(store.ofHuddle('h1').map((each) => each.id)).toEqual(['b', 'c']);
   });
 
+  it('says it has read the list only once it has come', async () => {
+    const { api, lists } = fakeApi();
+    const store = createWhiteboardStore(api);
+    store.subscribe(() => {});
+    expect(store.read()).toBe(false);
+    lists[0]!.resolve([]);
+    await settle();
+    expect(store.read()).toBe(true);
+  });
+
   it('asks for the list again at the next change after it could not be had', async () => {
     const { api, lists, tell } = fakeApi();
     const store = createWhiteboardStore(api);

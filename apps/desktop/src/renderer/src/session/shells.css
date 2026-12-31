@@ -210,10 +210,10 @@
   border-top: 1px solid var(--window-line);
 }
 
-/* The bar has the line that parts them from the chat, so the message box has none of its own. */
-:is(.shell-bar, .shell-tray) + .composer,
-:is(.shell-bar, .shell-tray) + .composer[data-chat-look][data-across-panes] {
-  padding-top: var(--space-1);
+/* The bar has the line that parts them from the chat, so the message box has none of its own. The room under the bar's
+   words is for the heads of the robots on the message box (subagent-row.css). */
+:is(.shell-bar, .shell-tray) + .composer {
+  padding-top: var(--space-2);
   border-top: 0;
 }
 
@@ -300,7 +300,7 @@
  * With a question under the chat as well, a line or two of it still shows: the card gives way and scrolls. The card has
  * no least height of its own, or the two together could push the message box out of a short window.
  */
-.session-panes:has(~ .shell-tray) {
+:is(.session-terminal-view, .session-chat-view):has(~ .shell-tray) {
   min-height: calc(2 * var(--space-8));
 }
 

@@ -168,6 +168,9 @@ const readsIn = (source: string) =>
  * those a library sets on its own elements, such as how much room Radix leaves a popover.
  */
 const LOCAL = [
+  '--bar-left', // where a level's picture of the board draws each island (ViewPopover)
+  '--bar-top',
+  '--bar-width',
   '--scroll-fade', // how deep a scrolling list's edge fades, where it isn't a card's
   '--zone-tab-tools-room', // what a zone tab's tools add to its width, measured (`useZoneTabFold`)
   '--note', // the room a flow's step has for why its change wasn't saved, from the layout
@@ -249,7 +252,7 @@ const LOCAL = [
   '--for-you-height',
   '--dock-room',
   '--radix-popover-content-available-width',
-  '--radix-popover-content-available-height',
+  '--radix-popover-content-available-height', '--radix-popover-trigger-width',
   '--radix-dropdown-menu-content-available-height',
   '--radix-dropdown-menu-content-available-width',
   '--pane-top',
@@ -1110,32 +1113,83 @@ const CHAT_PAIRS = [
   ['--window-ink', '--window-field'],
   ['--window-ink-soft', '--window-field'],
   ['--text', '--pressed'],
+  // The strip over a light chat's side: the open tab, and the rest.
+  ['--window-ink', '--window-bg'],
+  ['--window-ink-soft', '--window-panel'],
 ];
 
 /** The aliases :root works out from the window's literals, which a scope that re-points the literals must work out again. */
-const WINDOW_ALIASES = ['--window-panel', '--window-divider-hover', '--window-pressed', '--window-think', '--window-limit', '--window-limit-soft', '--window-removed'];
+const WINDOW_ALIASES = ['--window-chat-agent', '--window-panel', '--window-divider-hover', '--window-pressed', '--window-think', '--window-limit', '--window-limit-soft', '--window-removed'];
 
 describe("another agent's message in the chat", () => {
-  const share = Number(/\.chat-agent-bubble \{[^}]*color-mix\(in srgb, var\(--sender\) (\d+)%, var\(--window-bg\)\)/.exec(read('app.css'))?.[1]) / 100;
-  const modes = [
-    { mode: 'dark', stack: [WINDOW, ':root'] },
-    { mode: 'light', stack: ["[data-chat-theme='light']", WINDOW, ':root'] },
+  const rules: { selectors: string[]; decls: Map<string, string> }[] = [];
+  for (const file of ['app.css', 'session/chat-looks.css']) {
+    postcss.parse(read(file)).walkRules((rule) => {
+      const decls = new Map<string, string>();
+      rule.each((node) => void (node.type === 'decl' && decls.set(node.prop, node.value)));
+      if (rule.parent?.type === 'root') rules.push({ selectors: rule.selectors, decls });
+    });
+  }
+  /** What the rules whose selector ends in `target` set `prop` to, in order. */
+  const setBy = (target: string, prop: string) =>
+    rules.filter(({ selectors, decls }) => decls.has(prop) && selectors.some((each) => each.endsWith(target))).map(({ decls }) => decls.get(prop)!);
+  const share = Number(/^color-mix\(in srgb, var\(--sender\) (\d+)%, var\(--window-bg\)\)$/.exec(setBy('.chat-agent-bubble', 'background')[0]!)?.[1]) / 100;
+  /** The colours a sender's message can be drawn in: an agent's, and the board's own. */
+  const senders = rules.filter(({ selectors }) => selectors.some((each) => /^\.chat-agent(\[|$)/.test(each))).flatMap(({ decls }) => [...decls].filter(([name]) => name === '--sender').map(([, value]) => /^var\((--[\w-]+)\)$/.exec(value)![1]!));
+  /** Where a chat is drawn: matching the app, as a dark window, light, and the Captain's panel. */
+  const CHATS: [name: string, scopes: string[]][] = [
+    ['matching', ["[data-chat-theme='match']", WINDOW]],
+    ['dark', [WINDOW]],
+    ['light', ["[data-chat-theme='light']", WINDOW]],
+    ["Captain's", ['.master-panel-chat']],
   ];
 
   it('has Show all and Show less in its ink', () => {
-    const colours: string[] = [];
-    postcss.parse(read('app.css')).walkRules((rule) => {
-      if (rule.selectors.some((selector) => /\.chat-(agent-)?more$/.test(selector))) rule.walkDecls('color', (decl) => void colours.push(decl.value));
-    });
-    expect(colours).toEqual(['inherit']);
+    expect([...setBy('.chat-more', 'color'), ...setBy('.chat-agent-more', 'color')]).toEqual(['inherit']);
   });
 
-  it.each(modes.flatMap(({ mode, stack }) => ['--harness-claude', '--harness-codex', '--master', '--window-ink-soft'].map((sender) => ({ mode, stack, sender }))))(
-    'its ink on the bubble $sender tints meets WCAG AA, $mode',
-    ({ stack, sender }) => {
-      expect(contrast(hexOf('--window-ink', stack), mix(hexOf(sender, stack), hexOf('--window-bg', stack), share))).toBeGreaterThanOrEqual(4.5);
-    },
-  );
+  it('is drawn in no colour a theme leaves as it is', () => {
+    const read = rules
+      .filter(({ selectors }) => selectors.some((each) => /\.chat-agent(?![\w]|-figure)/.test(each)))
+      .flatMap(({ decls }) => [...decls].filter(([prop]) => /^(--sender|color|background|border(-color)?)$/.test(prop)))
+      .flatMap(([, value]) => [...value.matchAll(/var\((--[\w-]+)\)/g)].map((match) => match[1]!))
+      .filter((name) => name !== '--sender' && !/^--(space|radius)/.test(name));
+    expect(read.length).toBeGreaterThan(0);
+    const fixed = [...new Set(read)].filter((name) => new Set(THEME_SCOPES.map(({ stack }) => hexOf(name, ["[data-chat-theme='match']", WINDOW, ...stack]))).size === 1);
+    expect(fixed).toEqual([]);
+  });
+
+  describe.each(CHATS)('in a %s chat', (_name, chat) => {
+    it.each(THEME_SCOPES)('reads on its bubble, and apart from the page, in the $id look', ({ stack: look }) => {
+      const stack = [...chat, ...look];
+      const [page, ink] = [hexOf('--window-bg', stack), hexOf('--window-ink', stack)];
+      for (const sender of senders) {
+        const bubble = mix(hexOf(sender, stack), page, share);
+        for (const target of ['.chat-agent-bubble', '.chat-agent-aside']) {
+          expect(contrast(hexOf(/--[\w-]+/.exec(setBy(target, 'color')[0]!)![0], stack), bubble), `${target} ${sender}`).toBeGreaterThanOrEqual(4.5);
+        }
+        expect(deltaE(bubble, page), sender).toBeGreaterThan(2);
+        expect(deltaE(bubble, hexOf('--window-chat-you', stack)), `${sender}, by the user's`).toBeGreaterThan(2);
+        // The kind's icon, on its tag.
+        expect(contrast(hexOf(sender, stack), page), sender).toBeGreaterThanOrEqual(3);
+      }
+      expect(setBy('.chat-agent-kind', 'background')).toEqual(['var(--window-bg)']);
+      expect(setBy('.chat-agent-kind', 'color')).toEqual(['var(--window-ink)']);
+      expect(contrast(ink, page)).toBeGreaterThanOrEqual(4.5);
+    });
+  });
+
+  it("has the user's bubble's padding, corners and text size in every look, its tail on the other side", () => {
+    for (const prop of ['padding', 'font-size']) expect(setBy('.chat-agent-bubble', prop), prop).toEqual(setBy('.chat-user', prop));
+    const corners = (target: string) => setBy(target, 'border-radius').map((value) => resolve(/--[\w-]+/.exec(value)![0], [':root'], 0).split(' '));
+    const mirrored = corners('.chat-user').map(([topLeft, topRight, bottomRight, bottomLeft]) => [topRight, topLeft, bottomLeft, bottomRight]);
+    expect(mirrored.length).toBeGreaterThan(1);
+    expect(corners('.chat-agent-bubble')).toEqual(mirrored);
+    // The same looks too: a look only the user's bubble is given would leave the agent's behind.
+    const looks = (target: string) => rules.filter(({ decls }) => decls.has('padding')).flatMap(({ selectors }) => selectors.filter((each) => each.endsWith(` ${target}`)));
+    expect(looks('.chat-user').length).toBeGreaterThan(0);
+    expect(looks('.chat-agent-bubble')).toEqual(looks('.chat-user').map((each) => each.replace(/\.chat-user$/, '.chat-agent > .chat-agent-bubble')));
+  });
 });
 
 // A chat the user chose light: the window's controls, the chat and its code read as well on the pale page.

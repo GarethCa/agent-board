@@ -62,11 +62,11 @@ export function watchRows(zones: readonly Zone[], agents: readonly Agent[]): Wat
 
 /**
  * A dashed teal rail from the master's tile to each lead it watches, while both tiles are on the board. Drawn as a
- * tether is (with every connection shown, never counted as one hidden), from tile to tile.
+ * tether is (with every connection shown, never counted as one hidden), from tile to tile. None while the Captain is off.
  */
-export function masterRails(nodeIds: ReadonlySet<string>, agents: readonly Agent[]): Edge[] {
+export function masterRails(nodeIds: ReadonlySet<string>, agents: readonly Agent[], captainOn: boolean): Edge[] {
   const master = boardMaster(agents);
-  if (master === undefined) return [];
+  if (!captainOn || master === undefined) return [];
   const source = tileNodeId('agent', master.sessionId);
   if (!nodeIds.has(source)) return [];
   return watchedOrchestrators(agents).flatMap((lead) => {

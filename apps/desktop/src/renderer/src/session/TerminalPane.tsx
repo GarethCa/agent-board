@@ -9,8 +9,9 @@ import { SCROLLBACK_LINES, prefabDraftOfLink, type Harness, type SessionInfo } f
 import { DRAFT_LINK, bufferLinks, clickTarget, hyperlinkAddress, hyperlinkHint, linkHint, linkTarget, type BufferRow } from './terminal-links';
 import { commandKey, isMac } from '../keys';
 import { keyText } from '../keys/registry';
+import { sizePress } from '../keys/size-press';
 import { token, tokenNumber } from '../theme';
-import { chosenFontSize, FONT_STEP, onFontSize, PINCH_RATE, setFontSize, terminalSizeKey } from './terminal-size';
+import { chosenFontSize, FONT_STEP, onFontSize, PINCH_RATE, setFontSize } from './terminal-size';
 import { macLineEditKey, newlineKey } from './newline-keys';
 import { keepPastedImages, pastedImages } from './composer-input';
 import { ipcErrorMessage } from '../../../shared/errors';
@@ -243,6 +244,7 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
     });
     themeChange.observe(document.documentElement, { attributes: true, attributeFilter: ['data-theme'] });
     // The text size is the terminal's own: ⌘+ ⌘- ⌘0 and a pinch over it change it, not the board's zoom or the page's.
+    // Anywhere else those keys are the interface size's (keys/interface-size-keys.ts).
     // A new size refits the terminal, which resizes the session.
     const resized = onFontSize(() => {
       terminal.options.fontSize = look().fontSize;
@@ -251,7 +253,7 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
     });
     const size = () => chosenFontSize() ?? terminal.options.fontSize!;
     const keyDown = (event: KeyboardEvent) => {
-      const action = terminalSizeKey(event, isMac);
+      const action = sizePress(event, isMac);
       if (action === undefined) return;
       event.preventDefault();
       event.stopPropagation();

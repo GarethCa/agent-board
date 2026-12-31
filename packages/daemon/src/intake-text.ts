@@ -1,4 +1,4 @@
-// Text an intake item brought from outside, made safe to show or type at an agent: as data, on one line, or quoted.
+// Text from outside (an intake item, an issue, a comment), made safe to show or type at an agent: as data, on one line, or quoted.
 import { cutText, oneLine } from './text-words.ts';
 
 /**
@@ -7,19 +7,32 @@ import { cutText, oneLine } from './text-words.ts';
  * a bidi mark, a byte order mark) goes. Tabs and line breaks stay. The board's mark brackets become look-alikes, so no
  * line of it reads as a sender's mark.
  */
-export const asData = (text: string) =>
+export const asData = (text: string) => cleaned(text, /[^\P{C}\t\n]/gu);
+
+/**
+ * As `asData`, but the zero-width joiner and non-joiner stay, as joined emoji and Persian and Indic spelling need them:
+ * neither ends a line or makes a mark. For words quoted as their writer has them, in text `orchestratorTextRefusal` doesn't check.
+ */
+const asWritten = (text: string) => cleaned(text, /[^\P{C}\t\n\u200c\u200d]/gu);
+
+const cleaned = (text: string, unseen: RegExp) =>
   text
     .replace(/\r\n?/g, '\n')
     .replace(/[^\P{Cc}\t\n]|[\u2028\u2029]/gu, ' ')
-    .replace(/[^\P{C}\t\n]/gu, '')
+    .replace(unseen, '')
     .replace(/⟨/g, '‹')
     .replace(/⟩/g, '›');
 
 /** Text from outside on one line, as `asData` leaves it. */
 export const dataLine = (text: string) => oneLine(asData(text));
 
-/** `text` as a quote, cut to `room`: each line led by `> `, so a reader sees where the item's words start and end. */
-export function quoted(text: string, room: number): string {
-  const body = cutText(asData(text).trim(), room);
-  return body === '' ? '> (no text)' : body.split('\n').map((line) => `> ${line}`.trimEnd()).join('\n');
-}
+/** `text` as a quote, cut to `room`: each line led by `> `, so a reader sees where its words start and end, and no line of it can end the quote. */
+export const quoted = (text: string, room: number) => quoteLines(cutText(asData(text).trim(), room));
+
+/** `text` as a quote like `quoted`, but never cut, and as `asWritten` leaves it. */
+export const quotedInFull = (text: string) => quoteLines(asWritten(text).trim());
+
+/** `text` on the one line of a quote, as `asWritten` leaves it. */
+export const quotedLine = (text: string) => `> ${oneLine(asWritten(text))}`;
+
+const quoteLines = (body: string) => (body === '' ? '> (no text)' : body.split('\n').map((line) => `> ${line}`.trimEnd()).join('\n'));

@@ -1,6 +1,5 @@
 export {
   issueBranchName,
-  issuePrompt,
   RateLimitedError,
   TrackerError,
   type IssueFilters,

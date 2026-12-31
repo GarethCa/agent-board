@@ -341,7 +341,7 @@ export function createExternalSessionHost(options: ExternalSessionHostOptions): 
         const state = stateAfterHook(harness, row.state, payload);
         const nowDate = new Date();
         const nextSubagents = ended
-          ? subagentsAfterExit(subagents.of(id), state, nowDate)
+          ? subagentsAfterExit(subagents.of(id), state, nowDate, { stopped: harness === 'claude' })
           : subagentsAfterHook(subagents.of(id), payload, nowDate);
         const prompt = event === 'UserPromptSubmit' && typeof payload.prompt === 'string' ? payload.prompt.trim() : '';
         const description = row.description || prompt.slice(0, MAX_DESCRIPTION_LENGTH);

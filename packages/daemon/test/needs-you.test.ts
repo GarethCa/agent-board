@@ -239,6 +239,11 @@ describe('an agent flagging the user', () => {
     return { setup, agent, ...side, unsentFlag: unsent.flag! };
   };
 
+  it('types no command after a message left unsent', async () => {
+    const { setup, agent } = await unsentFirstPrompt();
+    expect(await setup.client.call('agent.typeCommand', { sessionId: agent.sessionId, command: '/config' })).toBe(false);
+  });
+
   it('raises again the flag for a message left unsent once its own flag, raised after it, is cleared', async () => {
     const { agent, token, connection, unsentFlag } = await unsentFirstPrompt();
     expect((await connection.call('board.needsYou', { token, reason: 'Which docs?' })).flag?.reason).toBe('Which docs?');

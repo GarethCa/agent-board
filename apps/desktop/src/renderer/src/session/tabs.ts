@@ -7,6 +7,8 @@ import { OWN_SURFACE, surfaceKey, type DocSurface, type DocumentSurface, type Ga
 import type { PullRequestRef } from '@agent-board/tracker/pull-request-ref';
 import { webTabLabel } from '@agent-board/daemon/web-url';
 import { paneLabel } from '../board/rename';
+import { halfLabel, otherView } from './own-halves';
+import type { SessionView } from './session-view';
 
 /** The id of a window's first tab: the agent's own, whether or not the daemon has a row for it yet, or the shell tile's own panes. */
 export const OWN_TAB = OWN_SURFACE;
@@ -168,15 +170,18 @@ export interface SessionTargets {
   simulators?: SimulatorsState | null;
   /** The devices this window's agent has on the board: their tabs stay, on or off. */
   onBoard?: readonly string[];
+  /** What the row calls each of its views, by its surface's key. */
+  viewLabels?: ReadonlyMap<string, string>;
 }
 
 /**
  * What one of a window's tabs shows, named as its tab is: one of `windowTabs` (its own, or a shell
- * tab), another agent's session, a shell tile's panes, a pull request, a web page, an agent's gate
+ * tab), the other half of its own while an agent's chat and terminal are in two sides, another agent's session, a shell tile's panes, a pull request, a web page, an agent's gate
  * or its plans, one of its hand-off docs, its to-do list, its review rounds or its review page of a pull request.
  */
 export type WindowSurface = { key: string; label: string } & (
   | { kind: 'tab'; surface: Surface; tab: WindowTab }
+  | { kind: 'own-view'; surface: Surface; view: SessionView; sessionId: string }
   | { kind: 'agent'; surface: Surface; agent: Agent }
   | { kind: 'tile'; surface: Surface; shell: Shell }
   | { kind: 'pr'; surface: PullRequestSurface }
@@ -188,8 +193,16 @@ export type WindowSurface = { key: string; label: string } & (
   | { kind: 'review-page'; surface: ReviewPageSurface; agent: Agent }
   | { kind: 'doc'; surface: DocSurface; agent: Agent }
   | { kind: 'document'; surface: DocumentSurface; agent: Agent; document: DocumentSummary }
+  | { kind: 'view'; surface: ViewSurface }
   | { kind: 'simulator'; surface: SimulatorSurface; device: SimulatorDevice | undefined; /** It is on the board, its tab dimmed until it is brought back. */ away: boolean }
 );
+
+/** The surfaces that are views of an agent's screen, from the row of tabs over its panes. */
+export type ViewSurface = Extract<Surface, { kind: 'board' | 'activity' | 'whiteboard' }>;
+
+export const isViewSurface = (surface: Surface): surface is ViewSurface => surface.kind === 'board' || surface.kind === 'activity' || surface.kind === 'whiteboard';
+
+const VIEW_LABELS: Record<ViewSurface['kind'], string> = { board: 'Board', activity: 'Activity', whiteboard: 'Whiteboard' };
 
 /** The surface of an agent's gate. */
 export const gateSurfaceOf = (sessionId: string): GateSurface => ({ kind: 'gate', sessionId });
@@ -325,17 +338,27 @@ function sessionSurface(owner: TabOwner, surface: Surface, targets: SessionTarge
  * are, then what its agents show, and the simulators that are on. A tile that became a tab is no longer one to show.
  */
 export function windowSurfaces(owner: TabOwner, shells: readonly Shell[], shown: readonly Surface[], targets: SessionTargets): WindowSurface[] {
+  const half = owner.kind === 'agent' ? shown.find((surface) => surface.kind === 'own-view') : undefined;
+  const name = owner.kind === 'agent' ? (targets.agents.find((agent) => agent.sessionId === owner.agent.sessionId)?.name ?? '') : '';
+  const labelOf = (view: SessionView) => halfLabel(view, name, shown.some((surface) => surface.kind === 'session' && surface.target.kind === 'agent'));
   const tabs = windowTabs(owner, shells).map((tab): WindowSurface => {
     const surface = tabSurface(tab.id);
-    return { key: surfaceKey(surface), surface, label: tab.label, kind: 'tab', tab };
+    const label = half !== undefined && tab.id === OWN_TAB ? labelOf(otherView(half.view)) : tab.label;
+    return { key: surfaceKey(surface), surface, label, kind: 'tab', tab };
   });
   return [
     ...tabs,
+    ...(half === undefined || owner.kind !== 'agent' ? [] : [{ key: surfaceKey(half), surface: half, label: labelOf(half.view), kind: 'own-view' as const, view: half.view, sessionId: owner.agent.sessionId }]),
     ...shown.flatMap((surface) => sessionSurface(owner, surface, targets) ?? []),
     ...shown.flatMap((surface) => (surface.kind === 'pr' ? [pullRequestSurface(surface)] : surface.kind === 'web' ? [webSurface(surface)] : [])),
     ...shown.flatMap((surface) => agentToolSurface(owner, surface, targets.agents) ?? []),
     ...shown.flatMap((surface) => documentSurface(owner, surface, targets.agents) ?? []),
     ...shown.flatMap((surface) => (surface.kind === 'simulator' ? (simulatorSurface(surface, shown, targets) ?? []) : [])),
+    ...shown.flatMap((surface) => {
+      if (!isViewSurface(surface)) return [];
+      const key = surfaceKey(surface);
+      return [{ key, surface, label: targets.viewLabels?.get(key) ?? VIEW_LABELS[surface.kind], kind: 'view' as const }];
+    }),
   ];
 }
 

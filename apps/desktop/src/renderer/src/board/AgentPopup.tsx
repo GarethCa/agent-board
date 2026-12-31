@@ -8,13 +8,15 @@ import { escClosesFromBehind } from './agent-popup';
 import { usePopupFill } from './popup-fill';
 import { popupFrostScrim, usePopupFrost } from './popup-frost';
 import { capBites, dragPopup, placePopup, POPUP_EDGES, popupSize, readPopupSize, writePopupSize, type Box, type PopupEdge, type Size } from './popup-size';
-import type { PopupSplit } from './popup-split';
 import { useBoardCommands } from './commands';
 import { AgentView, type PopUpBoard } from './agent-view/AgentView';
 import { PopupWideContext } from './agent-view/AgentViewHeader';
 import type { PopUpSplitting } from './agent-view/use-agent-view-row';
-import { dropKey, dropOver, useTabDrag } from '../session/shell-moves';
-import { isSimulatorDrag } from '../session/window-drags';
+import { opensBeside } from '../session/dropped-layout';
+import { GrowthContext } from '../session/side-measure';
+import { dropKey, useDropOver, useTabDrag } from '../session/shell-moves';
+import { keptLayout } from '../session/use-window-panes';
+import { becomesTile, isSimulatorDrag } from '../session/window-drags';
 
 /**
  * An agent's pop-up: its session over the dimmed board, which stays where it was under it, opened by a double-click on
@@ -41,7 +43,7 @@ export function AgentPopup({
   on?: string | undefined;
   /** How many times it was reached again while open, and left as it is: it takes the keys back each time. */
   reached?: number | undefined;
-  /** The helpers popped out into a window of their own: a click on one's tab brings its window forward. */
+  /** Every session popped out into a window of its own: a click on a helper's tab brings its window forward, and no side shows one. */
   popped?: readonly string[] | undefined;
   nodeId: string;
   onClose(): void;
@@ -50,7 +52,7 @@ export function AgentPopup({
 }) {
   const root = useRef<HTMLElement>(null);
   const board = useBoardCommands();
-  const dropsHere = dropOver.use() === dropKey({ kind: 'agent', id: agent.sessionId });
+  const dropsHere = useDropOver() === dropKey({ kind: 'agent', id: agent.sessionId });
   const leave = () => leaveToTile(root.current, onClose, board.selectNode);
   // Esc from its header, or ⌘Esc from anywhere in it, as a session window's; its terminal keeps its own Esc.
   useLeaveKeys(root, { leave: onClose, select: board.selectNode });
@@ -83,17 +85,33 @@ export function AgentPopup({
     pressedOnScrim.current = false;
   };
   const scrim = useRef<HTMLDivElement>(null);
-  // Two agents side by side, grown to the board's edges; kept only while it is open.
-  const [split, setSplit] = useState<PopupSplit>();
-  const { style, edges, wide } = usePopupSize(scrim, split !== undefined);
-  const splitting: PopUpSplitting = { split, onSplit: setSplit, agents: huddleBoard?.agents ?? [] };
+  // Another agent beside its own, as its saved layout has it: grown to the board's edges, from the start where this page
+  // has had that layout before.
+  const [split, setSplit] = useState(() => opensBeside(keptLayout({ kind: 'agent', id: agent.sessionId }), popped));
+  // Where it hasn't (the first opening since the app started), it isn't seen until it is read, or it would open small and grow.
+  const [sized, setSized] = useState(() => keptLayout({ kind: 'agent', id: agent.sessionId }) !== undefined);
+  const { style, edges, wide, splitSize } = usePopupSize(scrim, split);
+  const growth = () => {
+    const now = root.current;
+    return now === null || splitSize === null ? { width: 0, height: 0 } : { width: splitSize.width - now.offsetWidth, height: splitSize.height - now.offsetHeight };
+  };
+  const onSplit = (now: boolean) => {
+    setSplit(now);
+    setSized(true);
+  };
+  const splitting: PopUpSplitting = { onSplit, agents: huddleBoard?.agents ?? [], popped: popped.filter((id) => id !== agent.sessionId) };
   const frost = popupFrostScrim(usePopupFrost());
-  // Its phone's tab dragged out: the pop-up fades and draws in, so the board it goes on is seen round it.
+  // A tab that would be a tile dragged out: the pop-up fades and draws in, so the board it goes on is seen round it. Its
+  // phone's from the start; a shell's, which moves among its tabs too, once it is over the dimmed board.
   const drag = useTabDrag();
-  const givesWay = isSimulatorDrag(drag) && drag?.from.id === agent.sessionId;
+  const [overBoard, setOverBoard] = useState(false);
+  useEffect(() => {
+    if (drag === undefined) setOverBoard(false);
+  }, [drag]);
+  const givesWay = drag !== undefined && becomesTile(drag) && (isSimulatorDrag(drag) ? drag.from.id === agent.sessionId : overBoard);
   return (
-    <div ref={scrim} className="agent-popup-scrim" data-testid="agent-popup-scrim" {...frost} data-gives-way={givesWay || undefined} onPointerDown={onScrimDown} onClick={onScrim}>
-      <div className="agent-popup-frame" style={style}>
+    <div ref={scrim} className="agent-popup-scrim" data-testid="agent-popup-scrim" {...frost} data-gives-way={givesWay || undefined} onPointerDown={onScrimDown} onClick={onScrim} onDragOverCapture={(event) => setOverBoard(event.target === event.currentTarget)}>
+      <div className="agent-popup-frame" data-unsized={!sized || undefined} style={style}>
         {/* nokey: the board's own keys (Delete, the arrows) leave the tiles behind it be. */}
         <section
           ref={root}
@@ -111,15 +129,17 @@ export function AgentPopup({
             if (event.target instanceof HTMLElement && event.currentTarget.contains(event.target)) lastFocused.current = event.target;
           }}
           data-huddle={helpers !== undefined || undefined}
-          data-split={split !== undefined || undefined}
+          data-split={split || undefined}
         >
           <PopupWideContext.Provider value={wide}>
+            <GrowthContext.Provider value={growth}>
             {/* A huddle's view is not a lone agent's, even of the same agent: a new one as its helpers come or go. */}
             <AgentView key={helpers === undefined ? 'agent' : 'huddle'} agent={agent} helpers={helpers} on={on} popped={popped} board={huddleBoard} everyHelper nodeId={nodeId} onClose={onClose} root={root} splitting={splitting} />
+            </GrowthContext.Provider>
           </PopupWideContext.Provider>
         </section>
         {/* Split, it has all the board: nothing to drag. */}
-        {split === undefined && edges}
+        {!split && edges}
       </div>
     </div>
   );
@@ -135,7 +155,7 @@ const DRAG_SLOP = 3;
  * Split, it grows to the board's edges, and has its size back as the split ends. On a wide screen (`wide`) it stops at
  * the cap's width, centred, unless set to fill it. Centred here, not by the CSS, so each edge is on a whole pixel.
  */
-function usePopupSize(scrim: RefObject<HTMLElement | null>, split: boolean): { style: CSSProperties | undefined; edges: ReactNode; wide: boolean } {
+function usePopupSize(scrim: RefObject<HTMLElement | null>, split: boolean): { style: CSSProperties | undefined; edges: ReactNode; wide: boolean; splitSize: Size | null } {
   const fill = usePopupFill();
   const [room, setRoom] = useState<Box | null>(null);
   const [saved, setSaved] = useState(readPopupSize);
@@ -163,6 +183,7 @@ function usePopupSize(scrim: RefObject<HTMLElement | null>, split: boolean): { s
     };
   }, [scrim]);
   const size = room === null ? null : popupSize(room, saved, { split, fill });
+  const splitSize = room === null ? null : popupSize(room, saved, { split: true, fill });
   const dragged = (event: PointerEvent, held: NonNullable<typeof drag.current>) => dragPopup(held.start, held.edge, event.clientX - held.x, event.clientY - held.y, held.room);
   const onDown = (edge: PopupEdge) => (event: PointerEvent<HTMLElement>) => {
     if (size === null || room === null || event.button !== 0) return;
@@ -211,5 +232,5 @@ function usePopupSize(scrim: RefObject<HTMLElement | null>, split: boolean): { s
     />
   ));
   const place = size === null || room === null ? null : placePopup(room, size);
-  return { style: place === null ? undefined : { width: place.width, height: place.height, marginLeft: place.x, marginTop: place.y }, edges, wide: room !== null && capBites(room) };
+  return { style: place === null ? undefined : { width: place.width, height: place.height, marginLeft: place.x, marginTop: place.y }, edges, wide: room !== null && capBites(room), splitSize };
 }

@@ -216,7 +216,7 @@ test('an expanded tile marks its agent seen when it opens and each time it is br
     await window.keyboard.type('SQLite');
     await window.keyboard.press('Enter');
     await expect(count(window)).toHaveAttribute('data-count', '1');
-    await expanded.locator('.session-window-head').click();
+    await expanded.locator('.session-window-head-fill').click();
     await expect(count(window)).toHaveAttribute('data-count', '0');
   });
 });

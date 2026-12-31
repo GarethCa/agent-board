@@ -14,6 +14,7 @@ describe('Claude hook → agent state (ADR-0004)', () => {
     ['Notification', { notification_type: 'permission_prompt' }, 'needs-permission'],
     ['Notification', { notification_type: 'idle_prompt' }, 'waiting'],
     ['Notification', { notification_type: 'agent_needs_input' }, 'waiting'],
+    ['Notification', { notification_type: 'agent_needs_input', message: 'Claude wants to use your computer' }, 'needs-permission'],
     ['Stop', { last_assistant_message: 'All tests pass.' }, 'idle'],
     ['StopFailure', { error: 'rate_limit' }, 'rate-limited'],
     ['StopFailure', { error: 'server_error' }, 'failed'],

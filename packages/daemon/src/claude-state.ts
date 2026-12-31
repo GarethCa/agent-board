@@ -43,6 +43,8 @@ export function claudeStateAfterHook(current: SessionState, payload: Record<stri
         // Word of another session it tracks (`agent_needs_input`) doesn't lift it either.
         case 'idle_prompt':
         case 'agent_needs_input':
+          // An approval, whatever its type says.
+          if (isComputerUseAsk(payload)) return 'needs-permission';
           return current === 'rate-limited' ? current : 'waiting';
         default:
           return current;
@@ -57,6 +59,18 @@ export function claudeStateAfterHook(current: SessionState, payload: Record<stri
     default:
       return current;
   }
+}
+
+/**
+ * How Claude tells that it needs the user's yes to use the computer (its `computer-use` skill): an approval, though it
+ * comes as `agent_needs_input`, with no `PermissionRequest` or `permission_prompt`. By that notification's text, as
+ * nothing else in it tells it from a question. Seen firing in Claude 2.1.358.
+ */
+const COMPUTER_USE_ASK = 'Claude wants to use your computer';
+
+/** Whether `payload` is Claude asking to use the computer (`COMPUTER_USE_ASK`). */
+export function isComputerUseAsk(payload: Record<string, unknown>): boolean {
+  return payload.hook_event_name === 'Notification' && payload.notification_type === 'agent_needs_input' && payload.message === COMPUTER_USE_ASK;
 }
 
 /**

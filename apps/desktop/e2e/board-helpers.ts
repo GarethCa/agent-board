@@ -1,6 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { connectDaemon, type DaemonClient } from '@agent-board/daemon/client';
 import { daemonPaths } from '@agent-board/daemon/paths';
+import { openSettings, settingsSection } from './settings-helpers.ts';
 
 type Point = { x: number; y: number };
 type Box = Point & { width: number; height: number };
@@ -206,13 +207,13 @@ export async function zoomUntil(page: Page, tile: Locator, button: 'Zoom In' | '
   expect(done(await boardZoom(page))).toBe(true);
 }
 
-/** Turns on the board's tethers with the View popover's switch, as a user does: they are off by default. */
+/** Turns on the board's tethers in Settings › Board › What shows, as a user does: they are off by default. */
 export async function showTethers(page: Page): Promise<void> {
-  await page.getByRole('button', { name: 'View', exact: true }).click();
-  const view = page.getByRole('dialog', { name: 'View', exact: true });
-  await view.getByRole('switch', { name: 'Tethers' }).check();
-  await page.keyboard.press('Escape');
-  await expect(view).toBeHidden();
+  const settings = await openSettings(page, 'board.shows');
+  const tethers = settingsSection(settings, 'What shows').getByRole('switch', { name: 'Tethers' });
+  await tethers.check();
+  await expect(tethers).toBeChecked();
+  await settings.close();
 }
 
 /**

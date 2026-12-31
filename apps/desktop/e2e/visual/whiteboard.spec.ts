@@ -6,7 +6,7 @@ import { SHOT, needsBaselines, THEMES, launchGallery, gallerySection, shootAtRes
 
 test.use({ viewport: null });
 
-/** One on the board: close to, with Show marks on, empty, from further and further out, then made narrow and as small as it goes. */
+/** One on the board: close to, with Whiteboard marks on, empty, from further and further out, then made narrow and as small as it goes. */
 const FRAMES = ['full', 'marks', 'empty', 'empty-least', 'named', 'icon', 'slim', 'least'] as const;
 
 for (const { theme, suffix } of THEMES) {

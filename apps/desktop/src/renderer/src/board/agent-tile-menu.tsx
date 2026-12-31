@@ -2,7 +2,7 @@
 // as it is now, its gate and reviews, the tiles it is linked to, and what the board does to the tile.
 import { useReducer } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { ContextMenu } from '../ui';
+import { ContextMenu, type MenuEntry } from '../ui';
 import { agentMenuEntries } from './agent-menu';
 import type { ModelEntry } from './menu-model';
 import type { TileLinks } from './tile-menu-board';
@@ -26,6 +26,7 @@ export function AgentContextMenu({
   links,
   at,
   rename,
+  more = [],
   onClose,
 }: {
   nodeId: string;
@@ -33,8 +34,10 @@ export function AgentContextMenu({
   links: TileLinks;
   at: { x: number; y: number };
   rename(): void;
+  /** Rows for the part of the tile it was opened on, after its own. */
+  more?: MenuEntry[];
   onClose(): void;
 }) {
   const { entries } = useAgentTileMenu(nodeId, agent, links, rename);
-  return <ContextMenu at={at} label={agent.name} entries={entries} onClose={onClose} />;
+  return <ContextMenu at={at} label={agent.name} entries={[...entries, ...more]} onClose={onClose} />;
 }
