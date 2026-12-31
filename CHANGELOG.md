@@ -7,15 +7,14 @@
 - Tell a cut-off Codex prompt from a numbered message, and keep a draft a prompt covers
 - Paste messages to Codex, and look at its screen before every Enter
 - Stay out of a repo put inside a worktree just before its clean-up
-- Type a command picked in Chat only where it can't answer a prompt or join a message, and say why when it isn't typed
-- Keep a double press of Done or Skip off the next item when going through a queue
+- Keep a command picked in Chat in the message box, and say why, when it can't be typed yet
+- Wait a moment before Done and Skip count on the next item of a queue
 - Let Codex finish renewing its sign-in after it lists its skills
 - Drop the speech bubble beside the "!", and show a paused robot's z's whole on the Shelf
 - Lay the Rename pencil over the end of a window's name, so nothing beside it moves, and update minimatch
-- Guard a plan's Approve, and what else decides something, from a press meant for something else
+- Wait half a second before a plan's Approve, and what else decides something, can be pressed
 - Make Softer body and Little lamp move as they change
 - Offer Softer body and Little lamp in Settings, and call Bean & Block Classic
-- Draw Softer body and Little lamp, not offered yet
 - Open a subagent's live output from its robot, and answer what it asks there
 
 ## v0.16.0 (2026-12-31)
