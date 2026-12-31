@@ -1,7 +1,8 @@
 import { execFileSync } from 'node:child_process';
-import { mkdirSync, writeFileSync } from 'node:fs';
+import { mkdirSync, readdirSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import xtermHeadless from '@xterm/headless';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fakeHarnessEnv, type FakeHarnessEnvOptions } from '@agent-board/fake-harness';
 import { createFakeTracker } from '@agent-board/tracker/testing';
 import type { DaemonClient } from '../src/client.ts';
@@ -10,6 +11,7 @@ import type {
   AgentStartingEvent,
   AgentUpdatedEvent,
   DaemonEvent,
+  SessionExitedEvent,
 } from '../src/protocol.ts';
 import { connectTestClient, git, isHook, onCheckout, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
@@ -17,14 +19,16 @@ const SIZE = { cols: 100, rows: 30 };
 
 /** A daemon whose agents run the fake harnesses, starting as `fake` says, with a fake Linear. */
 async function startDaemon(fake: Pick<FakeHarnessEnvOptions, 'startDelayMs' | 'startFailure' | 'startFailureOnce'> = {}, startStepTimeoutMs?: number) {
+  const dataDir = tempDataDir();
   const daemon = await startTestDaemon({
+    dataDir,
     worktreesDir: tempDataDir(),
     agentEnv: fakeHarnessEnv({ scenario: 'output', home: tempDataDir(), ...fake }),
     trackers: { linear: () => createFakeTracker() },
     ...(startStepTimeoutMs === undefined ? {} : { startStepTimeoutMs }),
   });
   const client = await connectTestClient(daemon);
-  return { client, recorder: recordEvents(client) };
+  return { client, dataDir, recorder: recordEvents(client) };
 }
 
 async function addZone(client: DaemonClient, path: string) {
@@ -45,6 +49,17 @@ function slowRepo(ms: number): string {
   const repo = tempRepo();
   onCheckout(repo, `sleep ${ms / 1000}`);
   return repo;
+}
+
+/** Makes the daemon's terminals take `ms` longer to say they have drawn everything, so a session's exit takes that long to finish. */
+function slowExits(ms: number): void {
+  const terminal = xtermHeadless.Terminal.prototype;
+  const write = terminal.write;
+  const slow = vi.spyOn(terminal, 'write').mockImplementation(function (this: xtermHeadless.Terminal, data, drawn) {
+    if (data !== '' || drawn === undefined) return write.call(this, data, drawn);
+    setTimeout(() => write.call(this, data, drawn), ms);
+  });
+  onTestFinished(() => slow.mockRestore());
 }
 
 const isStarting = (sessionId: string) => (event: DaemonEvent): event is AgentStartingEvent =>
@@ -313,6 +328,43 @@ describe('starting an agent', () => {
     expect(execFileSync('ps', ['-ww', '-o', 'command=', '-p', String(session.pid)], { encoding: 'utf8' })).not.toContain('implementer');
     await recorder.waitFor((event): event is AgentUpdatedEvent => isUpdate(sessionId)(event) && event.agent.state === 'idle' && recorder.events.indexOf(event) > recorder.events.indexOf(first));
     expect(recorder.events.filter(submitted)).toHaveLength(1);
+  });
+
+  it('retries a start the moment it shows as failed, its session still finishing its exit, and starts one session for two presses', async () => {
+    slowExits(300);
+    const { client, recorder } = await startDaemon({ startFailure: 'no such model', startFailureOnce: true });
+    const zone = await addZone(client, tempRepo());
+
+    const { sessionId } = await client.call('agent.start', { zoneId: zone.id, prompt: 'Go', ...SIZE });
+    await recorder.waitFor((event): event is AgentUpdatedEvent => isUpdate(sessionId)(event) && event.agent.startup?.failed === true);
+    const presses = [client.call('agent.retryStart', { sessionId }), client.call('agent.retryStart', { sessionId })];
+    const gone = (event: DaemonEvent) => event.type === 'session.exited' && event.sessionId === sessionId;
+    expect(recorder.events.filter(gone)).toEqual([]);
+
+    const [first, second] = await Promise.allSettled(presses);
+    expect(first).toEqual({ status: 'fulfilled', value: null });
+    expect(second).toMatchObject({ status: 'rejected', reason: { message: expect.stringMatching(/it is being started|did not fail to start/) } });
+    const submitted = isHook(sessionId, 'UserPromptSubmit');
+    const prompt = await recorder.waitFor(submitted);
+    expect(prompt.payload.prompt).toBe('Go');
+    await recorder.waitFor((event): event is AgentUpdatedEvent => isUpdate(sessionId)(event) && event.agent.state === 'idle' && recorder.events.indexOf(event) > recorder.events.indexOf(prompt));
+    expect(recorder.events.filter(submitted)).toHaveLength(1);
+    expect(recorder.events.filter(gone)).toHaveLength(1);
+  });
+
+  it('leaves no saved screen of a failed start deleted while its session is still finishing its exit', async () => {
+    slowExits(1500);
+    const { client, dataDir, recorder } = await startDaemon({ startFailure: 'no such model' });
+    const zone = await addZone(client, tempRepo());
+
+    const { sessionId } = await client.call('agent.start', { zoneId: zone.id, prompt: 'Go', ...SIZE });
+    await recorder.waitFor((event): event is AgentUpdatedEvent => isUpdate(sessionId)(event) && event.agent.startup?.failed === true);
+    await client.call('agent.delete', { sessionId, force: true, keepWorktree: true });
+
+    const ends = ['session.exited', 'agent.removed'];
+    await recorder.waitFor((event): event is SessionExitedEvent => event.type === 'session.exited' && event.sessionId === sessionId);
+    expect(recorder.events.map((event) => event.type).filter((type) => ends.includes(type))).toEqual(ends);
+    expect(readdirSync(join(dataDir, 'scrollback')).filter((file) => file.includes(sessionId))).toEqual([]);
   });
 
   it('puts up a start tile for agent.spawn, as orchestrators and Ask Claude use, and shows an issue step', async () => {

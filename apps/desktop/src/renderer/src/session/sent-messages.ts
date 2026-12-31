@@ -32,7 +32,7 @@ export interface SentMessage {
    * the one it was sent into doesn't.
    */
   turns: number;
-  /** A command (`/compact`, `!ls`), which the harness keeps out of the conversation: it goes once delivered. */
+  /** One of the session's own commands (`/compact`, `!ls`), which the harness keeps out of the conversation: it goes once delivered. */
   command: boolean;
   error?: string;
 }
@@ -60,7 +60,7 @@ export interface Confirmed {
  */
 export function settle(messages: readonly SentMessage[], transcript: Transcript | undefined): { waiting: SentMessage[]; confirmed: Confirmed[] } {
   if (transcript?.status !== 'ok') return { waiting: [...messages], confirmed: [] };
-  const copies = transcript.entries.map((entry) => (entry.kind === 'user' && entry.from === undefined ? entry.text : undefined));
+  const copies = transcript.entries.map((entry) => (entry.kind === 'user' && entry.from === undefined ? entry : undefined));
   const matchable = messages.filter((message) => !message.command && message.after?.generation === transcript.generation);
   const confirmed: Confirmed[] = [];
   const done = new Set<string>();
@@ -76,8 +76,8 @@ export function settle(messages: readonly SentMessage[], transcript: Transcript 
         parts.push(messageWords(matchable[to]!));
         images.push(...matchable[to]!.images);
         const joined = parts.filter(Boolean).join(' ');
-        const copied = copyWords(copy, images);
-        if (joined === copied) {
+        const copied = copyWords(copy.text, images);
+        if (joined === copied || (copy.skill !== undefined && joined === withoutPlugin(copied))) {
           const at = { generation: transcript.generation, end: transcript.first + index + 1 };
           for (const each of matchable.slice(from, to + 1)) {
             done.add(each.id);
@@ -91,6 +91,11 @@ export function settle(messages: readonly SentMessage[], transcript: Transcript 
     }
   });
   return { waiting: messages.filter((message) => !done.has(message.id)), confirmed };
+}
+
+/** A skill's copy with its name as it may be typed, without its plugin's: `/release:notes 2.3` is `/notes 2.3`. */
+function withoutPlugin(copied: string): string {
+  return copied.replace(/^\/\S*:/, '/');
 }
 
 /** A message's words as sent, its images' paths left out. */
@@ -157,8 +162,33 @@ export const MID_TURN: Record<Agent['harness'], string> = {
 
 type Send = (sessionId: string, text: string, paste: boolean) => Promise<{ queued: boolean }>;
 
-/** What a harness takes as a command rather than a message: a slash command's name (not a path), or a shell command. */
-const COMMAND = /^\s*(\/[A-Za-z][\w:-]*(\s|$)|!)/;
+/** What a harness takes as a command rather than a message: its name (not a path). */
+const COMMAND = /^\s*\/([A-Za-z][\w:-]*)(?=\s|$)/;
+
+/** The harnesses' own commands that never reach the conversation. Any other may be a skill, which does. */
+const SESSION_COMMANDS = new Set(
+  (
+    'add-dir advisor agents approvals autocompact bashes branch btw chrome clear color compact config context copy cost ' +
+    'desktop diff doctor effort exit experimental export extra-usage fast feedback fork help hooks ide ' +
+    'keybindings login logout mcp memory mention mobile model new output-style permissions personality plan plugin privacy-settings ' +
+    'ps quit release-notes reload-plugins remote-control rename resume rewind sandbox settings skills stats status statusline stop tasks ' +
+    'terminal-setup theme upgrade usage vim'
+  ).split(' '),
+);
+
+/** Whether `text` is one of the session's own commands, or a shell command: the transcript never shows it as a message. */
+function isSessionCommand(text: string): boolean {
+  const name = COMMAND.exec(text)?.[1];
+  return name === undefined ? text.trimStart().startsWith('!') : SESSION_COMMANDS.has(name);
+}
+
+/** How long a slash command, delivered to an agent with nothing under way, waits for a copy before it is taken for one that has none. */
+const COMMAND_WAIT_MS = 10_000;
+
+/** The slash commands delivered and not seen yet: skills whose copy is to come, or commands not known here, which have none. */
+function unseenCommands(messages: readonly SentMessage[]): SentMessage[] {
+  return messages.filter((message) => message.status === 'sent' && COMMAND.test(message.text));
+}
 
 /** The messages each session's chat has sent and its transcript doesn't show yet, and where its transcript ends. */
 export function createSentMessages(answer: Send) {
@@ -225,7 +255,7 @@ export function createSentMessages(answer: Send) {
         status: 'sending',
         midTurn,
         turns: 0,
-        command: COMMAND.test(text),
+        command: isSessionCommand(text),
       };
       set(sessionId, (messages) => [...messages, message]);
       return deliver(sessionId, message);
@@ -257,6 +287,17 @@ export function createSentMessages(answer: Send) {
     /** Counts a turn the agent started for every message sent before it. */
     turnStarted(sessionId: string) {
       set(sessionId, (messages) => (messages.length === 0 ? messages : messages.map((message) => ({ ...message, turns: message.turns + 1 }))));
+    },
+    /**
+     * Drops the commands among `waiting`, the messages with no copy yet, once the agent has been idle (not `atWork`) for
+     * `COMMAND_WAIT_MS`: a skill starts a turn and has a copy, so one that did neither ran in the session. Returns what
+     * stops the wait, for when a turn starts or a copy comes.
+     */
+    dropUnseen(sessionId: string, waiting: readonly SentMessage[], atWork: boolean): () => void {
+      const unseen = atWork ? [] : unseenCommands(waiting);
+      if (unseen.length === 0) return () => {};
+      const timer = setTimeout(() => unseen.forEach((message) => drop(sessionId, message.id)), COMMAND_WAIT_MS);
+      return () => clearTimeout(timer);
     },
     /** Drops a message the user gave up on. */
     drop,

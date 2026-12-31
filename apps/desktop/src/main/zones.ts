@@ -110,10 +110,10 @@ function newZone({ x, y, width, height, name, color, tracker, trustsFolder, boar
   return { x, y, width, height, name, color, tracker, trustsFolder, boardId };
 }
 
-/** Runs `use`; a folder or tracker the daemon refuses comes back with its reason. */
-async function refusable<T>(use: () => Promise<T>): Promise<T | { status: 'rejected'; message: string }> {
+/** Runs `ask`; a folder or tracker the daemon refuses comes back with its reason. */
+async function refusable<T>(ask: () => Promise<T>): Promise<T | { status: 'rejected'; message: string }> {
   try {
-    return await use();
+    return await ask();
   } catch (error) {
     // The daemon refused the folder (missing, not in a git repo, another repo's, not empty): its message is meant for the user.
     if (error instanceof DaemonRpcError && error.code === RPC_ERROR.invalidParams) return { status: 'rejected', message: error.message };

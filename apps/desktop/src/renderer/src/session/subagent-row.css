@@ -1,0 +1,236 @@
+/* An agent's subagents standing on its message box (SubagentRow.tsx), and the box over the one pointed at. The row takes no
+   room of its own, so neither the message box nor the chat moves as they come and go. */
+.subagent-row {
+  position: absolute;
+  z-index: 1;
+  bottom: calc(100% - var(--robot-overlap));
+  left: var(--space-10);
+  display: flex;
+  gap: var(--space-1);
+  align-items: flex-end;
+  height: var(--size-robot);
+  pointer-events: none;
+}
+
+/* On a huddle's tile, along the tile's top edge, as a tile's own subagents perch. */
+.huddle-board-tile .subagent-row {
+  bottom: calc(100% - var(--space-1-75));
+  left: var(--space-3);
+}
+
+.subagent-robot,
+.subagent-row-more {
+  position: relative;
+  flex: none;
+  padding: 0;
+  border: 0;
+  background: none;
+  font: inherit;
+  cursor: pointer;
+  pointer-events: auto;
+}
+
+.subagent-robot {
+  display: flex;
+  justify-content: center;
+  width: var(--space-5);
+  height: var(--size-robot);
+  border-radius: var(--radius-item);
+  line-height: 0;
+  transform-origin: 50% 100%;
+  animation: subagent-pop var(--motion-pop) var(--ease-spring) backwards;
+}
+
+.subagent-robot .character {
+  position: relative;
+  flex: none;
+}
+
+/* Where a press counts: up to its neighbours, and a little over its head. */
+.subagent-robot::after,
+.subagent-row-more::after {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--space-0-5)) calc(-1 * var(--space-0-5)) 0;
+}
+
+/* The ground behind one pointed at, open, or in need of you. */
+.subagent-robot:is(:hover, [data-lit], [data-needs])::before {
+  content: '';
+  position: absolute;
+  inset: calc(-1 * var(--space-0-5)) calc(-1 * var(--space-0-5)) 0;
+  border-radius: var(--radius-item);
+  background: var(--hover);
+  box-shadow: 0 0 0 var(--space-px) var(--control-edge);
+}
+
+.subagent-robot[data-needs]::before {
+  background: var(--state-waiting-soft);
+  box-shadow: 0 0 0 var(--space-px) var(--state-waiting);
+}
+
+.subagent-robot:focus-visible,
+.subagent-row-more:focus-visible {
+  outline: var(--focus-ring-width) solid var(--focus);
+}
+
+/* The message box is not marked as having the keyboard while a robot on it does. */
+.composer-field:not([data-over]):has(.subagent-row :focus) {
+  box-shadow: none;
+}
+
+/* Round its ground, which would cover it. */
+.subagent-robot:focus-visible {
+  outline-offset: var(--space-0-5);
+}
+
+/* Low enough on the robot to stay under the words of a bar over the message box. */
+.subagent-robot-ask {
+  position: absolute;
+  top: var(--space-px);
+  left: calc(-1 * var(--space-1-25));
+  display: grid;
+  place-items: center;
+  width: var(--size-robot-ask);
+  height: var(--size-robot-ask);
+  border-radius: var(--radius-pill);
+  background: var(--state-waiting-ink);
+  box-shadow: 0 0 0 var(--space-px) var(--raised);
+  color: var(--raised);
+  font-size: var(--font-size-2xs);
+  font-style: normal;
+  font-weight: var(--weight-bold);
+  line-height: 1;
+}
+
+.subagent-row-more {
+  align-self: center;
+  height: var(--space-4-5);
+  padding: 0 var(--space-1-25);
+  border: 1px solid var(--control-edge);
+  border-radius: var(--radius-pill);
+  background: var(--raised);
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+  font-weight: var(--weight-bold);
+  line-height: 1;
+}
+
+.subagent-row-more[data-lit] {
+  color: var(--text);
+}
+
+/* One leaving fades, then its neighbours close up. */
+.subagent-robot[data-leaving] {
+  animation: subagent-robot-leave var(--leave-ms) var(--ease-in) forwards;
+  pointer-events: none;
+}
+
+.subagent-robot[data-leaving] .character-doc {
+  animation: character-doc-drop var(--leave-ms) var(--ease-in) forwards;
+}
+
+@keyframes subagent-robot-leave {
+  45% {
+    margin-right: 0;
+    opacity: 1;
+    transform: none;
+  }
+  85% {
+    margin-right: 0;
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+  to {
+    margin-right: calc(-1 * var(--space-6));
+    opacity: 0;
+    transform: translateY(-4px);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .subagent-robot,
+  .subagent-robot[data-leaving] .character-doc {
+    animation: none !important;
+  }
+
+  .subagent-robot[data-leaving] {
+    opacity: 0.4;
+  }
+}
+
+/* The chat's lines fade out behind their heads, with nothing between the chat and the message box. At its end the last
+   line is over the fade. Cards has a line and more room over its message box, and less under its words. */
+:is(.session-chat-view, .chat-frame):has(+ .composer .subagent-row) .chat-view {
+  mask-image: linear-gradient(to bottom, var(--text) calc(100% - var(--space-7)), transparent calc(100% - (var(--size-robot) - var(--robot-overlap) - var(--space-1)) - var(--space-0-5)));
+}
+
+:is(.session-chat-view, .chat-frame):has(+ .composer .subagent-row) .chat-view[data-style='cards'] {
+  mask-image: linear-gradient(to bottom, var(--text) calc(100% - var(--space-2-5)), transparent calc(100% - (var(--size-robot) - var(--robot-overlap) - var(--space-2-5) - var(--space-px))));
+}
+
+/* The box over a robot. */
+.ui-info-box.subagent-box {
+  max-width: min(var(--size-subagent-box), 90vw);
+}
+
+.subagent-box-card {
+  display: grid;
+  gap: var(--space-1);
+}
+
+.subagent-box-line {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-1-75);
+}
+
+.subagent-box-line > :is(b, span) {
+  flex: 1;
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.subagent-box-line b {
+  color: var(--text);
+  font-weight: var(--weight-bold);
+}
+
+.subagent-box-line time {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.subagent-box-doing > svg {
+  flex: none;
+  width: var(--icon-sm);
+  /* In the middle of the first line. */
+  height: 1lh;
+}
+
+/* A long command: its first lines. */
+.subagent-box-doing > span {
+  display: -webkit-box;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 3;
+}
+
+.subagent-box-card[data-tone='needs'] .subagent-box-doing,
+.subagent-box-doing[data-tone='needs'] {
+  color: var(--state-waiting-ink);
+  font-weight: var(--weight-semibold);
+}
+
+.subagent-box-card[data-tone='failed'] .subagent-box-doing,
+.subagent-box-doing[data-tone='failed'] {
+  color: var(--danger);
+}
+
+/* A huddle's chat tile in the gallery (SubagentsGallery.tsx), with the room over it that its board gives. */
+.subagents-gallery-tile {
+  width: 300px;
+  height: 150px;
+  padding-top: var(--space-6);
+}

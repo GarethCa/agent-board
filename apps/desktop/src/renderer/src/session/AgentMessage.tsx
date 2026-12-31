@@ -35,7 +35,7 @@ function SenderFigure({ tone, Kind }: { tone: SenderTone; Kind: LucideIcon }) {
 
 /**
  * A message another agent sent (its `send`, hand-off or reply), drawn apart from the user's own: the sender's
- * character beside a bubble tinted in its colour, headed "From …" and the kind it came as. A clock's run and the
+ * character beside a bubble in the theme's tint, headed "From …" and the kind it came as. A clock's run and the
  * board's own notice are drawn the same way, in the board's grey, under their icon and name. Past a few lines it folds,
  * with Show all; what the board added for the receiver (how to answer, a hand-off's head) is under the info badge.
  */

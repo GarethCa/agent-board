@@ -275,7 +275,7 @@ export function BoardMenu({ menu, onMenu, status, board, boards, needsYou, onOpe
   );
 
   return (
-    <Island className="board-menu island-top-left" data-testid="board-menu" data-tour="board-menu" data-drag-region>
+    <Island className="board-menu board-control island-top-left" data-testid="board-menu" data-tour="board-menu" data-drag-region>
       <Popover
         open={menu.open}
         onOpenChange={(open) => onMenu({ open })}

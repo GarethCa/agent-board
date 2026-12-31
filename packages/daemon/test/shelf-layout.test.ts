@@ -61,6 +61,15 @@ describe('stageOf', () => {
     expect(stageOf([agent('a', { ...closed, flag: toOrchestrator, pullRequests: [pr('merged')] })], 'explicit')).toBe('done');
   });
 
+  it('keeps merged work on Doing while one of its open agents is stopped mid-turn: at a permission prompt, or on a question', () => {
+    const merged = { finishedAt: at(3), pullRequests: [pr('merged')] };
+    expect(stageOf([agent('a', { ...merged, state: 'needs-permission' })], 'explicit')).toBe('doing');
+    expect(stageOf([agent('a', { ...merged, state: 'waiting', askingMidTurn: true })], 'explicit')).toBe('doing');
+    expect(stageOf([agent('a', { ...closed, ...merged }), agent('b', { state: 'waiting', askingMidTurn: true })], 'explicit')).toBe('doing');
+    // At its prompt, its turn over: its work is over.
+    expect(stageOf([agent('a', { ...merged, state: 'waiting' })], 'explicit')).toBe('done');
+  });
+
   it('keeps work with one pull request merged and another still open on Waiting, not Done', () => {
     const idle = { state: 'waiting' as const, finishedAt: at(3) };
     expect(stageOf([agent('a', { ...idle, pullRequests: [pr('merged'), pr('open')] })], 'explicit')).toBe('waiting');

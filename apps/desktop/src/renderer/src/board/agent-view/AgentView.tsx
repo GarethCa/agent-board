@@ -9,22 +9,25 @@ import { reviewPageOfKey, surfaceOfPage } from '../../review/open-review-page';
 import { chipPageOf } from '../../review/review-chip';
 import { pullRequestOfPage } from '../../review/review-page';
 import { useAllReviewPages } from '../../review/ReviewPagesProvider';
+import { askedAfterDismiss } from '../../review/reviews';
 import { useReviewTabAsked, useReviewTabRequests } from '../../review/review-tab';
 import { gated } from '../../gate/gate-view';
 import { pendingTab, requestTab, useTabRequestCount } from '../../session/tab-request';
 import { gateSurfaceOf } from '../../session/tabs';
 import { errorMessage } from '../../../../shared/errors';
 import { showsShelves } from '../../session/agent-sidebar';
-import { SessionBody, type PaneRow, type WindowContent } from '../../session/SessionBody';
+import { rowTabOf } from '../../session/dropped-layout';
+import { SessionBody, type PaneRow, type SideViews, type WindowContent } from '../../session/SessionBody';
 import { ChatControls, type ChatHead } from '../../session/ChatControls';
 import type { AttachState } from '../../session/TerminalPane';
 import { adoptChatView, popUpViewKey, useSessionView } from '../../session/session-view';
 import { useSidebarCollapsed } from '../../session/use-sidebar-collapsed';
+import { viewDrag } from '../../session/window-drags';
 import { useNeedsYouShows } from '../../needs-you-setting';
 import { Chip, IconButton, IslandSeparator, PopOutButton, useToast, type MenuEntry } from '../../ui';
-import { alwaysOpen, leaveView, REVIEW_TAB, viewsOpenAtFirst, whiteboardOfTab, whiteboardTab } from '../agent-popup';
+import { alwaysOpen, isViewKey, leaveView, REVIEW_TAB, viewsOpenAtFirst, viewUnread, whiteboardOfTab, whiteboardTab, type PopUpView } from '../agent-popup';
 import { useViewSetting } from '../view-settings';
-import { rowBesideShelves, soloRow, switchPressed } from '../popup-tab-row';
+import { lastSideLeft, rowBesideShelves, soloRow, switchPressed } from '../popup-tab-row';
 import { HuddleBoard, type ExpandedMember } from '../HuddleBoard';
 import { BackToTileButton } from '../BackToTile';
 import { huddleFace } from '../huddle';
@@ -34,9 +37,8 @@ import { openAgentTile } from '../click-opens';
 import { drawnIn, tileNodeId } from '../tiles';
 import { PopupViewSwitch, SplitButton, PopupPlus, AgentViewHeader, type SwitchReview } from './AgentViewHeader';
 import { WhiteboardSheet } from '../../whiteboard/WhiteboardSheet';
-import { useHuddleWhiteboards, useWhiteboardAdds } from '../../whiteboard/whiteboards';
-import { PopupPanes } from './AgentViewPanes';
-import { PANEL_ID, AgentViewTabs } from './AgentViewTabs';
+import { useHuddleWhiteboards, useWhiteboardAdds, useWhiteboardsRead } from '../../whiteboard/whiteboards';
+import { PANEL_ID, AgentViewTabs, viewTabInSide } from './AgentViewTabs';
 import { type PopUpMenuHooks, AgentViewMenu, HuddleMoreMenu } from './AgentViewMenu';
 import { closedInPopUp } from './closed-in-popup';
 import { usePaneTabs, type PopUpSplitting, usePopUpSplit, useViewKit, usePopUpRow } from './use-agent-view-row';
@@ -153,25 +155,28 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
   const [asked, setAsked] = useState<string>();
   const everyHelper = isHuddle && tabsEveryHelper;
   const whiteboards = useHuddleWhiteboards(isHuddle ? own.sessionId : undefined);
+  const [paneRow, setPaneRow] = useState<PaneRow>();
+  const whiteboardsRead = useWhiteboardsRead();
   const kit = useViewKit(
     [own, ...team],
     own,
     asked,
     // One agent alone has no Board, though its window is given the board as a huddle's is; an expanded tile is given none.
     isHuddle && board !== undefined
-      ? (onOpenAgent) => (
-          <HuddleBoard chatId={own.sessionId} agents={board.agents} desk={board.desk} onError={board.onError} onLeave={() => row.back()} onOpenAgent={onOpenAgent} inPopUp expandedMember={board.expandedMember} />
+      ? (onOpenAgent, inSide) => (
+          <HuddleBoard chatId={own.sessionId} agents={board.agents} desk={board.desk} onError={board.onError} onLeave={() => (inSide ? undefined : row.back())} onOpenAgent={onOpenAgent} inPopUp takesKeys={!inSide} expandedMember={board.expandedMember} />
         )
       : undefined,
     {
       list: whiteboards,
       // In its tile expanded in place, a live picture of it, which opens in the pop-up.
-      draw: (id, onOpenAgent) => <WhiteboardSheet key={id} id={id} agents={splitting.agents} onOpenAgent={onOpenAgent} onOpen={tile === undefined ? undefined : () => openWhiteboard(own, id)} />,
+      draw: (id, onOpenAgent, inSide) => <WhiteboardSheet key={id} id={id} takesKeys={!inSide} agents={splitting.agents} onOpenAgent={onOpenAgent} onOpen={tile === undefined ? undefined : () => openWhiteboard(own, id)} />,
     },
   );
   // A huddle's overview, the Board, is open as it opens.
   const [openAtFirst] = useState(() => (isHuddle ? viewsOpenAtFirst(kit.views) : []));
-  const row = usePopUpRow({ own, helpers: team, views: kit.views, popped: isHuddle ? popped : [], on: isHuddle ? on : undefined, openAtFirst, huddle: isHuddle, everyHelper, onPopped: openAgent, root });
+  const aside = paneRow && { of: paneRow.of, keys: paneRow.views.map(kit.keyOf), select: (key: string) => paneRow.select(kit.tabOf(key)) };
+  const row = usePopUpRow({ own, helpers: team, views: kit.views, popped: isHuddle ? popped : [], on: isHuddle ? on : undefined, openAtFirst, huddle: isHuddle, everyHelper, onPopped: openAgent, aside, root });
   // Its Review once asked for: opened after the render that has it, as a review dismissed comes back once asked for.
   const [reviewAsks, setReviewAsks] = useState(0);
   const askReview = (id: string) => {
@@ -230,28 +235,39 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
     if (isHuddle) adoptChatView(viewKey);
   }, [isHuddle, viewKey]);
   const [picked] = useSessionView(viewKey);
-  const [paneRow, setPaneRow] = useState<PaneRow>();
-  // The chat each side of its body shows: the header's controls are for the side last used.
-  const [mainChat, setMainChat] = useState<ChatHead>();
-  const [besideChat, setBesideChat] = useState<ChatHead>();
+  // The chat its body shows, of several the side's last used: the header's controls are for it.
+  const [chatShown, setChatShown] = useState<ChatHead>();
   const runsShow = useViewSetting('chatRunsShow');
   // ⌘T, ⌘D, ⌘W and the rest, pressed in the header or on a tab of the row, go to the body's panes as in the body.
   useRowKeys(root, () => document.getElementById(panelId), (event) => paneRow?.key(event) ?? false);
   const tabs = usePaneTabs(row, paneRow, own.sessionId);
   const paneTabs = useSimulatorTabs(own.sessionId, shown.sessionId, paneRow);
-  const split = usePopUpSplit(splitting, row, tabs, isHuddle ? popped : (splitting.popped ?? []));
+  const split = usePopUpSplit(splitting, row, tabs, paneRow, kit.tabOf);
+  // The agent whose side is the last one left has the screen, and the keyboard only as `keysAfter` has it.
+  const lastSide = useRef<{ id: string; keys: boolean }>(undefined);
+  const pickLastSide = (tab: string, keys: boolean, uncovers = false) => {
+    const id = kit.keyOf(tab);
+    const left = lastSideLeft(id, { view: row.view, keys, uncovers });
+    if (left === undefined) return;
+    if ('under' in left) return row.leaveUnder(left.under);
+    if (isViewKey(id)) return row.pick(id);
+    lastSide.current = { id, keys: left.keys };
+    split.agentRow.pick(id, left.keys);
+  };
+  useEffect(() => {
+    if (lastSide.current?.id === shown.sessionId) lastSide.current = undefined;
+  }, [shown.sessionId]);
+  const swapped = lastSide.current?.id === shown.sessionId ? lastSide.current : undefined;
   const closedIn = closedInPopUp({
     own: own.sessionId,
     helpers: team.map((helper) => helper.sessionId),
     popped: isHuddle ? popped : [],
     views: kit.views.map((view) => view.key),
-    shown: [shown.sessionId, ...(split.right === undefined ? [] : [split.right.sessionId])],
+    shown: split.shown,
     pick: split.select,
   });
-  const chatShown = split.live?.focused === 'right' ? besideChat : mainChat;
-  const rowTabs = [...row.row, ...split.extra];
   const bodyTabs = [...paneTabs.simulators.map((tab) => ({ key: tab.id, kind: 'simulator' as const })), ...paneTabs.shells.map((tab) => ({ key: tab.id, kind: 'shell' as const }))];
-  const solo = soloRow([...rowTabs, ...bodyTabs], picked === 'terminal' ? 'terminal' : 'chat');
+  const solo = soloRow([...row.row, ...bodyTabs], picked === 'terminal' ? 'terminal' : 'chat');
   // Rename from ⋯ opens the header's name field, the one name one agent alone shows.
   const [renameAsk, setRenameAsk] = useState(0);
   // Any other (the one beside, a huddle's) is renamed in place on its tab.
@@ -278,7 +294,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
   const gateMerges = merge !== undefined && pr === own.pullRequests.find(isOpenPullRequest);
   // After its issue: who builds the huddle (on the chat's own tab) and the watches it has on, the one
   // place they show. Its pull request and its Watches… are in ⋯, as one agent alone's pull requests are.
-  const onBoard = whiteboards.some(({ id, itemId }) => itemId !== null && id === whiteboardOfTab(row.view));
+  const onBoard = whiteboards.some(({ id, itemId }) => itemId !== null && (id === whiteboardOfTab(row.view) || row.aside.includes(whiteboardTab(id))));
   const huddleFacts = huddle !== undefined && (
     <>
       {!inHuddle && chatBuilds(own) && (
@@ -303,6 +319,24 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
     </>
   );
   const place = framePlace(frame);
+  // Its chat or one of its helpers opens on its tab, a helper's added to the row; anything else as a double-click on its
+  // tile opens it (a helper another huddle holds, on that huddle).
+  const onOpenAgent = (agent: Agent) =>
+    order.includes(agent.sessionId) || team.some((helper) => helper.sessionId === agent.sessionId)
+      ? split.select(agent.sessionId)
+      : openAgentTile(clickOpens, tileActions, tileNodeId('agent', drawnIn(splitting.agents, agent.sessionId)), agent);
+  /** The whiteboard renamed in place on its tab in a side, if one is. */
+  const [renamingSide, setRenamingSide] = useState<string>();
+  const sideViews: SideViews = {
+    here: kit.views.map((view) => ({ id: kit.tabOf(view.key), label: view.label })),
+    unread: (id) => viewUnread(id, { activity: kit.activityRead, whiteboards: !isHuddle || whiteboardsRead }),
+    gone: (id) => whiteboardsRead && isHuddle && whiteboardOfTab(id) !== undefined && !whiteboards.some((each) => whiteboardTab(each.id) === id),
+    back: (ids) => row.takeBack(ids.map(kit.keyOf)),
+    draw: (id) => kit.render(kit.keyOf(id) as PopUpView['key'], { onOpenAgent, inSide: true }),
+    tabOf: (id, on) => viewTabInSide(id, kit.views.find((view) => view.key === id)?.label ?? 'Whiteboard', { on, renaming: renamingSide === id, rename: (to) => setRenamingSide(to ? id : undefined) }),
+    // The row's Review may be another agent's, which stays.
+    onReviewDismissed: (implementer) => setAsked((before) => askedAfterDismiss(before, implementer)),
+  };
   // The newest review page of the agent shown, for the header's switch. An expanded tile's narrow header goes without.
   const page = chipPageOf(useAllReviewPages(), [shown.sessionId]);
   const pagePr = page === undefined ? undefined : pullRequestOfPage(page.pr);
@@ -312,7 +346,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
     active: tabs.active,
     // A view covers every pane.
     showing: row.view === undefined ? paneRow?.showing : undefined,
-    beside: split.live !== undefined,
+    beside: split.live,
     partOf: (key) => (!hasReview ? undefined : reviewPageOfKey(key) !== undefined ? 'review' : key === surfaceKey({ kind: 'pr', ...pagePr }) ? 'pr' : undefined),
   });
   const switchReview: SwitchReview | undefined = !hasReview
@@ -325,10 +359,10 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
         },
       };
   // The row of tabs: in the body, over the terminal's column and beside the shelves, unless split or stood in for.
-  const inBody = rowBesideShelves(split.live !== undefined, tile?.standIn !== undefined);
+  const inBody = rowBesideShelves(split.live, tile?.standIn !== undefined);
   const tabRow = solo.shows ? (
     <AgentViewTabs
-      row={rowTabs}
+      row={row.row}
       ownId={own.sessionId}
       simulators={paneTabs.simulators}
       shells={paneTabs.shells}
@@ -338,16 +372,25 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
       open={row.open}
       whiteboards={whiteboardAdds}
       panelId={panelId}
-      ownLabel={split.live === undefined ? solo.ownLabel : undefined}
+      ownLabel={split.live ? undefined : solo.ownLabel}
       paneRow={paneRow}
       menuOf={menuOf}
-      sides={split.sides}
+      sides={split.live ? split.shown : undefined}
+      rowTabDragOf={split.dragOf}
+      viewOfDrag={(drag) => {
+        const id = drag.kind === 'surface' && drag.from.kind === 'agent' && drag.from.id === shown.sessionId ? rowTabOf(drag.surface) : undefined;
+        const key = id === undefined ? undefined : kit.keyOf(id);
+        return isViewKey(key) ? key : undefined;
+      }}
       beside={split.beside}
       label={isHuddle ? "The huddle's views, chat, helpers and shells" : 'Its terminal, shells and views'}
       onSelect={split.select}
       onClose={tabs.close}
-      onMove={split.move(row.move)}
-      onDragKey={split.dragging}
+      onMove={(key, index) => {
+        // Out of its side first, so the side goes and the row has it.
+        if (row.aside.includes(key)) paneRow?.close(kit.tabOf(key));
+        row.move(key, index);
+      }}
       renaming={renamingTab}
       onRenamed={() => setRenamingTab(undefined)}
       onOpenWindow={(other) => instead(() => openAgent(other))()}
@@ -365,9 +408,8 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
         onDoubleClick={frame?.onHeadDoubleClick}
         views={
           <>
-            <PopupViewSwitch viewKey={viewKey} agentOn={pressed !== undefined && (tabs.agentOn || split.live !== undefined)} nonePressed={pressed === undefined} review={switchReview} leave={() => tabs.select(shown.sessionId)} />
+            <PopupViewSwitch viewKey={viewKey} agentOn={pressed !== undefined && (tabs.agentOn || split.live)} nonePressed={pressed === undefined} review={switchReview} halved={paneRow?.halved} dragOf={paneRow === undefined ? undefined : (view) => viewDrag(shown.sessionId, view)} leave={() => tabs.select(shown.sessionId)} />
             {chatShown && <ChatControls {...chatShown} runsShow={runsShow} />}
-            {/* An expanded tile has no split. */}
             <SplitButton split={split.live} paneRow={paneRow} inTile={tile !== undefined} beside={split.beside} onEnd={split.end} />
             {/* With no row yet, its + sits in the header: the way to a first shell or view. */}
             {!solo.shows && <PopupPlus paneRow={paneRow} views={kit.views} open={row.open} whiteboards={whiteboardAdds} beside={split.beside} onSelect={split.select} />}
@@ -398,7 +440,7 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
         {frame === undefined ? <BackToTileButton from={root} leave={onClose} tooltip="Back to its tile; it keeps running" /> : frame.closer}
       </AgentViewHeader>
       {!inBody && tabRow}
-      <PopupPanes closedIn={closedIn} className={tile === undefined ? 'agent-popup-body' : `agent-popup-body ${tile.bodyClassName}`} id={panelId} role={solo.shows ? 'tabpanel' : undefined} split={split} viewKey={viewKey} onBesideChat={setBesideChat}>
+      <div className={tile === undefined ? 'agent-popup-body' : `agent-popup-body ${tile.bodyClassName}`} id={panelId} role={solo.shows ? 'tabpanel' : undefined}>
         {tile?.standIn ?? (
           <SessionBody
             key={shown.sessionId}
@@ -408,15 +450,21 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
             onDetailsCollapsed={setDetailsCollapsed}
             shelves={shelves}
             // On the board, a tile takes the keys only once clicked.
-            autoFocus={tile === undefined}
+            autoFocus={swapped?.keys ?? tile === undefined}
+            takesKeys={swapped?.keys ?? false}
             // Straight under the header or the row: no strip of its own over it, unless something is amiss; its shell
             // tabs in the row, the one view switch and its chat's controls in the header.
             ownStrip={false}
             viewKey={viewKey}
             onRow={setPaneRow}
+            agentRow={splitting.none ? undefined : { ...split.agentRow, pick: pickLastSide }}
+            ownAgentOnly={splitting.none}
+            rowViews={sideViews}
+            coverTab={row.view === undefined ? undefined : kit.tabOf(row.view)}
+            viewsLeft={row.viewsLeft}
             closedIn={closedIn}
             onOpened={() => leaveView(latestRow.current, shown.sessionId)}
-            onChat={setMainChat}
+            onChat={setChatShown}
             row={inBody ? tabRow : undefined}
             views={row.shelfViews}
             notice={frame?.notice}
@@ -430,17 +478,12 @@ export function AgentView({ agent: own, helpers, on, popped = [], board, everyHe
                       setAsked(undefined);
                       row.close(REVIEW_TAB);
                     },
-                    // Its chat or one of its helpers opens on its tab, a helper's added to the row; anything else as a
-                    // double-click on its tile opens it (a helper another huddle holds, on that huddle).
-                    onOpenAgent: (agent) =>
-                      order.includes(agent.sessionId) || team.some((helper) => helper.sessionId === agent.sessionId)
-                        ? tabs.select(agent.sessionId)
-                        : openAgentTile(clickOpens, tileActions, tileNodeId('agent', drawnIn(splitting.agents, agent.sessionId)), agent),
+                    onOpenAgent,
                   })
             }
           />
         )}
-      </PopupPanes>
+      </div>
     </>
   );
 }
@@ -455,5 +498,5 @@ export interface PopUpBoard {
   expandedMember: ExpandedMember;
 }
 
-/** The board's session windows, for a huddle expanded in place to find its helpers popped out; none outside the board. */
+/** The board's session windows, for an expanded tile to find the agents popped out; none outside the board. */
 export const BoardWindowsContext = createContext<SessionWindows>([]);

@@ -1,7 +1,6 @@
 import { useRef, useState, type ReactNode } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { AgentView } from '../board/agent-view/AgentView';
-import type { PopupSplit } from '../board/popup-split';
 import { frostedClasses } from '../board/paused';
 import { useBoardCommands } from '../board/commands';
 import { tileNodeId } from '../board/tiles';
@@ -45,7 +44,6 @@ export function AgentSessionWindow(props: AgentSessionWindowProps) {
 function AgentSessionWindowShown({ agent, agents, popped, onClose, onMinimise, minimiseTip = MINIMISE_TIP, pin, notice, nav, frame }: AgentSessionWindowProps) {
   const root = useRef<HTMLDivElement>(null);
   const [attach, setAttach] = useState<AttachState>('attaching');
-  const [split, setSplit] = useState<PopupSplit>();
   const shows = useNeedsYouShows();
   // The header takes the focus (⌘J's way out) only with the extended keys on; off, a click on it leaves the focus as before.
   const extended = useExtendedShortcuts();
@@ -69,7 +67,6 @@ function AgentSessionWindowShown({ agent, agents, popped, onClose, onMinimise, m
       data-tab-drop={dropKey({ kind: 'agent', id: agent.sessionId })}
       data-state={attach}
       data-maximised={placed.maximised}
-      data-split={split !== undefined || undefined}
       style={placed.style}
     >
       {EDGES.map((edge) => (
@@ -81,7 +78,7 @@ function AgentSessionWindowShown({ agent, agents, popped, onClose, onMinimise, m
         nodeId={tileNodeId('agent', agent.sessionId)}
         onClose={onClose}
         root={root}
-        splitting={{ split, onSplit: setSplit, agents, popped: popped.filter((id) => id !== agent.sessionId) }}
+        splitting={{ agents, popped: popped.filter((id) => id !== agent.sessionId) }}
         frame={agentWindowFrame({
           agent,
           nav,

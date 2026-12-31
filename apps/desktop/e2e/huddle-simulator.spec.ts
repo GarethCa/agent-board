@@ -59,6 +59,16 @@ test("Add simulator puts the phone in a huddle's pop-up as a tab that takes taps
     await pane.getByRole('button', { name: 'Unsplit' }).click();
     await expect(popup.getByTestId('session-terminal')).toBeHidden();
     await expect(screen).toBeVisible();
+
+    // The message box is the chat's: beside the phone it is under the chat, and a phone alone has none.
+    const messageBox = popup.getByLabel('Message to the agent');
+    await pane.getByRole('button', { name: 'Split', exact: true }).click();
+    await popup.getByTestId('agent-popup-switch').getByRole('button', { name: 'Chat', exact: true }).click();
+    await expect(messageBox).toBeVisible();
+    await expect(screen).toBeVisible();
+    await pane.getByRole('button', { name: 'Unsplit' }).click();
+    await expect(messageBox).toBeHidden();
+    await expect(screen).toBeVisible();
   } finally {
     await app.close();
     await removeDataDir(dataDir);

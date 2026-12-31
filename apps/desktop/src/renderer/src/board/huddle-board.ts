@@ -2,10 +2,12 @@
 // Which level the user looks at is saved in the daemon's view state and restored on relaunch; each agent's place on
 // the huddle's board is its own (`Agent.huddlePlace`), apart from its tile on the main board. Pure, so the rules are
 // unit-tested.
+import { applyNodeChanges, type Node, type NodeChange } from '@xyflow/react';
 import type { Agent, HuddleBoardPlace } from '@agent-board/daemon/protocol';
 import { HUDDLE_MEMBER_SIZE, huddleBlockSlot } from '@agent-board/daemon/huddles';
 import { opensAsBoard, type HuddlesOpenAs, type HuddleViews } from './huddle-view';
 import { overlaps } from '../geometry';
+import { rebasedReplaces } from './node-replace';
 
 /** The board level as saved (view state, read back untyped): a huddle chat's session id, or null for the main board. */
 export function boardLevelFrom(saved: unknown): string | null {
@@ -30,7 +32,7 @@ export function shownLevel(level: string | null, agents: readonly Pick<Agent, 's
 export const zoomsInto = (huddle: string, level: string | null, views: HuddleViews, openAs: HuddlesOpenAs): boolean => level !== null || opensAsBoard(huddle, views, openAs);
 
 /** Where a member's node id on its huddle's board starts: the session id follows. */
-export const MEMBER_PREFIX = 'member:';
+const MEMBER_PREFIX = 'member:';
 
 /** A member's node id on its huddle's board. */
 export const memberNodeId = (sessionId: string) => `${MEMBER_PREFIX}${sessionId}`;
@@ -121,4 +123,21 @@ export function levelOf(
   if (current !== null && huddleMembers(current, agents).some((member) => member.sessionId === sessionId)) return current;
   const huddle = agents.find((agent) => agent.sessionId === sessionId)?.huddle ?? null;
   return huddle !== null && agents.some((agent) => agent.sessionId === huddle && agent.huddleChat) && zoomsIn(huddle) ? huddle : null;
+}
+
+/**
+ * `nodes`, the board's members or its items, after React Flow's `changes`. What is on the board is the daemon's to say,
+ * so none is added or removed here. An item is replaced: that is how it opens for typing. A member is made from its
+ * agent alone, so of its replace only whether it is selected is taken: a card that selects itself deselects the rest so.
+ * `bases` is what each replace was made from (`replaceBases`).
+ */
+export function withHuddleNodeChanges<N extends Node>(nodes: N[], changes: NodeChange<N>[], bases: ReadonlyMap<string, N>): N[] {
+  const kept = rebasedReplaces(changes, bases, nodes).flatMap((change): NodeChange<N>[] => {
+    if (change.type === 'remove' || change.type === 'add') return [];
+    if (change.type !== 'replace' || !change.id.startsWith(MEMBER_PREFIX)) return [change];
+    const selected = change.item.selected === true;
+    const now = nodes.find((node) => node.id === change.id);
+    return now === undefined || (now.selected === true) === selected ? [] : [{ id: change.id, type: 'select', selected }];
+  });
+  return applyNodeChanges(kept, nodes);
 }

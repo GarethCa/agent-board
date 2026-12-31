@@ -3,6 +3,7 @@ import { Check, LogOut, MessagesSquare, PanelTop, Pencil, Presentation, SquareMi
 import { MAX_WHITEBOARD_TITLE, type Agent, type Whiteboard } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
 import { MoreMenu } from '../board/MoreMenu';
+import { useSideEntries } from '../session/side-entries';
 import { aboveLastGroup, useReopenEntry } from '../session/reopen-entry';
 import { TabNameField } from '../session/TabRename';
 import { ContextMenu, Hint, IconButton, Menu, Segmented, useToast, type MenuEntry } from '../ui';
@@ -53,8 +54,9 @@ export function WhiteboardTabMore({ id, title, onRename }: { id: string; title: 
 }
 
 /** The menu a right-click on a huddle's whiteboard's tab opens, at the pointer. */
-export function WhiteboardTabContextMenu({ id, title, at, onRename, onClose }: { id: string; title: string; at: { x: number; y: number }; onRename(): void; onClose(): void }) {
-  return <ContextMenu at={at} entries={aboveLastGroup(useTabEntries(id, onRename), useReopenEntry())} label={`${title}'s menu`} onClose={onClose} />;
+export function WhiteboardTabContextMenu({ tab, id, title, at, onRename, onClose }: { tab: string; id: string; title: string; at: { x: number; y: number }; onRename(): void; onClose(): void }) {
+  const sides = useSideEntries(tab);
+  return <ContextMenu at={at} entries={aboveLastGroup(aboveLastGroup(useTabEntries(id, onRename), ...sides.entries), useReopenEntry())} label={`${title}'s menu`} onClose={onClose} onCloseFocus={sides.onCloseFocus} />;
 }
 
 /** A whiteboard's title, in place of its tab's label while it is renamed: the same title everywhere it shows. */

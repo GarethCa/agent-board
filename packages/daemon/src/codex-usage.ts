@@ -42,14 +42,16 @@ export interface CodexRolloutReading {
 /**
  * What the last `lines` of a Codex rollout say of the plan: the newest usage in them, as old as its line, and the limit
  * it names, if it was written since `since` (when the agent's last turn began). A line that is malformed, has no time or
- * carries no usage is passed over for an older one.
+ * carries no usage is passed over for an older one. One whose time is still to come was written before the clock was set
+ * back, and so was all above it, which may be older than its times now say: none of it counts.
  */
 export function readCodexRollout(lines: readonly string[], { now, since = 0 }: { now: number; since?: number }): CodexRolloutReading {
   const entries = lines.flatMap((line) => entryOf(line) ?? []);
+  const setBack = entries.findLastIndex(({ at }) => at > now + CLOCK_SLACK_MS);
   const counts = entries.flatMap((entry, index) => {
     const limits = entry.payload.type === 'token_count' ? entry.payload.rate_limits : undefined;
     const at = Math.min(entry.at, now);
-    return isObject(limits) && entry.at <= now + CLOCK_SLACK_MS ? [{ index, at, limits, windows: windowsOf(limits, at) }] : [];
+    return isObject(limits) && index > setBack ? [{ index, at, limits, windows: windowsOf(limits, at) }] : [];
   });
   const newest = counts.findLast(({ limits, windows }) => windows.length > 0 && (limits.limit_id ?? PLAN_LIMIT) === PLAN_LIMIT);
   const usage = newest && { windows: newest.windows, readAt: newest.at };

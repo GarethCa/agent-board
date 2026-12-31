@@ -18,11 +18,11 @@ import { PopupSettings } from './PopupSettings';
 import { ArrangeSpacingSetting } from './ArrangeSpacingSetting';
 import { ClusterLayoutSetting } from './ClusterLayoutSetting';
 import { FoldRowCardsSetting } from './FoldRowCardsSetting';
-import { DockSetting } from './DockSetting';
 import { InterfaceSizeSetting } from './InterfaceSizeSetting';
 import { DocTilesSetting } from './DocTilesSetting';
 import { ChatSearchSetting } from './ChatSearchSetting';
-import { AgentNoteLookSetting, ChatRunsShowSetting, ClickOpensSetting, ConnectionsSetting, TethersSetting, HuddlesOpenAsSetting, ReadingWidthSetting, TileShowsSetting } from './BoardViewSettings';
+import { AgentNoteLookSetting, ChatRunsShowSetting, ClickOpensSetting, ConnectionsSetting, HuddlesOpenAsSetting, ReadingWidthSetting, TileShowsSetting } from './BoardViewSettings';
+import { WhatShowsSettings } from './WhatShowsSetting';
 import { ChatStyleSetting } from './ChatStyleSetting';
 import { ChatThemeSetting } from './ChatThemeSetting';
 import { ClickableLinksSetting } from './ClickableLinksSetting';
@@ -155,17 +155,13 @@ function sectionBody(home: SettingsHome, onError: OnError, { asked, found }: { a
       return <ChatSearchSetting onError={onError} />;
     case 'board.opening':
       return (
-        <>
-          <ClickOpensSetting />
-          <DockSetting onError={onError} />
-        </>
+        <ClickOpensSetting />
       );
+    case 'board.shows':
+      return <WhatShowsSettings onError={onError} />;
     case 'board.connections':
       return (
-        <>
-          <ConnectionsSetting />
-          <TethersSetting />
-        </>
+        <ConnectionsSetting />
       );
     case 'board.tiles':
       return (

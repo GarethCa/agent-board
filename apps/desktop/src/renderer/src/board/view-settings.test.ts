@@ -26,7 +26,7 @@ afterEach(() => {
 
 describe('the board view settings', () => {
   it('start with a double-click opening the pop-up, the rest as the board has always opened', () => {
-    expect(DEFAULT_VIEW_SETTINGS).toEqual({ clickOpens: 'popup', connections: 'all', tethers: false, whiteboardMarks: false, agentNoteLook: 'document', gpuTerminals: true, keepTerminals: false, tileShows: QUIET_TILE, chatRunsShow: 'always', huddlesOpenAs: 'card', readingWidth: 'column' });
+    expect(DEFAULT_VIEW_SETTINGS).toEqual({ clickOpens: 'popup', connections: 'all', tethers: false, whiteboardMarks: false, usageOnBoard: false, hiddenParts: [], captain: true, myMix: null, fromLevel: false, agentNoteLook: 'document', gpuTerminals: true, keepTerminals: false, tileShows: QUIET_TILE, chatRunsShow: 'always', huddlesOpenAs: 'card', readingWidth: 'column' });
   });
 
   it('change at once and are saved in the view state under their keys', () => {
@@ -46,6 +46,15 @@ describe('the board view settings', () => {
     setViewSetting('clickOpens', 'popup');
     restoreViewSettings({ tethers: 'nonsense' });
     expect(viewSettings()).toBe(before);
+  });
+
+  it('show usage on the board only when saved on', () => {
+    for (const saved of [false, null, 'true']) {
+      restoreViewSettings({ usageOnBoard: saved });
+      expect(viewSettings().usageOnBoard).toBe(false);
+    }
+    restoreViewSettings({ usageOnBoard: true });
+    expect(viewSettings().usageOnBoard).toBe(true);
   });
 
   it('save the tile look whole, and keep the same object when a window reads back an equal one', () => {

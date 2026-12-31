@@ -1,6 +1,8 @@
 import { describe, expect, it } from 'vitest';
 import type { Surface } from '@agent-board/daemon/window-layout';
-import { boardDrop, draggedWithin, givesUp, simulatorDrag, simulatorDrop, surfaceDrag, surfaceMoveInto } from './window-drags';
+import type { TabDrag } from './shell-moves';
+import { rowTabSurface } from './dropped-layout';
+import { agentOfDrag, becomesTile, boardDrop, draggedIn, draggedWithin, givesUp, goesBack, rowAgentDrag, rowViewDrag, simulatorDrag, simulatorDrop, surfaceDrag, surfaceMoveInto, viewDrag } from './window-drags';
 
 const agent = { kind: 'agent', id: 'a' } as const;
 const tile = { kind: 'shell', id: 't' } as const;
@@ -12,6 +14,26 @@ const known = new Map<string, Surface>([
   ['pr:acme/app#41', { kind: 'pr', repo: 'acme/app', number: 41 }],
   ['web:w1', { kind: 'web', id: 'w1', url: 'http://localhost:5173/' }],
 ]);
+
+describe('a word of the header, Chat or Terminal', () => {
+  const drag = viewDrag('a', 'terminal');
+  const none = () => undefined;
+
+  it("is a half of the agent's session in its own window, before it has a tab there", () => {
+    expect(draggedWithin(drag, agent, (key) => known.get(key))).toEqual({ kind: 'own-view', view: 'terminal' });
+    expect(draggedWithin(drag, { kind: 'agent', id: 'b' }, none)).toBeUndefined();
+    expect(draggedWithin({ kind: 'surface', surface: known.get('web:w1')!, from: agent }, agent, none)).toBeUndefined();
+  });
+
+  it("is the agent's, joins no other window, and pops a popped-out one back in", () => {
+    expect(agentOfDrag(drag)).toBe('a');
+    expect(surfaceMoveInto(drag, { kind: 'agent', id: 'b' }, () => false)).toBeUndefined();
+    expect(draggedIn(drag, { kind: 'agent', id: 'b' }, ['a'], () => false)).toBeUndefined();
+    expect(boardDrop(drag, undefined, true)).toEqual({ kind: 'popIn', owner: agent });
+    expect(boardDrop(drag, undefined, false)).toBeUndefined();
+    expect(becomesTile(drag)).toBe(false);
+  });
+});
 
 describe("what a window's tab drags as", () => {
   it('is a shell tab as its shell, which can leave the window; the own tab and another session as surfaces, which stay in it', () => {
@@ -34,6 +56,23 @@ describe("what a window's tab drags as", () => {
     expect(surfaceDrag({ kind: 'own' }, tile, { alone: true, canMove: true })).toEqual({ kind: 'tab', shellId: 't', from: tile });
     expect(surfaceDrag({ kind: 'own' }, tile, { alone: false, canMove: true })).toEqual({ kind: 'surface', surface: { kind: 'own' }, from: tile });
     expect(surfaceDrag({ kind: 'own' }, tile, { alone: true, canMove: false })).toEqual({ kind: 'surface', surface: { kind: 'own' }, from: tile });
+  });
+});
+
+describe("an agent's tab dragged from the row into the panes under it", () => {
+  const helper = known.get('session:agent:b')!;
+  const drag = rowAgentDrag('b');
+
+  it('opens there, while no pane has it', () => {
+    expect(draggedIn(drag, agent, ['b'], () => false)).toEqual(helper);
+    expect(draggedIn(drag, agent, ['b'], (key) => key === 'session:agent:b')).toBeUndefined();
+  });
+
+  it("is refused from another window's row, for the window's own agent, and for any other tab", () => {
+    expect(draggedIn(drag, agent, [], () => false)).toBeUndefined();
+    expect(draggedIn(rowAgentDrag('a'), agent, ['a', 'b'], () => false)).toBeUndefined();
+    expect(draggedIn({ kind: 'surface', surface: known.get('pr:acme/app#41')!, from: { kind: 'agent', id: 'b' } }, agent, ['b'], () => false)).toBeUndefined();
+    expect(draggedIn({ kind: 'tab', shellId: 'x', from: { kind: 'agent', id: 'b' } }, agent, ['b'], () => false)).toBeUndefined();
   });
 });
 
@@ -121,9 +160,88 @@ describe("a simulator's tab dragged out of its huddle", () => {
     expect(simulatorDrop({ kind: 'surface', surface: { kind: 'simulator', udid: 'pro' }, from: tile }, false)).toBeUndefined();
   });
 
-  it('stays where it is let go over its own window, and joins no other', () => {
+  it('goes to a side of its own window, and joins no other', () => {
     const shown = new Map<string, Surface>([['simulator:pro', { kind: 'simulator', udid: 'pro' }]]);
-    expect(draggedWithin(phone, agent, (key) => shown.get(key))).toBeUndefined();
+    expect(draggedWithin(phone, agent, (key) => shown.get(key))).toEqual({ kind: 'simulator', udid: 'pro' });
     expect(surfaceMoveInto(phone, { kind: 'agent', id: 'other' }, () => false)).toBeUndefined();
+  });
+});
+
+describe('a tab let go on the board dimmed behind a pop-up', () => {
+  it.each<[string, TabDrag, boolean]>([
+    ["a shell's", { kind: 'tab', shellId: 'x', from: agent }, true],
+    ["a pane of a shell's split", { kind: 'pane', shellId: 'x', sessionId: 'p', from: agent }, true],
+    ["a simulator's", simulatorDrag('pro', 'a'), true],
+    ["an agent's", rowAgentDrag('a'), false],
+    ["another agent's in a side", { kind: 'surface', surface: known.get('session:agent:b')!, from: agent }, false],
+    ["a web page's", { kind: 'surface', surface: known.get('web:w1')!, from: agent }, false],
+    ["a pull request's", { kind: 'surface', surface: { kind: 'pr', repo: 'acme/app', number: 1 }, from: agent }, false],
+  ])('%s becomes a tile or goes back', (_, drag, tile) => {
+    expect(becomesTile(drag)).toBe(tile);
+  });
+});
+
+describe('a tab let go on the board that goes back', () => {
+  const from = { kind: 'agent', id: 'a1' } as const;
+  const shellTab = { kind: 'tab', shellId: 's1', from } as const;
+  const web = { kind: 'surface', surface: { kind: 'web', id: 'w1', url: '' }, from } as const;
+  const bare = { agentTile: false, dimmed: false, popped: false };
+
+  it("is an agent's over another agent's expanded tile, not a shell's or a page's", () => {
+    const tile = { ...bare, agentTile: true };
+    expect(goesBack(rowAgentDrag('a1'), tile)).toBe(true);
+    expect(goesBack(shellTab, tile)).toBe(false);
+    expect(goesBack(web, tile)).toBe(false);
+  });
+
+  it('is any but a shell over the dimmed board, unless it came from a window of its own', () => {
+    const dimmed = { ...bare, dimmed: true };
+    expect(goesBack(rowAgentDrag('a1'), dimmed)).toBe(true);
+    expect(goesBack(web, dimmed)).toBe(true);
+    expect(goesBack(shellTab, dimmed)).toBe(false);
+    expect(goesBack(web, { ...dimmed, popped: true })).toBe(false);
+  });
+
+  it('is none on the bare board', () => {
+    expect(goesBack(rowAgentDrag('a1'), bare)).toBe(false);
+  });
+});
+
+describe('agentOfDrag', () => {
+  it("is the agent whose own tab is dragged, or whose tab in another's panes, and none for the rest", () => {
+    expect(agentOfDrag(rowAgentDrag('a1'))).toBe('a1');
+    expect(agentOfDrag({ kind: 'surface', surface: { kind: 'session', target: { kind: 'agent', id: 'b1' } }, from: { kind: 'agent', id: 'a1' } })).toBe('b1');
+    expect(agentOfDrag({ kind: 'surface', surface: { kind: 'todo', sessionId: 'a1' }, from: { kind: 'agent', id: 'a1' } })).toBeUndefined();
+    expect(agentOfDrag({ kind: 'tab', shellId: 's1', from: { kind: 'agent', id: 'a1' } })).toBeUndefined();
+  });
+});
+
+describe('a view dragged from the row of tabs', () => {
+  const drag = rowViewDrag('a', 'whiteboard:w1');
+  const none = () => undefined;
+
+  it("is a tab of its own agent's panes, while the screen has that view", () => {
+    expect(draggedWithin(drag, agent, none, ['whiteboard:w1'])).toEqual({ kind: 'whiteboard', id: 'w1' });
+    expect(draggedWithin(drag, agent, none, ['board'])).toBeUndefined();
+    expect(draggedWithin(drag, { kind: 'agent', id: 'b' }, none, ['whiteboard:w1'])).toBeUndefined();
+  });
+
+  it('is taken by no other window, a Review neither, where one from a pane is', () => {
+    const review = rowTabSurface('review:a');
+    const other = { kind: 'agent', id: 'b' } as const;
+    for (const id of ['board', 'activity', 'whiteboard:w1', 'review:a']) {
+      expect(surfaceMoveInto(rowViewDrag('a', id), other, () => false)).toBeUndefined();
+      expect(surfaceMoveInto(rowViewDrag('a', id), tile, () => false)).toBeUndefined();
+      expect(boardDrop(rowViewDrag('a', id), other, false)).toBeUndefined();
+    }
+    const fromPane = surfaceDrag(review, agent, { alone: false, canMove: true });
+    expect(surfaceMoveInto(fromPane, tile, () => false)).toEqual({ kind: 'surface', surface: review, from: agent, to: { owner: tile } });
+    expect(boardDrop(fromPane, other, false)).toMatchObject({ kind: 'move', move: { surface: review, to: { owner: other } } });
+    expect(draggedWithin(rowViewDrag('a', 'review:a'), agent, none, ['review:a'])).toEqual(review);
+  });
+
+  it('goes back over the dimmed board, a tile of its own there never', () => {
+    expect(goesBack(drag, { agentTile: false, dimmed: true, popped: false })).toBe(true);
+    expect(becomesTile(drag)).toBe(false);
   });
 });

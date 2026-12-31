@@ -59,7 +59,7 @@ export function grownTo(bounds: Rectangle, minimum: Size, area: Rectangle): Rect
 
 /**
  * Draws `window` at the setting, now and at every pick until it closes: its page's zoom, the least it can be made
- * (`minimum`, written for 100%), and its traffic lights on their midline. One a pick leaves under its minimum grows.
+ * (`minimum`, written for 100%, and held to the display it is on), and its traffic lights on their midline. One a pick leaves under its minimum grows.
  * `drawn` is called after each time, for what main lays over the page.
  *
  * Chromium keeps a zoom by the page's address and brings it back over the one a window opens with, so it is set again
@@ -75,12 +75,20 @@ export function keepAtInterfaceSize(
     window.webContents.setZoomFactor(zoom());
     drawn();
   };
-  const fit = () => {
-    // Full screen it is the display's size already: it is fitted as it leaves.
-    if (minimum === undefined || window.isFullScreen()) return;
+  // The least it can be made on the display it is on, and that display's work area. Full screen it is the display's size
+  // already: it is fitted as it leaves.
+  const hold = () => {
+    if (minimum === undefined || window.isFullScreen()) return undefined;
     const { workArea } = screen.getDisplayMatching(window.getBounds());
     const least = scaledSize(minimum, zoom(), () => workArea);
-    window.setMinimumSize(least.width, least.height);
+    const [width, height] = window.getMinimumSize();
+    if (width !== least.width || height !== least.height) window.setMinimumSize(least.width, least.height);
+    return { least, workArea };
+  };
+  const fit = () => {
+    const held = hold();
+    if (held === undefined) return;
+    const { least, workArea } = held;
     const grown = grownTo(window.getBounds(), least, workArea);
     if (grown !== undefined) window.setBounds(grown);
   };
@@ -89,6 +97,8 @@ export function keepAtInterfaceSize(
     if (isMainFrame) draw();
   });
   window.on('leave-full-screen', fit);
+  // Dragged to a smaller display, it can be made to fit there. It isn't sized here: it is under the pointer.
+  window.on('move', hold);
   const stop = setting.onChanged(() => {
     if (window.isDestroyed()) return;
     fit();

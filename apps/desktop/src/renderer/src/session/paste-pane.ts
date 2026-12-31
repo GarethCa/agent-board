@@ -21,8 +21,8 @@ function pastePane(): Element | null {
 
 /**
  * The view a paste in `pane` belongs to: of the composers' fields and terminals showing (a hidden tab or the other of
- * chat and terminal doesn't count), the one in the pane the user has focused, else the first. In a split the agent's
- * pane in its chat view has no terminal; its composer, which sits outside the panes, is its view.
+ * chat and terminal doesn't count), the one in the pane the user has focused, else the first. An agent's side in its
+ * chat view has no terminal; its composer is its view.
  */
 function viewIn(pane: Element): HTMLElement | undefined {
   const views = [...pane.querySelectorAll<HTMLElement>('.composer-field textarea, .terminal-pane')].filter(shown);

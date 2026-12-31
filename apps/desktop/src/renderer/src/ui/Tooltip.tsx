@@ -1,5 +1,6 @@
 import { cloneElement, useLayoutEffect, useRef, useState, type PointerEvent, type ReactElement, type ReactNode, type Ref, type SyntheticEvent } from 'react';
 import * as RadixTooltip from '@radix-ui/react-tooltip';
+import { cx } from './cx';
 import { placementProps } from './placement';
 
 /** How long the pointer rests on a control before its tooltip shows, and the grace to move to the next one. */
@@ -176,6 +177,30 @@ function LiveHoverCard({ wake, content, label }: { wake: Wake; content: ReactNod
           <RadixTooltip.Content className="ui-hover-card" side="bottom" sideOffset={8} {...placementProps()}>
             <span className="ui-section-label">{label}</span>
             <span className="ui-hover-card-text">{content}</span>
+          </RadixTooltip.Content>
+        </RadixTooltip.Portal>
+      </RadixTooltip.Root>
+    </RadixTooltip.Provider>
+  );
+}
+
+/**
+ * A box over the control it is put in, running on to its right, shown while `open` is: for a control that times its
+ * own, or keeps one open. It takes neither the pointer nor the keyboard, and Esc asks to shut it. `label` is what it
+ * says, for a screen reader.
+ */
+export function InfoBox({ open, onClose, label, className, children }: { open: boolean; onClose(): void; label: string; className?: string; children: ReactNode }) {
+  if (!open) return null;
+  return (
+    <RadixTooltip.Provider disableHoverableContent>
+      <RadixTooltip.Root open onOpenChange={(next) => !next && onClose()}>
+        <RadixTooltip.Trigger asChild>
+          <span className="ui-info-box-anchor" aria-hidden />
+        </RadixTooltip.Trigger>
+        <RadixTooltip.Portal>
+          <RadixTooltip.Content className={cx('ui-info-box', className)} side="top" sideOffset={4} align="start" alignOffset={-16} aria-label={label} {...placementProps()}>
+            {children}
+            <RadixTooltip.Arrow className="ui-info-box-arrow" width={12} height={6} />
           </RadixTooltip.Content>
         </RadixTooltip.Portal>
       </RadixTooltip.Root>

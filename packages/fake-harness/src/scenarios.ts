@@ -2,10 +2,10 @@ import { existsSync, readFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { demoScripts } from './demo-scenarios.ts';
 import { selectionOf } from './selection.ts';
-import { PLAN_TOOL, type FakeSession } from './session.ts';
+import { COMPUTER_USE_SKILL, PLAN_TOOL, type FakeSession } from './session.ts';
 
 /** The scripted runs every fake harness can replay. Pick one with FAKE_HARNESS_SCENARIO. */
-export const SCENARIOS = ['output', 'waiting', 'permission', 'two-permissions', 'long-permission', 'edit-permission', 'patch-permission', 'patch-beside-subagent', 'subagent', 'subagent-permission', 'subagent-ask', 'subagents-working', 'review', 'board', 'ask-plan', 'orchestrate', 'crash', 'rate-limit', 'markdown', 'emoji-link', 'ask-selection', 'ask-questions', 'plan-mode', 'background', 'workflow', 'busy', 'demo-plan', 'demo-implement', 'demo-review', 'demo-codex', 'demo-migration', 'demo-ask', 'demo-work'] as const;
+export const SCENARIOS = ['output', 'waiting', 'permission', 'two-permissions', 'long-permission', 'edit-permission', 'patch-permission', 'patch-beside-subagent', 'subagent', 'subagent-permission', 'subagent-ask', 'subagents-working', 'review', 'board', 'ask-plan', 'orchestrate', 'crash', 'rate-limit', 'markdown', 'emoji-link', 'ask-selection', 'ask-questions', 'plan-mode', 'computer-use', 'background', 'workflow', 'busy', 'demo-plan', 'demo-implement', 'demo-review', 'demo-codex', 'demo-migration', 'demo-ask', 'demo-work'] as const;
 export type FakeScenario = (typeof SCENARIOS)[number];
 
 export function isScenario(name: string): name is FakeScenario {
@@ -142,6 +142,14 @@ const scripts: Record<FakeScenario, Script> = {
       true,
     );
     await session.say(ran ? 'Removed dist.' : 'Okay, I left dist alone.');
+    await session.stop();
+  },
+
+  /** A `Skill` call needs the user to let Claude use the computer, which Claude asks with no permission hook (`COMPUTER_USE_ASK`). */
+  async 'computer-use'(session, prompt) {
+    await session.submit(prompt);
+    const ran = await session.runTool('Skill', { skill: COMPUTER_USE_SKILL }, { success: true, commandName: COMPUTER_USE_SKILL }, true);
+    await session.say(ran ? 'Looked at the screen.' : 'Okay, I left the screen alone.');
     await session.stop();
   },
 

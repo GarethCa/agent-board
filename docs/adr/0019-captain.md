@@ -19,10 +19,11 @@ The user named it the Captain; it was first called the master. Only what the use
 
 ## Where it lives in the app
 
-- **On the board: a tile like any agent's**, outside every zone, with a teal **CAPTAIN** badge and a teal outline (`--master`), and dashed teal **tethers** to each orchestrator it watches (below): off by default, and shown with the board's other tethers by View › Show Tethers. Its digest is an agent note beside it (below).
+- **On the board: a tile like any agent's**, outside every zone, with a teal **CAPTAIN** badge and a teal outline (`--master`), and dashed teal **tethers** to each orchestrator it watches (below): off by default, and shown with the board's other tethers by View › Show › Tethers. Its digest is an agent note beside it (below).
 - **From anywhere: a docked panel** at the board window's right edge, opened by ⌘⇧M or the **Captain** button: what it watches, what needs you, and its chat. Its layout is in [the Captain's panel](../reference/captain-panel.md).
 - **The panel pushes the board aside rather than covering it**, as if the window were narrower, so no tile moves and the view keeps its place and zoom. It covers the board only in a window too narrow to share.
 - **One session, two views.** The panel and the tile are views of the same agent. Closing the panel stops nothing; Esc, or ⌘⇧M, closes it when the focus is in it. With no Captain yet, the panel says what the Captain does and offers **Start the Captain**; with an ended one, **Restart** (it carries on its conversation, as a tile's Restart does).
+- **It can be turned off, which changes only what is drawn**. One saved switch (`board.captain`, on by default), in the eye menu, Settings › Board › What shows, View › Show and the Captain button's right-click, on every board and window; no level of the eye menu changes it. Off, the button, the panel, the tethers and its tile's badge and outline go, and its messages in other agents' chats look like any agent's. The session isn't touched: it keeps running with what is queued or scheduled for it, its tile stays where it was as an ordinary agent's, and its digest stays as a note. Its rows in Needs you open that tile, and the Overview, which leaves the Captain out while it is on, lists it. ⌘⇧M says "The Captain is off" and offers **Turn on**, and never turns it on by itself. The daemon knows nothing of the switch, so `Agent.master` and the rules here hold either way.
 
 ## What it may do, and what it never does
 

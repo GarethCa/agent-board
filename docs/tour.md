@@ -1,7 +1,5 @@
 # Tour
 
-The screenshots are real captures of the running app, driven by a fake `claude` over a seeded demo board: `pnpm readme:screenshots` makes them again, byte for byte.
-
 ## Answer agents without hunting for their terminals
 
 The **Needs you** pill counts agents that are waiting or want permission. Its popover lets you answer a question, or allow or deny a command, right there. Tiles that need you get an orange border, and macOS notifications bring you back. **Settings › Alerts** can also send notifications to ntfy, Slack, Discord or a webhook of your own, for what you choose: agents that need you, finished work, stuck items and merges.
@@ -18,7 +16,7 @@ An agent can also ask you through the board: a question with a button per answer
 
 A **zone** is a tinted region for a project: a git repo, a folder inside one, a GitHub repo agent-board clones for you, or a Linear team. A **group**, drawn dashed, is a zone bound to nothing yet. Each agent is a **tile** with its name, branch, state and last message, and its subagents perch on it as small characters while they work. Stickies, text, shapes, images, link cards and connectors let you annotate the board like a whiteboard.
 
-Scroll pans the board in any direction; a pinch, or ⌘ with the wheel, zooms it. With a terminal focused, ⌘+, ⌘− and ⌘0 size its text instead. Double-click a tile's name to rename it.
+Scroll pans the board in any direction; a pinch, or ⌘ with the wheel, zooms it. ⌘+, ⌘− and ⌘0 change the interface size, or, with a terminal focused, its text. Double-click a tile's name to rename it.
 
 When you add a zone for a GitHub repo you already have cloned, it can use that copy (**Use my copy…**, or **Find my local copies**) instead of a fresh clone, and the **File browser** tab picks a folder that isn't listed. Any zone can be deleted, with ⌫, its context menu or its ⋯ menu, and the delete can be undone.
 
@@ -45,7 +43,7 @@ Agents put what they need on the board, next to their own tile, so you do not ha
 - **Pause** an idle agent from its tile's ⋯ menu (under Run) to free what it holds; it wakes with **Wake**, a message or a hand-off, carrying on its conversation.
 - When Claude says its rate limit is hit, the tile's ⋯ menu and its rate-limit pill offer **Continue on credits**, which carries on the turn on your usage credits. Nothing continues unless you press it.
 - **Tidy** lays a zone out in lanes, a lead first and each implementer beside its reviewer, prints a zone map for the agent, and can keep doing it by itself. Elbow and curved arrows route round the tiles between their ends, and shapes grow to fit their text.
-- A new agent's tile is on the board the moment you start it, showing the steps of its start. The **View** popover in the zoom bar chooses which connections the board shows (all, hand-offs or none).
+- A new agent's tile is on the board the moment you start it, showing the steps of its start. The **View** popover in the zoom bar, an eye, chooses how much of the board shows (**Everything**, **Calm**, **Hidden** or your own mix) and which connections (all, hand-offs or none). **Hidden**, or ⌘. (Ctrl+Shift+. on Windows and Linux), leaves only the board and one button that brings the rest back. **Settings › Board › What shows** has a switch for each part, and a right-click on a part hides it, with an Undo. Turn the **Captain** off there or in the View popover and its button and panel go, while it keeps running as an ordinary agent on the board.
 
 <p align="center">
   <picture>
@@ -59,7 +57,7 @@ Agents put what they need on the board, next to their own tile, so you do not ha
 </p>
 
 <p align="center">
-  <img src="assets/screenshots/view-popover.png" alt="The View popover open above the zoom bar, with a choice of connections (all, hand-offs or none) and a switch for tethers" width="880">
+  <img src="assets/screenshots/view-popover.png" alt="The View popover open above the zoom bar, with two pictured levels, Everything and Calm, your own mix, and a choice of connections (all, hand-offs or none)" width="880">
 </p>
 
 A paused agent's tile frosts over until it wakes:
@@ -99,11 +97,13 @@ Double-click a tile to open it over the board, or choose a window, a full window
 
 A window is laid out in **panes**, and each pane has its own tab strip: the agent's own tab, then shells and any other session you show there. **+** or ⌘T opens a shell in the focused pane, and ⌘D splits it. ⌘⇧T, or **Reopen closed tab** in a tab's right-click menu, reopens the last tab you closed; a shell comes back as a new one in the same folder. Drag a tab along its strip to reorder it, onto another pane's strip to move it there, or onto the edge of a pane to split a new pane off. Closing a pane's last tab closes the pane.
 
+**Split an agent's screen** by dragging any tab to an edge of it: a shell, a page, another agent, its Board or a whiteboard. That half lights up, and each half says what it will show. With only the agent's own tab there, its chat and its terminal go side by side. A screen takes up to four sides, each at least 40 columns by 10 lines; where there is no room, the half shows stripes and says why. The splits are in a tab's right-click menu too. The button at the end of a side's tab strip puts that side over the others, until you press **Show all**; a double-click on the empty part of the strip does the same. On the keyboard, ⌃⌘ and an arrow moves the tab to the side that way, or splits it off there when there is none; ⌘⌥ and an arrow goes to a side, and ⌘⇧↵ makes it bigger. On Linux these are Shift+Alt and an arrow, Ctrl+Shift+Alt and an arrow, and Ctrl+Shift+Enter; Codex's own Shift+Alt+Left and Right are then Alt+H and Alt+L. An agent keeps its split: it is there when you open the agent again, in its pop-up or a window of its own.
+
 <p align="center">
   <img src="assets/screenshots/session-panes.png" alt="An agent's session window with two panes: the left pane's strip reads claude and PR #41 above the agent's terminal, and the right pane's strip reads sh above a shell in the agent's worktree" width="760">
 </p>
 
-Tabs move too. Drag a tab, or a split pane, onto another agent's window to move it there, or out onto the board to make it a tile of its own; drag a shell tile onto an agent to bring it in as a tab. They drag between pop-outs too, or out onto the desktop to pop one out. A shell keeps its process when it moves, and a web tab keeps its page. ⌘Z undoes the move.
+Tabs move too. Drag a tab, or a split pane, onto another agent's window to move it there, or out onto the board to make it a tile of its own; drag a shell tile onto an agent to bring it in as a tab. From an open pop-up, only a shell's or a simulator's tab lands on the dimmed board; any other goes back. They drag between pop-outs too, or out onto the desktop to pop one out. A shell keeps its process when it moves, and a web tab keeps its page. ⌘Z undoes the move.
 
 An agent that has ended drops its pane into a shell in its worktree, with a **Restart** button that brings the agent back.
 
@@ -289,7 +289,7 @@ Keep each project on a board of its own. The board menu switches between them (�
 
 ## Chat view
 
-Switch a session from **Terminal** to **Chat** to read the agent's conversation from its transcript, live, and answer in a message box. Its **+** adds images and files to your message; you can also paste an image or drop files on the box. They wait above your words until you send, and the agent gets the path of each. The chat goes on showing them over your message, after a restart too. The choice of view is remembered for each session, and if the transcript can't be read, the window says so and keeps the terminal. While the agent has shells or workflows running, a strip above the message box says so, and opens them. There are six looks, picked from the chat's **View** menu or Settings. **Folded**, the one you start with, keeps each turn's steps in one row that opens to show them. The others are Thread, Hover, Chips, Cards and Column.
+Switch a session from **Terminal** to **Chat** to read the agent's conversation from its transcript, live, and answer in a message box. Its **+** adds images and files to your message; you can also paste an image or drop files on the box. They wait above your words until you send, and the agent gets the path of each. The chat goes on showing them over your message, after a restart too. Type `/` in the box, or pick **Use a skill or command** from the **+**, to list the skills the agent has: its project's, yours, your plugins' and those that come with Claude Code or Codex, each with what it does and what to type after it. Those you send most from the board come first; the board keeps only each one's name and a count. Commands that open a screen only the terminal has, such as `/config`, show once you type letters, and picking one switches to **Terminal** and types it there for you to press Enter. A `/` at the start of a new agent's task lists those it would have. The choice of view is remembered for each session, and if the transcript can't be read, the window says so and keeps the terminal. While the agent has shells or workflows running, a strip above the message box says so, and opens them. There are six looks, picked from the chat's **View** menu or Settings. **Folded**, the one you start with, keeps each turn's steps in one row that opens to show them. The others are Thread, Hover, Chips, Cards and Column.
 
 <p align="center">
   <img src="assets/screenshots/chat-view.png" alt="A chat in the Folded look: each turn's steps are one row, the last one opened to show the files read, the edit and the tests run" width="760">
@@ -304,7 +304,7 @@ Switch a session from **Terminal** to **Chat** to read the agent's conversation 
 
 The **Workbench** theme comes in light and dark. **Settings › General › Appearance** follows macOS, or picks one.
 
-**Interface size**, in the same place, draws every window larger: 100% (the default), 125%, 150%, 175% or 200%. The board's own zoom works on top of it, and pages in web tabs keep their own size.
+**Interface size**, in the same place, draws every window larger: 100% (the default), 125%, 150%, 175% or 200%. The board's own zoom works on top of it, and pages in web tabs keep their own size. ⌘+ and ⌘− step through the sizes and ⌘0 goes back to 100%, on the board, in popped-out windows and in Settings (Ctrl+Shift with the same keys off macOS). In a terminal they size its text instead.
 
 <p align="center">
   <img src="assets/screenshots/board-dark.png" alt="The same board in the dark theme" width="880">
@@ -318,3 +318,5 @@ On first launch a short flow checks which tools you have (Claude Code, Codex, Gi
   <img src="assets/screenshots/onboarding-welcome.png" alt="The welcome card of first-run onboarding" width="440">
   <img src="assets/screenshots/onboarding-connect.png" alt="The Connect your tools step, showing which CLIs were found and which are still to set up" width="440">
 </p>
+
+The pictures show the real app, on a made-up demo board.

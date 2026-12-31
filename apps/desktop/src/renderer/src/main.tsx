@@ -16,6 +16,8 @@ import './session/chat-looks.css';
 import './session/chat-cards.css';
 import './session/shells.css';
 import './session/new-tab-menu.css';
+import './session/skill-list.css';
+import './session/subagent-row.css';
 import './chrome/chrome.css';
 import './overview/overview.css';
 import './onboarding/onboarding.css';
@@ -41,6 +43,7 @@ import { ReadingGallery } from './doc/ReadingGallery';
 import { CrewCardGallery } from './board/items/CrewCardGallery';
 import { QueueHandOnGallery } from './board/items/QueueGallery';
 import { ShellsGallery } from './session/ShellsGallery';
+import { SubagentsGallery } from './session/SubagentsGallery';
 import { ShelvesGallery } from './session/ShelvesGallery';
 import { ReviewChipGallery } from './board/ReviewChipGallery';
 import { ReviewBlocksGallery } from './review/blocks/ReviewBlocksGallery';
@@ -57,6 +60,8 @@ import { ReviewsProvider } from './review/ReviewsProvider';
 import { GatesProvider } from './gate/GatesProvider';
 import { followDrafts } from './doc/drafts';
 import { followTheme } from './themes';
+import { followFootersMark } from './board/board-parts';
+import { followControlsAway } from './board/controls-away';
 import { followViewSettings } from './board/view-settings';
 import { followHarnessModels } from './harness-models';
 import { followDock } from './dock';
@@ -65,6 +70,7 @@ import { followEscapeHatch } from './keys/escape-hatch';
 import { startMenuBar } from './keys/menu-bar-bridge';
 import { windowKeysFor } from './keys/menu-bar';
 import { ToastProvider, TooltipProvider } from './ui';
+import { InterfaceSizeKeys } from './keys/InterfaceSizeKeys';
 import { ParkThought } from './keys/ParkThought';
 import { flushViewSaves } from '../../shared/view-saver';
 import { chromeFor, trafficLightsZone, zoneProperties } from '../../shared/traffic-lights';
@@ -108,6 +114,9 @@ followEscapeHatch();
 // The drafts typed in Document and Plan tabs, the same in every window (doc/drafts.ts).
 followDrafts();
 followViewSettings();
+// Tile footers turned off in What shows, hidden by a rule in app.css.
+followFootersMark();
+followControlsAway();
 
 // The menu bar's items press this window's keys, and it shows the menus of what is selected here (keys/menu-bar-bridge.ts).
 // It greys the keys this kind of window has no handler for.
@@ -180,6 +189,8 @@ const GALLERY_PAGES: Record<string, ReactNode> = {
   '#gallery-agent-sidebar': <ShelvesGallery />,
   // Background shells in each chat look, and the bar and card under the chat.
   '#gallery-shells': <ShellsGallery />,
+  // An agent's subagents standing on its message box.
+  '#gallery-subagents': <SubagentsGallery />,
 };
 const galleryPage = GALLERY_PAGES[location.hash];
 
@@ -204,6 +215,7 @@ createRoot(root).render(
           <DaemonGate>
             <SettingsWindow initial={settings} />
             <ParkThought />
+            <InterfaceSizeKeys />
           </DaemonGate>
         ) : overview ? (
           <DaemonGate>

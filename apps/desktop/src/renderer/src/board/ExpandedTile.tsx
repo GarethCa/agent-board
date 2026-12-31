@@ -21,7 +21,6 @@ import { EXPANDED_MAX_SIZE, EXPANDED_MIN_SIZE, EXPANDED_SIZE, isNarrowTile, resi
 import { AgentView, BoardWindowsContext } from './agent-view/AgentView';
 import { poppedOutOf } from './agent-popup';
 import { useHuddleView } from './huddle-parts';
-import type { PopUpSplitting } from './agent-view/use-agent-view-row';
 import { BackToTileButton } from './BackToTile';
 import { headButtons, headDoubleClick, type HeadPath } from './expanded-head';
 import { CommandFigure } from './CommandFigure';
@@ -77,6 +76,7 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
   // window of its own is brought forward from its tab, not drawn here too.
   const { helpers } = tile;
   const windows = useContext(BoardWindowsContext);
+  const popped = helpers === undefined ? undefined : poppedOutOf(helpers, windows);
   // ×, Esc and ⌘Esc leave it as any agent's: one resting open in the terminal view is switched to its card by
   // hand (which collapses it, and it stays one); anything else collapses.
   const restsOpen = useHuddleView(id) === 'terminal' && helpers !== undefined;
@@ -181,18 +181,19 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
       onKeyDown={onKeyDown}
     >
       {agent ? (
-        // An agent's is its pop-up, tile-sized: the same header, switch, tab row, + and ⋯, with no split.
+        // An agent's is its pop-up, tile-sized: the same header, switch, tab row, + and ⋯. Its saved layout has its own tabs
+        // alone here, with no other agent beside: ⤢ opens the pop-up, which has them.
         <AgentView
           // A huddle's view is not a lone agent's, even of the same agent: a new one as its chat becomes a huddle or stops.
           key={helpers === undefined ? 'agent' : 'huddle'}
           agent={agent}
           helpers={helpers}
-          popped={helpers === undefined ? undefined : poppedOutOf(helpers, windows)}
+          popped={popped}
           everyHelper
           nodeId={id}
           onClose={() => leave('button')}
           root={root}
-          splitting={NO_SPLIT}
+          splitting={{ agents: [], popped, none: true }}
           frame={{
             buttons: windowButtons,
             closer: closing,
@@ -293,9 +294,6 @@ function ExpandedTileShown({ id, tile, parent, onHuddleBoard = false }: Expanded
 export function ExpandedMember({ id, agent }: { id: string; agent: Agent }) {
   return <ExpandedTile id={id} tile={{ label: agent.name, harness: agent.harness, agent }} parent="board" onHuddleBoard />;
 }
-
-/** An expanded tile's pop-up has no split: ⤢ opens the pop-up, which has. */
-const NO_SPLIT: PopUpSplitting = { split: undefined, onSplit: () => {}, agents: [] };
 
 /** A shell's or external session's header facts after its state: its branch or folder, a shell's panes. */
 function HeadFacts({ shell, external }: { shell?: Shell | undefined; external?: ExternalSession | undefined }) {

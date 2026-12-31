@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { historyStep, paneFocusShortcut, windowShortcut, withPaneFocusShortcut, withWindowShortcut } from '.';
+import { historyStep, paneFocusShortcut, withPaneFocusShortcut, withWindowShortcut } from '.';
 
 const press = (code: string, keys: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey', boolean>> = {}) => ({
   code,
@@ -11,20 +11,6 @@ const press = (code: string, keys: Partial<Record<'metaKey' | 'ctrlKey' | 'shift
 });
 
 describe("a session window's shortcuts", () => {
-  it('are ⌘ on macOS, with Shift told apart, and leave Ctrl to the terminal', () => {
-    expect(windowShortcut(press('KeyT', { metaKey: true }), true)).toBe('KeyT');
-    expect(windowShortcut(press('KeyD', { metaKey: true, shiftKey: true }), true)).toBe('Shift+KeyD');
-    expect(windowShortcut(press('KeyD', { ctrlKey: true }), true)).toBeUndefined();
-    expect(windowShortcut(press('KeyD', { metaKey: true, altKey: true }), true)).toBeUndefined();
-  });
-
-  it('are Ctrl+Shift elsewhere: Ctrl alone (EOF, transpose, Esc) and the Windows key stay the terminal’s', () => {
-    expect(windowShortcut(press('KeyD', { ctrlKey: true, shiftKey: true }), false)).toBe('KeyD');
-    expect(windowShortcut(press('Digit1', { ctrlKey: true, shiftKey: true }), false)).toBe('Digit1');
-    expect(windowShortcut(press('KeyD', { ctrlKey: true }), false)).toBeUndefined();
-    expect(windowShortcut(press('KeyT', { metaKey: true }), false)).toBeUndefined();
-  });
-
   it('are written as the platform presses them', () => {
     expect([withWindowShortcut('T', true), withWindowShortcut('T', false)]).toEqual(['⌘T', 'Ctrl+Shift+T']);
   });

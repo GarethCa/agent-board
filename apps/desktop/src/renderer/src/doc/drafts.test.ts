@@ -64,6 +64,20 @@ describe('the drafts of an agent that is deleted', () => {
   });
 });
 
+describe('what the message box of an agent’s chat holds', () => {
+  it('goes with the agent’s drafts, once its delete can’t be undone', async () => {
+    const store = await openWindow();
+    const { messageBoxOf } = await import('../session/message-box');
+    for (const id of ['one', 'two']) messageBoxOf(id).set({ text: 'Half typed' });
+    agentChange({ type: 'agent.removed', sessionId: 'one' });
+    vi.advanceTimersByTime(TILE_DELETE_UNDO_MS);
+    expect(messageBoxOf('one').get().text).toBe('Half typed');
+    vi.advanceTimersByTime(store.DELETED_DRAFTS_MS);
+    expect(messageBoxOf('one').get().text).toBe('');
+    expect(messageBoxOf('two').get().text).toBe('Half typed');
+  });
+});
+
 describe('the draft of a document passed to another agent', () => {
   it('is that agent’s: it stays when the first is deleted, and goes with the second', async () => {
     const store = await openWindow();

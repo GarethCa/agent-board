@@ -67,6 +67,13 @@ const NEWER_MAJOR_SETTLE = 5;
 /** Messages Claude Code puts in the user's turn for itself or a slash command, which its TUI doesn't show as typed. */
 const CLAUDE_HIDDEN_USER_TEXT = /^<(command-name|command-message|command-args|local-command-stdout|local-command-stderr|local-command-caveat|bash-input|bash-stdout|bash-stderr|system-reminder|task-notification|user-prompt-submit-hook)>/;
 
+/**
+ * A command the user sent, as Claude Code writes it. One that gives the model a prompt (a skill, a command file) starts
+ * with its message, one of the session's own (`/compact`, `/model`) with its name, and its output follows it.
+ */
+const CLAUDE_COMMAND = /^\s*(?:<command-message>[^<]*<\/command-message>\s*)?<command-name>\/?([^<]+)<\/command-name>\s*(?:<command-message>[^<]*<\/command-message>\s*)?(?:<command-args>([^]*)<\/command-args>)?\s*$/;
+const CLAUDE_SKILL = /^\s*<command-message>/;
+
 /** A background task's report, which Claude gives the model as a prompt of its own. */
 const CLAUDE_TASK_NOTIFICATION = /^<task-notification>/;
 
@@ -313,11 +320,28 @@ function claudeWorkflowUsage(text: string): Pick<WorkflowEnd, 'agents' | 'failed
   return Object.fromEntries(Object.entries(counts).flatMap(([key, value]) => (value === undefined ? [] : [[key, Number(value)]])));
 }
 
+/** A background task a Claude transcript says ended. */
+export interface ClaudeTaskEnd {
+  /** Claude's id for it: a subagent's is its `agent_id`. */
+  taskId: string;
+  /** Undefined when Claude says it in a word not known here. */
+  outcome: ShellEnd['outcome'] | undefined;
+  /** A subagent whose turn is over, but which waits for work it left in the background: Claude calls that `completed` too. */
+  waitsOnOwnWork: boolean;
+  /** Whether Claude queued the report here, as the task ended, and not gave one queued earlier to the model. */
+  queued: boolean;
+  /** When the line was written, if it says. */
+  at?: string;
+}
+
+/** How the summary of a subagent's report ends (after its task's own words, in quotes) when it isn't finished yet. */
+const CLAUDE_WAITS_ON_OWN_WORK = /is waiting on its own background work[^"]*$/;
+
 /**
- * The background tasks a line of a Claude transcript says ended, by Claude's ids: a report with a status, where Claude
- * queues it, as each task ends, or gives it to the model.
+ * The background tasks a line of a Claude transcript says ended: a report with a status, where Claude queues it, as each
+ * task ends, or gives it to the model.
  */
-export function claudeEndedTasks(line: string): string[] {
+export function claudeTaskEnds(line: string): ClaudeTaskEnd[] {
   if (!line.includes('<task-notification>')) return [];
   let entry: unknown;
   try {
@@ -327,8 +351,16 @@ export function claudeEndedTasks(line: string): string[] {
   }
   const text = isObject(entry) && entry.isSidechain !== true ? claudeReportText(entry) : undefined;
   if (typeof text !== 'string' || !CLAUDE_TASK_NOTIFICATION.test(text)) return [];
-  const { taskIds, status } = claudeTaskReport(text);
-  return status === undefined ? [] : taskIds;
+  const { taskIds, status, summary } = claudeTaskReport(text);
+  if (status === undefined) return [];
+  const { type, timestamp } = entry as Json;
+  return taskIds.map((taskId) => ({
+    taskId,
+    outcome: CLAUDE_TASK_OUTCOMES.get(status),
+    waitsOnOwnWork: CLAUDE_WAITS_ON_OWN_WORK.test(summary),
+    queued: type === 'queue-operation',
+    ...(typeof timestamp === 'string' && { at: timestamp }),
+  }));
 }
 
 /** The text of an entry that can be a background task's report. */
@@ -398,8 +430,18 @@ function userText(text: string, tasks: ClaudeTasks): ChatEntry[] {
   const interrupted = CLAUDE_INTERRUPTED.exec(text.trim());
   if (interrupted) return [{ kind: 'notice', text: 'Interrupted', ...(interrupted[1] === undefined ? {} : { forToolUse: true as const }) }];
   if (CLAUDE_TASK_NOTIFICATION.test(text.trimStart())) return tasks.reported(text);
+  const command = CLAUDE_SKILL.test(text) ? commandTyped(text) : undefined;
+  if (command !== undefined) return [{ kind: 'user', ...command }];
   if (CLAUDE_HIDDEN_USER_TEXT.test(text.trimStart()) || text.trim() === '') return [];
   return [{ kind: 'user', text: onlyPasted(text) ?? text }];
+}
+
+/** A command as the user typed it, from the tags Claude Code wrote it in, and how long its name is, `/` included. */
+function commandTyped(text: string): { text: string; skill: number } | undefined {
+  const [, name, args = ''] = CLAUDE_COMMAND.exec(text) ?? [];
+  if (name === undefined || name.trim() === '') return undefined;
+  const typed = `/${name.trim()}`;
+  return { text: args.trim() === '' ? typed : `${typed} ${args.trim()}`, skill: typed.length };
 }
 
 function claudeAssistant(content: unknown, tasks: ClaudeTasks): ChatEntry[] {
@@ -483,8 +525,10 @@ function codexMessage(payload: Json): ChatEntry[] {
 
 /**
  * The prompts one line of a transcript records the harness taking, each whole as it went in: a Claude `user` entry's
- * text, or a `queued_command` it took at a step of a turn under way; a Codex user `message`. Read with no version
- * check, as from the middle of a transcript: what isn't one of them, or isn't JSON at all, is none.
+ * text (a command's as it was typed), or a `queued_command` it took at a step of a turn under way; a Codex user
+ * `message`. A plugin's skill is there twice, with its plugin's name and without, as it may be typed either way and the
+ * transcript has only the first. Read with no version check, as from the middle of a transcript: what isn't one of them,
+ * or isn't JSON at all, is none.
  */
 export function promptsIn(harness: Harness, line: string): string[] {
   let entry: unknown;
@@ -504,9 +548,15 @@ export function promptsIn(harness: Harness, line: string): string[] {
   }
   if (entry.type !== 'user' || !isObject(entry.message)) return [];
   const content = entry.message.content;
-  if (typeof content === 'string') return [content];
+  const typed = (text: string): string[] => {
+    const command = commandTyped(text);
+    if (command === undefined) return [text];
+    const plugin = command.text.slice(0, command.skill).lastIndexOf(':');
+    return plugin < 0 ? [command.text] : [command.text, `/${command.text.slice(plugin + 1)}`];
+  };
+  if (typeof content === 'string') return typed(content);
   if (!Array.isArray(content)) return [];
-  return content.flatMap((block) => (isObject(block) && block.type === 'text' && typeof block.text === 'string' ? [block.text] : []));
+  return content.flatMap((block) => (isObject(block) && block.type === 'text' && typeof block.text === 'string' ? typed(block.text) : []));
 }
 
 /**

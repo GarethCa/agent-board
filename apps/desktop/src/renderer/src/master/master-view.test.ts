@@ -61,11 +61,17 @@ describe('the Captain', () => {
     const away = agent('away', { roleName: 'orchestrator', zoneId: 'z3' });
     const onBoard = new Set([tileNodeId('agent', 'm'), tileNodeId('agent', 'lead')]);
 
-    const rails = masterRails(onBoard, [master, lead, away]);
+    const rails = masterRails(onBoard, [master, lead, away], true);
 
     expect(rails).toMatchObject([{ source: tileNodeId('agent', 'm'), target: tileNodeId('agent', 'lead'), data: { look: 'master' } }]);
-    expect(masterRails(new Set([tileNodeId('agent', 'lead')]), [master, lead])).toEqual([]);
-    expect(masterRails(onBoard, [lead])).toEqual([]);
+    expect(masterRails(new Set([tileNodeId('agent', 'lead')]), [master, lead], true)).toEqual([]);
+    expect(masterRails(onBoard, [lead], true)).toEqual([]);
+  });
+
+  it('draws none of its rails while the Captain is off', () => {
+    const onBoard = new Set([tileNodeId('agent', 'm'), tileNodeId('agent', 'lead')]);
+
+    expect(masterRails(onBoard, [master, lead], false)).toEqual([]);
   });
 
   it('takes as its digest the agent note it wrote last', () => {

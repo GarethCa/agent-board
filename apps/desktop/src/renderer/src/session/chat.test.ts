@@ -24,6 +24,13 @@ describe('chat items from transcript entries', () => {
     ]);
   });
 
+  test("a skill's message keeps how much of it is the skill's name, and any other has none", () => {
+    expect(chatItems([{ kind: 'user', text: '/tidy-branch since main', skill: 12 }, { kind: 'user', text: 'Fix it' }])).toEqual([
+      { kind: 'user', key: 'user-0', text: '/tidy-branch since main', skill: 12 },
+      { kind: 'user', key: 'user-1', text: 'Fix it' },
+    ]);
+  });
+
   test("a subagent's messages sit with the calls around them; a result for no call is dropped", () => {
     const items = chatItems([
       call('s', 'spawn_agent', { task_name: 'ping' }),

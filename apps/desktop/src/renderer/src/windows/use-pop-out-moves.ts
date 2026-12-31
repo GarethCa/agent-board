@@ -14,7 +14,7 @@ import { useLiveAgents } from '../session/use-live-board';
  */
 export function usePopOutMoves(onProblem: (problem: string | undefined) => void): void {
   useDragsFromOtherWindows();
-  useAgentWorktrees();
+  useKeepAgentWorktrees();
 
   useEffect(() => {
     tabMover.set((move: TabMove) => {
@@ -41,7 +41,7 @@ export function usePopOutMoves(onProblem: (problem: string | undefined) => void)
  * Keeps `agentWorktrees` in this window, from the agents it hears of: the board's renderer keeps its own, and this
  * one's says whose worktree a shell moved in runs in.
  */
-function useAgentWorktrees(): void {
+function useKeepAgentWorktrees(): void {
   const { agents } = useLiveAgents();
   useEffect(() => agentWorktrees.set((agents ?? []).map(({ name, worktree }) => ({ name, worktree }))), [agents]);
 }

@@ -520,6 +520,20 @@ describe("Codex's usage reading", () => {
     expect(events).toHaveLength(1);
   });
 
+  it('counts new readings after the clock is set back, and still none older than the last of them', () => {
+    const { usage, tick } = setup();
+    usage.recordCodex(codex(8));
+    tick(-24 * 3_600_000);
+    const back = T0 - 24 * 3_600_000;
+    usage.recordCodex(codex(20, back - 1000));
+    expect(usage.reading().harnesses).toMatchObject([{ readAt: new Date(back - 1000).toISOString(), windows: [{ usedPercent: 20 }] }]);
+    usage.recordCodex(codex(3, back - 60_000));
+    expect(usage.reading().harnesses).toMatchObject([{ windows: [{ usedPercent: 20 }] }]);
+    tick(60_000);
+    usage.recordCodex(codex(21, back + 60_000));
+    expect(usage.reading().harnesses).toMatchObject([{ readAt: new Date(back + 60_000).toISOString(), windows: [{ usedPercent: 21 }] }]);
+  });
+
   it('tells clients as each harness goes stale', async () => {
     vi.useFakeTimers({ now: T0 });
     try {

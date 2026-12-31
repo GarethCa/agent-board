@@ -1,11 +1,16 @@
+import { Maximize2 } from 'lucide-react';
 import { useEffect, useRef, useState, type CSSProperties, type DragEvent, type ReactNode } from 'react';
 import { surfaceKey, type Placement, type Surface, type WindowPane } from '@agent-board/daemon/window-layout';
 import { keyText } from '../keys/registry';
+import { Button } from '../ui';
 import type { NewTabChoice } from './new-tab-menu';
 import { splitSurfaces, sideOf } from './open-beside';
+import type { ChatTheme } from './chat-theme';
+import { SidesContext } from './side-entries';
 import { ReopenContext } from './reopen-entry';
 import { boxStyle, dropZoneAt, percent, type Divider, type DropZone, type Rect } from './pane-geometry';
-import { dividerStops, nextStop, snapRatio, type SplitSides } from './split-room';
+import type { SessionView } from './session-view';
+import { dividerStops, evenRatio, nextStop, snapRatio, type SplitSides } from './split-room';
 import { chosenFontSize, DEFAULT_FONT_SIZE } from './terminal-size';
 import { dropTaken, tabDrag, useTabDrag } from './shell-moves';
 import { TabStrip, type StripTab, type TabAdds } from './TabStrip';
@@ -32,6 +37,10 @@ interface WindowPanesProps {
   inlineStrip: boolean;
   /** What ends a pane's own strip (only a split's panes have one), if anything: the Terminal / Chat switch, in the agent's pane. */
   trailingOf?(pane: PaneView): ReactNode;
+  /** In an agent's screen, the view its agents show: each half of a pane then says what a drop would leave in it. */
+  dropView?: SessionView | undefined;
+  /** The theme of the chat a pane shows, for its strip to match; undefined over a terminal or a page, which has the window's dark one. */
+  chatThemeOf?(pane: PaneView): ChatTheme | undefined;
 }
 
 /**
@@ -40,7 +49,7 @@ interface WindowPanesProps {
  * terminal; those not showing stay attached behind the one that is. A tab dragged over a pane shows where it would
  * land: in its strip from the middle, or in a new pane at an edge.
  */
-export function WindowPanes({ panes, stripTab, renderSurface, here, panelId, inlineStrip, trailingOf }: WindowPanesProps) {
+export function WindowPanes({ panes, stripTab, renderSurface, here, panelId, inlineStrip, trailingOf, dropView, chatThemeOf }: WindowPanesProps) {
   const container = useRef<HTMLDivElement>(null);
   /** A side-by-side divider's sides, to snap it to, and step it through, 120 columns for a terminal beside a page. */
   const sidesAt = (divider: Divider): SplitSides | undefined => {
@@ -52,23 +61,17 @@ export function WindowPanes({ panes, stripTab, renderSurface, here, panelId, inl
   const { dividers } = useDividerDrag(container, panes.layout, paneId, panes.resize, {
     snap: (divider, ratio) => {
       const sides = sidesAt(divider);
-      return sides === undefined ? ratio : snapRatio(ratio, sides);
+      const snapped = sides === undefined ? ratio : snapRatio(ratio, sides);
+      if (panes.bigger === undefined || snapped !== ratio) return snapped;
+      const box = container.current?.getBoundingClientRect();
+      const length = divider.direction === 'horizontal' ? (box?.width ?? 0) * divider.region.width : (box?.height ?? 0) * divider.region.height;
+      return length === 0 ? ratio : evenRatio(ratio, length);
     },
     onStep: (divider) => {
       const sides = sidesAt(divider);
       if (sides !== undefined) void panes.resize(divider.splitId, nextStop(divider.ratio, dividerStops(sides)));
     },
   });
-  const dragging = useTabDrag();
-  // A frame after the drag starts: covering what is dragged (a pane's header) as it starts would end the drag at once.
-  const [armed, setArmed] = useState(false);
-  useEffect(() => {
-    setArmed(false);
-    if (dragging === undefined) return;
-    const frame = requestAnimationFrame(() => setArmed(true));
-    return () => cancelAnimationFrame(frame);
-  }, [dragging]);
-  const accepting = armed && dragging !== undefined && panes.accepts(dragging);
   const several = panes.panes.length > 1;
   return (
     <div className="window-panes" ref={container} data-testid="window-panes" data-panes={panes.panes.length} data-inline-strip={inlineStrip || undefined}>
@@ -80,17 +83,19 @@ export function WindowPanes({ panes, stripTab, renderSurface, here, panelId, inl
             data-testid="window-pane"
             data-pane={pane.id}
             data-top={pane.rect.y === 0 || undefined}
-            data-focused={(several && pane.id === panes.focusedPane.id) || undefined}
+            data-chat-theme={chatThemeOf?.(pane)}
+            data-focused={(several && pane.active.key === panes.keysIn) || undefined}
+            hidden={pane.behind}
             style={boxStyle(pane.rect)}
             onMouseDownCapture={() => panes.focusPane(pane.id)}
           >
-            <PaneStrip panes={panes} pane={pane} stripTab={stripTab} here={here} panelId={panelId} focused={several && pane.id === panes.focusedPane.id} trailing={trailingOf?.(pane)} />
+            <PaneStrip panes={panes} pane={pane} stripTab={stripTab} here={here} panelId={panelId} focused={several && pane.active.key === panes.keysIn} trailing={trailingOf?.(pane)} />
           </div>
         ))}
       {panes.surfaces.map((surface) => {
         const pane = panes.panes.find((each) => each.surfaces.includes(surface));
         if (pane === undefined) return null;
-        const visible = pane.active.key === surface.key;
+        const visible = pane.active.key === surface.key && pane.behind !== true;
         return (
           <div
             key={surface.key}
@@ -104,7 +109,7 @@ export function WindowPanes({ panes, stripTab, renderSurface, here, panelId, inl
             data-tab={surface.kind === 'tab' ? surface.tab.id : surface.key}
             data-pane={pane.id}
             data-lower={pane.rect.y !== 0 || undefined}
-            data-focused={(visible && pane.id === panes.focusedPane.id) || undefined}
+            data-focused={(visible && surface.key === panes.keysIn) || undefined}
             hidden={!visible}
             style={surfaceStyle(pane.rect)}
             onMouseDownCapture={() => panes.focusPane(pane.id)}
@@ -113,8 +118,8 @@ export function WindowPanes({ panes, stripTab, renderSurface, here, panelId, inl
           </div>
         );
       })}
-      {accepting && panes.panes.map((pane) => <PaneDrop key={pane.id} panes={panes} pane={pane} />)}
-      <Dividers {...dividers} className="shell-divider window-divider" testId="window-divider" />
+      <PaneDrops panes={panes} view={dropView} />
+      {panes.bigger?.side === undefined && <Dividers {...dividers} className="shell-divider window-divider" testId="window-divider" />}
     </div>
   );
 }
@@ -139,6 +144,25 @@ export function paneAdds(panes: WindowPanesControl, pane: PaneView, here: string
   };
 }
 
+/** At the end of a side's strip, with others beside it: makes it bigger, and while it is, says how many there are to show again. */
+function BiggerButton({ panes: { bigger, panes }, pane }: { panes: WindowPanesControl; pane: string }) {
+  if (bigger === undefined || panes.length < 2) return null;
+  const on = bigger.side === pane;
+  return (
+    <Button
+      size="xs"
+      variant="ghost"
+      className="session-side-bigger"
+      icon={on ? undefined : <Maximize2 />}
+      aria-label={on ? undefined : 'Make this side bigger'}
+      tooltip={`${on ? 'Show all sides' : 'Make this side bigger'} (${keyText('window.biggerSide')})`}
+      onClick={() => bigger.toggle(pane)}
+    >
+      {on ? `Show all ${panes.length}` : undefined}
+    </Button>
+  );
+}
+
 /** One pane's strip: its tabs, + and Split acting on it. */
 export function PaneStrip({
   panes,
@@ -157,33 +181,62 @@ export function PaneStrip({
   focused: boolean;
   trailing?: ReactNode;
 }) {
+  const dragOf = (key: string) => {
+    const surface = pane.surfaces.find((each) => each.key === key);
+    return surface === undefined ? undefined : panes.dragOf(surface);
+  };
+  const sidesOf = (surface: WindowSurface | undefined) => surface && panes.sidesFor(surface.surface);
   return (
     <ReopenContext.Provider value={panes.reopen}>
-      <TabStrip
-        tabs={pane.surfaces.map(stripTab)}
-        active={pane.active.key}
-        focused={focused}
-        panelId={panelId}
-        onSelect={panes.select}
-        onClose={panes.close}
-        nameWeb={panes.nameWeb}
-        adds={paneAdds(panes, pane, here)}
-        dragOf={(key) => {
-          const surface = pane.surfaces.find((each) => each.key === key);
-          return surface === undefined ? undefined : panes.dragOf(surface);
-        }}
-        drop={{ accepts: panes.accepts, onDrop: (drag, index) => panes.drop(drag, { pane: pane.id, index }) }}
-        trailing={trailing}
-      />
+      <SidesContext.Provider value={(key) => sidesOf(pane.surfaces.find((each) => each.key === key))}>
+        <TabStrip
+          tabs={pane.surfaces.map(stripTab)}
+          active={pane.active.key}
+          focused={focused}
+          panelId={panelId}
+          onSelect={panes.select}
+          onClose={panes.close}
+          nameWeb={panes.nameWeb}
+          adds={paneAdds(panes, pane, here)}
+          dragOf={dragOf}
+          onEmptyDoubleClick={panes.bigger && (() => panes.bigger?.toggle(pane.id))}
+          drop={{ accepts: panes.accepts, onDrop: (drag, index) => panes.drop(drag, { pane: pane.id, index }) }}
+          trailing={
+            <>
+              {trailing}
+              <BiggerButton panes={panes} pane={pane.id} />
+            </>
+          }
+        />
+      </SidesContext.Provider>
     </ReopenContext.Provider>
   );
+}
+
+/** Where a tab dragged over the panes would land, each half of each: over the panes, or over a view that covers them. */
+export function PaneDrops({ panes, view }: { panes: WindowPanesControl; view: SessionView | undefined }) {
+  const dragging = useTabDrag();
+  // A frame after the drag starts: covering what is dragged (a pane's header) as it starts would end the drag at once.
+  const [armed, setArmed] = useState(false);
+  useEffect(() => {
+    setArmed(false);
+    if (dragging === undefined) return;
+    const frame = requestAnimationFrame(() => setArmed(true));
+    return () => cancelAnimationFrame(frame);
+  }, [dragging]);
+  const accepting = armed && dragging !== undefined && panes.accepts(dragging);
+  // Every side is there to drop on.
+  useEffect(() => {
+    if (accepting) panes.bigger?.showAll();
+  }, [accepting]);
+  return accepting && panes.panes.filter((pane) => pane.behind !== true).map((pane) => <PaneDrop key={pane.id} panes={panes} pane={pane} view={view} />);
 }
 
 /**
  * Over a pane's body while a tab that would land in the window is dragged: shows where it would go, its strip or a new
  * pane at the edge nearest the pointer, and lands it there.
  */
-function PaneDrop({ panes, pane }: { panes: WindowPanesControl; pane: PaneView }) {
+function PaneDrop({ panes, pane, view }: { panes: WindowPanesControl; pane: PaneView; view: SessionView | undefined }) {
   const [zone, setZone] = useState<DropZone>();
   const dragging = useTabDrag();
   useEffect(() => {
@@ -194,12 +247,18 @@ function PaneDrop({ panes, pane }: { panes: WindowPanesControl; pane: PaneView }
     return dropZoneAt({ x: (event.clientX - box.left) / box.width, y: (event.clientY - box.top) / box.height });
   };
   const placement = (at: DropZone): Placement => (at === 'center' ? { pane: pane.id } : { pane: pane.id, edge: at });
+  const asked = view === undefined || zone === undefined || dragging === undefined ? undefined : panes.dropWords(dragging, placement(zone), view);
+  const refused = asked === undefined || zone === undefined || dragging === undefined ? undefined : panes.noRoomFor(dragging, placement(zone));
+  const words = refused === undefined ? asked : undefined;
   return (
     <div
       className="window-pane-drop"
       data-testid="window-pane-drop"
       data-pane={pane.id}
-      data-zone={zone}
+      // In an agent's screen, a drop that would change nothing lights nothing.
+      data-zone={view !== undefined && asked === undefined ? undefined : zone}
+      data-words={words !== undefined || undefined}
+      data-no-room={refused !== undefined || undefined}
       style={surfaceStyle(pane.rect)}
       onDragOver={(event) => {
         if (tabDrag() === undefined) return;
@@ -218,6 +277,10 @@ function PaneDrop({ panes, pane }: { panes: WindowPanesControl; pane: PaneView }
         dropTaken();
         panes.drop(drag, placement(zoneOf(event)));
       }}
-    />
+    >
+      {refused !== undefined && <span className="window-pane-drop-dropped">{refused}</span>}
+      {words?.stays !== undefined && <span className="window-pane-drop-stays">{words.stays}</span>}
+      {words !== undefined && <span className="window-pane-drop-dropped">{words.dropped}</span>}
+    </div>
   );
 }

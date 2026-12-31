@@ -2669,6 +2669,34 @@ export interface HarnessModelList {
 /** The models offered for each harness (`harness.models`). Any other can be typed by name. */
 export type HarnessModels = Record<Harness, HarnessModelList>;
 
+/** Where an agent about to be started would work, to list the skills it would have there. */
+export interface SkillsPlace {
+  harness: Harness;
+  /** Its zone; null for one loose on the board. */
+  zoneId: string | null;
+  /** The repo picked for it, as `SpawnAgentParams` takes it; the zone's own place without. */
+  repo?: AgentRepo;
+}
+
+/** A skill or command file an agent can be sent by name, as its own file describes it: untrusted text, on one line. */
+export interface AgentSkill {
+  /** What is sent, without the sign before it: a plugin's has the plugin's name first, as `docs:tidy`. */
+  name: string;
+  description: string | null;
+  /** What to type after the name, as `[issue number]`. */
+  expects: string | null;
+  /** Whose it is: the user's own, the project's, a plugin's, or one that came with the harness or the computer. */
+  from: 'yours' | 'project' | 'plugin' | 'built-in';
+  /** The project has one of the same name, which this one hides. */
+  hidesProject?: true;
+}
+
+/** How many times a skill or command was sent from the board, to any agent. */
+export interface SkillUses {
+  name: string;
+  count: number;
+}
+
 const CLAUDE_EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh', 'max'];
 /** What a Codex model takes when Codex doesn't say. */
 export const CODEX_EFFORTS: readonly Effort[] = ['low', 'medium', 'high', 'xhigh'];
@@ -3129,7 +3157,7 @@ export interface Agent {
   name: string;
   /**
    * What it is working on: the task it was started with. For an agent started from an issue, the typed task, else the
-   * issue's description.
+   * issue's description, which follows the issue it is linked to if it is known to be an issue's.
    */
   description: string;
   /**
@@ -3290,6 +3318,11 @@ export interface Agent {
    * before its first. A manual edge out of it has something new to send once this is after its last delivery.
    */
   finishedAt: string | null;
+  /**
+   * It is `waiting` on a question or dialog that stopped it in the middle of a turn, not at its prompt: its work stays
+   * in view though its pull request merged (`stageOf`). Left out otherwise.
+   */
+  askingMidTurn?: true;
   /**
    * The tool calls, its own or its subagents', waiting for the user's permission, oldest first. While any is, the
    * agent is `needs-permission`.
@@ -4849,13 +4882,43 @@ export interface Subagent {
   id: string;
   /** The harness's `agent_type`, e.g. `Explore`. */
   type: string;
-  /** From the hooks fired inside it, and its parent's turn: `done` once it has finished. */
+  /**
+   * From the hooks fired inside it. Once it has ended (`endedAt`): `failed` when its harness said so, else `done`, which is
+   * also what one shows when nothing says how it ended.
+   */
   state: SessionState;
+  /** When it started, or was last started again: by a message, once it had ended. */
   startedAt: string;
-  /** When it finished, or ended with its parent. The daemon stops reporting it 10 s later. */
+  /**
+   * When it finished, or ended with its parent. The daemon stops reporting it 10 s later, or, once `failed`, at the user's
+   * next message to its agent.
+   */
   endedAt: string | null;
   /** Its final message, once it has finished. */
   result: string | null;
+  // What only Claude's records say of it: each absent when they don't (Codex's never do), and from an older daemon.
+  /** Its task in a few words, as the agent that started it put it: what to call it by, before its `type`. */
+  description?: string;
+  /** The call that started it, whose badge it is in the chat, and by which `agent.subagentTranscript` finds it. */
+  toolUseId?: string;
+  /** The `id` of the subagent that started it. Absent for one the agent itself started, and when it isn't known. */
+  parentId?: string;
+  /** Whether it runs in the background, so outlives the turn that started it: known once the call that started it returns. One started again by a message does. */
+  background?: boolean;
+  /** It was cut off before it finished: stopped by a call or the user, or ended with its agent. Its state is `done`. */
+  stopped?: true;
+  /** The call it is making now, from its own hooks: absent between calls, once it has ended, and when it isn't known. */
+  doing?: SubagentDoing;
+}
+
+/** A tool call a subagent is making. */
+export interface SubagentDoing {
+  /** The harness's name for the tool, e.g. `Read`. */
+  tool: string;
+  /** What on, in one plain line of at most 120 characters: a file's name, a search, a command. Text from its work, so never logged. */
+  detail?: string;
+  /** The call's id, as the subagent's transcript has it. */
+  toolUseId?: string;
 }
 
 /** A command an agent left running in the background, as long as a process of it still runs under the agent. */
@@ -4929,7 +4992,8 @@ export interface MessageSender {
 export type ChatEntry = (
   /** `from` names who a message came from (an agent, a clock, the board), which the board typed; one without it is the user's. */
   /** `press`, for a press of its review page's button, which the user made: drawn as theirs, never as a notice. */
-  | { kind: 'user'; text: string; from?: MessageSender; press?: PressMessage }
+  /** `skill`, for one that runs a skill or a command file: how much of the start of `text` its name takes, its `/` included, in UTF-16 code units (JavaScript's `length`). */
+  | { kind: 'user'; text: string; from?: MessageSender; press?: PressMessage; skill?: number }
   | { kind: 'assistant'; text: string }
   /**
    * The model thinking before it answered or called a tool. Claude keeps the text of most of it to itself, so `text` is
@@ -8153,10 +8217,15 @@ export interface DaemonMethods {
    */
   'agent.transcript': { params: SessionRef & { since?: number; generation?: number }; result: TranscriptChunk };
   /**
-   * A Claude subagent's own conversation, whole: the one the agent's call `toolUseId` started (its result's `agentId`,
-   * when known, finds it faster). `none` for Codex, whose subagents talk in the agent's own transcript.
+   * A Claude subagent's own conversation: the one the agent's call `toolUseId` started (its result's `agentId`, when
+   * known, finds it faster). The entries from `since` on, with `generation`, as `agent.transcript` has them; an older daemon
+   * takes neither, and sends its latest entries whole, in a new generation each time. `none` for Codex, whose subagents
+   * talk in the agent's own transcript.
    */
-  'agent.subagentTranscript': { params: SessionRef & { toolUseId: string; agentId?: string }; result: TranscriptChunk };
+  'agent.subagentTranscript': {
+    params: SessionRef & { toolUseId: string; agentId?: string; since?: number; generation?: number };
+    result: TranscriptChunk;
+  };
   /**
    * The last lines (20 at most) of the shell the Claude agent's call `toolUseId` left running, from the output file the
    * agent's own transcript names for it. Read when a person asks to see them, and never logged, kept, or told in an event,
@@ -8169,6 +8238,28 @@ export interface DaemonMethods {
    * with `invalidParams` for an unknown agent.
    */
   'agent.workflow': { params: SessionRef & { toolUseId: string }; result: WorkflowRun };
+  /**
+   * The skills and command files the agent can be sent, by name: a Claude agent's read from their files now, a Codex
+   * agent's as Codex lists them, where two may share a name. Fails with `invalidParams` for an unknown agent, and when
+   * Codex can't be asked.
+   */
+  'agent.skills': { params: SessionRef; result: AgentSkill[] };
+  /**
+   * The same for an agent not started yet: what it would have on `harness` in the zone, or in `repo` as its start takes
+   * it, on the account the zone's agents start on. A new scratch repo has none of its own. Fails with `invalidParams`
+   * for an unknown zone.
+   */
+  'agent.skillsAt': { params: SkillsPlace; result: AgentSkill[] };
+  /** The skills and commands sent from the board, the most used first: each one's name and a count. */
+  'agent.skillUses': { params: undefined; result: SkillUses[] };
+  /** Counts one more use of the skill or command `name`, sent from the board. Only the name is taken, never the message. */
+  'agent.skillUsed': { params: { name: string }; result: null };
+  /**
+   * The task typed for the agent, as its `description` keeps it, for a new clock's prompt. Null when it has none, or
+   * when its description is, or may be, an issue's words, or is what the board, a clock or an intake flow started it
+   * on. Fails with `invalidParams` for an unknown agent.
+   */
+  'agent.typedTask': { params: SessionRef; result: string | null };
   /**
    * Interrupts the agent's turn, as Ctrl-C in its terminal would, and resolves with it `idle` at its prompt, its
    * permission prompts released. Fails with `invalidParams` for an unknown or ended agent, or one with no turn under
@@ -8201,6 +8292,12 @@ export interface DaemonMethods {
    * `unsent` cleared, so deliveries type at it again. Fails as `agent.sendUnsent` does, but for the user typing there.
    */
   'agent.clearUnsent': { params: SessionRef; result: Agent };
+  /**
+   * Types `command`, a / and a name, at the live agent's prompt without Enter, for the user to run there, and resolves
+   * with whether it did. It types nothing onto what the prompt already holds, the user's words or an unsent message
+   * (`Agent.unsent`), nor into anything up over it. Fails with `invalidParams` for an unknown agent or what is no command.
+   */
+  'agent.typeCommand': { params: SessionRef & { command: string }; result: boolean };
   /**
    * Sends again, in order, what was sent to the agent before its session was up and never typed (`Agent.undelivered`),
    * and resolves with the agent, `undelivered` cleared, and its flag: each as a message, an ended agent started again
@@ -8296,7 +8393,8 @@ export interface DaemonMethods {
   'agent.sendAnswers': { params: SessionRef & { requestId: string }; result: null };
   /**
    * Links the agent to an issue in the tracker of a zone of its own repo (the one it sits in, if it is one), or
-   * unlinks it with null. Its branch stays as it is.
+   * unlinks it with null. Its branch stays as it is, and so does a task typed for it. An earlier issue's words become
+   * the new one's, and stay when it is unlinked. Those of an agent from before the daemon kept whose they are always stay.
    */
   'agent.link': { params: SessionRef & { issueId: string | null }; result: Agent };
   /**

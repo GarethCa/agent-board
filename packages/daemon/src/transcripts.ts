@@ -8,6 +8,14 @@ import { readShellOutput } from './shell-output.ts';
 import { createTranscriptParser, harnessName, type TranscriptParser, type TranscriptParserOptions } from './transcript-adapters.ts';
 import { readWorkflowRun } from './workflow-run.ts';
 
+/** Which of an agent's subagents a transcript is asked of. */
+export interface SubagentRef {
+  /** The call that started it. */
+  toolUseId: string;
+  /** Its own id, when known. */
+  agentId?: string;
+}
+
 /**
  * Reads agents' transcripts for the chat view as they grow. Each session's file is parsed once, from where the
  * last read stopped, and its latest entries kept, so a client polling it gets only what is new.
@@ -33,9 +41,10 @@ export interface TranscriptReader {
   /**
    * A Claude subagent's own transcript, its latest entries: `<session>/subagents/agent-<id>.jsonl` beside the session's
    * transcript, found by its `agentId` or, failing that, by the call that started it (its `.meta.json` names it).
-   * Codex's subagents talk in their parent's rollout, so there is none for Codex.
+   * Codex's subagents talk in their parent's rollout, so there is none for Codex. `since` and `generation` are as `read`'s:
+   * what was read of it is kept while it is being read, and let go once no one has for `SUBAGENT_KEEP_MS`.
    */
-  readSubagent(harness: Harness, path: string | null, toolUseId: string, agentId?: string): Promise<TranscriptChunk>;
+  readSubagent(key: string, harness: Harness, path: string | null, subagent: SubagentRef, since?: number, generation?: number): Promise<TranscriptChunk>;
   /**
    * The last lines of the shell the call `toolUseId` left running, from the file the session's transcript names for it,
    * as far back as the transcript is read. One a subagent started is in that subagent's transcript, so it is `unreadable`.
@@ -51,6 +60,8 @@ export interface TranscriptReader {
 
 /** How many sessions' transcripts are kept parsed; the least recently read goes first. */
 const MAX_CACHED = 8;
+/** How long after its last read what was read of a subagent's transcript is kept: a client showing it reads far more often. */
+export const SUBAGENT_KEEP_MS = 30_000;
 /** How many of its latest entries a session keeps. */
 export const MAX_KEPT_ENTRIES = 500;
 /** The most entries one read returns: the latest. */
@@ -98,6 +109,8 @@ export function createTranscriptReader(onChange?: (key: string) => void, log?: (
   const watchers = new Map<string, { path: string; watcher: FSWatcher }>();
   /** The changes still to be told, by session: kept apart from the watch, which a file replaced ends first. */
   const pending = new Map<string, ReturnType<typeof setTimeout>>();
+  /** The subagents' transcripts being read, by session and then by the call that started each, apart from the sessions' own. */
+  const subagentTails = new Map<string, { key: string; tail: Tail; letGo: ReturnType<typeof setTimeout> }>();
   const queue = keyedQueue();
   // Seeded from the clock (with room for a thousand tails a millisecond), so a window still open across a daemon
   // restart never mistakes a new tail for one from before.
@@ -116,6 +129,20 @@ export function createTranscriptReader(onChange?: (key: string) => void, log?: (
     skipped: false,
   });
 
+  /** Whether the file at `path` is still the one the tail read, and has only grown. */
+  const goesOn = (tail: Tail, path: string, info: { ino: number; size: number }) => tail.path === path && tail.ino === info.ino && info.size >= tail.offset;
+
+  const dropSubagent = (id: string) => {
+    clearTimeout(subagentTails.get(id)?.letGo);
+    subagentTails.delete(id);
+  };
+
+  /** Keeps what was read of a subagent's transcript until it has gone unread for a while, or too many others are read. */
+  const keepSubagent = (id: string, key: string, tail: Tail) => {
+    dropSubagent(id);
+    subagentTails.set(id, { key, tail, letGo: setTimeout(() => dropSubagent(id), SUBAGENT_KEEP_MS).unref() });
+    if (subagentTails.size > MAX_CACHED) dropSubagent(subagentTails.keys().next().value!);
+  };
 
   const unwatch = (key: string) => {
     watchers.get(key)?.watcher.close();
@@ -173,7 +200,7 @@ export function createTranscriptReader(onChange?: (key: string) => void, log?: (
       return undefined;
     }
     let tail = tails.get(key);
-    if (tail === undefined || tail.path !== path || tail.ino !== info.ino || info.size < tail.offset) tail = fresh(harness, path, info.ino);
+    if (tail === undefined || !goesOn(tail, path, info)) tail = fresh(harness, path, info.ino);
     // Most recently read last, so the first is the one to drop.
     tails.delete(key);
     tails.set(key, tail);
@@ -210,24 +237,34 @@ export function createTranscriptReader(onChange?: (key: string) => void, log?: (
       return tail === undefined || run === undefined ? { status: 'unreadable' } : readWorkflowRun(tail.path, run, goesOn);
     },
 
-    async readSubagent(harness, path, toolUseId, agentId) {
+    async readSubagent(key, harness, path, { toolUseId, agentId }, since = 0, generation) {
       if (harness !== 'claude' || path === null) return none();
+      const id = `${key}\n${toolUseId}`;
       const folder = join(dirname(path), basename(path, '.jsonl'), 'subagents');
       const byAgent = agentId !== undefined && AGENT_ID.test(agentId) ? join(folder, `agent-${agentId}.jsonl`) : undefined;
-      let file = byAgent;
-      let info = file === undefined ? undefined : await stat(file).catch(() => undefined);
-      if (info === undefined) {
-        file = await subagentFileFor(folder, toolUseId);
-        info = file === undefined ? undefined : await stat(file).catch(() => undefined);
-      }
-      if (file === undefined || info === undefined) return none();
-      const tail = fresh('claude', file, info.ino, { subagent: true });
-      await readNewLines(tail, info.size);
-      return chunkOf(tail, 0);
+      return queue(id, async () => {
+        const kept = subagentTails.get(id)?.tail;
+        // The one already found is read on, with no look through the folder.
+        let file = byAgent ?? (kept !== undefined && dirname(kept.path) === folder ? kept.path : undefined);
+        let info = file === undefined ? undefined : await stat(file).catch(() => undefined);
+        if (info === undefined) {
+          file = await subagentFileFor(folder, toolUseId);
+          info = file === undefined ? undefined : await stat(file).catch(() => undefined);
+        }
+        if (file === undefined || info === undefined) {
+          dropSubagent(id);
+          return none();
+        }
+        const tail = kept !== undefined && goesOn(kept, file, info) ? kept : fresh('claude', file, info.ino, { subagent: true });
+        keepSubagent(id, key, tail);
+        await readNewLines(tail, info.size);
+        return chunkOf(tail, generation === tail.generation ? since : 0);
+      });
     },
 
     forget(key) {
       drop(key);
+      for (const [id, each] of subagentTails) if (each.key === key) dropSubagent(id);
       logged.delete(key);
     },
 
@@ -235,6 +272,7 @@ export function createTranscriptReader(onChange?: (key: string) => void, log?: (
       for (const key of [...watchers.keys()]) unwatch(key);
       for (const timer of pending.values()) clearTimeout(timer);
       pending.clear();
+      for (const id of [...subagentTails.keys()]) dropSubagent(id);
     },
   };
 }

@@ -7,7 +7,7 @@ const MIN = 60_000;
 
 function setup(initial: Partial<StuckAgent> = {}) {
   const clock = createFakeClock(new Date('2026-06-01T12:00:00Z'));
-  let agent: StuckAgent = { sessionId: 'a', harness: 'claude', state: 'running', transcriptPath: '/t.jsonl', permissions: [], led: true, ...initial };
+  let agent: StuckAgent = { sessionId: 'a', harness: 'claude', state: 'running', transcriptPath: '/t.jsonl', permissions: [], approvalSince: null, led: true, ...initial };
   const settings: StuckWatchSettings = structuredClone(DEFAULT_STUCK_WATCH);
   let size = 100;
   let idle = false;
@@ -181,6 +181,35 @@ describe('the stuck watch: an agent working but not moving', () => {
     expect(at.raised).toEqual([expect.objectContaining({ kind: 'notMoving' })]);
   });
 
+  it('takes a hook landing late from an interrupted turn for no move of the turn since, and its call for none still open', async () => {
+    const at = setup();
+    await at.pass(10 * MIN);
+    const call = { hook_event_name: 'PreToolUse', tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: 'pnpm build' } };
+    at.watch.onHook('a', call, true);
+    at.watch.onHook('a', { ...call, tool_name: 'mcp__agent-board__ask', tool_use_id: 't2', tool_input: { timeout_minutes: 240 } }, true);
+    await at.pass(10 * MIN + STUCK_SWEEP_MS);
+    expect(at.raised).toEqual([expect.objectContaining({ kind: 'notMoving', reason: expect.stringContaining('Not moving for 20 min') })]);
+    at.watch.onHook('a', call, true);
+    expect(at.lowered).toEqual([]);
+  });
+
+  it('closes a call whose result lands late, after an interrupt', async () => {
+    const at = setup();
+    const call = { tool_name: 'Bash', tool_use_id: 't1', tool_input: { command: 'pnpm build' } };
+    at.watch.onHook('a', { ...call, hook_event_name: 'PreToolUse' });
+    at.watch.onHook('a', { ...call, hook_event_name: 'PostToolUse' }, true);
+    await at.pass(20 * MIN + STUCK_SWEEP_MS);
+    expect(at.raised).toEqual([expect.objectContaining({ reason: expect.stringContaining('has made no tool call') })]);
+  });
+
+  it('counts the hooks of a subagent that goes on past an interrupt as moving', async () => {
+    const at = setup();
+    await at.pass(19 * MIN);
+    at.watch.onHook('a', { hook_event_name: 'PostToolUse', agent_id: 'sub-1' }, true);
+    await at.pass(19 * MIN);
+    expect(at.raised).toEqual([]);
+  });
+
   it('gives a board call that does not wait no grace', async () => {
     const at = setup();
     at.watch.onHook('a', { hook_event_name: 'PreToolUse', tool_name: 'mcp__agent-board__set_status', tool_use_id: 't1', tool_input: { summary: 'x' } });
@@ -246,6 +275,36 @@ describe('the stuck watch: a permission prompt waiting', () => {
     await at.pass(16 * MIN);
     expect(at.raised[0]!.reason).toBe('a: A question to the user has waited 15 min. Answer it on its tile.');
   });
+
+  it('flags an approval asked for only in its terminal, once per ask, and lowers the flag once it is answered', async () => {
+    const at = setup({ state: 'needs-permission' });
+    at.set({ approvalSince: at.clock.now() });
+    await at.pass(14 * MIN);
+    expect(at.raised).toEqual([]);
+    await at.pass(1 * MIN + STUCK_SWEEP_MS);
+    expect(at.raised).toEqual([
+      expect.objectContaining({
+        kind: 'promptWaiting',
+        reason: 'a: A permission prompt in its terminal has waited 15 min. Only the user can answer it: you could tell them, or interrupt it.',
+      }),
+    ]);
+    // A subagent at work meanwhile neither answers it nor makes it a new ask.
+    at.watch.onHook('a', { hook_event_name: 'PreToolUse', agent_id: 'sub', tool_name: 'Read' });
+    await at.pass(10 * MIN);
+    expect(at.raised).toHaveLength(1);
+    expect(at.lowered).toEqual([]);
+
+    at.set({ state: 'running', approvalSince: null });
+    await at.pass(STUCK_SWEEP_MS);
+    expect(at.lowered).toEqual(['a']);
+  });
+
+  it('tells the user to answer an approval in its terminal, as its tile has no buttons for it', async () => {
+    const at = setup({ state: 'needs-permission', led: false });
+    at.set({ approvalSince: at.clock.now() });
+    await at.pass(16 * MIN);
+    expect(at.raised[0]!.reason).toBe('a: A permission prompt in its terminal has waited 15 min. Answer it there.');
+  });
 });
 
 describe('the stuck watch: a background run ended and not picked up', () => {
@@ -310,6 +369,21 @@ describe('the stuck watch: a background run ended and not picked up', () => {
     expect(at.raised).toEqual([expect.objectContaining({ kind: 'runEnded' })]);
     at.watch.onHook('a', { hook_event_name: 'Notification', notification_type: 'idle_prompt', message: 'Claude is waiting for your input' });
     expect(at.lowered).toEqual([]);
+  });
+
+  it('counts no hook landing late from an interrupted turn as picking it up, and one of a turn begun since as doing so', async () => {
+    const at = setup({ state: 'idle' });
+    at.watch.runEnded('a', command);
+    const late = { hook_event_name: 'PostToolUse', tool_name: 'Bash', tool_use_id: 't1' };
+    at.watch.onHook('a', late, true);
+    await at.pass(5 * MIN + STUCK_SWEEP_MS);
+    expect(at.raised).toEqual([expect.objectContaining({ kind: 'runEnded' })]);
+    at.watch.onHook('a', late, true);
+    expect(at.lowered).toEqual([]);
+    at.watch.onHook('a', { ...late, hook_event_name: 'PreToolUse', tool_use_id: 't2' });
+    expect(at.lowered).toEqual(['a']);
+    await at.pass(30 * MIN);
+    expect(at.raised).toHaveLength(1);
   });
 
   it('forgets an agent that went', async () => {

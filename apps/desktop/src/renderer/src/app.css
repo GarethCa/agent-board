@@ -1344,7 +1344,7 @@ kbd {
   }
 }
 
-/* Its phone's tab dragged out: the board clear round it, and the pop-up faint and drawn in from its sides and foot, as
+/* A tab that would be a tile dragged out: the board clear round it, and the pop-up faint and drawn in from its sides and foot, as
    on a small screen it leaves no board to let go on. It shrinks about the middle of its top, so its row stays at its height
    and a tab at either end slides inwards. */
 .agent-popup-scrim[data-gives-way] {
@@ -1355,6 +1355,11 @@ kbd {
 .agent-popup-scrim[data-gives-way] .agent-popup-frame {
   opacity: 0.55;
   scale: 0.8;
+}
+
+/* Over a side it would go to, which is lit, or has no room for it: at full strength, to read what each half says. */
+.agent-popup-scrim[data-gives-way] .agent-popup-frame:has(.window-pane-drop:is([data-words], [data-no-room])) {
+  opacity: 1;
 }
 
 /* What holds its size (usePopupSize): the board's width less its margin (no wider than the cap on a wide screen), or
@@ -1372,6 +1377,11 @@ kbd {
   transition:
     opacity var(--motion-fast) var(--ease-out),
     scale var(--motion-base) var(--ease-out);
+}
+
+/* Its size waits on its saved layout being read: unseen meanwhile, but no longer than a moment. It has the keyboard all along. */
+.agent-popup-frame[data-unsized] {
+  animation: ui-fade var(--motion-fast) var(--ease-out) var(--motion-base) backwards;
 }
 
 /* It still gives way to a dragged simulator, in one step, but a moment into the drag: a tab that jumps from under the
@@ -1840,44 +1850,7 @@ kbd {
   background: var(--ask-edge);
 }
 
-/* The pop-up split: two agents side by side under its one row, the row's own on the left, a thick rule between them and
-   a divider on it that drags. A tab dragged over a pane lights it; over the right edge of a body not split, the edge
-   it opens beside at. */
-.agent-popup-pane {
-  position: relative;
-  display: flex;
-  flex: 1 1 0;
-  min-width: 0;
-  min-height: 0;
-}
-
-.agent-popup-body[data-split] > .agent-popup-pane[data-side='left'] {
-  flex-grow: 0;
-  flex-shrink: 0;
-}
-
-.agent-popup-pane[data-side='right'] {
-  border-left: 3px solid var(--window-line);
-}
-
-.agent-popup-body[data-drop='left'] > .agent-popup-pane[data-side='left'],
-.agent-popup-body[data-drop='right'] > .agent-popup-pane[data-side='right'] {
-  outline: 3px solid var(--shell-drop-halo);
-  outline-offset: -3px;
-}
-
-.agent-popup-body[data-drop='edge']::after {
-  position: absolute;
-  z-index: var(--layer-raised);
-  inset: 0 0 0 80%;
-  background: var(--accent-soft);
-  outline: 3px solid var(--shell-drop-halo);
-  outline-offset: -3px;
-  content: '';
-  pointer-events: none;
-}
-
-/* Both its sides' tabs are on; their ⋯ shows on a hover, or while its menu is open. */
+/* Split, the tab of each agent in the body is on; their ⋯ shows on a hover, or while its menu is open. */
 .agent-popup-tabs .session-tab[data-beside] {
   border-color: var(--border);
   border-bottom-color: transparent;
@@ -3810,6 +3783,16 @@ kbd {
   overflow: hidden;
 }
 
+/* Tile footers turned off (Settings › Board › What shows): a tile that needs you keeps its own, seen or not (Classic says
+   so in data-tile-state, the glance tiles in data-status), and a failed start its Retry and Delete. A glance tile's line takes the room of one more line. */
+:root[data-no-footers] .hybrid-tile:not([data-needs-you], [data-tile-state='needs-you'], [data-status='needs-you'], [data-start='failed']) {
+  --glance-line-box: calc(var(--space-4-5) * 4);
+
+  & :is(.hybrid-tile-footer, .porthole-meta, .shelf-tile-band) {
+    display: none;
+  }
+}
+
 .hybrid-tile-footer > [data-folded] {
   display: none;
 }
@@ -5068,6 +5051,7 @@ kbd {
 
 /* The task, with the issue it starts from on top and what it runs on along the foot: one box, with one focus ring. */
 .new-agent-task {
+  position: relative;
   display: flex;
   flex: 0 1 auto;
   flex-direction: column;
@@ -5866,6 +5850,30 @@ kbd {
   font-size: var(--font-size-sm-plus);
 }
 
+/* What a split came back without. */
+.session-window-missing {
+  display: flex;
+  flex: none;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-1) var(--space-3-5);
+  border-bottom: 1px solid var(--border);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+  font-size: var(--font-size-sm-plus);
+}
+
+/* The line is light over a dark terminal, whose own button colours can't be read on it. */
+.session-window-missing .ui-button[data-variant='ghost'] {
+  background: transparent;
+  color: inherit;
+}
+
+.session-window-missing .ui-button[data-variant='ghost']:hover {
+  text-decoration: underline;
+}
+
 /*
  * Session windows (V and W): a light header and details strip, and a dark terminal column ([data-surface='window']).
  * On the board, maximised over a scrim, clear of the dock; or filling a popped-out OS window.
@@ -6482,10 +6490,24 @@ kbd {
   display: none;
 }
 .session-window-cover:focus,
+.session-side-view:focus,
 .session-tab-view:focus {
   outline: none;
 }
-.session-window-cover {
+/* It and where a dragged tab would land in the panes under it. */
+.session-window-covering {
+  --pane-strip: 0px;
+  position: relative;
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+.session-window-cover,
+.session-side-view {
+  /* Nothing in a view, a board's own controls say, is over a tab dragged across it. */
+  isolation: isolate;
   position: relative;
   display: flex;
   flex: 1;
@@ -6822,12 +6844,30 @@ kbd {
   border: 1px solid var(--window-line);
 }
 
+/* Another side is bigger, over it. */
+.window-pane[hidden] {
+  display: none;
+}
+
 .window-pane > .session-tabs {
   flex: none;
   height: var(--pane-strip);
   padding: 0 var(--space-1-5);
   border-bottom: 1px solid var(--window-line);
   background: var(--window-chrome);
+}
+
+/* Over a chat that is light, or matches the app, the strip is the chat's: its page behind the open tab, a tint behind the rest. */
+.window-pane:is([data-chat-theme='light'], [data-chat-theme='match']) > .session-tabs {
+  background: var(--window-panel);
+}
+
+.window-pane:is([data-chat-theme='light'], [data-chat-theme='match']) .session-tab:hover {
+  background: var(--hover);
+}
+
+.window-pane:is([data-chat-theme='light'], [data-chat-theme='match']) .session-tab[data-active] {
+  background: var(--window-bg);
 }
 
 /* The pane with the keyboard, of several: its strip is underlined in the focus colour. */
@@ -6882,6 +6922,65 @@ kbd {
   top: 50%;
 }
 
+/* No room for another side there: the half is striped, and says why. */
+.window-pane-drop[data-no-room]::after {
+  border-color: var(--warning);
+  background: repeating-linear-gradient(135deg, transparent 0 var(--space-2), color-mix(in srgb, var(--warning) 14%, transparent) var(--space-2) var(--space-4));
+}
+
+/* What each half will have, in the middle of it: the tab dropped in the half lit, and what stays in the other. */
+.window-pane-drop-dropped,
+.window-pane-drop-stays {
+  position: absolute;
+  z-index: 1;
+  top: 50%;
+  left: 50%;
+  max-width: 45%;
+  overflow: hidden;
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-md);
+  background: var(--panel);
+  color: var(--text);
+  font-size: var(--font-size-sm);
+  pointer-events: none;
+  text-overflow: ellipsis;
+  transform: translate(-50%, -50%);
+  white-space: nowrap;
+}
+
+.window-pane-drop-stays {
+  color: var(--text-soft);
+}
+
+/* Read whole, in a half too narrow for it on one line. */
+.window-pane-drop[data-no-room] > .window-pane-drop-dropped {
+  width: max-content;
+  background: var(--warning-soft);
+  color: var(--warning-ink);
+  text-align: center;
+  white-space: normal;
+}
+
+.window-pane-drop[data-zone='left'] > .window-pane-drop-dropped,
+.window-pane-drop[data-zone='right'] > .window-pane-drop-stays {
+  left: 25%;
+}
+
+.window-pane-drop[data-zone='right'] > .window-pane-drop-dropped,
+.window-pane-drop[data-zone='left'] > .window-pane-drop-stays {
+  left: 75%;
+}
+
+.window-pane-drop[data-zone='top'] > .window-pane-drop-dropped,
+.window-pane-drop[data-zone='bottom'] > .window-pane-drop-stays {
+  top: 25%;
+}
+
+.window-pane-drop[data-zone='bottom'] > .window-pane-drop-dropped,
+.window-pane-drop[data-zone='top'] > .window-pane-drop-stays {
+  top: 75%;
+}
+
 /* The agent alone in its tab looks as its terminal always did: no pane frame. */
 .shell-pane[data-agent]:only-child {
   border: 0;
@@ -6908,10 +7007,13 @@ kbd {
   min-height: 0;
 }
 
+/* xterm's own layers, its scrollbar's among them, stay in it: over the drop area, the scrollbar would take a tab let go
+   at the terminal's right edge. */
 .terminal-pane {
   flex: 1;
   min-width: 0;
   padding: var(--space-2) var(--space-3);
+  isolation: isolate;
 }
 
 /* The hidden canvas the WebGL renderer draws each glyph on, which it puts in the terminal's own element. Its text takes
@@ -6944,6 +7046,15 @@ kbd {
   background: var(--window-composer);
 }
 
+/* An agent's own side: what is amiss with it, its terminal or chat, and its message box under that. */
+.session-own-view {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+}
+
 /* The session window's terminal, or its chat view: one shows, the other waits behind it. */
 .session-terminal-view,
 .session-chat-view {
@@ -6968,6 +7079,16 @@ kbd {
 /* In a split pane's strip it ends the strip, after + and Split. */
 .session-tabs > .ui-segmented.session-view-switch {
   margin-left: auto;
+}
+
+/* Last in a side's strip, whole however narrow the side: the tabs scroll. */
+.ui-button.session-side-bigger {
+  flex: none;
+  margin-left: auto;
+}
+
+.session-view-switch + .ui-button.session-side-bigger {
+  margin-left: 0;
 }
 
 /* The Terminal / Chat switch at the right of the dark pane strip, in the window's own colours. */
@@ -7036,25 +7157,14 @@ kbd {
   opacity: 0.72;
 }
 
-/* A message another agent sent: its character beside a bubble tinted in its colour (the Captain's teal, or its harness's). */
+/* A message another agent sent: its character, which says who, beside a bubble tinted in the theme's colour for one. */
 .chat-agent {
-  --sender: var(--harness-claude);
-}
-
-.chat-agent {
+  --sender: var(--window-chat-agent);
   display: grid;
   grid-template-columns: auto minmax(0, 1fr);
   gap: var(--space-2);
   align-items: end;
   max-width: 100%;
-}
-
-.chat-agent[data-sender='captain'] {
-  --sender: var(--master);
-}
-
-.chat-agent[data-sender='codex'] {
-  --sender: var(--harness-codex);
 }
 
 /* A clock's run or the board's own notice: no agent's colour, the window's soft ink. */
@@ -7095,9 +7205,9 @@ kbd {
 
 .chat-agent-bubble {
   min-width: 0;
-  padding: var(--space-1-5) var(--space-2-5) var(--space-2);
+  padding: var(--space-2) var(--space-2-5);
   border: 1px solid color-mix(in srgb, var(--sender) 30%, var(--window-edge));
-  border-radius: var(--radius-lg) var(--radius-lg) var(--radius-lg) var(--radius-xs);
+  border-radius: var(--radius-chat-agent);
   background: color-mix(in srgb, var(--sender) 9%, var(--window-bg));
   color: var(--window-ink);
   font-size: var(--font-size-sm-plus);
@@ -7124,10 +7234,15 @@ kbd {
   gap: var(--space-1);
   padding: 0 var(--space-1-5);
   border-radius: var(--radius-pill);
-  background: color-mix(in srgb, var(--sender) 14%, transparent);
-  color: var(--sender);
+  /* The page's own ground and ink, read in every theme: on a tint, the sender's colour is too faint for words. */
+  background: var(--window-bg);
+  color: var(--window-ink);
   font-weight: var(--weight-semibold);
   white-space: nowrap;
+}
+
+.chat-agent-kind svg {
+  color: var(--sender);
 }
 
 .chat-agent-kind svg,
@@ -7162,7 +7277,7 @@ kbd {
 /* What the board added for the receiver: how to answer, a hand-off's head. */
 .chat-agent-aside {
   margin: 0 0 var(--space-1);
-  color: var(--window-ink-soft);
+  color: var(--window-ink);
   font-family: var(--font-mono);
   font-size: var(--font-size-xs);
   overflow-wrap: anywhere;
@@ -7179,6 +7294,23 @@ kbd {
   overflow: hidden;
   -webkit-box-orient: vertical;
   -webkit-line-clamp: var(--chat-lines);
+}
+
+/* A skill's name at the start of a message of yours, in the bubble's own ink: its tint leaves too little contrast for a colour. */
+.chat-skill {
+  margin-left: calc(-1 * var(--space-1));
+  padding: var(--space-px) var(--space-1);
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--focus) 24%, transparent);
+  font-weight: var(--weight-bold);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+}
+
+/* The fold clips what is outside its box: room for the name's tint, which starts left of the words. */
+.chat-long:has(> .chat-skill) {
+  margin-left: calc(-1 * var(--space-1));
+  padding-left: var(--space-1);
 }
 
 .chat-more {
@@ -7790,9 +7922,9 @@ kbd {
 /* The message: one line high, growing with the lines typed up to its most, then scrolling. */
 .ui-input.composer-input,
 .ui-input.composer-input:is(:hover, :focus) {
-  flex: 1;
+  box-sizing: border-box;
   align-self: stretch;
-  width: auto;
+  width: 100%;
   min-width: 0;
   height: auto;
   min-height: var(--space-7);
@@ -8802,22 +8934,6 @@ kbd {
   background: var(--listcard-zone);
 }
 
-.listcard-who-mark {
-  display: inline-block;
-  width: var(--listcard-who-mark);
-  height: var(--listcard-who-mark);
-  margin-right: var(--space-1);
-  border-radius: var(--radius-pill);
-  background: var(--text-soft);
-  vertical-align: middle;
-}
-
-.listcard-who-mark[data-you] {
-  box-sizing: border-box;
-  border: var(--listcard-who-ring) solid var(--accent);
-  background: none;
-}
-
 .listcard-rows,
 .listcard-peek-rows {
   display: grid;
@@ -8923,11 +9039,6 @@ kbd {
   overflow: hidden;
   max-width: var(--listcard-who-width);
   text-overflow: ellipsis;
-}
-
-.listcard-changed {
-  color: var(--text);
-  font-weight: var(--weight-semibold);
 }
 
 .listcard-empty {
@@ -9196,10 +9307,6 @@ kbd {
   font: inherit;
   font-size: var(--font-size-sm);
   resize: vertical;
-}
-
-.listcard-who[data-stale] {
-  color: var(--warning-ink);
 }
 
 .listcard-open svg {
@@ -9505,10 +9612,6 @@ kbd {
   white-space: nowrap;
 }
 
-.list-full-item[data-stale] .list-full-item-sub {
-  color: var(--warning-ink);
-}
-
 .list-full-none {
   padding: var(--space-4) var(--space-2);
   color: var(--muted);
@@ -9583,11 +9686,6 @@ kbd {
   margin-inline: calc(-1 * (var(--space-1-5) + var(--space-px)));
 }
 
-.list-full-name[data-mono] {
-  font-family: var(--font-mono);
-  font-size: var(--font-size-md);
-}
-
 .list-full-name:hover {
   border-color: var(--control-edge);
 }
@@ -9603,12 +9701,6 @@ kbd {
   align-items: center;
   gap: var(--space-1);
   margin-left: auto;
-}
-
-h3,
-h4) {
-  margin: var(--space-3) 0 var(--space-1);
-  font-weight: var(--weight-bold);
 }
 
 .list-full-who {
@@ -9641,11 +9733,6 @@ h4) {
   border-left: 2px solid var(--separator);
   color: var(--text-soft);
   font-size: var(--font-size-xs);
-}
-
-.list-full-timeline li[data-now] {
-  border-left-color: var(--accent);
-  color: var(--text);
 }
 
 .list-full-timeline time {

@@ -82,18 +82,17 @@ test('an orchestrator in any zone starts two workers: hovering, selecting or typ
     await expect(lead).toBeVisible();
     await window.keyboard.press('Escape');
 
-    // The View popover has no crew row now; its Tethers switch is off by default and saved, as Settings shows.
+    // The View popover has no crew row now. Everything turns the tethers on, saved, as Settings shows.
     await window.getByRole('button', { name: 'View', exact: true }).click();
     const view = window.getByRole('dialog', { name: 'View', exact: true });
     await expect(view.getByRole('group', { name: 'Crews' })).toHaveCount(0);
-    const tethers = view.getByRole('switch', { name: 'Tethers' });
-    await expect(tethers).not.toBeChecked();
-    await tethers.check();
+    await expect(view.getByRole('button', { name: 'Your mix' })).toHaveAttribute('aria-pressed', 'true');
+    await view.getByRole('button', { name: 'Everything' }).click();
     await expect.poll(() => window.evaluate(() => globalThis.window.agentBoard.view.get('tethers'))).toBe(true);
     await window.keyboard.press('Escape');
     await expect(view).toBeHidden();
-    const settings = await openSettings(window, 'board.connections');
-    await expect(settingsSection(settings, 'Connections').getByRole('switch', { name: 'Show tethers' })).toBeChecked();
+    const settings = await openSettings(window, 'board.shows');
+    await expect(settingsSection(settings, 'What shows').getByRole('switch', { name: 'Tethers' })).toBeChecked();
     await settings.close();
 
     await lead.dblclick();

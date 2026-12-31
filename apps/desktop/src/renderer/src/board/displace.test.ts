@@ -1286,17 +1286,17 @@ describe('displaced, growing a zone only by what does not fit', () => {
   it('grows a zone only by the overflow, in the one direction that needs it', () => {
     const shells = [shell('a', 'z', at(first.x, first.y)), shell('b', 'z', at(first.x + step.x, first.y))];
     const expanded = expandTile([], s('a'));
-    const nodes = withTiles([zone('z', 0, 0, 1000, 1200)], [], shells, [], new Map(), expanded);
+    const room = { width: first.x + EXPANDED_SIZE.width + ZONE_PADDING, height: first.y + EXPANDED_SIZE.height + TILE_GAP + ZONE_PADDING };
+    const nodes = withTiles([zone('z', 0, 0, room.width, 1200)], [], shells, [], new Map(), expanded);
     const shown = displaced(nodes, expanded);
     // The tall zone has room for b under the expanded tile, so it doesn't grow right.
-    expect(sizeOf(shown)).toEqual({ width: 1000, height: 1200, grown: undefined });
+    expect(sizeOf(shown)).toEqual({ width: room.width, height: 1200, grown: undefined });
     expectHeld(shown, ['a', 'b']);
 
     const short = displaced(withTiles([zone('z', 0, 0, 1000, 300)], [], shells, [], new Map(), expanded), expanded);
     const grown = sizeOf(short);
     // Grown to hold the expanded tile; then b, pushed right past its edge, would make it taller under the expanded
     // tile, so it stays right of it and the zone grows only that way.
-    const room = { width: first.x + EXPANDED_SIZE.width + ZONE_PADDING, height: first.y + EXPANDED_SIZE.height + TILE_GAP + ZONE_PADDING };
     expect(grown).toMatchObject({ width: room.width + step.x, height: room.height });
     expectHeld(short, ['a', 'b']);
   });

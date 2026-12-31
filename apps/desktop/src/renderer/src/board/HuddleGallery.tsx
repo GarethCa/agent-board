@@ -373,7 +373,7 @@ const PHONE_TAB = { id: 'simulator:pro', label: 'iPhone 17 Pro', icon: <Smartpho
 /**
  * A huddle's simulator as a tab of its pop-up: alone, filling it; split beside the chat with the keyboard in its pane;
  * split and in use, taking taps and typing; alone, view only; and on the board, its tab dimmed, with its device on and off. The message box is
- * under both panes, as in the app. Then its huddle's Porthole and Shelf tiles while it is on the board, with an issue and a pull request to fold before its icon.
+ * the chat's, under it in its own side, so the simulator alone has none, as in the app. Then its huddle's Porthole and Shelf tiles while it is on the board, with an issue and a pull request to fold before its icon.
  */
 export function HuddleSimulatorGallery() {
   const popUp = (testId: string, view: SimulatorScreenView | 'away' | 'away-off', split: boolean) => (
@@ -395,8 +395,11 @@ export function HuddleSimulatorGallery() {
       <div className="gallery-simulator-window" data-surface="window">
         <div className="gallery-simulator-panes">
           {split && (
-            <div className="session-chat-view gallery-simulator-chat" data-chat-theme="match">
-              Its chat
+            <div className="session-own-view">
+              <div className="session-chat-view gallery-simulator-chat" data-chat-theme="match">
+                Its chat
+              </div>
+              <Composer agent={ROW.chat} chatTheme="match" onShowTerminal={undefined} />
             </div>
           )}
           {typeof view === 'string' ? (
@@ -405,7 +408,6 @@ export function HuddleSimulatorGallery() {
             <SimulatorPane label={PHONE_TAB.label} driver="Builder" split={split} focused={split} onSplit={nothing} onUnsplit={nothing} onPutOnBoard={nothing} view={view} />
           )}
         </div>
-        <Composer agent={ROW.chat} chatTheme="match" acrossPanes={split} />
       </div>
     </div>
   );

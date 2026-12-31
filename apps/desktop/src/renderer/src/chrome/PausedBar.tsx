@@ -36,7 +36,7 @@ export function PausedBar({ board, agents, onResume, clocks: given }: PausedBarP
   }, [board.id, board.pausedAt, given]);
 
   return (
-    <div className="paused-bar" role="status" data-testid="paused-bar">
+    <div className="paused-bar board-control" role="status" data-testid="paused-bar">
       <Pause className="paused-bar-icon" aria-hidden />
       <span className="paused-bar-text">{pausedBarText(restingOn(agents, board.id), given ?? counted)}</span>
       <Button

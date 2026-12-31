@@ -70,6 +70,8 @@ export function createWhiteboardStore(api: Pick<WhiteboardsApi, 'list' | 'read' 
     writing.set(id, setTimeout(() => unmark(id) && tell(), WRITING_MS));
   };
 
+  let read = false;
+
   const start = () => {
     // Heard since the list was last asked for: applied again on top of it. Undefined when none is on its way.
     let early: OneEvent[] | undefined;
@@ -83,6 +85,7 @@ export function createWhiteboardStore(api: Pick<WhiteboardsApi, 'list' | 'read' 
         (answer) => {
           if (stopped || early !== heard) return;
           early = undefined;
+          read = true;
           set(new Map(answer.map((each) => [each.id, each])));
           heard.forEach(apply);
           tell();
@@ -124,6 +127,8 @@ export function createWhiteboardStore(api: Pick<WhiteboardsApi, 'list' | 'read' 
     },
     /** Every whiteboard there is; the same map until one changes. */
     all: () => all,
+    /** Whether the list has been read: until then, one it doesn't have may only not have come in. */
+    read: (): boolean => read,
     /** The whiteboards that are tabs of the huddle of chat `sessionId`, oldest first; the same list until one changes. */
     ofHuddle: (sessionId: string): readonly Whiteboard[] => huddles.get(sessionId) ?? NONE,
     /** Whether an agent is writing on it now. */

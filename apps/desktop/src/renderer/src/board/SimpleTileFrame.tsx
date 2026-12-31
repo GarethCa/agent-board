@@ -5,7 +5,7 @@ import type { HumanStatus, ImplementerFacts } from '@agent-board/daemon/human-st
 import { lookShown, type CharacterLook } from '@agent-board/daemon/character';
 import { Button, Chip, EditableName, HoverCard, Spinner, usePendingAction } from '../ui';
 import { useNeedsYouShows } from '../needs-you-setting';
-import { dropKey, dropOver as dropOverValue } from '../session/shell-moves';
+import { dropKey, useDropOver } from '../session/shell-moves';
 import type { CalmAction, CalmFace } from './calm-tile';
 import { TileRobot } from './CommandFigure';
 import { HandoffsContext } from './flow-edges';
@@ -24,6 +24,7 @@ import { useJobDropOver } from './items/queue-board';
 import { useBoardCommands } from './commands';
 import { useAgentTileMenu } from './agent-tile-menu';
 import { useNowForSince, useNowToward } from '../inbox/use-now';
+import { usePart } from './board-parts';
 import { calmTimes, QUIET_TILE, tileProgress, type TileTimes } from './tile-shows';
 import { ReviewerMark } from './ReviewerMark';
 import { poseOfStatus } from './tile-pose';
@@ -129,10 +130,11 @@ export function SimpleTileFrame<F extends SimpleFace>({
   children(parts: SimpleTileParts<F>): ReactNode;
 }) {
   const shows = useNeedsYouShows();
+  const captain = usePart('captain');
   const tileActions = useContext(TileActionsContext);
   const { expand, rename, sendUnsent, clearUnsent, typeFirstPrompt, trustFolder, resendUndelivered, clearUndelivered } = tileActions;
   const clickOpens = useContext(ClickOpensContext);
-  const dropOver = dropOverValue.use();
+  const dropOver = useDropOver();
   const jobDrop = useJobDropOver() === agent.sessionId;
   const handoffs = useContext(HandoffsContext);
   const { renaming, clicks } = useTileRename(id, agent.name, (name) => rename({ kind: 'agent', sessionId: agent.sessionId }, name), selected);
@@ -322,7 +324,7 @@ export function SimpleTileFrame<F extends SimpleFace>({
         data-handoff={sending ? 'sending' : handoffs.receiving.has(agent.sessionId) ? 'receiving' : undefined}
         data-reviewer={agent.reviewOf !== null || undefined}
         data-orchestrator={crew !== undefined || undefined}
-        data-master={agent.master || undefined}
+        data-master={(agent.master && captain) || undefined}
         title={card !== undefined ? undefined : agentTileTip(clickOpens)}
         onDoubleClick={huddle.onDoubleClick}
       >

@@ -3,7 +3,7 @@ import { launch, minimiseWindow, sessionWindow, SHELL_ENV, windowKey } from './a
 import { openSettings } from './settings-helpers.ts';
 import { newShell, removeDataDir, tempDataDir, test } from './launch.ts';
 
-// Settings › Board › Opening tiles › Dock: Show everything (the default), Only what I pin, or Off. Whatever the dock leaves out is
+// Settings › Board › What shows › Dock: Show everything (the default), Only what I pin, or Off. Whatever the dock leaves out is
 // still found in ⌘K's Windows group.
 
 const dockItems = (page: Page) => page.getByTestId('dock-item');
@@ -172,7 +172,7 @@ test('the pick is in Settings, applies live, and is remembered', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, SHELL_ENV);
   try {
-    const settings = await openSettings(window, 'board.opening');
+    const settings = await openSettings(window, 'board.shows');
     const dock = settings.getByRole('group', { name: 'Dock' });
     await expect(dock.getByRole('button', { name: 'All' })).toHaveAttribute('aria-pressed', 'true');
     await dock.getByRole('button', { name: 'Pinned only' }).click();

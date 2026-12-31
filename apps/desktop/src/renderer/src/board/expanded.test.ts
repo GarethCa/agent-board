@@ -346,6 +346,6 @@ describe('a tile narrow enough to open its shelves on the rail', () => {
     expect(isNarrowTile(640)).toBe(true);
     expect(isNarrowTile(800)).toBe(true);
     expect(isNarrowTile(801)).toBe(false);
-    expect(isNarrowTile(960)).toBe(false);
+    expect(isNarrowTile(EXPANDED_SIZE.width)).toBe(false);
   });
 });

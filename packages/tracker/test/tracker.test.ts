@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { issueBranchName, issuePrompt, type TrackerIssue } from '../src/index.ts';
+import { issueBranchName, type TrackerIssue } from '../src/index.ts';
 import { createFakeTracker, FAKE_ISSUES, FAKE_TRACKER_USER } from '../src/testing.ts';
 import { trackerContract } from './contract.ts';
 
@@ -33,17 +33,6 @@ describe('issueBranchName', () => {
 
   it('makes a git-safe prefix of IDs such as #34', () => {
     expect(issueBranchName(issue('#34', 'Fix login'), 'gh')).toBe('gh-34-fix-login');
-  });
-});
-
-describe('issuePrompt', () => {
-  it('starts with the ID and title, links the issue and carries its description', () => {
-    const prompt = issuePrompt({ ...issue('ACME-12', 'Spawn agents'), description: 'Use node-pty.\n\n- [ ] tests' });
-    expect(prompt).toBe('ACME-12: Spawn agents\nhttps://linear.app/acme/issue/ACME-12\n\nUse node-pty.\n\n- [ ] tests');
-  });
-
-  it('leaves out an empty description', () => {
-    expect(issuePrompt(issue('ACME-1', 'Spec'))).toBe('ACME-1: Spec\nhttps://linear.app/acme/issue/ACME-1');
   });
 });
 

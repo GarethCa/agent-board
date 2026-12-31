@@ -20,10 +20,36 @@
   height: var(--island-height);
 }
 
+/*
+ * The controls away (⌘., board/controls-away.ts): the board's own controls, marked `board-control`, fade out. They
+ * are only hidden, so their keys and menu items go on working. The top-right island isn't marked: its Needs-you count
+ * and eye stay. Nor is what leads out of a view (the bars of a huddle, a saved crew and the sample board, the foot of a
+ * flow board). An agent's pop-up over the board keeps its own.
+ */
+:where(.board-control) {
+  transition:
+    opacity var(--motion-fast) var(--ease-out),
+    visibility var(--motion-fast);
+}
+
+:root[data-controls-away] .board-control:not([data-testid='agent-popup'] *) {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
+}
+
+/* With no one waiting the eye is alone there, and quieter till it is pointed at. */
+.needs-you[data-quiet]:not(:hover, :focus-within) {
+  opacity: 0.75;
+}
+
 /* Clear of the traffic lights' safe zone, which is 0 unless they float over the board. */
 .island-top-left {
   left: var(--island-start);
-  transition: left var(--motion-base) var(--ease-out);
+  transition:
+    left var(--motion-base) var(--ease-out),
+    opacity var(--motion-fast) var(--ease-out),
+    visibility var(--motion-fast);
 }
 
 .island-top-centre {
@@ -1793,7 +1819,8 @@
   gap: var(--space-1-25);
 }
 
-/* The zoom bar's View popover: one labelled segmented row per view setting, over a one-line footnote. */
+/* The zoom bar's View popover: the levels as
+   small pictures, the user's own mix as a quiet row under them, the connections, and the way to Settings. */
 .view-popover {
   display: grid;
   gap: var(--space-3);
@@ -1814,12 +1841,68 @@
   font-weight: var(--weight-semibold);
 }
 
-.view-foot {
-  margin: 0;
-  padding-top: var(--space-2);
-  border-top: var(--space-px) solid var(--separator);
+.view-levels {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-2);
+}
+
+.view-level {
+  display: grid;
+  gap: var(--space-1-25);
+  padding: var(--space-1-25);
+  border: var(--space-px) solid var(--separator);
+  border-radius: var(--radius-md);
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-semibold);
+  text-align: center;
+  cursor: pointer;
+}
+
+.view-level:hover {
+  background: var(--hover);
+}
+
+.view-level[aria-pressed='true'] {
+  border-color: var(--accent-ink);
+  color: var(--accent-ink);
+}
+
+/* The board in small: each bar is an island where it sits. */
+.view-level-picture {
+  position: relative;
+  display: block;
+  height: var(--size-view-level-picture);
+  border-radius: var(--radius-sm);
+  background: var(--sunken);
+}
+
+.view-level-picture > span {
+  position: absolute;
+  top: var(--bar-top);
+  left: var(--bar-left);
+  width: var(--bar-width);
+  height: var(--space-1-5);
+  border-radius: var(--radius-pill);
+  background: var(--muted);
+}
+
+.view-mix {
+  grid-column: 1 / -1;
   color: var(--muted);
-  font-size: var(--font-size-xs);
+}
+
+.view-more {
+  justify-content: space-between;
+}
+
+/* Settings › Board › What shows: a part's switch over what turning it off leaves. */
+.what-shows-part {
+  display: grid;
+  gap: var(--space-1);
 }
 
 /* The View button is an eye with a caret, wider than a square tool, to say it opens a popover. */

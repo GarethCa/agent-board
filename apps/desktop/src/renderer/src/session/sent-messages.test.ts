@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Agent, ChatEntry } from '@agent-board/daemon/protocol';
 import type { Transcript } from './chat';
 import { createSentMessages, sentLabel, settle, type SentMessage } from './sent-messages';
@@ -134,6 +134,14 @@ describe('which sent messages the transcript has yet to show', () => {
     expect(waiting([compact], transcript([user('/compact')]))).toEqual([compact]);
   });
 
+  test('a skill is matched to its copy, also when typed without the prefix its plugin gives it', () => {
+    const copy = (text: string, skill: number): ChatEntry => ({ kind: 'user', text, skill });
+    expect(waiting([sent('/tidy-branch  since\nmain')], transcript([copy('/tidy-branch since main', 12)]))).toEqual([]);
+    expect(waiting([sent('/check the page')], transcript([copy('/kit:check the page', 10)]))).toEqual([]);
+    const other = sent('/check the page');
+    expect(waiting([other], transcript([copy('/kit:check another page', 10), user('/kit:check the page')]))).toEqual([other]);
+  });
+
   test('one not placed in the transcript the chat has now (sent before its first read, or read afresh since) waits', () => {
     expect(waiting([sent('yes', undefined)], transcript([user('yes')]))).toEqual([]);
     const unplaced = sent('yes', null);
@@ -255,6 +263,55 @@ describe('sending from the message box', () => {
     send.mockRejectedValueOnce(new Error('Ada has ended'));
     await messages.send('s', '/model', [], false);
     expect(messages.get('s')).toEqual([expect.objectContaining({ text: '/model', status: 'failed', command: true })]);
+  });
+
+  test('a skill stays once delivered, until the transcript shows it', async () => {
+    const messages = createSentMessages(() => Promise.resolve({ queued: false }));
+    messages.read('s', { generation: 1, end: 0 });
+    await messages.send('s', '/tidy-branch since main', [], false);
+    await messages.send('s', 'and /this is no command', [], false);
+    expect(messages.get('s').map((message) => message.status)).toEqual(['sent', 'sent']);
+    messages.confirm('s', settle(messages.get('s'), transcript([{ kind: 'user', text: '/tidy-branch since main', skill: 12 }])).confirmed);
+    expect(messages.get('s').map((message) => message.text)).toEqual(['and /this is no command']);
+  });
+
+  describe('a command delivered with no copy yet', () => {
+    const delivered = async () => {
+      const messages = createSentMessages(() => Promise.resolve({ queued: false }));
+      messages.read('s', { generation: 1, end: 0 });
+      await messages.send('s', '/unknown-here', [], false);
+      await messages.send('s', 'and /this is no command', [], false);
+      return { messages, texts: () => messages.get('s').map((message) => message.text) };
+    };
+    const both = ['/unknown-here', 'and /this is no command'];
+    beforeEach(() => void vi.useFakeTimers());
+    afterEach(() => void vi.useRealTimers());
+
+    test('goes once the agent has been idle for 10 seconds, and no message with it', async () => {
+      const { messages, texts } = await delivered();
+      messages.dropUnseen('s', messages.get('s'), false);
+      vi.advanceTimersByTime(9_999);
+      expect(texts()).toEqual(both);
+      vi.advanceTimersByTime(1);
+      expect(texts()).toEqual(['and /this is no command']);
+    });
+
+    test('stays while the agent is at work', async () => {
+      const { messages, texts } = await delivered();
+      messages.dropUnseen('s', messages.get('s'), true);
+      vi.advanceTimersByTime(60_000);
+      expect(texts()).toEqual(both);
+    });
+
+    test('stays when a turn starts within the 10 seconds', async () => {
+      const { messages, texts } = await delivered();
+      const stop = messages.dropUnseen('s', messages.get('s'), false);
+      vi.advanceTimersByTime(5_000);
+      stop();
+      messages.dropUnseen('s', messages.get('s'), true);
+      vi.advanceTimersByTime(60_000);
+      expect(texts()).toEqual(both);
+    });
   });
 
   test('a message that starts with a path is a message, not a command', () => {

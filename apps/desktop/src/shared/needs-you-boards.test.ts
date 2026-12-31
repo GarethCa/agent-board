@@ -66,6 +66,10 @@ describe('needs you across boards', () => {
     expect(Object.fromEntries(counts.byBoard)).toEqual({ here: 2, website: 1, recipes: 2, triage: 0 });
   });
 
+  it("counts what the Captain asks for as any agent's", () => {
+    expect(needsYouAcrossBoards(boards, [agent('captain', 'here', { master: true })], 'explicit', 'here').here).toBe(1);
+  });
+
   it('puts an agent in a zone on its zone’s board, and one on no board on the board shown', () => {
     const zones = [{ id: 'zone-w', boardId: 'website' }] as Zone[];
     const placed = [agent('in-zone', 'here', { zoneId: 'zone-w' }), agent('loose', null)];

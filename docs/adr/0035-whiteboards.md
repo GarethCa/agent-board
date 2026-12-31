@@ -205,7 +205,7 @@ holds no agents, shells or zones.
 - The app must know the new board item kind; one that doesn't shows the object as a plain card. The app draws it as a
   frame with a live picture of the sheet, which opens in a pop-up with the same sheet as the tab. The picture is drawn
   only while the frame is on the screen and close enough to make out, so many on a board cost little, and it says who
-  drew what only with View › Show marks on. A blank one offers ways to start it, on the frame and on the sheet: a
+  drew what only with View › Show › Whiteboard Marks on. A blank one offers ways to start it, on the frame and on the sheet: a
   Mermaid or Markdown card, or a message to an agent already running on that board, sent as the user's own words.
 
 ## Considered and rejected

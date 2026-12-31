@@ -13,20 +13,27 @@ export interface SessionTarget {
   id: string;
 }
 
+/** What a half of an agent's own session shows, while its chat and its terminal are in two sides. */
+export type OwnView = 'chat' | 'terminal';
+
 /**
- * What a tab shows. `own` is the window's own session (an agent's, or a shell tile's own panes), `shell` one of its
- * shell tabs (a row of `shells` it owns), `session` another agent or shell tile, shown here and still its own, `pr`
- * a GitHub pull request (`repo` is its `owner/repo`), read from GitHub by the daemon, and `web` a web page, kept
+ * What a tab shows. `own` is the window's own session (an agent's, or a shell tile's own panes), `own-view` the other
+ * half of an agent's own session while its chat and terminal are in two sides (`own` then shows the view this one
+ * doesn't), `shell` one of its shell tabs (a row of `shells` it owns), `session` another agent or shell
+ * tile, shown here and still its own, `pr` a GitHub pull request (`repo` is its `owner/repo`), read from GitHub by the daemon, and `web` a web page, kept
  * by the URL it was last at (`isWebTabUrl`; empty for a new tab nothing has been typed in yet) and named by an `id` of its own, so it stays one tab as its page changes; a `private` one keeps nothing past its page (no shared session), and
  * `name` is what the user called the tab, in place of its page's.
  * `gate` is an agent's merge gate: its latest run's steps and logs, named by the agent's session. `plan`
  * is an agent's plans: their versions, the one picked rendered, and the decision on the latest. `doc` is one of
  * an agent's hand-off docs, by its absolute `path`, read through that agent. `document` is a document an agent showed
  * (`board.showDoc`), named by its id, with its agent's session. `todo` is an agent's own to-do list, named by the agent's
- * session. `simulator` is an Xcode simulator's live screen, by its device's `udid`.
+ * session. `simulator` is an Xcode simulator's live screen, by its device's `udid`. `board`, `activity` and `whiteboard`
+ * are views an agent's screen has in its row, put in a side of it: its huddle's board, its orchestrator's activity, and
+ * a whiteboard its huddle keeps, by its id.
  */
 export type Surface =
   | { kind: 'own' }
+  | { kind: 'own-view'; view: OwnView }
   | { kind: 'shell'; shellId: string }
   | { kind: 'session'; target: SessionTarget }
   | { kind: 'pr'; repo: string; number: number }
@@ -40,7 +47,10 @@ export type Surface =
   | { kind: 'review'; sessionId: string }
   /** The review page an agent wrote of one pull request: its Review tab, beside the pull request's own. */
   | { kind: 'review-page'; sessionId: string; repo: string; number: number }
-  | { kind: 'simulator'; udid: string };
+  | { kind: 'simulator'; udid: string }
+  | { kind: 'board' }
+  | { kind: 'activity' }
+  | { kind: 'whiteboard'; id: string };
 
 /** A pull request's surface. */
 export type PullRequestSurface = Extract<Surface, { kind: 'pr' }>;
@@ -72,20 +82,27 @@ export type ReviewPageSurface = Extract<Surface, { kind: 'review-page' }>;
 /** An Xcode simulator's surface. */
 export type SimulatorSurface = Extract<Surface, { kind: 'simulator' }>;
 
-/**
- * Whether the surface is only a place in a window, which moves between windows by itself and is all a tab window holds:
- * not a window's own session, nor a shell tab, which its owner holds.
- */
-export const isLooseSurface = (surface: Surface): surface is Exclude<Surface, { kind: 'own' | 'shell' }> => surface.kind !== 'own' && surface.kind !== 'shell';
+/** The kinds that belong to one window: its own session, a shell tab, which its owner holds, and an agent's screen's own views. */
+const HELD_KINDS = ['own', 'own-view', 'shell', 'board', 'activity', 'whiteboard'] as const satisfies readonly Surface['kind'][];
+
+type HeldSurface = Extract<Surface, { kind: (typeof HELD_KINDS)[number] }>;
+
+/** Whether the surface is only a place in a window, which moves between windows by itself and is all a tab window holds. */
+export const isLooseSurface = (surface: Surface): surface is Exclude<Surface, HeldSurface> => !(HELD_KINDS as readonly string[]).includes(surface.kind);
 
 /** The key of the window's own surface: an agent's session, or a shell tile's own panes. */
 export const OWN_SURFACE = 'own';
+
+/** The key of the other half of an agent's own session: a layout has one at most. */
+export const OWN_VIEW_SURFACE = 'own-view';
 
 /** Names a surface uniquely within a window. */
 export function surfaceKey(surface: Surface): string {
   switch (surface.kind) {
     case 'own':
       return OWN_SURFACE;
+    case 'own-view':
+      return OWN_VIEW_SURFACE;
     case 'shell':
       return `shell:${surface.shellId}`;
     case 'session':
@@ -111,6 +128,11 @@ export function surfaceKey(surface: Surface): string {
       return `review-page:${surface.sessionId}:${pullRequestKey(surface)}`;
     case 'simulator':
       return `simulator:${surface.udid}`;
+    case 'board':
+    case 'activity':
+      return surface.kind;
+    case 'whiteboard':
+      return `whiteboard:${surface.id}`;
   }
 }
 
@@ -338,7 +360,9 @@ function parsePullRequest({ repo, number }: Record<string, unknown>): PullReques
 export function parseSurface(raw: unknown): Surface | undefined {
   if (typeof raw !== 'object' || raw === null) return undefined;
   const fields = raw as Record<string, unknown>;
-  if (fields.kind === 'own') return { kind: 'own' };
+  if (fields.kind === 'own' || fields.kind === 'board' || fields.kind === 'activity') return { kind: fields.kind };
+  if (fields.kind === 'whiteboard') return typeof fields.id === 'string' && fields.id !== '' ? { kind: 'whiteboard', id: fields.id } : undefined;
+  if (fields.kind === 'own-view') return fields.view === 'chat' || fields.view === 'terminal' ? { kind: 'own-view', view: fields.view } : undefined;
   if (fields.kind === 'shell' && typeof fields.shellId === 'string') return { kind: 'shell', shellId: fields.shellId };
   if (fields.kind === 'pr') {
     const pr = parsePullRequest(fields);

@@ -6,6 +6,7 @@ import { WakeButton } from '../board/WakeButton';
 import { paneLabel } from '../board/rename';
 import { TileActionsContext } from '../board/tile';
 import { EditableName, RenameButton, useRenaming } from '../ui';
+import { paneAmiss, statusText } from './pane-status';
 import { boxStyle, bySession } from './pane-geometry';
 import { Dividers, useDividerDrag } from './use-divider-drag';
 import { TerminalPane, type PaneStatus } from './TerminalPane';
@@ -23,6 +24,8 @@ interface ShellPanesProps {
   autoFocus?: boolean;
   /** Whether these panes are showing: a tab in the background has none with the keyboard. True by default. */
   active?: boolean;
+  /** Whether there is another side to press (`saidAtFoot`): each pane then says itself what the window's row says of one alone. */
+  split?: boolean;
   /**
    * The agent's own pane, in an agent's own tab: what it shows (its terminal or chat) and what its header
    * calls it, in place of a shell pane.
@@ -40,7 +43,7 @@ interface ShellPanesProps {
  * never re-mounts the others' terminals. A dragged divider moves alone, as a guide line; the panes take their new
  * sizes once it is let go, so their shells are resized once, not on every pointer move.
  */
-export function ShellPanes({ shell, focused, onFocus, onStatus, onResize, autoFocus = true, active = true, agentPane, dragFrom }: ShellPanesProps) {
+export function ShellPanes({ shell, focused, onFocus, onStatus, onResize, autoFocus = true, active = true, split = false, agentPane, dragFrom }: ShellPanesProps) {
   const container = useRef<HTMLDivElement>(null);
   const { geometry: live, dividers } = useDividerDrag(container, shell.layout, bySession, onResize);
 
@@ -72,7 +75,7 @@ export function ShellPanes({ shell, focused, onFocus, onStatus, onResize, autoFo
             agentPane.content
           ) : shell.stoppedPanes.includes(sessionId) ? (
             // Keyed apart from the live pane, so a resumed pane attaches to its new shell afresh.
-            <StoppedPane key="stopped" shellId={shell.id} sessionId={sessionId} focused={active && sessionId === focused} autoFocus={autoFocus} onStatus={onStatus} />
+            <StoppedPane key="stopped" shellId={shell.id} sessionId={sessionId} focused={active && sessionId === focused} autoFocus={autoFocus} split={split} onStatus={onStatus} />
           ) : (
             <Pane
               key="pane"
@@ -81,6 +84,7 @@ export function ShellPanes({ shell, focused, onFocus, onStatus, onResize, autoFo
               ended={shell.endedPanes.includes(sessionId)}
               focused={active && sessionId === focused}
               autoFocus={autoFocus}
+              split={split}
               onStatus={onStatus}
             />
           )}
@@ -130,6 +134,7 @@ interface PaneProps {
   sessionId: string;
   focused: boolean;
   autoFocus: boolean;
+  split: boolean;
   onStatus: ShellPanesProps['onStatus'];
 }
 
@@ -153,13 +158,22 @@ const WakePane = ({ verb, testId, shellId, sessionId, onProblem, onWoken }: Wake
  * A pane whose shell ended because the daemon went away (a restart): its last output, as the daemon saved it, and a
  * button that starts a new shell where the old one was.
  */
-function StoppedPane({ shellId, sessionId, focused, autoFocus, onStatus }: PaneProps) {
+function StoppedPane({ shellId, sessionId, focused, autoFocus, split, onStatus }: PaneProps) {
   const [problem, setProblem] = useState<string>();
+  const [status, setStatus] = useState<PaneStatus>({ state: 'attaching' });
   return (
     <>
-      <TerminalPane sessionId={sessionId} focused={focused} autoFocus={autoFocus} onStatus={(next) => onStatus(sessionId, next)} />
+      <TerminalPane
+        sessionId={sessionId}
+        focused={focused}
+        autoFocus={autoFocus}
+        onStatus={(next) => {
+          setStatus(next);
+          onStatus(sessionId, next);
+        }}
+      />
       <div className="shell-pane-banner shell-pane-stopped" role="status" data-testid="shell-pane-stopped">
-        {problem ?? 'Stopped by a restart'}
+        {problem ?? (split && status.state !== 'exited' && paneAmiss(status) ? statusText(status, undefined) : 'Stopped by a restart')}
         <WakePane verb="resume" testId="resume" shellId={shellId} sessionId={sessionId} onProblem={setProblem} />
       </div>
     </>
@@ -170,7 +184,7 @@ function StoppedPane({ shellId, sessionId, focused, autoFocus, onStatus }: PaneP
  * One pane. A pane that had already ended when it appeared (its shell exited before a daemon restart) has nothing to
  * attach to; one that ends in front of the user keeps its terminal, and says so. Either can restart its shell.
  */
-function Pane({ shellId, sessionId, ended, focused, autoFocus, onStatus }: PaneProps & { ended: boolean }) {
+function Pane({ shellId, sessionId, ended, focused, autoFocus, split, onStatus }: PaneProps & { ended: boolean }) {
   const [endedAtStart, setEndedAtStart] = useState(ended);
   const [status, setStatus] = useState<PaneStatus>({ state: 'attaching' });
   /** How many times its shell was restarted here: its terminal attaches afresh each time. */
@@ -214,10 +228,10 @@ function Pane({ shellId, sessionId, ended, focused, autoFocus, onStatus }: PaneP
           onStatus(sessionId, next);
         }}
       />
-      {status.state === 'exited' && (
+      {(status.state === 'exited' || (split && paneAmiss(status))) && (
         <div className="shell-pane-banner shell-pane-stopped" role="status">
-          {problem ?? `exited${status.ended?.exitCode == null ? '' : ` (${status.ended.exitCode})`}`}
-          {restart}
+          {problem ?? statusText(status, undefined)}
+          {status.state === 'exited' && restart}
         </div>
       )}
     </>

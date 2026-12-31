@@ -1,8 +1,9 @@
-import { createContext, useContext, useRef, type MouseEvent, type ReactNode } from 'react';
+import { createContext, useContext, useRef, type DragEvent, type MouseEvent, type ReactNode } from 'react';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { Columns2, FileCheck, GitPullRequest, MessageSquare, Plus, SquareTerminal, UnfoldHorizontal } from 'lucide-react';
 import type { PaneRow } from '../../session/SessionBody';
 import { useSessionView, type SessionView } from '../../session/session-view';
+import { endDrag, startDrag, type TabDrag } from '../../session/shell-moves';
 import { NewTabMenu, NewTabTooltip, NOTHING_TO_ADD } from '../../session/NewTabMenu';
 import { SplitMenu } from '../../session/split-menu';
 import { AgentStatus, IssueChip, WindowHead } from '../../session/WindowHead';
@@ -10,7 +11,6 @@ import { IconButton, Segmented, type SegmentedOption } from '../../ui';
 import { whiteboardOfTab, type PopUpView } from '../agent-popup';
 import { setPopupFill, usePopupFill } from '../popup-fill';
 import { POPUP_CAP } from '../popup-size';
-import type { PopupSplit } from '../popup-split';
 import type { BesideChoice } from '../menu-model';
 import type { AgentViewTile } from './AgentView';
 import type { WhiteboardAdds } from '../../whiteboard/whiteboards';
@@ -37,9 +37,27 @@ export interface SwitchReview {
  * next time it opens. Dimmed while a view or a shell tab is on, which it doesn't change.
  * While the agent shown has a review page it has Review and PR too, the page's tab and its pull request's. `nonePressed`
  * leaves every button up: the panes of a split body show nothing it can name. `leave` brings the agent's own tab forward,
- * for a click on Chat or Terminal from its review page or pull request, or with no button pressed.
+ * for a click on Chat or Terminal from its review page or pull request, or with no button pressed. Chat and Terminal drag
+ * to an edge of its panes as `dragOf` says, for a side of their own; with the two in two sides (`halved`), each has a tab
+ * there, and the switch has neither.
  */
-export function PopupViewSwitch({ viewKey, agentOn, review, nonePressed = false, leave }: { viewKey: string; agentOn: boolean; nonePressed?: boolean; review?: SwitchReview | undefined; leave(): void }) {
+export function PopupViewSwitch({
+  viewKey,
+  agentOn,
+  review,
+  nonePressed = false,
+  halved = false,
+  dragOf,
+  leave,
+}: {
+  viewKey: string;
+  agentOn: boolean;
+  nonePressed?: boolean;
+  review?: SwitchReview | undefined;
+  halved?: boolean;
+  dragOf?: ((view: SessionView) => TabDrag) | undefined;
+  leave(): void;
+}) {
   const [view, pick] = useSessionView(viewKey);
   const at = useRef<HTMLSpanElement>(null);
   const applies = agentOn || review?.on !== undefined;
@@ -52,11 +70,18 @@ export function PopupViewSwitch({ viewKey, agentOn, review, nonePressed = false,
     // Picked here, back from the chat: the terminal, shown on the next frame, takes the keyboard it lost hidden.
     if (next === 'terminal' && (view === 'chat' || hidden)) requestAnimationFrame(() => focusShownTerminal(at.current));
   };
+  const views = SWITCH_VIEWS.map((option) => {
+    const drag = dragOf?.(option.id);
+    return drag === undefined ? option : { ...option, drag: { start: (event: DragEvent) => startDrag(event, drag, option.label), end: (event: DragEvent) => endDrag(event, drag) } };
+  });
+  const options = [...(halved ? [] : views), ...(review === undefined ? [] : REVIEW)];
   return (
     <span ref={at} className="agent-popup-switch-group">
-      <span className="agent-popup-switch" data-testid="agent-popup-switch" data-dimmed={!applies || undefined} data-review={review !== undefined || undefined} title={applies ? 'Every agent in this pop-up' : 'Applies when an agent tab is on'}>
-        <Segmented<SessionView | 'review' | 'pr'> aria-label="View of every agent in this pop-up" value={nonePressed ? undefined : (review?.on ?? view)} onChange={onPick} options={review === undefined ? SWITCH_VIEWS : [...SWITCH_VIEWS, ...REVIEW]} />
-      </span>
+      {options.length > 0 && (
+        <span className="agent-popup-switch" data-testid="agent-popup-switch" data-dimmed={!applies || undefined} data-review={review !== undefined || undefined} title={applies ? 'Every agent in this pop-up' : 'Applies when an agent tab is on'}>
+          <Segmented<SessionView | 'review' | 'pr'> aria-label="View of every agent in this pop-up" value={nonePressed ? undefined : (review?.on ?? view)} onChange={onPick} options={options} />
+        </span>
+      )}
       <FillButton />
     </span>
   );
@@ -64,7 +89,7 @@ export function PopupViewSwitch({ viewKey, agentOn, review, nonePressed = false,
 
 /**
  * Gives the keyboard to a terminal shown in the view around the header `from` is in: an agent's before a shell's, whose
- * pane may come first, and of two the first, the left one of a split.
+ * pane may come first, and of several the first.
  */
 export function focusShownTerminal(from: Element | null): void {
   const view = from?.closest('.session-window-head')?.parentElement;
@@ -102,8 +127,8 @@ function FillButton() {
  * The header's split button: pressed while split, ending it; else a session window's split menu, a new shell or
  * another agent beside the one shown, or nothing where there is neither. An expanded tile (`inTile`) has no new shell beside.
  */
-export function SplitButton({ split, paneRow, inTile, beside, onEnd }: { split: PopupSplit | undefined; paneRow: Pick<PaneRow, 'adds' | 'split'> | undefined; inTile: boolean; beside: readonly BesideChoice[]; onEnd(): void }) {
-  if (split !== undefined)
+export function SplitButton({ split, paneRow, inTile, beside, onEnd }: { split: boolean; paneRow: Pick<PaneRow, 'adds' | 'split'> | undefined; inTile: boolean; beside: readonly BesideChoice[]; onEnd(): void }) {
+  if (split)
     return <IconButton className="agent-popup-split" data-testid="agent-popup-split" icon={<Columns2 />} size="sm" aria-label="End the split" aria-pressed tooltip="End the split, back to one agent" onClick={onEnd} />;
   const newShell = !inTile && paneRow?.adds().shell !== undefined ? paneRow.split : undefined;
   return (

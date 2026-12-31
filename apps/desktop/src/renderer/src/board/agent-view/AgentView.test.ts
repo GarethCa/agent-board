@@ -23,7 +23,7 @@ const draw = (helpers: readonly ReturnType<typeof galleryAgent>[] | undefined, g
         nodeId: 'agent:a1',
         onClose: () => {},
         root: createRef<HTMLElement>(),
-        splitting: { split: undefined, onSplit: () => {}, agents: [] },
+        splitting: { agents: [] },
         frame: {
           closer: createElement('button', { type: 'button' }, 'Collapse'),
           menuEnd: [],

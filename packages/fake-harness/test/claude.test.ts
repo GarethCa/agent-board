@@ -494,6 +494,19 @@ describe('fake claude', () => {
     expect(recorder.events.find((event) => event.hook_event_name === 'Notification')).toMatchObject({ notification_type: 'permission_prompt' });
   });
 
+  it('computer-use: asks to use the computer with agent_needs_input and no PermissionRequest, and reads y/n from stdin', async () => {
+    const result = await runFake('claude', { scenario: 'computer-use', args: ['-p', '--settings', settings(), 'check the window'], input: ['y'] });
+
+    expect(result.stdout).toContain('Looked at the screen.');
+    expect(recorder.events.map((event) => event.hook_event_name)).toEqual([
+      'SessionStart', 'UserPromptSubmit', 'PreToolUse', 'Notification', 'PostToolUse', 'Stop', 'SessionEnd',
+    ]);
+    expect(recorder.events.find((event) => event.hook_event_name === 'Notification')).toMatchObject({
+      notification_type: 'agent_needs_input',
+      message: 'Claude wants to use your computer',
+    });
+  });
+
   it('subagent: spawns a subagent through the Agent tool with SubagentStart/SubagentStop and its own transcript', async () => {
     const result = await runFake('claude', { scenario: 'subagent', args: ['-p', '--settings', settings(), 'map the code'] });
 

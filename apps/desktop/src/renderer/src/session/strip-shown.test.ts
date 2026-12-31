@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { OWN_SURFACE } from '@agent-board/daemon/window-layout';
-import { ownPaneShown, stripPane, stripShown } from './strip-shown';
+import { ownPaneShown, saidAtFoot, stripPane, stripShown } from './strip-shown';
 
 describe('stripShown', () => {
   it('always draws the row of a single-pane window, with the pane state', () => {
@@ -11,8 +11,12 @@ describe('stripShown', () => {
     expect(stripShown(true, false, false, { state }, false)).toEqual({ row: false, paneStatus: false });
   });
 
-  it.each(['exited', 'detached', 'unavailable'] as const)('keeps the row, with the pane state, for a %s pane in a split', (state) => {
-    expect(stripShown(true, false, false, { state }, false)).toEqual({ row: true, paneStatus: true });
+  it.each(['detached', 'unavailable'] as const)("keeps the row, with its state, for a split window's own agent that is %s", (state) => {
+    expect(stripShown(true, false, false, { state }, true)).toEqual({ row: true, paneStatus: true });
+  });
+
+  it('keeps the row for a shell that ended under a row of tabs of its own', () => {
+    expect(stripShown(false, false, false, { state: 'exited' }, false, true)).toEqual({ row: true, paneStatus: true });
   });
 
   it("draws no row for the window's own agent that exited, but keeps it if that agent's pane lost the daemon", () => {
@@ -29,6 +33,22 @@ describe('stripShown', () => {
     expect(stripShown(false, false, false, { state: 'attached' }, true, true)).toEqual({ row: false, paneStatus: false });
     expect(stripShown(false, false, false, { state: 'detached' }, true, true)).toEqual({ row: true, paneStatus: true });
     expect(stripShown(false, true, false, { state: 'attached' }, true, true)).toEqual({ row: true, paneStatus: false });
+  });
+});
+
+describe('saidAtFoot', () => {
+  const alone = { type: 'pane', sessionId: 'a' } as const;
+  const two = { type: 'split', id: 's', direction: 'horizontal', ratio: 0.5, first: alone, second: { type: 'pane', sessionId: 'b' } } as const;
+
+  it("is so for a side of a split window, and for a shell split in two under a row of tabs", () => {
+    expect(saidAtFoot(true, false, alone)).toBe(true);
+    expect(saidAtFoot(false, true, two)).toBe(true);
+  });
+
+  it("leaves it to the row for a shell alone, a tab with no shell, and one split in two in a window with its own strip", () => {
+    expect(saidAtFoot(false, true, alone)).toBe(false);
+    expect(saidAtFoot(false, true, undefined)).toBe(false);
+    expect(saidAtFoot(false, false, two)).toBe(false);
   });
 });
 

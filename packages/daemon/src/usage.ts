@@ -85,7 +85,10 @@ export interface UsageHost {
   heard(sessionId: string, event: string): void;
   /** Drops what is remembered of a session that has ended. */
   forget(sessionId: string): void;
-  /** Takes the usage a Codex agent's rollout last said, unless a newer one is kept: another agent's. */
+  /**
+   * Takes the usage a Codex agent's rollout last said, unless a newer one is kept: another agent's. Its time is never still
+   * to come: `readCodexRollout` passes over what was written before the clock was set back.
+   */
   recordCodex(taken: UsageTaken): void;
   reading(): UsageReading;
   /** An agent came or went: clients are told if that changes whose readings show. */
@@ -270,7 +273,8 @@ export function createUsageHost(options: UsageHostOptions): UsageHost {
     },
     recordCodex(reading) {
       const was = taken('codex');
-      if (was === undefined || reading.readAt > was.readAt) keep('codex', reading.windows.map((window) => ({ ...window, readAt: reading.readAt })));
+      // A kept time still to come is from before the clock was set back: what is read now is newer.
+      if (was === undefined || was.readAt > now() || reading.readAt > was.readAt) keep('codex', reading.windows.map((window) => ({ ...window, readAt: reading.readAt })));
     },
     reading,
     agentsChanged() {

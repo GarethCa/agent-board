@@ -5,6 +5,7 @@
 import { useCallback, useEffect, useSyncExternalStore } from 'react';
 import { TILE_DELETE_UNDO_MS, type PlanDecision } from '@agent-board/daemon/protocol';
 import { markUnsavedEdit } from '../plan/unsaved-edits';
+import { dropMessageBox } from '../session/message-box';
 
 export interface Draft {
   text: string;
@@ -103,6 +104,7 @@ function ownDocs(sessionId: string, docs: readonly { id: string }[]): void {
 
 function dropDraftsOf(sessionId: string): void {
   for (const { of } of [...drafts.values()]) if (of.sessionId === sessionId) setDraft(of, undefined);
+  dropMessageBox(sessionId);
 }
 
 function subscribe(listener: () => void): () => void {

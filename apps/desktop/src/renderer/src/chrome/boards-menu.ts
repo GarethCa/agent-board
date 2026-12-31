@@ -1,5 +1,5 @@
 import { MAX_BOARD_ICON, type Board, type UpdateBoardParams } from '@agent-board/daemon/protocol';
-import { chordPressed, type KeyPress } from '../keys/registry';
+import { digitPressed, type KeyPress } from '../keys/registry';
 
 /** The boards in the user's order, as the board menu lists them and ⌘1–9 count them. */
 export function boardsInOrder(boards: readonly Board[]): Board[] {
@@ -31,10 +31,8 @@ export function movedOrder(ids: readonly string[], dragged: string, target: stri
 
 /** The board ⌘1–9 (Ctrl elsewhere) presses, the nth in the user's order; undefined for any other press or past the last. */
 export function boardDigit(boards: readonly Board[], event: KeyPress, isMac?: boolean): Board | undefined {
-  for (let digit = 1; digit <= 9; digit += 1) {
-    if (chordPressed({ mod: 'command', code: `Digit${digit}` }, event, isMac)) return boardsInOrder(boards)[digit - 1];
-  }
-  return undefined;
+  const digit = digitPressed('command', event, { isMac });
+  return digit === undefined ? undefined : boardsInOrder(boards)[digit - 1];
 }
 
 /**

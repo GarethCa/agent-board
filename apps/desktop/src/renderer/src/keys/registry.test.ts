@@ -35,7 +35,7 @@ describe('the key registry', () => {
     }
   });
 
-  it('marks only the cheat sheet, boards, master, full screen, document editing, find, reading rail, arrow-swapping, zone clean-up, board-arranging, pop-up tab row, whiteboard, simulator and way-out keys new so far: the rest were in the app before it', () => {
+  it('marks only the cheat sheet, boards, master, full screen, document editing, find, interface size, reading rail, arrow-swapping, zone clean-up, board-arranging, pop-up tab row, whiteboard, simulator and way-out keys new so far: the rest were in the app before it', () => {
     expect(KEYS.filter((entry) => entry.status === 'new').map((entry) => entry.id)).toEqual([
       'tile.full',
       'tile.phoneHome',
@@ -47,7 +47,9 @@ describe('the key registry', () => {
       'move.cheatSheet',
       'move.master',
       'move.cheatSheetAnywhere',
+      'move.hideControls',
       'move.parkThought',
+      'move.interfaceSize',
       'make.whiteboard',
       'edit.swapDirection',
       'edit.cleanUpZone',
@@ -113,6 +115,8 @@ describe('the key registry', () => {
     expect([keyText('window.runGate', true), keyText('window.runGate', false)]).toEqual(['⌘⇧G', 'Ctrl+Shift+G']);
     expect([keyText('move.master', true), keyText('move.master', false)]).toEqual(['⌘⇧M', 'Ctrl+Shift+M']);
     expect([keyText('window.paneFocus', true), keyText('window.paneFocus', false)]).toEqual(['⌘⌥←↑→↓', 'Ctrl+Shift+Alt+←↑→↓']);
+    expect([keyText('window.moveTab', true), keyText('window.moveTab', false)]).toEqual(['⌃⌘←↑→↓', 'Shift+Alt+←↑→↓']);
+    expect([keyText('window.biggerSide', true), keyText('window.biggerSide', false)]).toEqual(['⌘⇧↵', 'Ctrl+Shift+↵']);
     expect(keysText('edit.redo', true)).toEqual(['⌘⇧Z', '⌘Y']);
     expect([keyText('make.note'), keyText('move.connections'), keyText('edit.resetRotation'), keyText('tile.open')]).toEqual(['N', '⇧E', '⇧R', '↵']);
   });
@@ -173,6 +177,7 @@ describe('pressing a key', () => {
       ['⌘+', '⌘-', '⌘0'],
       ['Ctrl+Shift++', 'Ctrl+Shift+-', 'Ctrl+Shift+0'],
     ]);
+    for (const isMac of [true, false]) expect(keysText('move.interfaceSize', isMac)).toEqual(keysText('window.textSize', isMac));
   });
 
   it('never matches a key that is only written, such as a range', () => {
@@ -289,8 +294,9 @@ describe('the cheat sheet', () => {
     expect(split[0]!.rows.map((row) => [row.label, row.keys])).toEqual([
       ['Split beside', ['⌘D']],
       ['Split below', ['⌘⇧D']],
+      ['Move the tab that way or split, in an agent’s screen', ['⌃⌘←↑→↓']],
     ]);
-    expect(ids(cheatSheet('board', { extended: true, filter: '⌘⇧', isMac: true }))).toEqual(['move.allBoards', 'move.master', 'move.parkThought', 'move.closeWindow', 'make.askClaude', 'edit.redo', 'window.reopenTab', 'window.splitBelow', 'window.runGate', 'window.overview', 'window.openLinkBrowser']);
+    expect(ids(cheatSheet('board', { extended: true, filter: '⌘⇧', isMac: true }))).toEqual(['move.allBoards', 'move.master', 'move.parkThought', 'move.closeWindow', 'make.askClaude', 'edit.redo', 'window.reopenTab', 'window.splitBelow', 'window.biggerSide', 'window.runGate', 'window.overview', 'window.openLinkBrowser']);
     expect(cheatSheet('board', { extended: true, filter: 'nothing like this' })).toEqual([]);
   });
 });

@@ -4,6 +4,7 @@
 import { randomUUID } from 'node:crypto';
 import { closeSync, constants, fchmodSync, fstatSync, lstatSync, openSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, writeFileSync, type BigIntStats, type Stats } from 'node:fs';
 import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path';
+import { getSystemErrorMessage } from 'node:util';
 
 /** The real path of `path`, links resolved; `path` itself if it can't be resolved. */
 export function realPath(path: string): string {
@@ -105,19 +106,48 @@ function leadsTo(path: string, opened: BigIntStats): boolean {
 }
 
 /**
+ * What `step` of a save returns. A system error it throws names the path to the open folder, which means nothing to
+ * who reads it, so it is thrown anew as `doing` (which names the real folder or file) and the system's reason, or as
+ * `gone` says when something is missing, or as `tooLong` does when a name is. Any other error is thrown as it is.
+ */
+function inPlainWords<T>(doing: string, gone: () => string | undefined, step: () => T, tooLong?: string): T {
+  try {
+    return step();
+  } catch (error) {
+    const { code, errno } = error as NodeJS.ErrnoException;
+    if (errno === undefined) throw error;
+    throw new Error((code === 'ENOENT' ? gone() : code === 'ENAMETOOLONG' ? tooLong : undefined) ?? `${doing} failed: ${getSystemErrorMessage(errno)}`, { cause: error });
+  }
+}
+
+const folderGone = (path: string) => `the folder ${path} is gone: it was moved or deleted since the file was shown`;
+
+/** That the folder `opened` is gone from `path`, or undefined: when it is there, and when nobody can look, as in a folder closed to the daemon. */
+function whyGone(path: string, opened: BigIntStats): string | undefined {
+  try {
+    const { dev, ino } = statSync(path, { bigint: true });
+    return dev === opened.dev && ino === opened.ino ? undefined : folderGone(path);
+  } catch (error) {
+    return ['ENOENT', 'ENOTDIR'].includes((error as NodeJS.ErrnoException).code ?? '') ? folderGone(path) : undefined;
+  }
+}
+
+/**
  * What `use` makes with a path to the folder at `path`, a real path, that leads to that very folder whatever is swapped
  * meanwhile. The folder is held open until `use` returns. Throws if any part of `path` is a link, and on a disk that
- * has no such paths (exFAT, for one). `pathTo` stands in for one in tests.
+ * has no such paths (exFAT, for one). `use` is told how to say that the folder is gone, if it is: `path` is looked up
+ * again for those words alone, never to decide what is written. `pathTo` stands in for such a disk in tests.
  */
-function withFolder<T>(path: string, use: (through: string) => T, pathTo = pathOfOpen): T {
-  const folder = openLinkFree(path);
+function withFolder<T>(path: string, use: (through: string, gone: () => string | undefined) => T, pathTo = pathOfOpen): T {
+  const folder = inPlainWords(`opening the folder ${path}`, () => folderGone(path), () => openLinkFree(path));
   try {
     const opened = fstatSync(folder, { bigint: true });
     const through = pathTo(folder, opened);
+    const gone = () => whyGone(path, opened);
     if (!leadsTo(through, opened)) {
-      throw new Error("files on this disk can't be saved from here: its format doesn't let agent-board check where the file goes");
+      throw new Error(gone() ?? "files on this disk can't be saved from here: its format doesn't let agent-board check where the file goes");
     }
-    return use(through);
+    return use(through, gone);
   } finally {
     closeSync(folder);
   }
@@ -131,25 +161,33 @@ function withFolder<T>(path: string, use: (through: string) => T, pathTo = pathO
  * `withFolder`.
  */
 export function rewriteWhole(path: string, rewrite: (file: number, stat: Stats) => string, pathTo = pathOfOpen): Stats {
-  return withFolder(dirname(path), (folder) => {
+  const parent = dirname(path);
+  return withFolder(parent, (folder, gone) => {
     const target = join(folder, basename(path));
-    const { text, mode } = usePlainFile(openForReading(target, constants.O_NOFOLLOW), (file, stat) => ({ text: rewrite(file, stat), mode: stat.mode }));
+    const source = inPlainWords(`reading the file ${path}`, () => gone() ?? whyNotWritable(path), () => openForReading(target, constants.O_NOFOLLOW));
+    const { text, mode } = usePlainFile(source, (file, stat) => ({ text: rewrite(file, stat), mode: stat.mode }));
     const temporary = join(folder, `.${basename(path)}.${randomUUID()}.tmp`);
     try {
-      // Closed to others until it has the file's own mode.
-      const file = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
-      let stat: Stats;
-      try {
-        writeFileSync(file, text);
-        fchmodSync(file, mode & 0o7777);
-        stat = fstatSync(file);
-      } finally {
-        closeSync(file);
-      }
-      renameSync(temporary, target);
+      const stat = inPlainWords(`writing in the folder ${parent}`, gone, () => {
+        // Closed to others until it has the file's own mode.
+        const file = openSync(temporary, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | constants.O_NOFOLLOW, 0o600);
+        try {
+          writeFileSync(file, text);
+          fchmodSync(file, mode & 0o7777);
+          return fstatSync(file);
+        } finally {
+          closeSync(file);
+        }
+        // The temporary file's name is longer than the file's own, which may be fine.
+      }, `the file ${path} can't be saved from here: its name is too long`);
+      inPlainWords(`replacing the file ${path}`, gone, () => renameSync(temporary, target));
       return stat;
     } catch (error) {
-      rmSync(temporary, { force: true });
+      try {
+        rmSync(temporary, { force: true });
+      } catch {
+        // Why the save failed is what the user needs, not why this did.
+      }
       throw error;
     }
   }, pathTo);

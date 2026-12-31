@@ -105,7 +105,7 @@ interface FlowToolbarProps {
 
 export function FlowToolbar({ mode, onMode, adds }: FlowToolbarProps) {
   return (
-    <Island className="create-toolbar island-top-centre" data-testid="flow-board-tools" role="toolbar" aria-label="Edit flows">
+    <Island className="create-toolbar board-control island-top-centre" data-testid="flow-board-tools" role="toolbar" aria-label="Edit flows">
       <PointerTools mode={mode === 'hand' ? 'hand' : 'select'} onMode={onMode} box={false} />
       {adds !== undefined && (
         <>

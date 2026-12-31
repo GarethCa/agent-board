@@ -160,13 +160,15 @@ test('at a device pixel ratio of 2 rows coloured to the full width reach the rig
       const bottom = box.top + layout.height * zoom - 2 / scale;
       // Zoomed in, the pane can start left of the window: sample from the left of the part on screen.
       const left = Math.max(box.left, 0) + 40;
+      // Its bottom edge can lie under the board's bottom-left island: sampled past that.
+      const island = (await window.getByRole('group', { name: 'Zones' }).boundingBox())!;
       const { colours } = await pixelsOf(app, png, [
         inPng(left, box.top + rowHeight / 2),
         inPng(right, box.top + rowHeight / 2),
         inPng(left, box.top + rowHeight * 1.5),
         inPng(right, box.top + rowHeight * 1.5),
         inPng(left, box.top + rowHeight * 8),
-        inPng(left, bottom),
+        inPng(Math.max(left, island.x + island.width + 20), bottom),
         // Away from the corners, where the pane's resize handle and the board's controls lie over it.
         inPng(box.left + (layout.width * zoom) / 2, bottom),
       ]);

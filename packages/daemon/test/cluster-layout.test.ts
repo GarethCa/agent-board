@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import { CLUSTER_PADDING, clusterWidth, droppedCluster, droppedTile, gridShape, islandShape, ISLAND_LABEL_ROOM, ISLAND_OUTSET, layoutClusters, unpinned, type ClusterInput, type ClusterLayout } from '../src/cluster-layout.ts';
 import { DEFAULT_ZONE_SIZE, NO_CLUSTER_PLACES, type Agent, type ClusterPlaces } from '../src/protocol.ts';
 import { CARD_GAP } from '../src/shelf-layout.ts';
-import { agent, at, closed, crew, input } from './shelf-fixtures.ts';
+import { agent, at, closed, crew, input, pr } from './shelf-fixtures.ts';
 
 const clusters = (agents: Agent[], fields: Partial<ClusterInput> = {}) => layoutClusters({ ...input(agents, { pinned: new Set(['lead']) }), ...fields });
 const find = (layout: ClusterLayout, key: string) => layout.clusters.find((cluster) => cluster.key === key)!;
@@ -219,6 +219,26 @@ describe('layoutClusters as islands', () => {
   it('lays out the same board the same way, whatever order it is listed in', () => {
     const kept = placed({ at: { 'agent:impl-3': { x: 0, y: 0, byHand: true } } });
     expect(clusters(crew().toReversed(), { places: kept })).toEqual(clusters(crew(), { places: kept }));
+  });
+});
+
+describe('a cluster whose pull request merged', () => {
+  const merged = { finishedAt: at(3), pullRequests: [pr('merged')] };
+
+  it('stays drawn while its agent is stopped mid-turn, at a permission prompt or on a question', () => {
+    const asking = clusters([agent('a', { ...merged, state: 'needs-permission' })]);
+    expect(find(asking, 'agent:a')).toMatchObject({ stage: 'doing', needsYou: true, placed: true });
+    expect(asking.doneLine).toBeNull();
+
+    const question = clusters([agent('a', { ...merged, state: 'waiting', askingMidTurn: true })]);
+    expect(find(question, 'agent:a')).toMatchObject({ stage: 'doing', placed: true });
+    expect(question.doneLine).toBeNull();
+  });
+
+  it('folds into Done once its agent waits at its prompt, its turn over', () => {
+    const over = clusters([agent('a', { ...merged, state: 'waiting' })]);
+    expect(find(over, 'agent:a')).toMatchObject({ stage: 'done', placed: false });
+    expect(over.doneLine).toMatchObject({ count: 1 });
   });
 });
 

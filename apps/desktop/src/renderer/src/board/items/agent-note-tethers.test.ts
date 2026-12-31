@@ -47,7 +47,7 @@ describe('agentNoteTethers', () => {
     expect(agentNoteTethers(nodes).map((edge) => [edge.source, edge.target])).toEqual([['item:n1', `${AGENT_NODE_PREFIX}worker`]]);
   });
 
-  it("draws a plan's or a document's line to its agent only with View › Show Tethers on: the card names its agent on its face", () => {
+  it("draws a plan's or a document's line to its agent only with View › Show › Tethers on: the card names its agent on its face", () => {
     const shown = { agent: { sessionId: 'a1', name: 'a', harness: 'claude', role: null }, title: 'Plan' };
     const plan: BoardItem = { ...note('p1', 'a1'), kind: 'plan', data: shown };
     const doc: BoardItem = { ...note('d1', 'a1'), kind: 'document', data: shown };

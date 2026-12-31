@@ -3,11 +3,8 @@ import type { Agent, AgentState, ClockData, ClockOnlyIf, ClockResult, ClockRun, 
 import { Button, Checkbox, Dialog, ErrorText, Field, Fieldset, Hint, Input, Segmented, Select, StatusPill, Switch, Textarea, Truncate } from '../ui';
 import { useAction } from '../use-action';
 import { FreshAgentFields } from './FreshAgentFields';
-import { CLOCK_PRESETS, clockData, presetCron, type ClockPreset } from './clocks';
+import { CLOCK_PRESETS, editedClock, presetCron, type ClockEditing, type ClockPreset } from './clocks';
 import { previewCron, whenLabel } from './schedule';
-
-/** What the editor edits: a clock on the board, or a new one for an agent, made beside its tile when saved. */
-export type ClockEditing = { clockId: string; data: Record<string, unknown> } | { agent: Agent };
 
 interface ClockDialogProps {
   editing: ClockEditing;
@@ -50,9 +47,7 @@ function took(run: ClockRun): string {
  */
 export function ClockDialog({ editing, status, agents, onUpdate, onDelete, onClose }: ClockDialogProps) {
   const existing = 'clockId' in editing ? { id: editing.clockId, data: editing.data } : undefined;
-  const [clock, setClock] = useState<ClockData>(() =>
-    existing !== undefined ? clockData(existing.data) : { ...clockData({}), agent: (editing as { agent: Agent }).agent.sessionId, prompt: (editing as { agent: Agent }).agent.description },
-  );
+  const [clock, setClock] = useState<ClockData>(() => editedClock(editing));
   const setOnlyIf = existing === undefined ? '' : ((existing.data.onlyIf as ClockOnlyIf | null | undefined)?.command ?? '');
   const [onlyIf, setOnlyIfDraft] = useState(setOnlyIf);
   const { busy, error, run } = useAction();

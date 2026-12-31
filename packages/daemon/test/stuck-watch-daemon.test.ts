@@ -5,7 +5,7 @@ import { fakeHarnessEnv } from '@agent-board/fake-harness';
 import { DEFAULT_STUCK_WATCH, type Agent, type DaemonEvent, type HookEvent } from '../src/protocol.ts';
 import { CREW_FLAG_GATHER_MS } from '../src/crew-flags.ts';
 import { STUCK_SWEEP_MS } from '../src/stuck-watch.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, hooksAs, isHook, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 import { createFakeClock, type FakeClock } from './fake-clock.ts';
 
 const SIZE = { cols: 120, rows: 40 };
@@ -14,7 +14,9 @@ const MIN = 60_000;
 /** A daemon on a fake clock whose agents play the fakes' `orchestrate` scenario, each prompt of theirs. */
 async function stuckDaemon(options: { loseStopHooks?: number; backgroundPollMs?: number } = {}) {
   const clock = createFakeClock(new Date());
+  const dataDir = tempDataDir();
   const daemon = await startTestDaemon({
+    dataDir,
     worktreesDir: tempDataDir(),
     agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir(), idleNotifyMs: 200, repeat: true, loseStopHooks: options.loseStopHooks }),
     backgroundPollMs: options.backgroundPollMs ?? 200,
@@ -23,7 +25,7 @@ async function stuckDaemon(options: { loseStopHooks?: number; backgroundPollMs?:
   const client = await connectTestClient(daemon);
   const recorder = recordEvents(client);
   const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
-  return { daemon, client, recorder, zone, clock };
+  return { dataDir, daemon, client, recorder, zone, clock };
 }
 
 type Setup = Awaited<ReturnType<typeof stuckDaemon>>;
@@ -172,6 +174,39 @@ describe('the stuck watch, on a running daemon', () => {
     expect(flag).toMatchObject({ to: 'user', reason: expect.stringContaining(`A background run ended 5 min ago and it hasn't picked it up: ${gate} (ran `) });
     await setup.client.call('session.write', { sessionId: agent.sessionId, data: 'Print your board identity\r' });
     await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.flag === null);
+  }, 30_000);
+
+  it('flags a run that ended after an interrupt, though a hook of the interrupted turn landed late, until a turn takes it up', async () => {
+    const setup = await stuckDaemon({ backgroundPollMs: SLOWEST_READ_MS + 500 });
+    const { client, recorder } = setup;
+    // It ignores Ctrl-C, which the fake's terminal sends to its background commands too.
+    const gate = 'trap "" INT; for i in $(seq 1 300); do [ -e done ] && exit 0; sleep 0.1; done';
+    const { sessionId, worktree } = await client.call('agent.spawn', { zoneId: setup.zone.id, prompt: `Background, then work until interrupted: ${gate}`, ...SIZE });
+    const { payload } = await recorder.waitFor(isHook(sessionId, 'PostToolUse'));
+    await client.call('agent.interrupt', { sessionId });
+    await untilRunSeen(setup, sessionId);
+    writeFileSync(join(worktree, 'done'), '');
+    // The watch is told of its end as its record goes: at a poll, in real time, once the clock is past the time a run gets to start.
+    await vi.waitFor(async () => {
+      setup.clock.advance(1_000);
+      expect(await listed(setup, sessionId)).toMatchObject({ state: 'idle', shells: [] });
+    }, { timeout: 15_000, interval: 100 });
+
+    const post = hooksAs(setup.daemon, setup.dataDir, sessionId);
+    const late = { hook_event_name: 'PostToolUse', prompt_id: payload.prompt_id, tool_use_id: 'toolu_late', tool_input: { command: 'ls' }, tool_response: {} };
+    await post(late);
+    await pass(setup.clock, 6 * MIN);
+    const flagged = await recorder.waitForAgent(sessionId, (seen) => seen.flag !== null);
+    expect(flagged.flag?.reason).toContain("A background run ended 5 min ago and it hasn't picked it up");
+    await post(late);
+    expect((await listed(setup, sessionId)).flag?.id).toBe(flagged.flag!.id);
+
+    // A turn that takes up a command's report has no `UserPromptSubmit`, only a prompt id of its own.
+    await post({ ...late, hook_event_name: 'PreToolUse', prompt_id: 'report', tool_use_id: 'toolu_next' });
+    await post({ hook_event_name: 'Stop', prompt_id: 'report' });
+    expect((await listed(setup, sessionId)).flag).toBeNull();
+    await pass(setup.clock, 10 * MIN);
+    expect((await listed(setup, sessionId)).flag).toBeNull();
   }, 30_000);
 
   it('flags nothing for a tile put to sleep: a run that had ended is no stall, and a pause that would cut one is refused', async () => {

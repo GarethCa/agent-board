@@ -414,11 +414,11 @@ function MenuHead({ head, fit }: { head: string | undefined; fit: ReturnType<typ
 
 /**
  * A menu opened at a point on the screen, as a right-click opens one, with the keys of `Menu`. It closes on Esc, a
- * click elsewhere or a pick, calling `onClose`.
+ * click elsewhere or a pick, calling `onClose`, then `onCloseFocus` once it has let go of the focus, which it gives to nothing itself.
  *
  * Its anchor is drawn in the body: inside anything on the board, the board's zoom would place and scale the point.
  */
-export function ContextMenu({ at, entries, label, head, onClose }: { at: { x: number; y: number }; entries: MenuEntry[]; label: string; head?: string; onClose(): void }) {
+export function ContextMenu({ at, entries, label, head, onClose, onCloseFocus }: { at: { x: number; y: number }; entries: MenuEntry[]; label: string; head?: string; onClose(): void; onCloseFocus?: (() => void) | undefined }) {
   return (
     <RadixMenu.Root modal={false} open onOpenChange={(open) => !open && onClose()}>
       {createPortal(
@@ -428,18 +428,18 @@ export function ContextMenu({ at, entries, label, head, onClose }: { at: { x: nu
         document.body,
       )}
       <RadixMenu.Portal>
-        <ContextCard entries={entries} label={label} head={head} />
+        <ContextCard entries={entries} label={label} head={head} onCloseFocus={onCloseFocus} />
       </RadixMenu.Portal>
     </RadixMenu.Root>
   );
 }
 
 /** An open right-click menu's card, kept inside the window, with a head to drag it by if it has one. */
-function ContextCard({ entries, label, head }: { entries: MenuEntry[]; label: string; head: string | undefined }) {
+function ContextCard({ entries, label, head, onCloseFocus }: { entries: MenuEntry[]; label: string; head: string | undefined; onCloseFocus: (() => void) | undefined }) {
   const content = useRef<HTMLDivElement>(null);
   const fit = useFitInWindow(content);
   return (
-    <RadixMenu.Content {...contentProps} {...placementProps({ fitted: true })} sideOffset={0} align="start" side="bottom" aria-label={label} ref={content} style={fit.style} data-headed={head === undefined ? undefined : true}>
+    <RadixMenu.Content {...contentProps} {...placementProps({ fitted: true })} sideOffset={0} align="start" side="bottom" aria-label={label} onCloseAutoFocus={onCloseFocus} ref={content} style={fit.style} data-headed={head === undefined ? undefined : true}>
       <MenuHead head={head} fit={fit} />
       <Rows entries={entries} />
     </RadixMenu.Content>

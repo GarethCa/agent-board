@@ -5,8 +5,10 @@
 // to correct a bug). A `new` entry is inactive while the "Extended keyboard shortcuts" setting is off, so the app then
 // behaves as it did before; `fix` entries stay, since they correct bugs.
 // A later key is one more entry here.
+import type { SizeChange } from '../../../shared/interface-size';
 import { ROTATION_SNAP } from '../board/items/rotation';
 import { extendedShortcuts } from './extended-shortcuts';
+import { sizePress } from './size-press';
 
 /** Whether this is macOS. */
 export const isMac = navigator.platform.startsWith('Mac');
@@ -25,9 +27,10 @@ export type KeyStatus = 'today' | 'new' | 'fix';
 /**
  * How a chord's modifiers are pressed. `command`: ⌘ on macOS, Ctrl elsewhere (the board's). `window`: ⌘ on macOS,
  * Ctrl+Shift elsewhere, where Ctrl and its keys are a terminal's (a session window's). `pane`: ⌘⌥, or Ctrl+Shift+Alt.
- * `control`: Ctrl on every platform, ⌃ on macOS, as a browser's ⌃Tab. Without one, no modifier but Shift.
+ * `move`: ⌃⌘, or Shift+Alt. `control`: Ctrl on every platform, ⌃ on macOS, as a browser's ⌃Tab. Without one, no modifier
+ * but Shift.
  */
-export type Modifier = 'command' | 'window' | 'pane' | 'control';
+export type Modifier = 'command' | 'window' | 'pane' | 'move' | 'control';
 
 export interface Chord {
   mod?: Modifier;
@@ -86,7 +89,10 @@ export const KEYS = [
   { id: 'move.cheatSheet', label: 'Keyboard shortcuts', section: 'move', scope: 'board', status: 'new', keys: [{ key: '?', shift: 'any' }] },
   { id: 'move.master', label: 'Open the Captain, its message box focused; in it, shut it', section: 'move', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'window', shift: true, code: 'KeyM', text: 'M' }], otherKeys: [{ mod: 'window', code: 'KeyM', text: 'M' }] },
   { id: 'move.cheatSheetAnywhere', label: 'Keyboard shortcuts, from anywhere', section: 'move', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'window', code: 'Slash', text: '/' }] },
+  { id: 'move.hideControls', label: 'Hide everything but the board, and bring it back', section: 'move', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'window', code: 'Period', text: '.' }] },
   { id: 'move.parkThought', label: 'Park a thought: a line at the back of your queue, from anywhere', section: 'move', scope: 'terminal-safe', status: 'new', keys: [{ mod: 'window', shift: true, code: 'KeyP', text: 'P' }], otherKeys: [{ mod: 'window', code: 'KeyP', text: 'P' }] },
+  // Matched in interface-size-keys.ts. In a terminal the same keys are its text size's, below; Ctrl+Shift off macOS, as there.
+  { id: 'move.interfaceSize', label: 'Interface size: larger, smaller or back to 100%, anywhere but in a terminal', section: 'move', scope: 'window', status: 'new', keys: [{ mod: 'window', text: '+' }, { mod: 'window', text: '-' }, { mod: 'window', text: '0' }] },
   // The app menu's own, from any window, as the Overview's below.
   { id: 'move.settings', label: 'Open Settings, from any window', section: 'move', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'command', key: ',' }] },
   // macOS only, off ⌘W, which closes a tab (as in Safari); in a window with no tabs to close, ⌘W closes it too. Off
@@ -164,6 +170,9 @@ export const KEYS = [
     otherKeys: [{ mod: 'pane', code: 'KeyD', text: 'D' }],
   },
   { id: 'window.paneFocus', label: 'Focus the pane that way', section: 'window', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'pane', text: '←↑→↓' }] },
+  // Both only in an agent's screen: a shell's window, and a page in it, keep them.
+  { id: 'window.moveTab', label: 'Move the tab that way or split, in an agent’s screen', section: 'window', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'move', text: '←↑→↓' }] },
+  { id: 'window.biggerSide', label: 'Make a side bigger, in an agent’s screen', section: 'window', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'window', shift: true, key: 'Enter', text: '↵' }] },
   // Ctrl+Shift+I off macOS, as plain Ctrl+I is Tab in a terminal.
   { id: 'window.details', label: 'Show or hide the details', section: 'window', scope: 'window', status: 'fix', keys: [{ mod: 'window', code: 'KeyI', text: 'I' }] },
   { id: 'window.runGate', label: 'Run the gate', section: 'window', scope: 'terminal-safe', status: 'today', keys: [{ mod: 'window', shift: true, code: 'KeyG', text: 'G' }], otherKeys: [{ mod: 'window', code: 'KeyG', text: 'G' }] },
@@ -261,6 +270,8 @@ export function chordText(chord: Chord, isMac = mac): string {
       return isMac ? `⌘${shifted ? '⇧' : ''}${key}` : `Ctrl+Shift+${key}`;
     case 'pane':
       return isMac ? `⌘⌥${key}` : `Ctrl+Shift+Alt+${key}`;
+    case 'move':
+      return isMac ? `⌃⌘${key}` : `Shift+Alt+${key}`;
     case 'control':
       return isMac ? `⌃${shifted ? '⇧' : ''}${key}` : `Ctrl+${shifted ? 'Shift+' : ''}${key}`;
     case undefined:
@@ -298,6 +309,8 @@ export function chordPressed(chord: Chord, event: KeyPress, isMac = mac): boolea
       return event.ctrlKey && event.shiftKey && !event.metaKey;
     case 'pane':
       return event.altKey && (isMac ? event.metaKey && !event.ctrlKey && !event.shiftKey : event.ctrlKey && event.shiftKey && !event.metaKey);
+    case 'move':
+      return isMac ? event.metaKey && event.ctrlKey && !event.altKey && !event.shiftKey : event.shiftKey && event.altKey && !event.ctrlKey && !event.metaKey;
     case 'control':
       return event.ctrlKey && !event.metaKey && !event.altKey && (shift === 'any' || event.shiftKey === shift);
   }
@@ -310,10 +323,30 @@ export interface PressOptions {
 }
 
 /**
+ * What `event` does to the interface size, if it is one of its keys and they are on. Where the focus is, is the caller's
+ * to check. On macOS these go by what is typed and most others by the key's place, which can be one key: ⌘- is where ⌘/
+ * is on a German keyboard, and where ⌘6 is on a French one. It is the size key then, as its keycap says, and nothing else.
+ */
+export function interfaceSizePress(event: KeyPress, { isMac = mac, extended }: PressOptions = {}): SizeChange | undefined {
+  return isActive(binding('move.interfaceSize'), extended) ? sizePress(event, isMac) : undefined;
+}
+
+/**
  * Whether `event` presses the binding `id` on this platform: one of its chords, and the binding active. Handlers keep
  * their own guards (typing, an overlay, what has the focus); this is only which key it is.
+ * A size key is no other binding's.
  */
 export function pressed(id: KeyId, event: KeyPress, { isMac = mac, extended }: PressOptions = {}): boolean {
   const entry = binding(id);
+  if (interfaceSizePress(event, { isMac, extended }) !== undefined) return false;
   return isActive(entry, extended) && chordsOf(entry, isMac).some((chord) => chordPressed(chord, event, isMac));
+}
+
+/**
+ * The digit, 1 to 9, `event` presses with `mod` held: the nth board (`command`) or tab (`window`). By the key's place,
+ * as a French keyboard types a digit with Shift. A size key is no digit.
+ */
+export function digitPressed(mod: 'command' | 'window', event: KeyPress, { isMac = mac, extended }: PressOptions = {}): number | undefined {
+  if (interfaceSizePress(event, { isMac, extended }) !== undefined) return undefined;
+  return [1, 2, 3, 4, 5, 6, 7, 8, 9].find((digit) => chordPressed({ mod, code: `Digit${digit}` }, event, isMac));
 }

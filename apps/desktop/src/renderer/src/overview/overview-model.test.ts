@@ -43,7 +43,7 @@ const waiting = (who: string, ref: string | null, setAt = '2026-11-08T10:00:00.0
   setBy: null,
 });
 
-const threads = (agents: Agent[]) => overviewThreads(agents, { shows: 'explicit', seenAt: SEEN });
+const threads = (agents: Agent[], captain = true) => overviewThreads(agents, { shows: 'explicit', seenAt: SEEN, captain });
 const columns = (agents: Agent[], zones: Zone[], options: Partial<Parameters<typeof overviewColumns>[2]> = {}) =>
   overviewColumns(threads(agents), zones, { filter: 'all', query: '', groups: 'waiting', projects: 'board', ...options });
 const names = (list: readonly OverviewThread[]) => list.map((thread) => thread.name);
@@ -84,6 +84,14 @@ describe('the overview’s threads', () => {
     ]);
     expect(names(list)).toEqual(['impl', 'rev-asks']);
     expect(list[0]).toMatchObject({ category: 'in-review', waitingOn: { who: 'rev', ref: null } });
+  });
+
+  it('lists the Captain once it is turned off, what it needs from the user included', () => {
+    const captain = agent({ name: 'captain', state: 'idle', master: true, flag: { id: 1, reason: 'Which PR first?', at: '2026-11-12T07:00:00.000Z', to: 'user', via: null } });
+    expect(threads([captain])).toEqual([]);
+    const off = threads([captain], false);
+    expect(names(off)).toEqual(['captain']);
+    expect(off[0]!.category).toBe('needs-help');
   });
 
   it('marks a thread changed since the last look as fresh', () => {

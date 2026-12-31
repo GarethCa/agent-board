@@ -42,6 +42,8 @@ test('an agent pinned expanded: its menu row and its header', async () => {
     const expanded = window.getByTestId('expanded-tile');
     await expect(expanded).toHaveAttribute('data-pinned', 'true');
     await expect(expanded.getByRole('button', { name: 'Unpin' })).toBeVisible();
+    // Keep open doesn't move the board, and the tile runs past the window's edge: wider for this shot, to hold its whole header.
+    await window.setViewportSize({ ...VIEWPORT, width: VIEWPORT.width + 100 });
     await window.mouse.move(4, 4);
     await pinRandomText(window);
     await shootAtRest(window, expanded.locator('.expanded-tile-head'), 'pinned-expanded-header.png');

@@ -1,6 +1,7 @@
+import type { Node } from '@xyflow/react';
 import { describe, expect, it } from 'vitest';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { boardLevelFrom, keptFocus, levelOf as levelAt, MEMBER_SIZE, memberPlaces, shownLevel, huddleMembers, zoomsInto } from './huddle-board';
+import { boardLevelFrom, keptFocus, levelOf as levelAt, MEMBER_SIZE, memberPlaces, shownLevel, huddleMembers, withHuddleNodeChanges, zoomsInto } from './huddle-board';
 
 type Fields = Pick<Agent, 'sessionId' | 'huddle' | 'huddleChat'> & Partial<Pick<Agent, 'huddlePlace'>>;
 const agent = (fields: Fields) => fields as Agent;
@@ -163,5 +164,48 @@ describe('whether reaching a helper zooms into its huddle’s board', () => {
     expect(zoomsInto('chat', null, {}, 'board')).toBe(true);
     expect(zoomsInto('chat', null, { 'agent:chat': 'board' }, 'card')).toBe(true);
     expect(zoomsInto('chat', null, { 'agent:chat': 'terminal' }, 'board')).toBe(false);
+  });
+});
+
+describe('React Flow’s changes to what is on a huddle’s board', () => {
+  const note = (text: string, data: Record<string, unknown> = {}): Node => ({ id: 'item:note', position: { x: 0, y: 0 }, data: { item: { text }, ...data } });
+  const opened = (from: Node) => ({ id: from.id, type: 'replace' as const, item: { ...from, data: { ...from.data, editing: true } } });
+  const basedOn = (...nodes: Node[]) => new Map(nodes.map((node) => [node.id, node]));
+
+  it('open a note for typing, and close it', () => {
+    const drawn = note('Hi');
+    const editing = withHuddleNodeChanges([drawn], [opened(drawn)], basedOn(drawn));
+    expect(editing).toEqual([note('Hi', { editing: true })]);
+
+    const open = editing[0]!;
+    const closed = { id: open.id, type: 'replace' as const, item: { ...open, data: { ...open.data, editing: false } } };
+    expect(withHuddleNodeChanges([open], [closed], basedOn(open))).toEqual([note('Hi', { editing: false })]);
+  });
+
+  it('keep a newer text than the one the note was drawn with', () => {
+    const drawn = note('Old');
+    expect(withHuddleNodeChanges([note('New')], [opened(drawn)], basedOn(drawn))).toEqual([note('New', { editing: true })]);
+  });
+
+  it('never bring back a removed note, nor add or remove one', () => {
+    const drawn = note('Hi');
+    expect(withHuddleNodeChanges([], [opened(drawn), { type: 'add', item: drawn }], basedOn(drawn))).toEqual([]);
+    expect(withHuddleNodeChanges([drawn], [{ id: drawn.id, type: 'remove' }], new Map())).toEqual([drawn]);
+  });
+
+  it('select a member, and never replace it', () => {
+    const member: Node = { id: 'member:builder', position: { x: 0, y: 0 }, data: {} };
+    expect(withHuddleNodeChanges([member], [opened(member)], basedOn(member))).toEqual([member]);
+    expect(withHuddleNodeChanges([member], [{ id: member.id, type: 'select', selected: true }], new Map())).toEqual([{ ...member, selected: true }]);
+  });
+
+  it('leave only a card selected when it selects itself and deselects a member, taking nothing else of the member’s', () => {
+    const member: Node = { id: 'member:builder', position: { x: 0, y: 0 }, data: {}, selected: true };
+    const card = note('Queue');
+    const changes = [
+      { id: card.id, type: 'replace' as const, item: { ...card, selected: true } },
+      { id: member.id, type: 'replace' as const, item: { ...member, position: { x: 9, y: 9 }, selected: false } },
+    ];
+    expect(withHuddleNodeChanges([member, card], changes, basedOn(member, card))).toEqual([{ ...member, selected: false }, { ...card, selected: true }]);
   });
 });

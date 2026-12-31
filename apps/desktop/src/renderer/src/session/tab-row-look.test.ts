@@ -25,6 +25,16 @@ describe("the look of a row's tabs in an open agent's view", () => {
   });
 });
 
+describe("the strip over a side of an agent's split screen", () => {
+  const over = (theme: string) => `.window-pane:is([data-chat-theme='light'], [data-chat-theme='match'])${theme}`;
+
+  it('is dark over a terminal, and the chat\'s own over a light chat, its open tab on the chat\'s page', () => {
+    expect(rule('.window-pane > .session-tabs')).toContain('background: var(--window-chrome)');
+    expect(rule(over(' > .session-tabs'))).toContain('background: var(--window-panel)');
+    expect(rule(over(' .session-tab[data-active]'))).toContain('background: var(--window-bg)');
+  });
+});
+
 describe("the words of an open agent's header", () => {
   it('never shrinks its state or its count, so each is whole or folded away', () => {
     expect(rule('.agent-popup-head :is(.session-window-head-status > .ui-pill, .session-nav-count)')).toContain('flex: none');

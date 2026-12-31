@@ -9,7 +9,7 @@ export { Badge, FlowPill, Kbd, SectionLabel, Shortcut, StatusPill, Tag } from '.
 export { ContextMenu, Menu, MenuPreview, type MenuAction, type MenuEntry, type MenuHeading, type Submenu, type SwatchRow } from './Menu';
 export { AnchoredPopover, Popover, PopoverPreview, type Measured } from './Popover';
 export { ToastProvider, ToastView, useToast, useToastOnPress, type ToastOptions, type ToastTone } from './Toast';
-export { HoverCard, Tooltip, TooltipPreview, TooltipProvider } from './Tooltip';
+export { HoverCard, InfoBox, Tooltip, TooltipPreview, TooltipProvider } from './Tooltip';
 export { Island, IslandSeparator, ToolButton } from './Island';
 export { PanelRow } from './PanelRow';
 export { Section } from './Section';

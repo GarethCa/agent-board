@@ -102,6 +102,7 @@ describe('a window kept at the setting', () => {
       isFullScreen: () => window.fullScreen,
       getBounds: () => window.bounds,
       setBounds: (next: Rectangle) => (window.bounds = next),
+      getMinimumSize: () => window.minimum ?? [0, 0],
       setMinimumSize: (...size: number[]) => (window.minimum = size),
       setWindowButtonPosition: vi.fn(),
       webContents: { on, setZoomFactor: vi.fn() },
@@ -175,6 +176,28 @@ describe('a window kept at the setting', () => {
     window.fullScreen = false;
     emit('leave-full-screen');
     expect(window.bounds).toMatchObject({ width: 1240, height: 800 });
+  });
+
+  describe('moved to another display', () => {
+    const laptop = electron.workArea;
+    afterEach(() => (electron.workArea = laptop));
+
+    it('takes the least size that display has room for, both ways', () => {
+      electron.workArea = { x: 0, y: 25, width: 2560, height: 1415 };
+      const { window, drawn, pick, emit } = kept(100, small, { width: 1000, height: 600 });
+      pick(200);
+      expect(window.minimum).toEqual([2000, 1200]);
+      drawn.mockClear();
+      electron.workArea = laptop;
+      emit('move');
+      expect(window.minimum).toEqual([1440, 875]);
+      // Never made smaller by itself: it can now be.
+      expect(window.bounds).toMatchObject({ width: 2000, height: 1200 });
+      electron.workArea = { x: 0, y: 25, width: 2560, height: 1415 };
+      emit('move');
+      expect(window.minimum).toEqual([2000, 1200]);
+      expect(drawn).not.toHaveBeenCalled();
+    });
   });
 
   it('leaves the size of a window with no minimum, and stops as it closes', () => {

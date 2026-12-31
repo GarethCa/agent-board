@@ -422,8 +422,6 @@
   --listcard-zone-dot: 7px; /* the zone's colour in the scope chip */
   --listcard-zone: var(--muted); /* the dot's colour: its zone's, set on the chip */
   --listcard-who-width: 88px; /* the most a card row's corner (who wrote it, and when) takes: the fact is what the card is for */
-  --listcard-who-mark: 7px; /* the mark before who wrote a row, in a list's peek: a dot for an agent, a ring for you */
-  --listcard-who-ring: 1.5px;
   --listcard-fresh: var(--hover); /* a row an agent just changed, as it flashes */
   --listcard-peek-width: 400px;
   --listcard-peek-rows: 320px; /* the peek's list before it scrolls */
@@ -686,6 +684,7 @@
   --window-diff-hunk: #23283a; /* a hunk's header row in a PR tab's diff */
   --window-chat-subagent: #222a40; /* a message between Codex agents in the chat view */
   /* The chat's live states, drawn from the window's own colours so every theme pack keeps them apart */
+  --window-chat-agent: var(--window-code-title); /* another agent's message in the chat view: its bubble's tint, edge and icon */
   --window-think: var(--window-code-title); /* thinking, a plan, compacting */
   --window-limit: var(--window-code-type); /* a usage limit */
   --window-limit-soft: color-mix(in srgb, var(--window-limit) 14%, var(--window-bg));
@@ -813,6 +812,7 @@
   --radius-lg: 8px; /* buttons, inputs, session windows */
   --radius-xl: 10px; /* tiles, choice cards, the inbox */
   --radius-chat-you: 12px 12px 4px 12px; /* your message in the chat view, its tail to the bottom right */
+  --radius-chat-agent: 12px 12px 12px 4px; /* another agent's message, its tail to the bottom left */
   --radius-2xl: 14px; /* zones, empty states */
   --radius-pill: 999px;
   --radius-key: 5px; /* a key cap, a checkbox */
@@ -1009,8 +1009,13 @@
   --space-chat-item: 0.35em; /* between a list's items */
   --space-chat-indent: 1.45em;
   --radius-chat-you-roomy: 16px 16px 5px 16px; /* your message in the Column look */
+  --radius-chat-agent-roomy: 16px 16px 16px 5px; /* another agent's message in the Column look */
   --size-rail: 54px; /* the details collapsed to an icon rail */
   --size-composer: 42px; /* the composer's field, one line high */
+  --size-robot: 22px; /* a subagent's robot on a message box (session/SubagentRow.tsx has it too) */
+  --size-robot-ask: 13px; /* the "!" on one that needs you */
+  --robot-overlap: 6px; /* how far its feet come down over the message box's edge: what stands over the box follows from it */
+  --size-subagent-box: 300px; /* the box over a robot, its widest */
   --size-composer-max: 200px; /* the most the composer's field grows to with the lines typed, before it scrolls */
   --size-attachment: 56px; /* an image or file going with a message */
   --size-attachment-max: 250px; /* the most a file's chip runs to */
@@ -1076,6 +1081,11 @@
   --size-new-tab-side: 244px; /* a list at its side */
   --size-new-tab-list: 360px; /* how tall that list grows before it scrolls */
   --size-new-tab-fade: 34px; /* the fade at the foot of a list with more below */
+  --size-skills: 740px; /* the list of skills over a message box, its widest */
+  --size-skills-compact: 330px; /* the same over a huddle's small box */
+  --size-skills-list: 318px; /* how tall its rows grow before they scroll */
+  --size-skills-list-folded: 170px; /* the same with what one is under them */
+  --size-skills-list-task: 150px; /* the same in the New agent card's task */
   --size-popover-wide: 420px; /* the widest a list popover grows, long lines cut with an ellipsis */
   --size-empty-body: 200px; /* an empty state's text, widest */
   --size-whiteboard-history: 52px; /* the history along a whiteboard's foot */
@@ -1085,7 +1095,8 @@
   --size-new-agent-task-min-issue: 138px; /* the same, with an issue on top */
   --size-new-agent-named-role-max: 144px; /* New agent's role chip at its widest for a role the user named; the app's own are shown whole */
   --size-dialog-wide: 560px; /* a dialog whose footer holds three actions in a row */
-  --size-view-popover: 260px; /* the zoom bar's View popover */
+  --size-view-popover: 330px; /* the zoom bar's View popover */
+  --size-view-level-picture: 52px; /* a level's small picture of the board there */
   --size-spotlight: 520px; /* the ⌘K switcher's width */
   --size-spotlight-list: 360px; /* how tall its list grows before it scrolls */
   --size-spotlight-mark: 22px; /* a row's mark */
@@ -1422,6 +1433,7 @@
 .master-panel-chat {
   --window-divider-hover: color-mix(in srgb, var(--window-focus) 50%, transparent);
   --window-pressed: var(--window-edge);
+  --window-chat-agent: var(--window-code-title);
   --window-think: var(--window-code-title);
   --window-limit: var(--window-code-type);
   --window-limit-soft: color-mix(in srgb, var(--window-limit) 8%, var(--window-bg));

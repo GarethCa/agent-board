@@ -294,11 +294,19 @@ class ClaudeTranscript implements Transcript {
     return join(realpathSync(folder), `${taskId}.output`);
   }
 
-  subagent(agentId: string, agentType: string, task: string, result: string, toolUseId: string): string {
-    const path = join(this.projectDir, this.sessionId, 'subagents', `agent-${agentId}.jsonl`);
-    // Beside it, as Claude Code 2.1.x keeps it: which call started it.
+  private subagentPath(agentId: string): string {
+    return join(this.projectDir, this.sessionId, 'subagents', `agent-${agentId}.jsonl`);
+  }
+
+  /** Beside its transcript, as Claude Code 2.1.x keeps it from the subagent's start: which call started it, and its task. */
+  subagentStarts(agentId: string, agentType: string, task: string, toolUseId: string): void {
+    const path = this.subagentPath(agentId);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path.replace(/\.jsonl$/, '.meta.json'), `${JSON.stringify({ agentType, description: task, toolUseId })}\n`);
+  }
+
+  subagent(agentId: string, agentType: string, task: string, result: string): string {
+    const path = this.subagentPath(agentId);
     const base = { isSidechain: true, agentId, agentType, sessionId: this.sessionId, cwd: this.cwd, version: CLAUDE_VERSION };
     const promptUuid = randomUUID();
     appendJsonl(path, { ...base, parentUuid: null, uuid: promptUuid, timestamp: now(), type: 'user', message: { role: 'user', content: task } });

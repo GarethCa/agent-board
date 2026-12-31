@@ -42,6 +42,14 @@ export const VIEW_KEYS = {
   tethers: 'tethers',
   /** Whether a whiteboard on the board shows who drew what on it. Off by default; opened, it always does. */
   whiteboardMarks: 'whiteboardMarks',
+  /** The parts of the board turned off, by name (Settings › Board › What shows), of those with no key of their own: none unless set. */
+  hiddenParts: 'board.hiddenParts',
+  /** Whether the app shows its Captain as one (ADR-0019): on unless turned off, when its session runs on as an ordinary agent's. */
+  captain: 'board.captain',
+  /** The user's own mix of parts, kept as a level (Everything, Calm) took its place, to come back to. */
+  myMix: 'board.myMix',
+  /** Whether what shows was reached by pressing a level: a part changed since is a change to that level, and leaves the kept mix alone. */
+  fromLevel: 'board.fromLevel',
   /** How agent notes look: document cards or terminal cards. */
   agentNoteLook: 'agentNoteLook',
   /** Whether terminals draw with the GPU (xterm's WebGL renderer), falling back to the DOM renderer: on unless turned off. */

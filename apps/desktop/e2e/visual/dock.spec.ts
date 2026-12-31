@@ -6,7 +6,7 @@ import { needsBaselines, shootAtRest } from './shared.ts';
 
 test.use({ viewport: null });
 
-// The Dock setting (Settings › Board › Opening tiles › Dock) on a board with two minimised shells, one of them pinned: Only what I pin
+// The Dock setting (Settings › Board › What shows › Dock) on a board with two minimised shells, one of them pinned: Only what I pin
 // keeps the pinned one in the dock, with its pin; Off has no dock and the board's bottom row is free. Show everything,
 // the default, is the existing session-dock shots, which this change leaves as they were.
 const MODES = [

@@ -72,6 +72,13 @@ describe('glanceFace', () => {
     expect(glanceFace(reviewer, 'explicit', { name: 'Fix login', state: 'running', endedAt: null })).toMatchObject({ state: 'review', word: 'In review', line: 'Waits for Fix login', action: null });
   });
 
+  it('reads an agent a restart stopped as Paused, whatever it was doing, and offers Wake', () => {
+    for (const cutOffMidTurn of [true, false]) {
+      const stopped = working({ state: 'stopped-by-restart', endedAt: AT, cutOffMidTurn });
+      expect(glanceFace(stopped, 'explicit')).toMatchObject({ status: 'paused', state: 'paused', level: 0, word: 'Paused', action: { kind: 'wake', label: 'Wake' } });
+    }
+  });
+
   it('never says its word twice: a line that only repeats it gives way to its status line, else its last message, else nothing', () => {
     const status = { summary: 'Halfway through the tokenizer', progress: null, updatedAt: AT, setBy: null };
     expect(glanceFace(working({ state: 'rate-limited', status }), 'explicit').line).toBe('Halfway through the tokenizer');

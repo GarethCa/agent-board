@@ -1,12 +1,9 @@
 import { chmodSync, existsSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { delimiter, join } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
-import { daemonPaths } from '../src/paths.ts';
 import { BOARD_ERROR, waitsForYou, type Agent, type AgentUpdatedEvent, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
-import { hashToken } from '../src/tokens.ts';
-import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, hooksAs, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
 
@@ -44,21 +41,6 @@ async function backgroundDaemon(backgroundPollMs = 200, scenario: 'background' |
       )
     ).agent;
   return { dataDir, daemon, client, recorder, zone, spawn, untilAgent };
-}
-
-/** Posts hook events as the agent `sessionId`, under a token put in the database: its `Bash` calls, unless the event says otherwise. */
-function hooksAs(daemon: Awaited<ReturnType<typeof backgroundDaemon>>['daemon'], dataDir: string, sessionId: string) {
-  const db = new DatabaseSync(daemonPaths(dataDir).database);
-  db.prepare('UPDATE sessions SET hook_token_sha256 = ? WHERE id = ?').run(hashToken('known'), sessionId);
-  db.close();
-  return async (fields: Record<string, unknown>) => {
-    const response = await fetch(`http://127.0.0.1:${daemon.hookPort}/hooks`, {
-      method: 'POST',
-      headers: { authorization: 'Bearer known' },
-      body: JSON.stringify({ session_id: sessionId, tool_name: 'Bash', ...fields }),
-    });
-    expect(response.status).toBe(200);
-  };
 }
 
 /** A `ps` first on PATH for this test that fails while `broken` is set, or once, and is the machine's own otherwise. */

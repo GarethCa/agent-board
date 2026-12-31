@@ -12,6 +12,7 @@ import { BoardMenu, type BoardMenuState } from './BoardMenu';
 import { CreateToolbar, type CreateToolbarProps } from './CreateToolbar';
 import { EmptyBoard } from './EmptyBoard';
 import { NeedsYou } from './NeedsYou';
+import { PartMenu } from './PartMenu';
 import { BoardSpotlight } from './BoardSpotlight';
 import { BoardSettingsDialog } from './BoardSettingsDialog';
 import { NewBoardDialog } from './NewBoardDialog';
@@ -27,7 +28,6 @@ import { Onboarding } from '../onboarding/Onboarding';
 import { onboardingState, shouldOpenOnboarding, type OnboardingState } from '../onboarding/first-run';
 import { SampleBoard } from '../onboarding/SampleBoard';
 import type { MinimapLook } from '../board/minimap';
-import { setViewSetting, useViewSettings } from '../board/view-settings';
 import { ZoneJump } from './ZoneJump';
 import { ZoomControls } from './ZoomControls';
 import type { ZoneSource } from './zones';
@@ -113,7 +113,6 @@ export function BoardChrome({ board, boardAsked, boards, allZones, needs, onOpen
   const [menu, setMenu] = useState<BoardMenuState>({ open: false });
   const onboarding = useOnboarding(loaded, loadedEmpty, onError);
   useImperativeHandle(gettingStarted, () => onboarding.reopen, [onboarding.reopen]);
-  const { connections, tethers, whiteboardMarks } = useViewSettings();
 
   const spotlight = useRef<SpotlightHandle>(null);
   const [settingsOf, setSettingsOf] = useState<Board>();
@@ -261,13 +260,14 @@ export function BoardChrome({ board, boardAsked, boards, allZones, needs, onOpen
       {loaded && <BoardSpotlight ref={spotlight} agents={agents} shells={shells} zones={allZones} board={board} boards={ordered} onOpenBoard={onOpenBoard} onNewBoard={newBoard} onPauseBoard={pauseOrResumeAsPicked} />}
       {loaded && (
         <>
+          <PartMenu />
           {!zoomedIn && <CreateToolbar {...toolbar} />}
           {board !== undefined && board.pausedAt !== null && <PausedBar board={board} agents={agents} onResume={resume} />}
           <NeedsYou agents={agents} needs={needs} onOpen={onOpenAgent} onOpenBoard={onOpenBoard} onSettings={onSettings} onMaster={onMaster} masterOpen={masterOpen} />
           {!zoomedIn && (
             <>
               <ZoneJump zones={zones} current={currentZone} onJump={onJump} onKeyboardHelp={onKeyboardHelp} />
-              <ZoomControls look={minimap} grid={grid} onGrid={onGrid} connections={connections} onConnections={(value) => setViewSetting('connections', value)} tethers={tethers} onTethers={(on) => setViewSetting('tethers', on)} marks={whiteboardMarks} onMarks={(on) => setViewSetting('whiteboardMarks', on)} />
+              <ZoomControls look={minimap} grid={grid} onGrid={onGrid} />
             </>
           )}
           {empty && !zoomedIn && !onboarding.open && <EmptyBoard onAddZone={onAddZone} onTool={toolbar.onTool} />}

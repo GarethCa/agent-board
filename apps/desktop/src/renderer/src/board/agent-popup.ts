@@ -110,6 +110,10 @@ export function popUpViews({
   ];
 }
 
+/** Whether a screen without the view `key` may only not have read it yet: `activity` and `whiteboards` are whether each of those was read. */
+export const viewUnread = (key: string, read: { activity: boolean; whiteboards: boolean }): boolean =>
+  key === ACTIVITY_TAB ? !read.activity : whiteboardOfTab(key) !== undefined && !read.whiteboards;
+
 /** Whether a view's tab is always in the row, with no ×: a huddle's Board, and its whiteboards. */
 export const alwaysOpen = (key: string): boolean => key === BOARD_TAB || whiteboardOfTab(key) !== undefined;
 

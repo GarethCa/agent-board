@@ -1,17 +1,23 @@
-import { useEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type KeyboardEvent } from 'react';
-import { ArrowUp, Plus } from 'lucide-react';
+import { useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type ClipboardEvent, type DragEvent, type FocusEvent, type KeyboardEvent } from 'react';
+import { ArrowUp, Paperclip, Plus, SquareSlash } from 'lucide-react';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { ErrorText, IconButton, Kbd, Spinner, Textarea } from '../ui';
+import { ErrorText, IconButton, Kbd, Menu, Spinner, Textarea } from '../ui';
+import { countingUse } from './agent-skills';
 import { AttachmentRow } from './AttachmentRow';
-import { attachmentsWait, attachmentTools, createAttachments, filesIn, pastedFiles } from './attachments';
+import { attachmentsWait, attachmentTools, filesIn, pastedFiles } from './attachments';
 import { agentAtWork } from './chat';
-import { composerBlock, wakesAtText } from './composer-block';
+import { commandInTerminal, composerBlock, wakesAtText } from './composer-block';
 import { composerKey } from './composer-input';
+import { createMessageBox, messageBoxOf } from './message-box';
 import { keyText } from '../keys/registry';
 import type { ChatStyle } from './chat-style';
 import { sendFromBox } from './send-from-box';
 import { recordSending } from './sent-attachments';
 import { sentMessages } from './sent-messages';
+import { listBoxProps, SkillInk, SkillList, SkillListSays } from './SkillList';
+import { SubagentRow } from './SubagentRow';
+import { ledBy } from './skill-list';
+import { useSkillList } from './use-skill-list';
 
 interface ComposerProps {
   agent: Agent;
@@ -23,8 +29,12 @@ interface ComposerProps {
   chatTheme?: string;
   /** The chat's look, where it sits under a chat and is drawn as part of it. */
   look?: ChatStyle;
-  /** It sits under a split's panes, so it runs the width of them all rather than keep to the chat's column. */
-  acrossPanes?: boolean;
+  /** It is a small box on the board, narrower than its list of skills. */
+  compact?: boolean;
+  /** Shows the agent's terminal in place of this box's chat, for the commands that only it shows. Undefined where there is none to show. */
+  onShowTerminal: (() => void) | undefined;
+  /** It is its agent's chat's own box: what it holds is kept for the next one drawn, as the chat changes side. */
+  keeps?: boolean;
 }
 
 /**
@@ -33,61 +43,77 @@ interface ComposerProps {
  * Shift+Enter or Option+Enter make a new line, as in its terminal, and the lines reach it as one message. Images and
  * files picked with the +, pasted or dropped show above the words until they go: an image is kept where the agent can
  * read it, any other file stays where it is, and their paths follow the words, pasted as a terminal pastes a dropped
- * file.
+ * file. A / that starts the words lists the agent's skills and commands (`use-skill-list.ts`), as the + does.
  */
-export function Composer({ agent, placeholder, focusRequest, chatTheme, look, acrossPanes = false }: ComposerProps) {
-  const [text, setText] = useState('');
-  const [store] = useState(() => createAttachments(attachmentTools));
+export function Composer({ agent, placeholder, focusRequest, chatTheme, look, compact, onShowTerminal, keeps = false }: ComposerProps) {
+  const [own] = useState(() => createMessageBox());
+  const box = keeps ? messageBoxOf(agent.sessionId) : own;
+  const { text, waking, wakeError } = useSyncExternalStore(box.subscribe, box.get, box.get);
+  const setText = (words: string) => box.set({ text: words });
+  const store = box.attachments;
   const attachments = useSyncExternalStore(store.subscribe, store.get, store.get);
-  const [wakeError, setWakeError] = useState<string>();
   /** Files are being dragged over the box. */
   const [over, setOver] = useState(false);
   const field = useRef<HTMLTextAreaElement>(null);
   const picker = useRef<HTMLInputElement>(null);
+  /** The box's edge, which the list of skills lines up with. */
+  const edge = useRef<HTMLDivElement>(null);
+  const ink = useRef<HTMLDivElement>(null);
   const blocked = composerBlock(agent);
   // A done or exited agent takes a message too: sending wakes it (as Wake does), and the message waits until it is up.
   const wakes = blocked?.action === 'restart';
   const closed = blocked !== undefined && !wakes;
-  const [waking, setWaking] = useState(false);
+  const inTerminal = commandInTerminal(agent, attachments.length > 0, onShowTerminal);
+  const skills = useSkillList({ of: agent.sessionId, harness: agent.harness, sends: true, offered: !closed, text, setText, field, inTerminal });
+  const { view, led } = skills;
   // Each new request (⌘⇧M in the master's panel) puts the caret in the field.
   useEffect(() => {
     if (focusRequest !== undefined && focusRequest > 0) field.current?.focus();
   }, [focusRequest]);
+  // Drawn with words kept from before, the caret goes after them.
+  useLayoutEffect(() => {
+    const end = field.current?.value.length ?? 0;
+    if (end > 0) field.current?.setSelectionRange(end, end);
+  }, []);
   /** Why the message can't go now, for the greyed Send to say. */
-  const waits = waking ? 'Waking the agent…' : (attachmentsWait(attachments) ?? (text.trim() === '' && attachments.length === 0 ? 'Write a message first' : undefined));
+  const waits = waking ? 'Waking the agent…' : (attachmentsWait(attachments) ?? (view?.typed === '' ? 'Pick one, or type its name' : text.trim() === '' && attachments.length === 0 ? 'Write a message first' : undefined));
   /** Sends what the box holds now, waking an ended agent first; anything typed or attached since stays. */
   const send = async () => {
     if (closed || waits !== undefined) return;
     const { sessionId } = agent;
     const midTurn = !wakes && agentAtWork(agent);
-    setWaking(wakes);
-    setWakeError(undefined);
+    box.set({ waking: wakes, wakeError: undefined });
     const problem = await sendFromBox(text, attachments, {
       wake: wakes ? () => window.agentBoard.agents.restart(sessionId, false) : undefined,
       attached: store.get,
-      send: (message, paths, shown) => void recordSending(sessionId, shown, (kept) => sentMessages.send(sessionId, message, paths, midTurn, kept)),
+      send: (message, paths, shown) => void recordSending(sessionId, shown, (kept) => countingUse(ledBy(message, skills.entries ?? [])?.name, sentMessages.send(sessionId, message, paths, midTurn, kept))),
       taken: (gone) => {
-        setText((now) => (now === text ? '' : now));
+        if (box.get().text === text) setText('');
         store.remove(gone.map((each) => each.id));
       },
     });
-    setWaking(false);
-    setWakeError(problem);
+    box.set({ waking: false, wakeError: problem });
   };
   const onKeyDown = (event: KeyboardEvent<HTMLTextAreaElement>) => {
+    if (skills.takes(event)) return event.preventDefault();
     const action = composerKey(event.nativeEvent);
     if (action === undefined) return;
     event.preventDefault();
     if (action === 'send') return void send();
-    const box = event.currentTarget;
-    box.setRangeText('\n', box.selectionStart, box.selectionEnd, 'end');
-    setText(box.value);
+    const area = event.currentTarget;
+    area.setRangeText('\n', area.selectionStart, area.selectionEnd, 'end');
+    setText(area.value);
   };
   const onPaste = (event: ClipboardEvent<HTMLTextAreaElement>) => {
     const files = pastedFiles(event.clipboardData, attachmentTools.pathOf);
     if (files.length === 0) return;
     event.preventDefault();
     store.add(files);
+  };
+  /** The keyboard going elsewhere shuts the list; another app coming forward doesn't. */
+  const onBlur = (event: FocusEvent<HTMLTextAreaElement>) => {
+    const to = event.relatedTarget;
+    if (document.hasFocus() && to?.closest('.skill-pop') == null && !edge.current?.contains(to)) view?.onClose();
   };
   /**
    * Files dragged over the box are its own, so the board, a sheet or a terminal behind it never takes them and the
@@ -112,12 +138,12 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme, look, ac
     store.retry(id);
     field.current?.focus();
   };
+  const robots = <SubagentRow key={agent.sessionId} agent={agent} text={text} skillsOpen={view !== undefined} />;
   return (
     <form
       className="composer"
       data-chat-theme={chatTheme}
       data-chat-look={look}
-      data-across-panes={acrossPanes || undefined}
       onDragEnter={onDrag}
       onDragOver={onDrag}
       onDrop={onDrag}
@@ -129,7 +155,7 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme, look, ac
         void send();
       }}
     >
-      <div className="composer-field" data-over={(over && !closed) || undefined}>
+      <div ref={edge} className="composer-field" data-over={(over && !closed) || undefined}>
         <AttachmentRow attachments={attachments} onRemove={remove} onRetry={retry} />
         <div className="composer-row">
           {!closed && (
@@ -147,21 +173,42 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme, look, ac
                   field.current?.focus();
                 }}
               />
-              <IconButton className="composer-act composer-add" icon={<Plus />} aria-label="Add images or files" tooltip="Add images or files" onClick={() => picker.current?.click()} />
+              <Menu
+                side="top"
+                entries={[
+                  { label: 'Add images or files', icon: <Paperclip />, onSelect: () => picker.current?.click() },
+                  { label: 'Use a skill or command', icon: <SquareSlash />, shortcut: '/', onSelect: skills.open },
+                ]}
+                onCloseFocus={(event) => {
+                  event.preventDefault();
+                  field.current?.focus();
+                }}
+              >
+                <IconButton className="composer-act composer-add" icon={<Plus />} aria-label="Add files, or use a skill" tooltip="Add files, or use a skill" />
+              </Menu>
             </>
           )}
-          <Textarea
-            ref={field}
-            className="composer-input"
-            aria-label="Message to the agent"
-            placeholder={blocked?.reason ?? wakesAtText(agent) ?? placeholder ?? `Message ${agent.name}…`}
-            rows={1}
-            value={text}
-            disabled={closed}
-            onChange={(event) => setText(event.target.value)}
-            onKeyDown={onKeyDown}
-            onPaste={onPaste}
-          />
+          <div className="composer-type">
+            {led !== undefined && <SkillInk ref={ink} className="composer-input" text={text} led={led} />}
+            <Textarea
+              ref={field}
+              className="composer-input"
+              aria-label="Message to the agent"
+              placeholder={blocked?.reason ?? wakesAtText(agent) ?? placeholder ?? `Message ${agent.name}…`}
+              rows={1}
+              value={text}
+              disabled={closed}
+              onChange={(event) => {
+                skills.changed(event.target.value, /^insertFrom(Paste|Drop)/.test((event.nativeEvent as InputEvent).inputType));
+                setText(event.target.value);
+              }}
+              onKeyDown={onKeyDown}
+              onPaste={onPaste}
+              onBlur={onBlur}
+              onScroll={(event) => ink.current?.scrollTo({ top: event.currentTarget.scrollTop })}
+              {...(!closed && listBoxProps(view))}
+            />
+          </div>
           {!closed && (
             <IconButton
               type="submit"
@@ -185,8 +232,13 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme, look, ac
             />
           )}
         </div>
+        {!compact && robots}
       </div>
-      {wakeError && <ErrorText className="composer-error">{wakeError}</ErrorText>}
+      {/* From a small box on a tile they stand on the tile's own edge. */}
+      {compact && robots}
+      {!closed && <SkillListSays view={view} />}
+      {view !== undefined && <SkillList view={view} field={edge} box={field} compact={compact} />}
+      {wakes && wakeError && <ErrorText className="composer-error">{wakeError}</ErrorText>}
     </form>
   );
 }

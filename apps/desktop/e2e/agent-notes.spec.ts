@@ -69,7 +69,7 @@ test("an agent note: its face selects its agent's tile, a tether leads there, th
     await expect(window.getByTestId('sticky')).toHaveCount(1);
     await expect(note.locator('strong')).toHaveText('Round 2 of 3');
     await expect(note.locator('code')).toHaveText('2 of 3');
-    // Its tether is drawn only while View › Show Tethers is on, which it isn't by default.
+    // Its tether is drawn only while View › Show › Tethers is on, which it isn't by default.
     await expect(window.getByTestId('agent-note-tether')).toHaveCount(0);
     await showTethers(window);
     await expect(window.getByTestId('agent-note-tether')).toHaveCount(1);
@@ -162,7 +162,7 @@ test("an agent note's tether goes round the tiles in its way: a reviewer a tile 
       { zoneId: zone!.id, lead: { sessionId: lead!.sessionId, name: lead!.name }, fixer: fixer!.sessionId, reviewer: reviewer!.sessionId },
     );
     const tetherOf = (noteId: string) => window.locator(`.react-flow__edge[data-id="tether:item:${noteId}"]`).getByTestId('agent-note-tether');
-    // The board draws only what is in view, and tethers only while View › Show Tethers is on.
+    // The board draws only what is in view, and tethers only while View › Show › Tethers is on.
     await showTethers(window);
     const fitView = () => window.getByRole('button', { name: /^Fit view/ }).click();
     await fitView();

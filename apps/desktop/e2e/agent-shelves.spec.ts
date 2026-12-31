@@ -1,3 +1,4 @@
+import { EXPANDED_TILE_SIZE } from '@agent-board/daemon/board-layout';
 import { expect, type Page } from '@playwright/test';
 import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testing';
 import { execFileSync } from 'node:child_process';
@@ -522,7 +523,7 @@ test("an expanded tile too narrow for the shelves opens them on the rail without
       await tile(window).dblclick();
     };
 
-    await resizeBy(-160);
+    await resizeBy(800 - EXPANDED_TILE_SIZE.width);
     expect((await settledBox(expanded(window))).width).toBe(800);
     await reopen();
     await expect(tileRail(window)).toBeVisible();

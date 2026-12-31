@@ -187,10 +187,3 @@ function slug(text: string): string {
     .replace(/[^a-z0-9]+/g, '-')
     .replace(/^-+|-+$/g, '');
 }
-
-/** An agent's first prompt for working on the issue: its ID and title, its link, then its description. */
-export function issuePrompt(issue: TrackerIssue): string {
-  const head = `${issue.id}: ${issue.title}\n${issue.url}`;
-  const description = issue.description.trim();
-  return description === '' ? head : `${head}\n\n${description}`;
-}

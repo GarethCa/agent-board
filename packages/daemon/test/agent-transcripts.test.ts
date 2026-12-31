@@ -54,6 +54,12 @@ describe("an agent's conversation, from its transcript", () => {
       { kind: 'user', text: 'Find where sessions are created' },
       { kind: 'assistant', text: 'Sessions are created in src/daemon/sessions.ts.' },
     ]);
+    const { generation } = subagent;
+    expect(await client.call('agent.subagentTranscript', { sessionId: agent.sessionId, toolUseId: call.id, since: 1, generation })).toMatchObject({
+      generation,
+      from: 1,
+      entries: [{ kind: 'assistant' }],
+    });
   }, RUN_TIMEOUT);
 
   it("reads a Codex agent's rollout, with its subagent's messages in it", async () => {

@@ -1,6 +1,7 @@
 import { ChevronDown, ListTodo, Smartphone, PenLine, Plus, Presentation, Shapes, SquareCheckBig, SquareDashedMousePointer, SquareTerminal, StickyNote, Ticket, Type } from 'lucide-react';
-import { useLayoutEffect, useRef, useState, type PointerEvent, type RefObject } from 'react';
+import { useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
+import { usePart } from '../board/board-parts';
 import { DRAW_FOLD } from './chrome-folds';
 import { ShapeTool, useShapePicker } from './ShapeTool';
 import { PointerTools, type PointerMode } from './toolbar-parts';
@@ -41,8 +42,12 @@ export type DraggedTool = 'agent' | 'shell';
  * note, Text, Shape, Zone and More to add) fold into the Draw menu, so each is still a click or a Tab away. Both are
  * drawn and the stylesheet shows one, by the board's `data-folds`, so the fold's width is measured at once; the shape
  * picker and the tour follow the one shown.
+ *
+ * Drawing tools turned off (Settings › Board › What shows) leave New agent and Shell. Their keys still arm them, and
+ * S opens the shape picker under New agent.
  */
 export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, onQueue, onTodo, onSimulator, ghostSize, onDropTool }: CreateToolbarProps) {
+  const tools = usePart('tools');
   const drag = useToolDrag(onDropTool);
   // Where the top row is too narrow, the drawing tools fold into the Draw menu (chrome-folds.ts, chrome.css).
   const island = useRef<HTMLDivElement>(null);
@@ -69,25 +74,29 @@ export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, o
   );
   const pointerTools = <PointerTools mode={tool === undefined ? mode : undefined} onMode={onMode} />;
   return (
-    <Island ref={island} className="create-toolbar island-top-centre" role="toolbar" aria-label="Create">
-      {pointerTools}
-      <IslandSeparator />
-      <span className="create-toolbar-drawing">
-        <ToolButton label="Sticky note" icon={<StickyNote />} shortcut={keyText('make.note')} hint="Add a sticky note, or double-click the board" onClick={onSticky} />
-        <ToolButton label="Text" icon={<Type />} shortcut={keyText('make.text')} hint="Add text, then click the board" pressed={tool === 'text'} onClick={() => toggle('text')} />
-        <ShapeTool armed={tool === 'shape' && !folded} onTool={onTool} shortcut={keyText('make.shape')} />
-        <div className="create-toolbar-add">
-          <ToolButton label="Zone" icon={<SquareDashedMousePointer />} shortcut={keyText('make.zone')} hint="Add a zone: drag out where it goes" pressed={tool === 'zone'} onClick={() => toggle('zone')} data-tour={folded ? undefined : 'add-zone'} />
-          <Menu entries={keepEntries({ onSteps, onQueue, onTodo, onWhiteboard: () => onTool('whiteboard'), onSimulator })} align="end">
-            <ToolButton label="More to add" className="create-toolbar-add-more" icon={<ChevronDown />} hint="Add steps, a queue, a to-do list, a whiteboard or a simulator" pressed={tool === 'whiteboard'} />
-          </Menu>
-        </div>
-      </span>
-      <span className="create-toolbar-drawing-folded">
-        <DrawMenu tool={tool} onTool={onTool} onSticky={onSticky} onSteps={onSteps} onQueue={onQueue} onTodo={onTodo} onSimulator={onSimulator} shown={folded} />
-      </span>
-      <IslandSeparator />
-      {newAgent}
+    <Island ref={island} className="create-toolbar board-control island-top-centre" role="toolbar" aria-label="Create">
+      {tools && (
+        <>
+          {pointerTools}
+          <IslandSeparator />
+          <span className="create-toolbar-drawing">
+            <ToolButton label="Sticky note" icon={<StickyNote />} shortcut={keyText('make.note')} hint="Add a sticky note, or double-click the board" onClick={onSticky} />
+            <ToolButton label="Text" icon={<Type />} shortcut={keyText('make.text')} hint="Add text, then click the board" pressed={tool === 'text'} onClick={() => toggle('text')} />
+            <ShapeTool armed={tool === 'shape' && !folded} onTool={onTool} shortcut={keyText('make.shape')} />
+            <div className="create-toolbar-add">
+              <ToolButton label="Zone" icon={<SquareDashedMousePointer />} shortcut={keyText('make.zone')} hint="Add a zone: drag out where it goes" pressed={tool === 'zone'} onClick={() => toggle('zone')} data-tour={folded ? undefined : 'add-zone'} />
+              <Menu entries={keepEntries({ onSteps, onQueue, onTodo, onWhiteboard: () => onTool('whiteboard'), onSimulator })} align="end">
+                <ToolButton label="More to add" className="create-toolbar-add-more" icon={<ChevronDown />} hint="Add steps, a queue, a to-do list, a whiteboard or a simulator" pressed={tool === 'whiteboard'} />
+              </Menu>
+            </div>
+          </span>
+          <span className="create-toolbar-drawing-folded">
+            <DrawMenu tool={tool} onTool={onTool} onSticky={onSticky} onSteps={onSteps} onQueue={onQueue} onTodo={onTodo} onSimulator={onSimulator} shown={folded} />
+          </span>
+          <IslandSeparator />
+        </>
+      )}
+      {tools ? newAgent : <ShapesUnder armed={tool === 'shape'} onTool={onTool} anchor={newAgent} />}
       <Button
         icon={<SquareTerminal />}
         aria-label="New shell"
@@ -116,6 +125,16 @@ export function keepEntries({ onSteps, onQueue, onTodo, onWhiteboard, onSimulato
     { label: 'Whiteboard', icon: <Presentation />, shortcut: keyText('make.whiteboard'), hint: 'A sheet you and your agents draw on: click the board, or drag out its size', onSelect: onWhiteboard },
     { label: 'Simulator', icon: <Smartphone />, shortcut: keyText('make.simulator'), hint: 'An iPhone or iPad, live on the board', onSelect: onSimulator },
   ];
+}
+
+/** The shape picker under `anchor`, for the S key while the drawing tools are off. */
+function ShapesUnder({ armed, onTool, anchor }: { armed: boolean; onTool: CreateToolbarProps['onTool']; anchor: ReactNode }) {
+  const { popover, picker } = useShapePicker({ armed, onTool });
+  return (
+    <AnchoredPopover {...popover} side="bottom" sideOffset={6} anchor={<span className="create-toolbar-draw">{anchor}</span>}>
+      {picker}
+    </AnchoredPopover>
+  );
 }
 
 /** The tools the Draw menu arms, so its button shows pressed while one is. */

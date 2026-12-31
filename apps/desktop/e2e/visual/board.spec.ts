@@ -419,7 +419,7 @@ test("an agent note's tether goes round the tile between the note and its agent,
       },
       { zoneId: zone!.id, fixerId: fixer!.sessionId, fixerName: fixer!.name, between: cache!.sessionId },
     );
-    // Tethers are drawn only while View › Show Tethers is on: this shot is the board with it on.
+    // Tethers are drawn only while View › Show › Tethers is on: this shot is the board with it on.
     await expect(window.getByTestId('agent-note-tether')).toHaveCount(0);
     await showTethers(window);
     const tether = window.getByTestId('agent-note-tether');

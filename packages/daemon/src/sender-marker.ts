@@ -65,10 +65,13 @@ export function markSender(kind: AgentMessageKind, name: string, ref: string, te
 /** What a clock is called where no name is given it: its prompt's first words, as its mark carries them. */
 export const clockName = (prompt: string): string => markName(cutText(prompt.trim().split('\n', 1)[0]!, MAX_CLOCK_NAME), 'a clock');
 
+/** Whether a harness runs `text` as a command (`/compact`, `!make`): only at the very start of a message, so nothing may be put before it. */
+export const startsAsCommand = (text: string): boolean => /^\s*[/!]/.test(text);
+
 /** `text`, a run of the clock with id `itemId` named `name`, headed with the clock's mark; a `/` or `!` command as it is. */
 export function markClock(name: string, itemId: string, text: string): string {
-  // A prompt that is a command (`/compact`, `!make`) is the user's own, typed to run: a mark first would make it text.
-  if (/^\s*[/!]/.test(text)) return text;
+  // A prompt that is a command is the user's own, typed to run: a mark first would make it text.
+  if (startsAsCommand(text)) return text;
   return `⟨clock from ${markName(name, 'a clock')} · item:${itemId}⟩ ${text}`;
 }
 
@@ -102,7 +105,11 @@ export const hasOwnMark = (params: unknown): boolean => typeof params === 'objec
  * it, under the template or brief, so the chat never shows the board's words as another sender's.
  */
 export function ownLeadingMark(params: unknown, text: string): string {
-  if (!hasOwnMark(params)) return '';
+  return hasOwnMark(params) ? leadingRunMark(text) : '';
+}
+
+/** The intake flow's or clock's mark `text` starts with, with the space after it, whoever wrote it there; '' with none. */
+export function leadingRunMark(text: string): string {
   const mark = MARK.exec(text);
   return mark !== null && (mark[1] === 'intake' || mark[1] === 'clock') && REF_KINDS[mark[1] as MessageKind] === mark[4] ? mark[0] : '';
 }

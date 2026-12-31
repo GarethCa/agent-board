@@ -7,6 +7,7 @@ import { MoreMenu } from '../MoreMenu';
 import { tileNodeId } from '../tiles';
 import { useAgentMenuInput } from '../use-agent-menu';
 import type { ChatHead } from '../../session/ChatControls';
+import { useSideEntries } from '../../session/side-entries';
 import { aboveLastGroup, useReopenEntry } from '../../session/reopen-entry';
 import { useChatViewEntries } from '../../session/chat-view-entries';
 import { useHuddleChatMenu } from '../use-huddle-chat-menu';
@@ -68,8 +69,9 @@ export function TabMoreMenu({ agent, menu }: { agent: Agent; menu: PopUpMenuHook
 }
 
 /** The menu a right-click on an agent's tab opens, at the pointer. */
-export function TabContextMenu({ agent, menu, at, onClose }: { agent: Agent; menu: PopUpMenuHooks; at: { x: number; y: number }; onClose(): void }) {
-  return <ContextMenu at={at} entries={aboveLastGroup(usePopUpAgentEntries(agent, menu), useReopenEntry())} label={`${agent.name}'s menu`} onClose={onClose} />;
+export function TabContextMenu({ id, agent, menu, at, onClose }: { id: string; agent: Agent; menu: PopUpMenuHooks; at: { x: number; y: number }; onClose(): void }) {
+  const sides = useSideEntries(id);
+  return <ContextMenu at={at} entries={aboveLastGroup(aboveLastGroup(usePopUpAgentEntries(agent, menu), ...sides.entries), useReopenEntry())} label={`${agent.name}'s menu`} onClose={onClose} onCloseFocus={sides.onCloseFocus} />;
 }
 
 /** An agent's menu in its pop-up, on its tab or a lone agent's header, wired to the board's actions and the pop-up's own. */

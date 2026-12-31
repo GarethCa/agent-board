@@ -39,7 +39,8 @@ const prMerged = (agent: Agent): boolean => agent.pullRequests.some((pr) => pr.s
  * - **Doing**: one of them works, needs the user, or failed (until its work has shipped: a pull request merged, none
  *   still open; a part merged is not the whole).
  * - **Doing**: its work shipped, but one of them is open and waits on someone: a flag, or the question or plan it
- *   carries, to its orchestrator as much as to the user. A merge with someone still asked is not the end of it.
+ *   carries, to its orchestrator as much as to the user; or a question that stopped it mid-turn (`askingMidTurn`). A
+ *   merge with someone still asked is not the end of it.
  * - **Done**: its work shipped.
  * - **Waiting**: one of its pull requests is open, so it waits on someone who is neither the user nor the agent, even
  *   with every agent of it closed or another of its pull requests merged.
@@ -52,7 +53,7 @@ const prMerged = (agent: Agent): boolean => agent.pullRequests.some((pr) => pr.s
 export function stageOf(agents: readonly Agent[], shows: NeedsYouShows): ShelfStage {
   const shipped = agents.some(prMerged) && !agents.some(prOpen);
   if (agents.some((agent) => (!isClosed(agent) && (CARRYING_ON_STATES.has(agent.state) || needsUser(agent, shows))) || (failed(agent) && !shipped))) return 'doing';
-  if (shipped) return agents.some((agent) => !isClosed(agent) && agent.flag !== null) ? 'doing' : 'done';
+  if (shipped) return agents.some((agent) => !isClosed(agent) && (agent.flag !== null || agent.askingMidTurn === true)) ? 'doing' : 'done';
   if (agents.some(prOpen)) return 'waiting';
   if (agents.length > 0 && agents.every(isClosed)) return 'done';
   if (agents.some((agent) => agent.finishedAt !== null)) return 'doing';

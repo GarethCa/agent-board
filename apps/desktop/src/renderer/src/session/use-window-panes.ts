@@ -1,4 +1,4 @@
-import { useEffect, useRef, useState, type KeyboardEvent } from 'react';
+import { useEffect, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import { useToast } from '../ui';
 import { paneIds, setSplitRatio, type SplitDirection } from '@agent-board/daemon/pane-layout';
 import { isOwnedBy, type PackageScripts, type Shell, type ShellOwner } from '@agent-board/daemon/protocol';
@@ -18,8 +18,10 @@ import {
   type WindowLayout,
 } from '@agent-board/daemon/window-layout';
 import { errorMessage } from '../../../shared/errors';
+import { biggerSide, type Bigger } from './bigger-side';
 import { closedShell, openShellAgain } from './closed-shell';
 import type { ClosedTab } from './closed-tabs';
+import { goneSince, goneWords, returningTo, type Returning } from './coming-back';
 import { canShowAgain } from './reopen-tab';
 import { couldNotReopen, useReopening, type ClosedIn, type Reopen } from './use-reopening';
 import { hasPage } from '../review/review-page';
@@ -32,8 +34,10 @@ import { arrivalPlacement, expectArrival, noteDepartures, settleArrival } from '
 import { dropKey, dropMove, type TabDrag, type TabMove } from './shell-moves';
 import { fullPath } from './folder-path';
 import type { NewShell } from './new-tab-menu';
-import { placeRequest, splitBeside } from './open-beside';
+import { placeWhereRoom, splitBeside } from './open-beside';
 import { recordScriptRun, scriptsFolderOf } from './recent-scripts';
+import { screenRoom, type Growth } from './side-measure';
+import { noRoomForSide, NO_SPLIT, ONE_SIDE, placeMade, SIDE_EDGES, WAY_TO, type NoRoom, type SideChoices } from './side-room';
 import { noRoomToSplit } from './split-room';
 import { chosenFontSize, DEFAULT_FONT_SIZE } from './terminal-size';
 import { useTabRequest, type TabRequest } from './tab-request';
@@ -57,10 +61,15 @@ import {
   type LocalServer,
   type ShellState,
   type TabOwner,
+  type SessionTargets,
   type WindowSurface,
 } from './tabs';
 import { useDirectoryAgents, useLiveShells } from './use-live-board';
-import { draggedWithin, givesUp, surfaceDrag, surfaceMoveInto } from './window-drags';
+import { agentOfSurface, agentSurface, drawnLayout, droppedLayout, dropWords, keptUndrawn, sameSides, noteShown, opensBeside, rowTabOf, rowTabSurface, settleRow, surfaceOfDrag, surfaceWords, underCover, wholePlacement, type DropWords, type SettledRow, type ShownTabs } from './dropped-layout';
+import { AS_OPENED, keysAfter, typeInSide, useKeysAt, type KeysHad } from './focus-request';
+import type { SessionView } from './session-view';
+import { agentOfDrag, draggedIn, draggedWithin, givesUp, surfaceDrag, surfaceMoveInto } from './window-drags';
+import { closeHalf, fillFor, isOwnKey, joinHalves, layoutTabs, otherView, ownHalf, ownShows } from './own-halves';
 import { ownTabNotice, windowPaneKey, type WindowPaneKey } from './window-keys';
 import { closeTarget, pressOwnTab, useShownWindowClose, type CoveringView } from './close-key';
 
@@ -71,17 +80,31 @@ export interface PaneView {
   rect: Rect;
   surfaces: WindowSurface[];
   active: WindowSurface;
+  /** Whether another side, made bigger, is drawn over it. */
+  behind?: boolean;
 }
 
 export interface WindowPanesControl {
   layout: WindowLayout;
+  /** Whether its saved layout is read: until then it is laid out as one that has none. */
+  read: boolean;
   /** Whether the window has shells of its own to open: not a tab window (slice 4), which holds no shell. */
   holdsShells: boolean;
   panes: PaneView[];
   /** Every surface of the window, each in one pane. */
   surfaces: WindowSurface[];
-  /** The pane with the keyboard. */
+  /** The pane with the keyboard, and the one the window's keys act on. */
   focusedPane: PaneView;
+  /** The tab with the keyboard: undefined once the one typed to has gone by itself, until a side is picked (`keysAfter`). */
+  keysIn: string | undefined;
+  /** What the split came back without, in a line, until it is read (`coming-back.ts`). */
+  missing: string | undefined;
+  /** Puts that line away. */
+  readMissing(): void;
+  /** In an agent's screen, the side made bigger, if one is; `toggle` makes one so, or shows all sides again. */
+  bigger?: { side: string | undefined; toggle(paneId: string): void; showAll(): void } | undefined;
+  /** What a tab's menu offers to do with the sides of an agent's screen: undefined in any other window, or for a tab it wouldn't draw. */
+  sidesFor(surface: Surface): SideChoices | undefined;
   /** The session with the keyboard: in the surface the focused pane shows, its focused pane if it is split. */
   focusedSession: string | undefined;
   /** The session with the keyboard in the surface, kept while it isn't showing: the one last clicked, else its first. */
@@ -93,10 +116,11 @@ export interface WindowPanesControl {
   focusPane(paneId: string): void;
   /** Shows the surface in its pane, and gives that pane the keyboard. */
   select(key: string): void;
-  /** Whether the surface's tab has a ×: every one but an agent's own, and a shell tile's own while it is its only tab. */
+  /** Whether the surface's tab has a ×: every one but an agent's own while it is whole, and a shell tile's own while it is its only tab. */
   closable(surface: WindowSurface): boolean;
   /**
    * Closes a tab: a shell tab's shells end (once `confirmClose` says so, while one runs); another session's just leaves;
+   * a half of the agent's own leaves the other as its whole tab, on the view that shows;
    * a web tab's page goes, and its partition's data with it.
    */
   close(key: string): void;
@@ -163,6 +187,10 @@ export interface WindowPanesControl {
   accepts(drag: TabDrag): boolean;
   /** Lands a dragged tab or pane at `placement`: moved within the window, or into it from another, in any OS window. */
   drop(drag: TabDrag, placement: Placement): void;
+  /** What the halves of a pane say while `drag` is held at `placement`; undefined where it would change nothing. `view` is the one its agents show. */
+  dropWords(drag: TabDrag, placement: Placement, view: SessionView): DropWords | undefined;
+  /** Why an agent's screen can't take `drag` at `placement`, where that would make a side it has no room for; undefined where it can, and in any other window. */
+  noRoomFor(drag: TabDrag, placement: Placement): NoRoom | undefined;
   /** What one of the window's tabs drags as. */
   dragOf(surface: WindowSurface): TabDrag | undefined;
   /** Takes in a tab as a call returned it. */
@@ -194,6 +222,8 @@ function sessionsOf(surface: WindowSurface): string[] {
   switch (surface.kind) {
     case 'tab':
       return paneIds(surface.tab.layout);
+    case 'own-view':
+      return [surface.sessionId];
     case 'agent':
       return [surface.agent.sessionId];
     case 'tile':
@@ -208,6 +238,7 @@ function sessionsOf(surface: WindowSurface): string[] {
     case 'doc':
     case 'document':
     case 'simulator':
+    case 'view':
       return [];
     default: {
       const unknown: never = surface;
@@ -222,6 +253,35 @@ function sessionsOf(surface: WindowSurface): string[] {
  */
 type Stored = { key: string; layout: WindowLayout | null; unread?: string };
 
+/**
+ * The row of tabs over an agent's panes, whose agents open in them: `agents` are its others, that may show in the panes,
+ * and `popped` the sessions in windows of their own, which aren't drawn here meanwhile.
+ */
+export interface AgentRow {
+  agents: readonly string[];
+  popped: readonly string[];
+  /** The agent that takes the side the window's own tab leaves, dragged to an edge while it is all the window has. */
+  fill: string | undefined;
+  /**
+   * Shows an agent or a view of the row (`rowTabOf`) in place of what is on, the keyboard going with it (`keys`) if it
+   * was typed to. A view over every pane stays over it, unless a tab was dropped under that view (`uncovers`).
+   */
+  pick(id: string, keys: boolean, uncovers?: boolean): void;
+}
+
+/** The views in the row of tabs over an agent's panes, which can go in a side of them. `id`s are as `rowTabOf` names them. */
+export interface RowViews {
+  /** Those it can draw now. Any other in the kept layout stays in it, undrawn. */
+  here: readonly { id: string; label: string }[];
+  /** Whether one it can't draw now may only not have been read yet: it has its side meanwhile, so the split is kept whole. */
+  unread(id: string): boolean;
+  /** Whether one has gone for good, so that it leaves the layout: a whiteboard its huddle no longer has. */
+  gone(id: string): boolean;
+  /** Puts the tabs that left the panes back in the row. */
+  back(ids: readonly string[]): void;
+}
+
+const NO_TABS: readonly string[] = [];
 
 /** A tab asked for, and whether it was before the window opened. */
 type WindowTabRequest = TabRequest & { opening: boolean };
@@ -252,9 +312,19 @@ export function useWindowPanes(
     view?: CoveringView | undefined;
     /** The pop-up the panes are in, whose closed tabs are one list. */
     closedIn?: ClosedIn | undefined;
+    /** The row of agents over the panes, in an agent's screen. */
+    agentRow?: AgentRow | undefined;
+    /** The views of an agent's screen. */
+    rowViews?: RowViews | undefined;
+    /** Whether no other agent is drawn, nor taken in: an expanded tile's. Their sides stay in the saved layout as they are. */
+    ownAgentOnly?: boolean | undefined;
+    /** An agent's screen: the part its sides are in, and whether it opens with the keyboard, and the views over it left by hand. Unset for a shell's or tabs' window. */
+    screen?: { sides: RefObject<HTMLElement | null>; opening: boolean; viewsLeft: number; growth: () => Growth } | undefined;
+    /** The view the agent's own session is on, and what picks it: its chat and its terminal can be in two sides. Unset for a shell's or tabs' window. */
+    views?: { picked: SessionView; pick(view: SessionView): void } | undefined;
   },
 ): WindowPanesControl | undefined {
-  const { onProblem, moves, inRow = false, waiting, onOpened, view, closedIn } = options;
+  const { onProblem, moves, inRow = false, waiting, onOpened, view, closedIn, agentRow, rowViews, ownAgentOnly = false, screen, views } = options;
   const named = owner === undefined ? undefined : windowOwner(owner);
   /** Whose shells the window's are: none in a tab window. */
   const shellsOf = owner === undefined ? undefined : shellOwner(owner);
@@ -265,6 +335,9 @@ export function useWindowPanes(
   const { agents, problem: agentsProblem } = useDirectoryAgents(watching);
   const [stored, setStored] = useState<Stored>();
   const [focusedPaneId, setFocusedPaneId] = useState<string>();
+  const [sidesGiven, setSidesGiven] = useState(0);
+  /** How many times a side of an agent's screen has been given the keyboard by hand: leaving a view gives it to the focused one. */
+  const given = sidesGiven + (screen?.viewsLeft ?? 0);
   const [focused, setFocused] = useState<Record<string, string>>({});
   const [closingKey, setClosingKey] = useState<string>();
   /** A tab asked for (a row of the tile's shells chip) before the layout it is in was read. */
@@ -337,9 +410,12 @@ export function useWindowPanes(
   const reviewPages = useAllReviewPages();
   const simulators = useSimulators();
   const onBoard = useSimulatorsAway(owner?.kind === 'agent' ? owner.agent.sessionId : undefined).map((each) => each.udid);
-  /** The tabs of a layout still there to show: a review page's goes once its agent clears the page. */
-  const tabsOf = (from: WindowLayout) => windowPanes(from).flatMap((pane) => pane.tabs.filter((tab) => tab.kind !== 'review-page' || hasPage(reviewPages, tab)));
+  /** The tabs of a layout still there to show: a review page's goes once its agent clears the page, a whiteboard's with it. */
+  const tabsOf = (from: WindowLayout) => windowPanes(from).flatMap((pane) => pane.tabs.filter((tab) => (tab.kind !== 'review-page' || hasPage(reviewPages, tab)) && !(tab.kind === 'whiteboard' && rowViews?.gone(surfaceKey(tab)))));
   const shownBefore = read && stored.layout !== null ? tabsOf(stored.layout) : [];
+  /** Whether the list that says a tab is still there is read. */
+  const isKnown = (surface: Surface) =>
+    rowViews?.unread(surfaceKey(surface)) !== true && (surface.kind !== 'review-page' || reviewPages !== undefined) && (surface.kind !== 'simulator' || simulators != null);
   /** A tab window with no tab left to show: it goes, and nothing of it is laid out or kept. */
   const empty = owner?.kind === 'tabs' && (!read || windowSurfaces(owner, [], shownBefore, { agents: agents ?? [], tiles: shells ?? [], simulators, onBoard }).length === 0);
   // Laid out from the lists only once they are all read: a layout settled against half a list would lose what it holds.
@@ -350,15 +426,27 @@ export function useWindowPanes(
   const shown = saved === null ? [] : tabsOf(saved);
   const watchingNow = surfaceAgentIds(owner, shown).join('\n');
   useEffect(() => setWatching(watchingNow === '' ? [] : watchingNow.split('\n')), [watchingNow]);
-  const surfaces = owner === undefined ? [] : windowSurfaces(owner, owned, shown, { agents: agents ?? [], tiles: shells ?? [], simulators, onBoard });
+  const viewsHere = rowViews?.here.map((view) => view.id) ?? NO_TABS;
+  const targets: SessionTargets = { agents: agents ?? [], tiles: shells ?? [], simulators, onBoard, viewLabels: new Map(rowViews?.here.map((view) => [view.id, view.label])) };
+  const surfaces = owner === undefined ? [] : windowSurfaces(owner, owned, shown, targets);
   const shellsById = new Map(owned.map((shell) => [shell.id, shell]));
+  const popped = agentRow?.popped ?? NO_TABS;
+  const undrawnHere = (surface: Surface) => keptUndrawn(surface, { ownAgentOnly, popped, views: viewsHere, unread: rowViews?.unread });
+  /** The agents and views not drawn here, whose tabs the layout keeps. */
+  const undrawn = [...popped, ...shown.filter(undrawnHere).flatMap((surface) => rowTabOf(surface) ?? [])];
+  /** What each pane of an agent's screen has shown, for the side a tab leaves to go back to. */
+  const seen = useRef<ShownTabs>({});
+  // A tab that arrives by itself goes where it is seen, never into a pane not drawn.
+  const drawnHere = (paneId: string | undefined) => saved !== null && windowPanes(drawnLayout(saved, undrawn)).some((pane) => pane.id === paneId);
+  const ownPaneId = saved === null ? undefined : paneOfSurface(saved, OWN_SURFACE)?.id;
+  /** The whole layout, as it is kept: every change is made to it. */
   const layout = loaded
     ? reconcileWindow(
         saved,
         surfaces.map((surface) => surface.surface),
         {
           newId,
-          into: focusedPaneId,
+          into: (agentRow === undefined && undrawn.length === 0) || drawnHere(focusedPaneId) ? focusedPaneId : ownPaneId,
           placement: (surface) => {
             const shell = surface.kind === 'shell' ? shellsById.get(surface.shellId) : undefined;
             return shell === undefined || shellsOf === undefined ? undefined : arrivalPlacement(shellsOf, shell);
@@ -366,6 +454,57 @@ export function useWindowPanes(
         },
       )
     : singlePane(surfaces.length === 0 ? [{ kind: 'own' }] : surfaces.map((surface) => surface.surface));
+
+  /** The layout as drawn. */
+  const drawn = drawnLayout(layout, undrawn, seen.current);
+  const had = useRef<KeysHad>(undefined);
+  const keysAt = useKeysAt(screen?.sides, screen?.opening === true);
+  /** The side focused as last drawn, and the tab closed by hand that goes as its shell ends. */
+  const lastSide = useRef<string>(undefined);
+  const closedByHand = useRef<string>(undefined);
+  const keysWere = keysAt.current;
+  const inside = keysWere === AS_OPENED || (keysWere !== undefined && keysWere === lastSide.current);
+  const { held: gone, swaps } =
+    screen === undefined || key === undefined || !loaded
+      ? { held: false, swaps: false }
+      : keysAfter(had.current, {
+          screen: key,
+          given,
+          tabs: windowPanes(drawn).flatMap((pane) => pane.tabs.map(surfaceKey)),
+          inside,
+          covered: view !== undefined,
+          closed: closedByHand.current,
+        });
+  const focusedNow = windowPanes(drawn).find((pane) => pane.id === focusedPaneId) ?? paneOfSurface(drawn, OWN_SURFACE) ?? windowPanes(drawn)[0]!;
+  useEffect(() => {
+    if (screen === undefined) return;
+    // The keyboard goes with the side: one read afresh has another id, and one in the place of one gone takes it.
+    // Not if the user, or a view just opened, has moved it since.
+    if (inside && !gone && keysAt.current === keysWere) keysAt.current = focusedNow.id;
+    lastSide.current = focusedNow.id;
+    if (!loaded || key === undefined) return;
+    const agent = isOwnKey(focusedNow.active) || agentOfSurface(focusedNow.tabs.find((tab) => surfaceKey(tab) === focusedNow.active)!) !== undefined;
+    had.current = gone ? { ...had.current!, held: true } : { screen: key, tab: focusedNow.active, given, agent };
+  });
+  /**
+   * The row, for a layout settled now: `keys` is whether an agent it shows in place of this one takes the keyboard, and
+   * `uncovers` whether the view over every pane goes.
+   */
+  const rowNow = (keys: boolean, uncovers = false): SettledRow | undefined =>
+    agentRow && {
+      tabs: [...agentRow.agents, ...viewsHere],
+      popped: undrawn,
+      left: rowViews?.back,
+      pick: (id) => agentRow.pick(id, keys, uncovers),
+      uncovered: uncovers ? onOpened : undefined,
+    };
+
+  /** `next`, the agent's chat and terminal one tab again if one side has both, which is then on the view that side showed. */
+  const joined = (next: WindowLayout): WindowLayout => {
+    const { layout: whole, view: shows } = joinHalves(next);
+    if (shows !== undefined) views?.pick(shows);
+    return whole;
+  };
 
   /** Takes `next` as the window's layout, noting which tabs left it and which arrived, and keeps it if it may. */
   const commit = (next: WindowLayout) => {
@@ -397,6 +536,18 @@ export function useWindowPanes(
     );
   };
   working.current = layout;
+  // Looked for before the effect below takes the layout they are missing from.
+  const returning = useRef<{ key: string; to: Returning }>(undefined);
+  const [big, setBig] = useState<Bigger>();
+  const [missing, setMissing] = useState<{ key: string; words: string }>();
+  useEffect(() => {
+    if (screen === undefined || key === undefined || saved === null) return;
+    const to = returning.current?.key === key ? returning.current.to : returningTo(saved);
+    const { gone: left, next } = goneSince(to, layout, isKnown);
+    returning.current = { key, to: next };
+    const words = goneWords(left, to.saved, layout, (tab) => surfaces.find((surface) => surface.key === tab)?.label);
+    if (words !== undefined) setMissing({ key, words });
+  });
   // A layout settled afresh (a tab arrived or went) is taken as it is drawn, with any change asked for before it was read.
   useEffect(() => {
     if (!loaded) return;
@@ -404,8 +555,14 @@ export function useWindowPanes(
     // next render settles the one it took; this one, kept, would put back what moved.
     if (committed.current?.key === key && committed.current.layout !== saved) return;
     const asked = early.current.splice(0);
-    const next = asked.reduce<WindowLayout>((current, edit) => edit(current) ?? current, layout);
-    if (next !== committed.current?.layout) commit(next);
+    const edited = joined(asked.reduce<WindowLayout>((current, edit) => edit(current) ?? current, layout));
+    // One of the row's agents new to the row, or whose side is the last drawn, leaves the panes as it does.
+    const row = rowNow(swaps);
+    if (row === undefined) commit(edited);
+    else settleRow(edited, row, commit, seen.current);
+  });
+  useEffect(() => {
+    if (loaded && agentRow !== undefined) seen.current = noteShown(seen.current, drawn);
   });
 
   // A row of the tile's shells chip asks for its tab, shown once the layout it is in is read. One each render, so each
@@ -435,41 +592,76 @@ export function useWindowPanes(
     show: showClosed,
     can({ owner: from, tab }) {
       if (tab.kind !== 'surface' || owner === undefined) return true;
+      if (undrawnHere(tab.surface)) return false;
       const other = from === key ? undefined : agents?.find((agent) => dropKey({ kind: 'agent', id: agent.sessionId }) === from);
-      return canShowAgain(tab.surface, other === undefined ? owner : { kind: 'agent', agent: other }, { agents: agents ?? [], tiles: shells ?? [], simulators, onBoard }, reviewPages);
+      return canShowAgain(tab.surface, other === undefined ? owner : { kind: 'agent', agent: other }, targets, reviewPages);
     },
   });
 
+  const toasts = useToast();
+  const closeWindow = useShownWindowClose();
+
   if (owner === undefined || named === undefined || empty) return undefined;
 
-  /** Changes the layout as it is now, which an answer arriving later may find moved on, and gives the result. */
-  const change = (edit: (current: WindowLayout) => WindowLayout | null): WindowLayout => {
+  /**
+   * Changes the layout as it is now, which an answer arriving later may find moved on, and gives the result. `uncovers`
+   * as in `rowNow`, for a drop under a view.
+   */
+  const change = (edit: (current: WindowLayout) => WindowLayout | null, uncovers = false): WindowLayout => {
     if (!loaded) {
       early.current.push(edit);
+      if (uncovers) onOpened?.();
       return working.current!;
     }
-    const next = edit(working.current!);
-    if (next === null) return working.current!;
-    commit(next);
-    return next;
+    const edited = edit(working.current!);
+    if (edited === null) return working.current!;
+    const next = joined(edited);
+    const row = rowNow(true, uncovers);
+    if (row === undefined) {
+      commit(next);
+      if (uncovers) onOpened?.();
+      return next;
+    }
+    return settleRow(next, row, commit, seen.current);
+  };
+  /** Gives the pane the keyboard, by hand. */
+  const giveKeys = (paneId: string | undefined) => {
+    setFocusedPaneId(paneId);
+    // Typing goes where it is seen.
+    setBig((current) => (current?.pane === paneId ? current : undefined));
+    if (screen === undefined) return;
+    keysAt.current = paneId;
+    setSidesGiven((times) => times + 1);
   };
   /** Puts the surface at `placement`, showing it, and gives its pane the keyboard. */
   const placeAndShow = (surface: Surface, placement: Placement) => {
     const next = change((current) => selectSurface(placeSurface(current, surface, placement, newId), surfaceKey(surface)));
-    setFocusedPaneId(paneOfSurface(next, surfaceKey(surface))?.id ?? placement.pane);
+    giveKeys(paneOfSurface(next, surfaceKey(surface))?.id ?? placement.pane);
   };
   const run = (what: string, action: () => Promise<void>) => {
     onProblem(undefined);
     action().catch((error: unknown) => onProblem(`could not ${what}: ${errorMessage(error)}`));
   };
 
-  const geometry = paneGeometry(layout, (pane) => pane.id);
-  const byKey = new Map(surfaces.map((surface) => [surface.key, surface]));
-  const panes: PaneView[] = windowPanes(layout).map((pane) => {
+  const geometry = paneGeometry(drawn, (pane) => pane.id);
+  /** The surfaces drawn. */
+  const here = surfaces.filter((surface) => !undrawn.includes(rowTabOf(surface.surface) ?? ''));
+  const byKey = new Map(here.map((surface) => [surface.key, surface]));
+  const sideIds = windowPanes(drawn).map((pane) => pane.id);
+  const bigger = biggerSide(big, key, sideIds);
+  // As it renders, not in an effect: no hook may follow the return above.
+  if (big !== undefined && bigger === undefined) setBig(undefined);
+  const panes: PaneView[] = windowPanes(drawn).map((pane) => {
     const strip = pane.tabs.flatMap((tab) => byKey.get(surfaceKey(tab)) ?? []);
-    return { id: pane.id, rect: geometry.panes.find((each) => each.id === pane.id)!.rect, surfaces: strip, active: byKey.get(pane.active) ?? strip[0]! };
+    return {
+      id: pane.id,
+      rect: bigger === pane.id ? { x: 0, y: 0, width: 1, height: 1 } : geometry.panes.find((each) => each.id === pane.id)!.rect,
+      surfaces: strip,
+      active: byKey.get(pane.active) ?? strip[0]!,
+      ...(bigger !== undefined && bigger !== pane.id && { behind: true }),
+    };
   });
-  const focusedPane = panes.find((pane) => pane.id === focusedPaneId) ?? panes.find((pane) => pane.surfaces.some((surface) => surface.key === OWN_SURFACE)) ?? panes[0]!;
+  const focusedPane = panes.find((pane) => pane.id === focusedNow.id)!;
   const focusIn = (surface: WindowSurface) => {
     const sessions = sessionsOf(surface);
     const last = focused[surface.key];
@@ -479,13 +671,21 @@ export function useWindowPanes(
   const select = (show: string) => {
     const pane = paneOf(show);
     if (pane === undefined) return;
-    setFocusedPaneId(pane.id);
+    giveKeys(pane.id);
     change((current) => selectSurface(current, show));
   };
   /** Puts a shell tab the daemon just made at `placement`, showing it with the keyboard. */
   const showNew = (shell: Shell, placement: Placement) => {
     apply(shell);
-    placeAndShow({ kind: 'shell', shellId: shell.id }, placement);
+    const surface: Surface = { kind: 'shell', shellId: shell.id };
+    let why: NoRoom | undefined;
+    const next = change((current) => {
+      const made = placeMade(current, surface, placement, newId, (after) => noRoomIn(current, after));
+      why = made.why;
+      return selectSurface(made.layout, surfaceKey(surface));
+    });
+    if (why !== undefined) refuse(why);
+    giveKeys(paneOfSurface(next, surfaceKey(surface))?.id ?? placement.pane);
     onOpened?.();
   };
   const paneOrFocused = (paneId: string | undefined) => (panes.some((pane) => pane.id === paneId) ? paneId! : focusedPane.id);
@@ -500,7 +700,12 @@ export function useWindowPanes(
   const newTab = (paneId?: string, options: NewShell = {}, beside = false) => {
     if (shellsOf === undefined) return;
     const pane = paneOrFocused(paneId);
-    if (beside) split(roomBeside({ kind: 'own' }, surfaceIn(pane)).edge === 'right' ? 'horizontal' : 'vertical', pane, options);
+    if (beside) {
+      const asked = roomBeside({ kind: 'own' }, surfaceIn(pane)).edge;
+      const other = asked === 'right' ? 'bottom' : 'right';
+      const edge = noRoomAt(pane, asked) !== undefined && noRoomAt(pane, other) === undefined ? other : asked;
+      split(edge === 'right' ? 'horizontal' : 'vertical', pane, options);
+    }
     else run('open a shell', async () => showNew(await makeShell(shellsOf, options), { pane }));
   };
   /** What the pane shows, for a tab to open beside. */
@@ -515,6 +720,7 @@ export function useWindowPanes(
     const kept = closedShell(shell, focusIn(surface));
     const ended = () => shellsOf !== undefined && reopening.shellClosed(shellsOf, was, kept, surface.label);
     if (surface.tab.id !== OWN_TAB) {
+      closedByHand.current = surface.key;
       run('close the tab', async () => {
         await window.agentBoard.shells.delete(shell.id);
         ended();
@@ -550,24 +756,35 @@ export function useWindowPanes(
     const box = document.querySelector(`[data-testid="session-tab-view"][data-pane="${CSS.escape(from)}"]:not([hidden])`)?.getBoundingClientRect();
     return { from, ...splitBeside(surface, box?.width ?? 0, chosenFontSize() ?? DEFAULT_FONT_SIZE) };
   };
-  /** Places a tab asked for in the layout, and moves the keyboard to it unless the app opened it behind what is shown. */
+  /** Why an agent's screen, laid out as `before`, has no room to be laid out as `after`. Any other window's panes have a limit of their own (`noRoom`). */
+  const noRoomIn = (before: WindowLayout, after: WindowLayout): NoRoom | undefined => {
+    if (screen === undefined) return undefined;
+    const next = joinHalves(after).layout;
+    // A pop-up grows as another agent comes beside its own: the side is as big as it will be then.
+    const growth = opensBeside(next, undrawn) ? screen.growth() : undefined;
+    return noRoomForSide(before, next, (each) => drawnLayout(each, undrawn, seen.current), screenRoom(screen.sides.current, growth));
+  };
+  /** Says why a side asked for isn't made, in place of the last time it was said. */
+  const refuse = (why: NoRoom | typeof NO_SPLIT | typeof ONE_SIDE) => toasts.show({ id: 'no-side', tone: 'info', message: why });
+  /** Why there is no room for a new shell at the `edge` of a pane of an agent's screen. */
+  const noRoomAt = (pane: string, edge: 'right' | 'bottom') => noRoomIn(layout, placeSurface(layout, { kind: 'shell', shellId: 'new' }, { pane, edge }, newId));
+  /** Places a tab asked for in the layout, and moves the keyboard to it unless the app opened it behind what is shown. One that wouldn't be drawn isn't. */
   const place = (request: WindowTabRequest) => {
+    if (undrawnHere(request.surface)) return;
     const { from, edge, ratioOf } = roomBeside(request.surface, request.besideOf);
     let pane: string | undefined;
     change((current) => {
-      const placed = placeRequest(current, request, { paneId: from, newId, ratioOf, edge, waiting, opening: request.opening });
+      const placed = placeWhereRoom(current, request, { paneId: from, newId, ratioOf, edge, waiting, opening: request.opening }, (after) => noRoomIn(current, after) === undefined);
       pane = placed.focused;
       return placed.layout;
     });
-    if (pane !== undefined) setFocusedPaneId(pane);
+    if (pane !== undefined) giveKeys(pane);
   };
   /** Places a surface beside another; one that names the window's own session is shown as its own tab. */
   const placeBeside = (surface: Surface, besideOf?: Surface) => {
     const own = surface.kind === 'session' && owner.kind === 'agent' && surface.target.kind === 'agent' && surface.target.id === owner.agent.sessionId;
     place({ surface: own ? { kind: 'own' } : surface, beside: true, ...(besideOf === undefined ? {} : { besideOf }), opening: false });
   };
-  const toasts = useToast();
-  const closeWindow = useShownWindowClose();
   /**
    * ⌘W on a tab that can't be closed. An agent's own tab, or a view that stays, in the session window shown on the board,
    * closes the window instead (its session keeps running); a shell's only tab keeps its window, with a notice; never the app's window.
@@ -576,13 +793,27 @@ export function useWindowPanes(
     const kind = view !== undefined ? 'view' : owner.kind === 'shell' ? 'shell' : 'agent';
     pressOwnTab(kind, repeat, closeWindow, () => toasts.show({ tone: 'info', message: ownTabNotice(kind) }));
   };
-  const closable = (surface: WindowSurface) => surface.kind !== 'tab' || surface.tab.id !== OWN_TAB || (owner.kind === 'shell' && tabs.length > 1);
+  /** Whether the agent's chat and terminal are in two sides. */
+  const halved = here.some((surface) => surface.kind === 'own-view');
+  const closable = (surface: WindowSurface) => surface.kind !== 'tab' || surface.tab.id !== OWN_TAB || halved || (owner.kind === 'shell' && tabs.length > 1);
   const close = (closeKey: string) => {
     const surface = byKey.get(closeKey);
     if (surface === undefined || !closable(surface)) return;
+    if (halved && isOwnKey(closeKey)) {
+      change((current) => {
+        const { layout: whole, view: shows } = closeHalf(current, closeKey);
+        if (shows !== undefined) views?.pick(shows);
+        return whole;
+      });
+      if (screen !== undefined) setSidesGiven((times) => times + 1);
+      return;
+    }
     if (surface.kind !== 'tab') {
-      reopening.closed(placeOfSurface(working.current!, closeKey)?.placement, { kind: 'surface', surface: surface.surface });
+      // A Board or a whiteboard only goes back to the row.
+      if (surface.surface.kind !== 'board' && surface.surface.kind !== 'whiteboard') reopening.closed(placeOfSurface(working.current!, closeKey)?.placement, { kind: 'surface', surface: surface.surface });
       change((current) => removeSurface(current, closeKey));
+      // By hand, so the side left takes the keyboard.
+      if (screen !== undefined) setSidesGiven((times) => times + 1);
       // A web tab's page goes, and its cookies and storage with it.
       if (surface.kind === 'web') window.agentBoard.webTabs.forget(surface.surface.id).catch(() => {});
       return;
@@ -598,9 +829,10 @@ export function useWindowPanes(
     if (tab.kind === 'surface') {
       // A web tab's page and logins went with its id: it loads its address afresh.
       const surface = tab.surface.kind === 'web' ? { ...tab.surface, id: newId() } : tab.surface;
+      // First, as a view reopened with one side takes the place of the view over it.
+      onOpened?.();
       if (paneOf(surfaceKey(surface)) === undefined) placeAndShow(surface, place());
       else select(surfaceKey(surface));
-      onOpened?.();
     } else if (shellsOf !== undefined) {
       openShellAgain(shellsOf, tab).then(
         (shell) => showNew(shell, place()),
@@ -619,8 +851,12 @@ export function useWindowPanes(
   const split = (direction: SplitDirection, paneId?: string, options: NewShell = {}) => {
     if (shellsOf === undefined) return;
     const pane = paneOrFocused(paneId);
-    if (noRoom(`[data-testid="window-pane"][data-pane="${CSS.escape(pane)}"]`, direction)) return;
-    run('split', async () => showNew(await makeShell(shellsOf, options), { pane, edge: direction === 'horizontal' ? 'right' : 'bottom' }));
+    const edge = direction === 'horizontal' ? 'right' : 'bottom';
+    if (screen !== undefined) {
+      const why = noRoomAt(pane, edge);
+      if (why !== undefined) return void refuse(why);
+    } else if (noRoom(`[data-testid="window-pane"][data-pane="${CSS.escape(pane)}"]`, direction)) return;
+    run('split', async () => showNew(await makeShell(shellsOf, options), { pane, edge }));
   };
   /** Splits the shell tile's own panes at its focused one, tmux-style, the new shell after it with the keyboard. */
   const splitTile = (surface: WindowSurface & { kind: 'tab' }, direction: SplitDirection) => {
@@ -642,35 +878,105 @@ export function useWindowPanes(
       ? undefined
       : (direction: SplitDirection) => (owner.kind === 'shell' && shownNow.key === OWN_SURFACE ? splitTile(shownNow, direction) : split(direction));
   const surfaceOf = (surfaceKeyOf: string) => byKey.get(surfaceKeyOf)?.surface;
-  const shows = (surfaceKeyOf: string) => byKey.has(surfaceKeyOf);
+  // One kept undrawn is in the window too: it isn't taken in twice.
+  const shows = (surfaceKeyOf: string) => surfaces.some((surface) => surface.key === surfaceKeyOf);
   /** The move a drag from another window (or a pane of a split from this one) makes, dropped at `placement`; none for a shell into a tab window. */
   const moveOf = (drag: TabDrag, placement: Placement): TabMove | undefined =>
-    moves === undefined
+    moves === undefined || (ownAgentOnly && agentOfDrag(drag) !== undefined)
       ? undefined
       : drag.kind === 'surface'
-        ? surfaceMoveInto(drag, named, shows, placement)
+        ? surfaceMoveInto(drag, named, shows, wholePlacement(layout, placement, undrawn))
         : shellsOf === undefined
           ? undefined
           : dropMove(drag, { owner: shellsOf });
-  const accepts = (drag: TabDrag) => draggedWithin(drag, named, surfaceOf) !== undefined || moveOf(drag, { pane: focusedPane.id }) !== undefined;
+  /** The tab a drag from this window places in its panes: one of theirs, or an agent or a view of its row not in them yet. */
+  const placedBy = (drag: TabDrag) => draggedWithin(drag, named, surfaceOf, viewsHere) ?? draggedIn(drag, named, agentRow?.agents ?? NO_TABS, shows);
+  /** What takes the side `surface` leaves in `current`, dropped at `placement`. */
+  const fillOf = (current: WindowLayout, surface: Surface, placement: Placement) =>
+    fillFor(drawnLayout(current, undrawn), surface, placement, {
+      tab: agentRow?.fill === undefined ? undefined : agentSurface(agentRow.fill),
+      view: views && ownShows(layoutTabs(current), views.picked),
+    });
+  /** Whether it is a view of the agent's own tab put back in that tab, which has both. */
+  const putBack = (surface: Surface, placement: Placement) => surface.kind === 'own-view' && !halved && !('edge' in placement) && placement.pane === paneOf(OWN_SURFACE)?.id;
+  /** Whether it is the view over the only side, dropped where it is. */
+  const inPlace = (surface: Surface, placement: Placement) => view?.tab !== undefined && view.tab === rowTabOf(surface) && !('edge' in placement) && panes.length === 1;
+  /** The layout with a tab of this window dropped at `placement`: what was over the panes is in one of them then, or in the row. */
+  const dropFrom = (current: WindowLayout, surface: Surface, placement: Placement) => {
+    const from = underCover(current, view?.tab, surface, placement.pane, newId);
+    return { from, next: droppedLayout(from, surface, placement, fillOf(from, surface, placement), newId, seen.current, undrawn) };
+  };
+  const droppedAt = (current: WindowLayout, surface: Surface, placement: Placement) => dropFrom(current, surface, placement).next;
+  const noRoomFor = (drag: TabDrag, placement: Placement): NoRoom | undefined => {
+    if (screen === undefined || !('edge' in placement)) return undefined;
+    const surface = placedBy(drag);
+    return noRoomIn(layout, surface === undefined ? placeSurface(layout, surfaceOfDrag(drag), wholePlacement(layout, placement, undrawn), newId) : droppedAt(layout, surface, placement));
+  };
+  /** Puts a tab of this window at `placement`, with the keyboard. */
+  const land = (surface: Surface, placement: Placement) => {
+    if (putBack(surface, placement) || inPlace(surface, placement)) return;
+    setBig(undefined);
+    // A view over the panes goes as the drop shows what it said it would.
+    const next = change((current) => droppedAt(current, surface, placement), view !== undefined);
+    giveKeys(paneOfSurface(next, surfaceKey(surface))?.id ?? placement.pane);
+  };
+  const toggleBigger = (pane: string) => {
+    if (screen === undefined || key === undefined || panes.length < 2) return;
+    giveKeys(pane);
+    setBig(bigger === pane ? undefined : { key, pane, sides: sideIds });
+  };
+  /** The side drawn next to the side `from` that way, if any. */
+  const sideTowards = (from: string, direction: Direction): string | undefined => {
+    const shown = panes.filter((pane) => pane.behind !== true);
+    const to = nearestInDirection(shown.map((pane) => pane.rect), shown.findIndex((pane) => pane.id === from), direction);
+    return to === undefined ? undefined : shown[to]!.id;
+  };
+  const sidesFor = (surface: Surface): SideChoices | undefined => {
+    if (screen === undefined || undrawnHere(surface)) return undefined;
+    const side = paneOf(surfaceKey(surface))?.id;
+    const pane = side ?? focusedPane.id;
+    const half = surface.kind === 'own' && views !== undefined && !halved ? ownHalf(otherView(ownShows(layoutTabs(layout), views.picked))) : undefined;
+    const beside: Placement = { pane, edge: 'right' };
+    return {
+      splits: SIDE_EDGES.map((edge) => {
+        const { from, next } = dropFrom(layout, surface, { pane, edge });
+        return { edge, why: sameSides(from, next, undrawn, seen.current) ? 'only' : noRoomIn(layout, next), moves: side !== undefined && sideTowards(side, WAY_TO[edge]) !== undefined, open: () => land(surface, { pane, edge }) };
+      }),
+      half: half && { why: noRoomIn(layout, droppedAt(layout, half, beside)), open: () => land(half, beside) },
+      bigger: side === undefined || panes.length < 2 ? undefined : { on: bigger === side, toggle: () => toggleBigger(side) },
+      menuClosed: () => document.activeElement === document.body && typeInSide(screen.sides.current),
+    };
+  };
+  /** What a key press asks of these panes: the keys for sides are an agent's screen's only. */
+  const keyOf = (event: Parameters<typeof windowPaneKey>[0]) => windowPaneKey(event, undefined, screen !== undefined);
+  const accepts = (drag: TabDrag) => placedBy(drag) !== undefined || moveOf(drag, { pane: focusedPane.id }) !== undefined;
 
   const control: WindowPanesControl = {
-    layout,
+    layout: drawn,
+    read: loaded,
     holdsShells: shellsOf !== undefined,
     panes,
-    surfaces,
+    surfaces: here,
     focusedPane,
+    keysIn: gone ? undefined : focusedPane.active.key,
+    missing: missing !== undefined && missing.key === key ? missing.words : undefined,
+    readMissing: () => setMissing(undefined),
+    bigger: screen && { side: bigger, toggle: toggleBigger, showAll: () => setBig(undefined) },
+    sidesFor,
     focusedSession: focusIn(focusedPane.active),
     focusIn,
-    showing: (showKey) => paneOf(showKey)?.active.key === showKey,
+    showing: (showKey) => {
+      const pane = paneOf(showKey);
+      return pane?.active.key === showKey && pane.behind !== true;
+    },
     focus(sessionId) {
       const surface = [focusedPane.active, ...panes.map((pane) => pane.active), ...surfaces].find((each) => sessionsOf(each).includes(sessionId));
       if (surface === undefined) return;
       setFocused((current) => ({ ...current, [surface.key]: sessionId }));
       const pane = paneOf(surface.key);
-      if (pane !== undefined && pane.active.key === surface.key) setFocusedPaneId(pane.id);
+      if (pane !== undefined && pane.active.key === surface.key) giveKeys(pane.id);
     },
-    focusPane: setFocusedPaneId,
+    focusPane: giveKeys,
     select,
     closable,
     close,
@@ -691,7 +997,7 @@ export function useWindowPanes(
       }),
     scriptsFolder,
     scripts: () => (shellsOf === undefined ? Promise.resolve({ runner: 'npm', scripts: [] }) : window.agentBoard.shells.scripts(shellsOf)),
-    sessionChoices: sessionChoices(owner, shown, { agents: agents ?? [], tiles: shells ?? [], simulators, onBoard }),
+    sessionChoices: sessionChoices(owner, shown, { agents: ownAgentOnly ? [] : (agents ?? []).filter((agent) => !undrawn.includes(agent.sessionId)), tiles: shells ?? [], simulators, onBoard }),
     showSession(paneId, surface) {
       placeAndShow(surface, { pane: paneId });
       onOpened?.();
@@ -729,20 +1035,32 @@ export function useWindowPanes(
     },
     accepts,
     drop(drag, placement) {
-      const surface = draggedWithin(drag, named, surfaceOf);
-      if (surface !== undefined) {
-        placeAndShow(surface, placement);
-        return;
-      }
+      const why = noRoomFor(drag, placement);
+      if (why !== undefined) return refuse(why);
+      const surface = placedBy(drag);
+      if (surface !== undefined) return land(surface, placement);
       const target = panes.find((pane) => pane.id === placement.pane);
       if (target !== undefined && givesUp(drag, placement, sessionsOf(target.active))) return;
       const move = moveOf(drag, placement);
       if (move === undefined) return;
+      if (view !== undefined) onOpened?.();
       // The daemon moves a shell; this window lays it out where it was dropped once it hears of it. A tab that is only
       // a place in a window, the daemon lays out there itself.
-      if (move.kind !== 'surface') expectArrival(move.kind === 'pane' ? move.sessionId : move.shellId, shellsOf!, placement);
+      if (move.kind !== 'surface') expectArrival(move.kind === 'pane' ? move.sessionId : move.shellId, shellsOf!, wholePlacement(layout, placement, undrawn));
       moves!(move);
     },
+    dropWords(drag, placement, inView) {
+      const surface = placedBy(drag);
+      const target = panes.find((pane) => pane.id === placement.pane);
+      if (surface === undefined && (moveOf(drag, placement) === undefined || (target !== undefined && givesUp(drag, placement, sessionsOf(target.active))))) return undefined;
+      if (surface !== undefined && (putBack(surface, placement) || inPlace(surface, placement))) return undefined;
+      const nameOf = (id: string) => agents?.find((agent) => agent.sessionId === id)?.name;
+      const ownId = owner.kind === 'agent' ? owner.agent.sessionId : '';
+      const dropped = surface ?? surfaceOfDrag(drag);
+      const from = surface === undefined ? layout : underCover(layout, view?.tab, dropped, placement.pane, () => 'covering');
+      return dropWords(from, dropped, placement, fillOf(from, dropped, placement), (each, tabs) => surfaceWords(each, { ownId, view: inView, tabs, nameOf }), seen.current, undrawn);
+    },
+    noRoomFor,
     // A simulator drags onto the board, from an agent's window and until it is there.
     dragOf: (surface) => (surface.kind === 'simulator' && (owner.kind !== 'agent' || surface.away || moves === undefined) ? undefined : surfaceDrag(surface.surface, named, { alone: tabs.length === 1, canMove: moves !== undefined })),
     apply,
@@ -750,21 +1068,21 @@ export function useWindowPanes(
     onKeyDown(event) {
       // The close question's keys are its own: the dialog's events bubble here through its portal.
       if (closingKey !== undefined) return;
-      const pressed = windowPaneKey(event.nativeEvent);
+      const pressed = keyOf(event.nativeEvent);
       if (pressed === undefined) return;
       // Before the terminal, and the board, whose ⌘D duplicates its selection, and the app menu, whose ⌘W closes the OS window.
       event.preventDefault();
       event.stopPropagation();
       if (pressed.kind === 'close') return closeShown(focusedPane, event.repeat);
-      // A held key opens one tab or split, and reopens one.
-      if (event.repeat && (pressed.kind === 'newTab' || pressed.kind === 'split' || pressed.kind === 'reopen')) return;
+      // A held key opens one tab or split, reopens one, and moves one.
+      if (event.repeat && pressed.kind !== 'tab' && pressed.kind !== 'focus') return;
       act(pressed, focusedPane);
     },
     paneKey(paneId, key) {
-      const pressed = windowPaneKey(key);
+      const pressed = keyOf(key);
       if (pressed === undefined || closingKey !== undefined) return pressed !== undefined;
       const pane = panes.find((each) => each.id === paneId) ?? focusedPane;
-      setFocusedPaneId(pane.id);
+      giveKeys(pane.id);
       act(pressed, pane);
       return true;
     },
@@ -782,6 +1100,12 @@ export function useWindowPanes(
     else if (pressed.kind === 'close') closeShown(pane, false);
     else if (pressed.kind === 'split') split(pressed.direction, pane.id);
     else if (pressed.kind === 'reopen') reopening.reopen();
+    else if (pressed.kind === 'move') moveShown(pressed.direction, pane);
+    else if (pressed.kind === 'bigger') {
+      // A view over the panes is all there is to see, whatever is under it.
+      if (panes.length < 2 || view !== undefined) refuse(ONE_SIDE);
+      else toggleBigger(pane.id);
+    }
     else {
       const surface = tabAtDigit(inRow ? rowDigitTabs(panes, pane, OWN_SURFACE) : pane.surfaces, pressed.digit);
       if (surface !== undefined) select(surface.key);
@@ -798,11 +1122,27 @@ export function useWindowPanes(
   }
 
   /**
+   * Moves what shows, the view over the panes or `pane`'s tab, to the side that way, or splits it off at that edge where
+   * there is none, as its menu would. With no room for that, it says why and moves nothing.
+   */
+  function moveShown(direction: Direction, pane: PaneView) {
+    const surface = view === undefined ? pane.active.surface : view.tab === undefined ? undefined : rowTabSurface(view.tab);
+    if (surface === undefined) return;
+    const to = view === undefined ? sideTowards(pane.id, direction) : undefined;
+    if (to !== undefined) return land(surface, { pane: to });
+    const split = sidesFor(surface)?.splits.find((each) => WAY_TO[each.edge] === direction);
+    if (split === undefined) return;
+    if (split.why === undefined) split.open();
+    else refuse(split.why === 'only' ? NO_SPLIT : split.why);
+  }
+
+  /**
    * Gives the keyboard to the nearest terminal that way: another pane's, or another pane of a split shell the focused
    * pane shows.
    */
   function moveFocus(direction: Direction, from: PaneView) {
     const slots = panes.flatMap((pane) => {
+      if (pane.behind === true) return [];
       const surface = pane.active;
       const inside = surface.kind === 'tab' ? surface.tab.layout : surface.kind === 'tile' ? surface.shell.layout : undefined;
       if (inside === undefined) return [{ pane: pane.id, surface, session: focusIn(surface), rect: pane.rect }];
@@ -815,8 +1155,10 @@ export function useWindowPanes(
       direction,
     );
     const slot = to === undefined ? undefined : slots[to];
+    // With nobody typed to, the key gives the keyboard even where there is no other side.
+    if (slot === undefined && gone) giveKeys(from.id);
     if (slot === undefined) return;
-    setFocusedPaneId(slot.pane);
+    giveKeys(slot.pane);
     if (slot.session !== undefined) setFocused((current) => ({ ...current, [slot.surface.key]: slot.session! }));
   }
 

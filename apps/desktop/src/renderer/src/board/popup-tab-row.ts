@@ -1,9 +1,9 @@
 // The rules of a pop-up's one row of tabs: its view, its agents and its shells, in the order they were dragged into,
 // folded into "+n ▾" when they don't fit. Pure, so each rule is tested on its own; the pop-up draws what they say.
-import { windowShortcut } from '../keys';
-import { pressed } from '../keys/registry';
-import { OWN_SURFACE, surfaceKey } from '@agent-board/daemon/window-layout';
-import { whiteboardOfTab } from './agent-popup';
+import { digitPressed, pressed } from '../keys/registry';
+import { surfaceKey } from '@agent-board/daemon/window-layout';
+import { isOwnKey } from '../session/own-halves';
+import { isViewKey, whiteboardOfTab } from './agent-popup';
 
 /** What a tab in the row shows: the pop-up's overview, one of its agents, a simulator its agents drive, or a shell. */
 export type RowTabKind = 'view' | 'agent' | 'simulator' | 'shell';
@@ -17,13 +17,13 @@ export interface RowTab {
 const KIND_ORDER: Record<RowTabKind, number> = { view: 0, agent: 1, simulator: 2, shell: 3 };
 
 /**
- * What the row's tabs drag as, out of it: its shells, onto the board, a tile or another window, as the body showing says
- * (`dragOf`), and its simulators, onto the board (`simulatorDragOf`). Every other tab just moves along the row.
+ * What the row's tabs drag as, out of it: its shells as the body showing says (`dragOf`), its agents and simulators as
+ * `otherDragOf` does. A tab with neither, a view's, just moves along the row.
  */
 export const rowDragOf =
-  <Drag>(shellKeys: readonly string[], dragOf: ((key: string) => Drag | undefined) | undefined, simulatorDragOf: (key: string) => Drag | undefined) =>
+  <Drag>(shellKeys: readonly string[], dragOf: ((key: string) => Drag | undefined) | undefined, otherDragOf: (key: string) => Drag | undefined) =>
   (key: string): Drag | undefined =>
-    shellKeys.includes(key) ? dragOf?.(key) : simulatorDragOf(key);
+    shellKeys.includes(key) ? dragOf?.(key) : otherDragOf(key);
 
 /**
  * Where a drop at `index` among the row's tabs showing (as its strip counts them, the dragged tab still in place) lands
@@ -105,6 +105,9 @@ export function movedTab(order: readonly string[], key: string, index: number): 
   return rest;
 }
 
+/** The row's keys with `key` let go at `index`, as `movedTab`, or put in there: a view dragged back out of a side. */
+export const placedTab = (order: readonly string[], key: string, index: number): string[] => (order.includes(key) ? movedTab(order, key, index) : order.toSpliced(index, 0, key));
+
 /** A tab measured for the fold: its key and its width on the row. */
 export interface MeasuredTab {
   key: string;
@@ -157,8 +160,8 @@ export function popUpRowKey(event: RowKeyPress, options: { isMac?: boolean; exte
   if (pressed('window.nextTab', event, options)) return { kind: 'step', step: 1 };
   if (pressed('window.previousTab', event, options)) return { kind: 'step', step: -1 };
   if (pressed('window.backTab', event, options)) return { kind: 'back' };
-  const digit = /^Digit([1-9])$/.exec(windowShortcut(event, options.isMac) ?? '')?.[1];
-  return digit === undefined ? undefined : { kind: 'tab', digit: Number(digit) };
+  const digit = digitPressed('window', event, options);
+  return digit === undefined ? undefined : { kind: 'tab', digit };
 }
 
 /** Each owner's kept order, by owner key (`huddle:<chat's session id>`), as the view state holds them. */
@@ -214,6 +217,24 @@ export function afterClose(key: string, { active, from, order, under }: { active
   return from !== undefined && from !== key && order.includes(from) ? from : under;
 }
 
+/**
+ * What the row does with `id`, the tab the last side left was showing: shows it, or, with a view on, has an agent under
+ * that view until it goes, and a view only in the row. A tab dropped under the view that is on takes its place (`uncovers`).
+ */
+export function lastSideLeft(id: string, { view, keys, uncovers = false }: { view: string | undefined; keys: boolean; uncovers?: boolean }): { keys: boolean } | { under: string } | undefined {
+  if (view === undefined || uncovers) return { keys };
+  return isViewKey(id) ? undefined : { under: id };
+}
+
+/**
+ * What a view that is on leaves as it goes, once `id` has the screen under it in place of `shown` (the last side left):
+ * that agent, also where the view was opened from `shown`. The view stays on.
+ */
+export const leftUnder = (id: string, { from, shown }: { from: string | undefined; shown: string }): { under: string; from: string | undefined } => ({
+  under: id,
+  from: from === shown ? id : from,
+});
+
 /** How a view's row reads in the sidebar: `on` while its tab is on, `open` (the small dot) while it is a tab not on, else `closed`. */
 export function viewRow(key: string, open: readonly string[], on: string): 'on' | 'open' | 'closed' {
   return key === on ? 'on' : open.includes(key) ? 'open' : 'closed';
@@ -265,13 +286,12 @@ export type SwitchPart = 'own' | 'review' | 'pr';
 /**
  * Which of the header switch's buttons is pressed: with one pane, its tab's (`partOf`), or the agent's own view under any
  * other tab. Split (`showing`, what each pane shows, the one last used first), the row's tab on (`active`) can't tell, so
- * it is the button of the pane last used; else the agent's own view where a pane, or the pop-up's other side (`beside`),
- * shows it; else the review page or pull request, if only one shows. None is pressed otherwise, as it would name
+ * it is the button of the pane last used; else the agent's own view where a pane shows it, or another agent's (`beside`); else the review page or pull request, if only one shows. None is pressed otherwise, as it would name
  * something not on screen.
  */
 export function switchPressed({ active, showing, beside, partOf }: { active: string; showing: readonly string[] | undefined; beside: boolean; partOf(key: string): 'review' | 'pr' | undefined }): SwitchPart | undefined {
   if (showing === undefined) return partOf(active) ?? 'own';
-  const [last, ...others] = showing.map((key) => (key === OWN_SURFACE ? 'own' : partOf(key)));
+  const [last, ...others] = showing.map((key) => (isOwnKey(key) ? 'own' : partOf(key)));
   if (last !== undefined) return last;
   if (beside || others.includes('own')) return 'own';
   const parts = new Set(others.filter((part) => part !== undefined));

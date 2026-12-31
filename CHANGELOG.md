@@ -1,5 +1,48 @@
 # Changelog
 
+## v0.16.0 (2026-12-31)
+
+- Keep the file that stays when a crew merge deletes its namesake, and write none inside another repo
+- Stand an agent's subagents on its message box, with what each is doing over it
+- Open an expanded tile wide enough to split side by side
+- Make the home page's guides pages of the site, in its style
+- The most used skills come first, and commands only Terminal shows open there
+- Codex agents and the New agent card list their skills
+- Name the real folder when a save is refused, and say when it is gone
+- Take Codex usage after the clock is set back, and keep an unanswered run's note past a late hook
+- Give waits in tests of real processes 10 s, not 1 s
+- Have the git guard know its own checkout's objects, wherever the checkout is
+- Refuse a crew merge that brings names this disk takes for one
+- Close an agent and the reviewer or helper it takes at the same moment
+- Wait for a failed start's session to close before it is retried
+- Name an agent's issue on a fresh start, and keep an issue's words out of a new clock
+- Send the issue an agent has now when its failed start is retried
+- Keep an agent's words right when its issue changes
+- Delete half a selector and the other styles left from agent memories
+- Draw no message box under a simulator alone on its sample page
+- Give the shells sample page the app's own layout
+- Name the board's own hooks so the hook-order lint sees them
+- Lint the desktop app for hooks called in a changing order
+- A key pressed right after Esc on a whiteboard note is never lost
+- One press of × closes a side whose shell has exited, wherever the keyboard is
+- Limit an agent's screen to four readable sides, make one bigger, and split by menu and keys
+- A note already on a huddle's own board can be opened for editing
+- Give the Board, Activity, Review and whiteboards a side of an agent's screen
+- Put an agent's chat beside its terminal, and fill the side a tab leaves
+- Drag any tab to an edge to split an agent's screen, and keep the split
+- The daemon tells each subagent's task and how it ended, and serves its live output
+- Turn the Captain off, and it runs on as an ordinary agent
+- Hide everything but the board with ⌘., and hide a part by right-clicking it
+- Turn parts of the board on and off, in Settings, the View popover's levels and View › Show
+- ⌘+, ⌘− and ⌘0 change the interface size outside a terminal
+- Typing / in Chat lists the agent's skills and commands
+- An issue's title and description reach an agent quoted, as the words of whoever filed it
+- Another agent's message in the chat follows the theme
+- An agent a restart stopped reads Paused on a glance tile, not In review
+- A skill you send shows in the chat, its name highlighted
+- Home page for agent-board, as plain files in site/
+- An agent asking to use your computer shows as needing permission, even after its pull request merged
+
 ## v0.15.0 (2026-12-27)
 
 - Polls in tests of real processes wait 10 s, not 1 s

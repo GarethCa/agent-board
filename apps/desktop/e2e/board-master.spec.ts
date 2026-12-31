@@ -34,7 +34,7 @@ test('⌘⇧M opens the Captain’s panel: Start the Captain puts its tile on th
     await window.keyboard.press(MASTER_KEY);
     await expect(panel).toBeHidden();
     await window.keyboard.press(MASTER_KEY);
-    await expect(panel.getByRole('textbox', { name: 'Message to the agent' })).toBeFocused();
+    await expect(panel.getByLabel('Message to the agent')).toBeFocused();
 
     // Closing the panel stops nothing; the Captain button opens the same Captain again.
     await panel.getByRole('button', { name: 'Close' }).click();

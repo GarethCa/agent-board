@@ -1,4 +1,4 @@
-// The Dock setting (Settings › Board › Opening tiles › Dock): what the dock along the board's bottom edge holds. Kept by the main
+// The Dock setting (Settings › Board › What shows › Dock): what the dock along the board's bottom edge holds. Kept by the main
 // process in a file of its own, as the design is, so it is known before a window paints.
 
 export const DOCK_MODES = ['all', 'pinned', 'off'] as const;

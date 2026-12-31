@@ -1,6 +1,6 @@
 import { describe, expect, it, vi } from 'vitest';
 import { AGENT_STATES } from '@agent-board/daemon/protocol';
-import { askInTerminal, composerBlock, wakesAtText } from './composer-block';
+import { askInTerminal, commandInTerminal, composerBlock, wakesAtText } from './composer-block';
 
 const live = { endedAt: null, state: 'idle', reviewOf: null } as const;
 
@@ -68,6 +68,42 @@ describe('askInTerminal', () => {
     const prompts = [prompt('a', true), prompt('b', true)];
     await expect(askInTerminal(prompts, (id) => (id === 'a' ? Promise.reject(gone) : Promise.resolve()))).resolves.toBeUndefined();
     await expect(askInTerminal(prompts, () => Promise.reject(gone))).rejects.toBe(gone);
+  });
+});
+
+describe('commandInTerminal', () => {
+  const agent = { ...live, sessionId: 'one', unsent: null, untypedPrompt: null, trustFolder: null };
+  const show = () => {};
+
+  it('types the command at the prompt and shows the terminal, even should typing it fail', () => {
+    const typeCommand = vi.fn(() => Promise.reject(new Error('gone')));
+    vi.stubGlobal('window', { agentBoard: { agents: { typeCommand } } });
+    const shown = vi.fn();
+    commandInTerminal(agent, false, shown)?.('/config');
+    expect(typeCommand.mock.calls).toEqual([['one', '/config']]);
+    expect(shown).toHaveBeenCalledOnce();
+    vi.unstubAllGlobals();
+  });
+
+  it('is held back while something is up over the prompt', () => {
+    expect(commandInTerminal({ ...agent, state: 'needs-permission' }, false, show)).toBeUndefined();
+  });
+
+  it('is held back while files are attached', () => {
+    expect(commandInTerminal(agent, true, show)).toBeUndefined();
+  });
+
+  it('is held back while it starts, and while a message waits unsent at its prompt', () => {
+    expect(commandInTerminal(agent, false, show)).toBeDefined();
+    for (const more of [{ state: 'starting' }, { unsent: 'Hand-off from impl' }, { untypedPrompt: 'Fix it' }, { trustFolder: '/work/shop' }] as const) {
+      expect(commandInTerminal({ ...agent, ...more }, false, show)).toBeUndefined();
+    }
+  });
+
+  it('is held back with no prompt to type at, or no terminal to show', () => {
+    expect(commandInTerminal({ ...agent, state: 'hibernated' }, false, show)).toBeUndefined();
+    expect(commandInTerminal({ ...agent, state: 'done', endedAt: '2026-10-11T10:00:00Z' }, false, show)).toBeUndefined();
+    expect(commandInTerminal(agent, false, undefined)).toBeUndefined();
   });
 });
 

@@ -9,6 +9,7 @@ import type { TabDrag, ShellMove, SurfaceMove, TabMove } from '../../../preload/
 import { historyKey, type Change } from '../board/editing/use-history';
 import { nodeSelector } from '../board/items/items';
 import { insideWorktree } from './live-folder';
+import { isOwn } from './own-halves';
 import { simulatorGhost } from './simulator-ghost';
 
 export type { TabDrag, ShellMove, SurfaceMove, TabMove };
@@ -19,8 +20,12 @@ const TAB_DRAG_TYPE = 'application/x-agent-board-tab';
 /** Whether two owners (of shells, or windows) are the same one. */
 export const sameOwner = (a: { kind: string; id: string }, b: { kind: string; id: string }) => a.kind === b.kind && a.id === b.id;
 
-/** Names what a drag moves, so a tab can tell it is the one being dragged. */
-export const dragKey = (drag: TabDrag): string => (drag.kind === 'surface' ? surfaceKey(drag.surface) : drag.kind === 'tab' ? `shell:${drag.shellId}` : `pane:${drag.sessionId}`);
+/** Names what a drag moves, so a tab can tell it is the one being dragged. An own tab is named with whose it is: each agent's in a row is one. */
+export function dragKey(drag: TabDrag): string {
+  if (drag.kind === 'tab') return `shell:${drag.shellId}`;
+  if (drag.kind === 'pane') return `pane:${drag.sessionId}`;
+  return isOwn(drag.surface) ? `${drag.surface.kind}:${drag.from.kind}:${drag.from.id}` : surfaceKey(drag.surface);
+}
 
 /**
  * What dropping `drag` at `to` does: undefined for a tab dropped back on its own window (or a shell tile on itself),
@@ -105,25 +110,34 @@ export function foreignFolder(
   return undefined;
 }
 
-/** A value kept live for the window's components to read. The board's own stay as they began in a pop-out, which has no board. */
-function boardValue<T>(initial: T): { get(): T; set(value: T): void; use(): T } {
+interface BoardValue<T> {
+  get(): T;
+  set(value: T): void;
+  subscribe(listener: () => void): () => void;
+}
+
+/**
+ * A value kept live for the window's components, each read through a hook of its own below. The board's own stay as
+ * they began in a pop-out, which has no board.
+ */
+function boardValue<T>(initial: T): BoardValue<T> {
   let value = initial;
   const listeners = new Set<() => void>();
-  const subscribe = (listener: () => void) => {
-    listeners.add(listener);
-    return () => listeners.delete(listener);
-  };
-  const get = () => value;
   return {
-    get,
+    get: () => value,
     set(next) {
       if (next === value) return;
       value = next;
       for (const listener of listeners) listener();
     },
-    use: () => useSyncExternalStore(subscribe, get, get),
+    subscribe(listener) {
+      listeners.add(listener);
+      return () => listeners.delete(listener);
+    },
   };
 }
+
+const useBoardValue = <T>({ subscribe, get }: BoardValue<T>): T => useSyncExternalStore(subscribe, get, get);
 
 const dragging = boardValue<TabDrag | undefined>(undefined);
 
@@ -147,7 +161,7 @@ export function useDragsFromOtherWindows(): void {
 }
 
 /** The tab or pane being dragged in any window, kept live. */
-export const useTabDrag = dragging.use;
+export const useTabDrag = (): TabDrag | undefined => useBoardValue(dragging);
 
 /** The pane under the point on the screen, by its session id, if any. */
 export const paneAtPoint = (x: number, y: number): string | undefined =>
@@ -180,12 +194,15 @@ export function ownerAtPoint(x: number, y: number, options: { skip?: string; age
 
 /** Makes a move the user dropped, which can be undone: the board's, which a popped-out window asks to make its moves. */
 export const tabMover = boardValue<((move: TabMove) => void) | undefined>(undefined);
+export const useTabMover = (): ((move: TabMove) => void) | undefined => useBoardValue(tabMover);
 
 /** Each agent's name and worktree, for saying whose worktree a shell moved into another agent's window runs in. */
 export const agentWorktrees = boardValue<readonly { name: string; worktree: string }[]>([]);
+export const useAgentWorktrees = (): readonly { name: string; worktree: string }[] => useBoardValue(agentWorktrees);
 
 /** The drop surface a dragged tab, pane or shell tile is over now, by `dropKey`, which shows it would land there. */
 export const dropOver = boardValue<string | undefined>(undefined);
+export const useDropOver = (): string | undefined => useBoardValue(dropOver);
 
 function tabGhost(label: string): HTMLElement {
   const ghost = document.createElement('span');

@@ -250,7 +250,7 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
   }, []);
 
   const shows = useNeedsYouShows();
-  // The Windows group lists the windows the dock leaves out (Settings › Board › Opening tiles › Dock).
+  // The Windows group lists the windows the dock leaves out (Settings › Board › What shows › Dock).
   const dock = useDock();
   const listedWindows = useMemo(() => (windows === undefined ? undefined : outOfDock(windows, dock)), [windows, dock]);
   // The id of the session the view shows already, from its row key (`agent:<id>`, `shell:<id>`).

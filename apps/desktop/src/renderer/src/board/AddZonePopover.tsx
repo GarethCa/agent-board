@@ -235,7 +235,7 @@ export function AddZonePopover({ layout, source: initialSource, placement, outli
     setPicked({ source: 'folder', folder: found });
   };
 
-  const useCopy = async (repo: GitHubRepoSource) => {
+  const pickCopy = async (repo: GitHubRepoSource) => {
     const found = await pickFolder(`Your copy of ${repo.repo}`, repo.repo);
     if (found === undefined) return;
     setCopies((current) => ({ ...current, [repo.repo]: found.path }));
@@ -333,7 +333,7 @@ export function AddZonePopover({ layout, source: initialSource, placement, outli
                   !repo.onBoard &&
                   repo.localPath === null &&
                   copies[repo.repo] === undefined && (
-                    <button type="button" className="add-zone-link add-zone-use-copy" onClick={() => void useCopy(repo)}>
+                    <button type="button" className="add-zone-link add-zone-use-copy" onClick={() => void pickCopy(repo)}>
                       Use my copy…
                     </button>
                   )

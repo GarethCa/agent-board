@@ -6,7 +6,6 @@ import { describe, expect, it, vi } from 'vitest';
 import { ToastProvider } from '../../ui';
 import { galleryAgent } from '../TileGallery';
 import { AgentView, type AgentViewFrame } from './AgentView';
-import { PopupPanes } from './AgentViewPanes';
 
 // Which width a chat takes is said by what draws it; the chat itself stands in, showing what it was told.
 vi.mock('../../session/SessionBody', () => ({ SessionBody: ({ widthPlace }: { widthPlace: string }) => createElement('i', { 'data-place': widthPlace }) }));
@@ -16,7 +15,7 @@ const places = (html: string) => [...html.matchAll(/data-place="(\w+)"/g)].map((
 const view = (frame?: AgentViewFrame) =>
   places(
     renderToStaticMarkup(
-      createElement(ToastProvider, null, createElement(AgentView, { agent: galleryAgent('waiting'), nodeId: 'agent:a1', onClose: () => {}, root: createRef<HTMLElement>(), splitting: { split: undefined, onSplit: () => {}, agents: [] }, frame })),
+      createElement(ToastProvider, null, createElement(AgentView, { agent: galleryAgent('waiting'), nodeId: 'agent:a1', onClose: () => {}, root: createRef<HTMLElement>(), splitting: { agents: [] }, frame })),
     ),
   );
 
@@ -32,11 +31,9 @@ describe('the place a chat takes its width from', () => {
     expect(view(frame)).toEqual(['fullScreen']);
   });
 
-  it('is full screen for the agent beside another in a split', () => {
-    const right = galleryAgent('waiting');
-    const split = { live: { ratio: 0.5, focused: 'left' }, right, focus: () => {}, canDrop: () => false, drop: () => {}, ratio: () => {} } as unknown as Parameters<typeof PopupPanes>[0]['split'];
-    const html = renderToStaticMarkup(createElement(PopupPanes, { split, viewKey: 'a', onBesideChat: () => {}, className: '', id: 'p', role: undefined, children: null }));
-    expect(places(html)).toEqual(['fullScreen']);
+  it('is its own for an agent it shows beside, in a side of its split', () => {
+    const body = readFileSync(join(import.meta.dirname, '../../session/SessionBody.tsx'), 'utf8');
+    expect(body).toContain('widthPlace={beside.widthPlace}');
   });
 
   // These draw nothing without the app's bridge, so what they say is read from their source.

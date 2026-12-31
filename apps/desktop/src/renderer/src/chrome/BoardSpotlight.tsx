@@ -2,7 +2,7 @@ import { useEffect, useRef, useState, type Ref } from 'react';
 import type { Agent, Board, Shell, Zone } from '@agent-board/daemon/protocol';
 import { useBoardCommands, type TileRef } from '../board/commands';
 import { useViewSettings } from '../board/view-settings';
-import { shownWindow } from '../windows/session-windows';
+import { poppedOut, shownWindow } from '../windows/session-windows';
 import { useSessionWindows } from '../windows/SessionWindows';
 import { requestTab } from '../session/tab-request';
 import { rowKeyOf, Spotlight, surfaceOfSubject, windowTargetOf, type SpotlightHandle, type SpotlightPlace } from './Spotlight';
@@ -10,7 +10,7 @@ import { boardOfSubject, type BoardSubject } from './spotlight-results';
 import { useHuddleItems } from './huddle-items';
 
 import { useToast } from '../ui';
-import { boardPlace, boardToPickOn, expandedPlace, opensOnOtherBoard, pendingPickStep, pickLanding, popUpPick, popUpPlace, SWITCH_WAIT_MS, tabHostOf, takesWindowRow, type BoardContext, type PendingPick } from './board-spotlight';
+import { boardPlace, boardToPickOn, expandedPlace, opensOnOtherBoard, pendingPickStep, pickLanding, popUpPick, popUpPlace, SWITCH_WAIT_MS, tabHostOf, takesWindowRow, windowOpensBeside, type BoardContext, type PendingPick } from './board-spotlight';
 
 /** A pick on another board, done as picked once that board is shown. */
 interface Pending extends PendingPick {
@@ -74,13 +74,13 @@ export function BoardSpotlight({
     const popUp = at?.closest<HTMLElement>('[data-testid="agent-popup"]')?.dataset.sessionId;
     if (popUp !== undefined) return popUpPlace(popUp);
     const shown = shownWindow(sessionWindows.windows);
-    if (shown !== undefined) return { context: { kind: 'window', id: shown.id }, mode: 'switch', current: rowKeyOf(shown) };
+    if (shown !== undefined) return { context: { kind: 'window', id: shown.id }, mode: 'switch', current: rowKeyOf(shown), opensBeside: windowOpensBeside(shown.kind === 'session', [...poppedOut(sessionWindows.windows)]) };
     const expanded = at?.closest<HTMLElement>('.expanded-tile');
     const nodeId = expanded?.closest('.react-flow__node')?.getAttribute('data-id');
     const id = expanded?.dataset.sessionId ?? expanded?.dataset.shellId;
     // On the board, ⇧↵ has something to open a pull request or a page beside only with an agent selected, or for a pull request an agent opened.
     if (nodeId == null || id === undefined) return boardPlace(board.opensBeside);
-    return expandedPlace(nodeId, id);
+    return expandedPlace(nodeId, id, expanded?.dataset.sessionId !== undefined);
   };
 
   /** Whether the session a row is about is out in an OS window of its own. */

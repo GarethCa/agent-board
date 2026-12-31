@@ -10,6 +10,7 @@ import {
   singlePane,
   surfaceKey,
   changeWebTab,
+  isLooseSurface,
   updateSurface,
   windowPanes,
   type Surface,
@@ -29,6 +30,9 @@ const todo: Surface = { kind: 'todo', sessionId: 'a' };
 const review: Surface = { kind: 'review', sessionId: 'a' };
 const reviewPage: Surface = { kind: 'review-page', sessionId: 'a', repo: 'Acme/App', number: 41 };
 const simulator: Surface = { kind: 'simulator', udid: 'IPHONE-17' };
+const board: Surface = { kind: 'board' };
+const activity: Surface = { kind: 'activity' };
+const whiteboard: Surface = { kind: 'whiteboard', id: 'wb1' };
 
 /** Ids handed out in order: p1, p2… for panes and s1, s2… for splits alike, as a generator would. */
 const counter = () => {
@@ -41,7 +45,7 @@ const strips = (layout: WindowLayout) => windowPanes(layout).map((pane) => [pane
 
 describe('window layout', () => {
   it('names each kind of surface by a key of its own', () => {
-    expect([own, shell('x'), agentB, { kind: 'session', target: { kind: 'shell', id: 't' } } as Surface, pr41, web, gate, plan, doc, document, todo, review, reviewPage, simulator].map(surfaceKey)).toEqual([
+    expect([own, shell('x'), agentB, { kind: 'session', target: { kind: 'shell', id: 't' } } as Surface, pr41, web, gate, plan, doc, document, todo, review, reviewPage, simulator, board, activity, whiteboard].map(surfaceKey)).toEqual([
       'own',
       'shell:x',
       'session:agent:b',
@@ -56,7 +60,12 @@ describe('window layout', () => {
       'review:a',
       'review-page:a:acme/app#41',
       'simulator:IPHONE-17',
+      'board',
+      'activity',
+      'whiteboard:wb1',
     ]);
+    // An agent's other half, whichever view it shows: a layout has one.
+    expect((['chat', 'terminal'] as const).map((view) => surfaceKey({ kind: 'own-view', view }))).toEqual(['own-view', 'own-view']);
     // A web tab is the same tab wherever its page goes.
     expect(surfaceKey({ kind: 'web', id: 'w1', url: 'https://example.com/' })).toBe(surfaceKey(web));
     // A repo's name in any case is the same pull request.
@@ -252,10 +261,21 @@ describe('window layout', () => {
     });
   });
 
+  it("moves only what is a place in a window between windows: not its session, its shells or its agent's own views", () => {
+    expect([agentB, pr41, web, gate, plan, doc, document, todo, review, reviewPage, simulator].every(isLooseSurface)).toBe(true);
+    expect([own, { kind: 'own-view', view: 'chat' } as Surface, shell('x'), board, activity, whiteboard].some(isLooseSurface)).toBe(false);
+  });
+
   describe('parse', () => {
     it('reads back what it wrote', () => {
-      const two = placeSurface(singlePane([own, agentB, shell('x'), pr41, web, gate, plan, doc, document, todo, review, simulator]), shell('x'), { pane: 'main', edge: 'bottom' }, counter());
+      const two = placeSurface(singlePane([own, agentB, shell('x'), pr41, web, gate, plan, doc, document, todo, review, simulator, board, activity, whiteboard]), shell('x'), { pane: 'main', edge: 'bottom' }, counter());
       expect(parseWindowLayout(JSON.parse(JSON.stringify(two)))).toEqual(two);
+    });
+
+    it("keeps an agent's chat beside its terminal, and refuses a view it has none of", () => {
+      const halves = placeSurface(singlePane([own]), { kind: 'own-view', view: 'terminal' }, { pane: 'main', edge: 'right' }, counter());
+      expect(parseWindowLayout(JSON.parse(JSON.stringify(halves)))).toEqual(halves);
+      expect(() => parseWindowLayout({ type: 'pane', id: 'main', tabs: [{ kind: 'own-view', view: 'board' }], active: 'own-view' })).toThrow(/not a window layout/);
     });
 
     it('keeps a private web tab private, and reads one with any other mark as an ordinary one', () => {
@@ -295,6 +315,7 @@ describe('window layout', () => {
       ['a review page of no agent', { type: 'pane', id: 'p', tabs: [{ kind: 'review-page', sessionId: '', repo: 'acme/app', number: 41 }], active: 'review-page::acme/app#41' }],
       ['a review page of no pull request', { type: 'pane', id: 'p', tabs: [{ kind: 'review-page', sessionId: 'a', repo: 'acme/app', number: 0 }], active: 'review-page:a:acme/app#0' }],
       ['a simulator surface of no device', { type: 'pane', id: 'p', tabs: [{ kind: 'simulator', udid: '' }], active: 'simulator:' }],
+      ['a whiteboard of no id', { type: 'pane', id: 'p', tabs: [{ kind: 'whiteboard', id: '' }], active: 'whiteboard:' }],
       ['a review surface of no agent', { type: 'pane', id: 'p', tabs: [{ kind: 'review', sessionId: '' }], active: 'review:' }],
       ['a doc surface of no absolute path', { type: 'pane', id: 'p', tabs: [{ kind: 'doc', sessionId: 'a', path: 'notes.md' }], active: 'doc:a:notes.md' }],
       ['a document surface of no document', { type: 'pane', id: 'p', tabs: [{ kind: 'document', sessionId: 'a', documentId: '' }], active: 'document:' }],

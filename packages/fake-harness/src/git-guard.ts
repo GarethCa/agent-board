@@ -1,5 +1,5 @@
 import { execFileSync } from 'node:child_process';
-import { existsSync, lstatSync, realpathSync } from 'node:fs';
+import { existsSync, lstatSync, readFileSync, realpathSync, statSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { basename, dirname, join, resolve, sep } from 'node:path';
 
@@ -23,13 +23,36 @@ export const REPO_GIT_VARS = [
 const TEMP_DIR = tmpdir();
 
 /**
+ * The real path of the objects of the repo that `from` is checked out from, its main checkout's in a linked worktree: null
+ * outside a repo, undefined when it can't be told. Read from the files, as git would find it, so that it starts no git.
+ */
+function objectsOf(from: string): string | null | undefined {
+  try {
+    const dotGit = join(from, '.git');
+    if (lstatSync(dotGit, { throwIfNoEntry: false }) === undefined) return dirname(from) === from ? null : objectsOf(dirname(from));
+    if (statSync(dotGit).isDirectory()) return realpathSync.native(join(dotGit, 'objects'));
+    const own = resolve(from, /^gitdir: (.+)$/m.exec(readFileSync(dotGit, 'utf8'))![1]!);
+    const common = join(own, 'commondir');
+    return realpathSync.native(join(existsSync(common) ? resolve(own, readFileSync(common, 'utf8').trim()) : own, 'objects'));
+  } catch {
+    return undefined;
+  }
+}
+
+/** This checkout's own objects, read once: it may be in the temp folder itself, as a clone made there is. */
+const OWN_OBJECTS = objectsOf(import.meta.dirname);
+
+/**
  * Whether `dir` is a stand-in the daemon made for a test repo's shared folder (`copyConfig`), and so no leak: a config of
  * its own, which is all git would write there, and objects linked from a repo in the temp folder, never this checkout's.
+ * None is while this checkout's can't be told.
  */
 function isConfigCopy(dir: string): boolean {
   try {
     const objects = join(dir, 'objects');
-    return lstatSync(join(dir, 'config')).isFile() && lstatSync(objects).isSymbolicLink() && realpathSync(objects).startsWith(realpathSync(TEMP_DIR) + sep);
+    if (OWN_OBJECTS === undefined || !lstatSync(join(dir, 'config')).isFile() || !lstatSync(objects).isSymbolicLink()) return false;
+    const linked = realpathSync.native(objects);
+    return linked !== OWN_OBJECTS && linked.startsWith(realpathSync.native(TEMP_DIR) + sep);
   } catch {
     return false;
   }

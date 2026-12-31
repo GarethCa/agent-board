@@ -3,6 +3,7 @@ import { rmSync } from 'node:fs';
 import { clickPopOut, launch, minimiseWindow, runRow, screen, sessionItems, sessionWindow, SHELL_ENV, spawnAgent, tile, tileAction, windowKey } from './agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone, newShell, placeWithTool } from './launch.ts';
 import { viewSettled } from './board-helpers.ts';
+import { addRepoZone, startAgent } from './huddle-helpers.ts';
 import { clickClosing } from './windows.ts';
 import { scratch } from './scratch.ts';
 
@@ -156,7 +157,7 @@ for (const harness of ['Claude', 'Codex'] as const) {
       // The composer sends the next message, and another while the agent works on that one, which it takes next.
       const view = sessionWindow(window).getByRole('group', { name: 'View' });
       await view.getByRole('button', { name: 'Chat' }).click();
-      const composer = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
+      const composer = sessionWindow(window).getByLabel('Message to the agent');
       await composer.fill('carry on');
       await composer.press('Enter');
       await expect(composer).toHaveValue('');
@@ -250,7 +251,7 @@ test("a permission prompt shows a Show prompt banner over the terminal, and answ
     await browseForZone(window);
     await spawnAgent(window, 'monorepo', 'Clean up');
     await tile(window).dblclick();
-    const composer = sessionWindow(window).getByRole('textbox', { name: 'Message to the agent' });
+    const composer = sessionWindow(window).getByLabel('Message to the agent');
     const banner = sessionWindow(window).getByTestId('agent-blocked-banner');
     await expect(tile(window)).toHaveAttribute('data-state', 'needs-permission');
     await expect(banner).toContainText('Waiting on a permission prompt');
@@ -310,6 +311,149 @@ test('splitting stops when a pane would be left too small to use, and says why',
   } finally {
     await app.close();
     await removeDataDir(dataDir);
+  }
+});
+
+/** Attaches a picture of the screen, as it is now, to the test's report. */
+async function picture(of: Locator, name: string): Promise<void> {
+  const path = test.info().outputPath(`${name}.png`);
+  await of.screenshot({ path });
+  await test.info().attach(name, { path });
+}
+
+/** The screen's two sides: their strips, and what each shows. */
+const sidesOf = (of: Locator) => ({ strips: of.getByTestId('window-pane'), views: of.getByTestId('session-tab-view').filter({ visible: true }) });
+
+/** Ends the shell of the second side by hand, which says so at its foot, whichever side has the keyboard. */
+async function endSecondShell(of: Locator): Promise<void> {
+  const { strips, views } = sidesOf(of);
+  await expect(strips).toHaveCount(2);
+  await views.nth(1).getByTestId('session-terminal').click();
+  await of.page().keyboard.type('exit');
+  await of.page().keyboard.press('Enter');
+  await expect(views.nth(1).getByText('exited (0)')).toBeVisible();
+  await strips.first().getByRole('tab').first().click();
+  await expect(views.nth(1).getByText('exited (0)')).toBeVisible();
+}
+
+/** Closes the second side by its ×, the keyboard being in the first, in one press: nothing moves between down and up. */
+async function closesInOnePress(of: Locator): Promise<void> {
+  const { strips, views } = sidesOf(of);
+  const { mouse } = of.page();
+  await expect(views.first()).toHaveAttribute('data-focused', 'true');
+  const close = strips.nth(1).getByRole('button', { name: /^Close / });
+  await close.hover();
+  const before = await close.boundingBox();
+  await mouse.down();
+  await expect(views.nth(1)).toHaveAttribute('data-focused', 'true');
+  expect(await close.boundingBox()).toEqual(before);
+  await mouse.up();
+  await expect(views).toHaveCount(1);
+}
+
+test("one press of × closes a side of a shell's window whose shell exited, or whose agent is paused or can't be opened, the keyboard being in the other side", async () => {
+  const { dir, repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, ...SHELL_ENV });
+  try {
+    const win = sessionWindow(window);
+    const { views } = sidesOf(win);
+    await newShell(window);
+    await expect(win).toHaveAttribute('data-state', 'attached');
+    await window.keyboard.press(windowKey('d'));
+    await endSecondShell(win);
+    await closesInOnePress(win);
+
+    const zone = await addRepoZone(window, repo);
+    const fern = await startAgent(window, { zoneId: zone.id, prompt: 'Find the TODOs', name: 'Fern' });
+    const shellId = await window.evaluate(async () => (await globalThis.window.agentBoard.shells.list())[0]!.id);
+    /** Opens the shell's window with the agent beside its own pane, the keyboard in its own. */
+    const openBesideFern = async () => {
+      await win.getByRole('button', { name: 'Back to its tile', exact: true }).click();
+      await expect(win).toHaveCount(0);
+      await window.evaluate(
+        ([shell, agent]) =>
+          globalThis.window.agentBoard.shells.setWindowLayout(
+            { kind: 'shell', id: shell },
+            {
+              type: 'split',
+              id: 'split',
+              direction: 'horizontal',
+              ratio: 0.5,
+              first: { type: 'pane', id: 'main', tabs: [{ kind: 'own' }], active: 'own' },
+              second: { type: 'pane', id: 'beside', tabs: [{ kind: 'session', target: { kind: 'agent', id: agent } }], active: `session:agent:${agent}` },
+            },
+          ),
+        [shellId, fern.sessionId] as const,
+      );
+      await window.getByTestId('shell-tile').dblclick();
+      await expect(views).toHaveCount(2);
+      await sidesOf(win).strips.first().getByRole('tab').first().click();
+    };
+
+    // Its agent can't be opened: its side says why.
+    await app.evaluate(({ ipcMain }, refused) => {
+      const channel = 'session:attach';
+      type Handler = (event: unknown, sessionId: string, ...rest: unknown[]) => unknown;
+      const attach = (ipcMain as unknown as { _invokeHandlers: Map<string, Handler> })._invokeHandlers.get(channel)!;
+      const once = { refused: false };
+      ipcMain.removeHandler(channel);
+      ipcMain.handle(channel, (event, sessionId: string, ...rest) => {
+        if (sessionId !== refused || once.refused) return attach(event, sessionId, ...rest);
+        once.refused = true;
+        throw new Error('refused for the test');
+      });
+    }, fern.sessionId);
+    await openBesideFern();
+    await expect(views.nth(1).getByText('could not open the session: refused for the test')).toBeVisible();
+    await picture(win, 'not-opened');
+    await closesInOnePress(win);
+
+    // Its agent is paused.
+    await expect
+      .poll(() => window.evaluate((id) => globalThis.window.agentBoard.agents.pause(id).then((agent) => agent.state, String), fern.sessionId), { timeout: 30_000 })
+      .toBe('hibernated');
+    await openBesideFern();
+    await expect(views.nth(1).getByText('paused', { exact: true })).toBeVisible();
+    await picture(win, 'paused-agent');
+    await closesInOnePress(win);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("one press of × closes an exited shell's side of an agent's screen, the keyboard being in the agent's, one from another folder too", async () => {
+  const { dir, repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, ...SHELL_ENV, AGENT_BOARD_CLICK_OPENS: '' });
+  try {
+    const popUp = window.getByTestId('agent-popup');
+    const zone = await addRepoZone(window, repo);
+    const fern = await startAgent(window, { zoneId: zone.id, prompt: 'Find the TODOs', name: 'Fern' });
+    await window.locator(`.react-flow__node[data-id="agent:${fern.sessionId}"]`).getByTestId('agent-tile').dblclick({ timeout: 30_000 });
+    await expect(popUp.getByTestId('window-panes')).toHaveCount(1);
+    await window.keyboard.press(windowKey('d'));
+    await endSecondShell(popUp);
+    await picture(popUp, 'exited-shell');
+    await closesInOnePress(popUp);
+
+    // The row that says a shell runs in another folder is there whichever side has the keyboard, and stays as × is pressed.
+    await popUp.getByRole('button', { name: 'New tab' }).first().click();
+    await window.getByRole('combobox', { name: 'Script, session, page or folder' }).fill(dir);
+    await expect(window.getByRole('menuitem', { name: 'New shell in this folder' })).toBeVisible();
+    await window.keyboard.press('Shift+Enter');
+    const astray = popUp.getByTestId('session-window-astray');
+    await expect(astray).toBeVisible();
+    await endSecondShell(popUp);
+    await expect(astray).toBeVisible();
+    await closesInOnePress(popUp);
+    await expect(astray).toHaveCount(0);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
   }
 });
 

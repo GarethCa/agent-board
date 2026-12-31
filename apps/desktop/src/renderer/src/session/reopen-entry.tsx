@@ -18,9 +18,9 @@ export function useReopenEntry(): MenuEntry {
   return { label: 'Reopen closed tab', icon: <Undo2 />, disabled: !can, ...(key === undefined ? {} : { shortcut: key }), onSelect: reopen };
 }
 
-/** A menu's rows with `entry` in a group of its own above the last, where what removes things is. */
-export function aboveLastGroup(entries: readonly MenuEntry[], entry: MenuEntry): MenuEntry[] {
-  if (entries.length === 0) return [entry];
+/** A menu's rows with those `added` in a group of their own above the last, where what removes things is. */
+export function aboveLastGroup(entries: readonly MenuEntry[], ...added: MenuEntry[]): MenuEntry[] {
+  if (entries.length === 0 || added.length === 0) return [...entries, ...added];
   const last = entries.lastIndexOf('separator');
-  return last === -1 ? [...entries, 'separator', entry] : [...entries.slice(0, last), 'separator', entry, ...entries.slice(last)];
+  return last === -1 ? [...entries, 'separator', ...added] : [...entries.slice(0, last), 'separator', ...added, ...entries.slice(last)];
 }

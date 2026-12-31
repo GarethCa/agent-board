@@ -1,7 +1,7 @@
-import { mkdirSync, readFileSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
+import { chmodSync, mkdirSync, readFileSync, realpathSync, symlinkSync, unlinkSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it } from 'vitest';
+import { describe, expect, it, onTestFinished } from 'vitest';
 import { createAskHost } from '../src/asks.ts';
 import { readPlanSource } from '../src/board-ops.ts';
 import { migrate } from '../src/migrate.ts';
@@ -450,6 +450,20 @@ describe('a plan the user edits before deciding', () => {
     host.decide('s1', host.edit('s1', host.latestPlan('s1')!.id, edited).id, 'approved', '');
     expect((await approved).edits).toMatchObject({ written: true, problem: null });
     expect(readFileSync(file, 'utf8')).toBe(edited);
+  });
+
+  it('tells the agent the real folder its plan’s file could not be written in', async () => {
+    const worktree = realpathSync(tempDataDir());
+    const file = join(worktree, 'migration.md');
+    writeFileSync(file, steps);
+    const { host } = asks(memoryDb(), worktree);
+    const waited = host.presentPlan('s1', { title: 'Plan', body: steps, format: 'markdown', path: file }, never());
+    const mine = host.edit('s1', host.latestPlan('s1')!.id, edited);
+    chmodSync(worktree, 0o500);
+    onTestFinished(() => chmodSync(worktree, 0o700));
+    host.decide('s1', mine.id, 'approved', '');
+    expect((await waited).edits).toMatchObject({ written: false, problem: `could not write the file: writing in the folder ${worktree} failed: permission denied` });
+    expect(readFileSync(file, 'utf8')).toBe(steps);
   });
 
   it('never waits on a plan’s file replaced by a named pipe', async () => {

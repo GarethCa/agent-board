@@ -24,6 +24,8 @@ interface WhiteboardSheetProps {
   onOpenAgent(agent: Agent): void;
   /** A live picture of it, as a tile expanded on the board draws it: it neither pans nor zooms, and a double-click opens it. */
   onOpen?: (() => void) | undefined;
+  /** Whether it takes the keyboard as it opens; in a side of an agent's screen the side gives it. */
+  takesKeys?: boolean;
   /** For a live picture: whether it says who drew it, and what was kept after it was deleted. */
   marks?: boolean;
   /** For a live picture: how something gets onto it, said while it is blank; null says nothing. */
@@ -42,15 +44,17 @@ export function WhiteboardSheet(props: WhiteboardSheetProps) {
   useEffect(() => store.follow(props.id, setSheet), [store, props.id]);
   const root = useRef<HTMLDivElement>(null);
   const preview = props.onOpen !== undefined;
+  const { takesKeys = true } = props;
   // The keys are the sheet's as it opens, not the tab's or the menu's it was opened from. A preview leaves them be.
   useEffect(() => {
-    if (!preview) root.current?.focus({ preventScroll: true });
-  }, [props.id, preview]);
+    if (!preview && takesKeys) root.current?.focus({ preventScroll: true });
+  }, [props.id, preview, takesKeys]);
   return (
     <div
       ref={root}
       className="whiteboard-sheet"
       data-testid="whiteboard-sheet"
+      data-takes-keys
       data-state={sheet.state}
       data-preview={preview || undefined}
       tabIndex={-1}

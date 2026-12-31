@@ -25,6 +25,17 @@ describe('worker caps in the Vitest configs', () => {
   });
 });
 
+describe('waits in the Vitest configs', () => {
+  it('get the longer limit in every project but unit', async () => {
+    const { packageConfig, PROCESS_TEST_LIMITS } = await import('../../vitest.shared.ts');
+    const { default: root } = await import('../../vitest.config.ts');
+    const projects = [root, packageConfig()].flatMap((config) => (config.test?.projects ?? []) as { test: { name: string } }[]);
+    const processes = projects.filter((project) => project.test.name !== 'unit');
+    expect(processes.map((project) => project.test.name)).toEqual(['processes', 'server', 'processes']);
+    for (const project of processes) expect(project.test).toMatchObject(PROCESS_TEST_LIMITS);
+  });
+});
+
 describe('workerSettings', () => {
   it('gives the projects different group orders, so unequal worker counts are a valid config', async () => {
     const { workerSettings } = await import('../../vitest.shared.ts');

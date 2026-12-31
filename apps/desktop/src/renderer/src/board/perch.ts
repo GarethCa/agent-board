@@ -13,8 +13,8 @@ export const MAX_LEAVING_PAST_CAP = 2;
 /** How long a finished subagent takes to drop its result and fade. */
 export const LEAVE_MS = 1600;
 
-/** Live states that need the user, so their characters keep a place on a crowded tile. */
-const NEEDS_YOU: ReadonlySet<AgentState> = new Set(['needs-permission', 'waiting']);
+/** Live states that need the user, so their characters keep a place on a crowded tile or message box. */
+export const NEEDS_YOU: ReadonlySet<AgentState> = new Set(['needs-permission', 'waiting']);
 
 export interface Perch {
   /** The subagents to draw, in the order they started. */

@@ -40,7 +40,7 @@ test('an agent that exits drops its pane into a shell in its worktree, and Wake 
     // Something running in the shell: Wake from the tile's menu asks before it ends the shell.
     await window.keyboard.type('sleep 30');
     await window.keyboard.press('Enter');
-    await expandedTile(window).locator('.session-window-head').click();
+    await expandedTile(window).locator('.session-window-head-fill').click();
     await window.keyboard.press('Escape');
     await expect(expandedTile(window)).toHaveCount(0);
     // Its tile says it ended, and how, in its state pill: no Restart row pushes its footer out of it.

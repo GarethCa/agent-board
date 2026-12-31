@@ -8,6 +8,7 @@
 // version are read from where it kept them, which is never written, so that build still finds them.
 
 import { useCallback, useSyncExternalStore } from 'react';
+import { OWN_SURFACE } from '@agent-board/daemon/window-layout';
 
 /** What an agent's session shows of it: its terminal (the harness's own TUI), or its conversation as a chat. */
 const SESSION_VIEWS = ['chat', 'terminal'] as const;
@@ -93,6 +94,16 @@ export function bodyViewKey(viewKey: string | undefined, sessionId: string | und
 /** What a body's pane shows of a pick: the agent's own pane shows the pick, a shell (or a body with no agent) its terminal. */
 export function paneShows(pick: SessionView, pane: { own: boolean; agent: boolean }): SessionView {
   return pane.own && pane.agent ? pick : 'terminal';
+}
+
+/**
+ * The view a side of an agent's screen shows, by the tab it has open: the agent's `own`, the `half` that is its other
+ * view, or another agent's, on the view `picked` for the row. Undefined for a shell or a page.
+ */
+export function sideShows(tab: { key: string; kind: string; view?: SessionView }, views: { own: SessionView; picked: SessionView }): SessionView | undefined {
+  if (tab.kind === 'own-view') return tab.view;
+  if (tab.key === OWN_SURFACE) return views.own;
+  return tab.kind === 'agent' ? views.picked : undefined;
 }
 
 /** The session a key is of: its own, or a huddle pop-up's chat. */

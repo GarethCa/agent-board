@@ -6,10 +6,10 @@ import { ReviewViewer } from './ReviewViewer';
 
 /**
  * An implementer's review rounds in a pane of their own, as its window's Review tab shows them, so its pull request can
- * sit beside them. A round dismissed here stays shown: the tab closes as any tab does.
+ * sit beside them. `onDismissed` hears that its latest round was dismissed; the tab stays shown until it is closed.
  */
-export function ReviewTab({ implementer }: { implementer: Agent }) {
+export function ReviewTab({ implementer, onDismissed }: { implementer: Agent; onDismissed(): void }) {
   const rounds = roundsOf(useReviews(), implementer.sessionId);
   if (rounds.length === 0) return <EmptyState title="No review yet">Its rounds show here once a reviewer starts one.</EmptyState>;
-  return <ReviewViewer key={rounds.length} implementer={implementer} rounds={rounds} onDismissed={() => {}} />;
+  return <ReviewViewer key={rounds.length} implementer={implementer} rounds={rounds} onDismissed={onDismissed} />;
 }

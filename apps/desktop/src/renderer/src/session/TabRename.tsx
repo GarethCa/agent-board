@@ -5,13 +5,16 @@ import { NO_TILE_ACTIONS, TileActionsContext } from '../board/tile';
 import { errorMessage } from '../../../shared/errors';
 import { ContextMenu, EditableName, useRenaming, useToast, type MenuEntry } from '../ui';
 import { useReopenEntry } from './reopen-entry';
+import { useSideEntries } from './side-entries';
 import type { TabName } from './tab-name';
 
-/** The menu of a tab with none of its own: Rename, where it has a name to change, then Reopen closed tab, and Close, where it closes. */
-export function TabMenu({ label, at, onRename, onCloseTab, onClose }: { label: string; at: { x: number; y: number }; onRename?: (() => void) | undefined; onCloseTab?: (() => void) | undefined; onClose(): void }) {
+/** The menu of a tab with none of its own: Rename, where it has a name to change, what an agent's screen does with its sides, then Reopen closed tab, and Close, where it closes. */
+export function TabMenu({ id, label, at, onRename, onCloseTab, onClose }: { id: string; label: string; at: { x: number; y: number }; onRename?: (() => void) | undefined; onCloseTab?: (() => void) | undefined; onClose(): void }) {
   const rename: MenuEntry[] = onRename === undefined ? [] : [{ label: 'Rename', icon: <Pencil />, onSelect: onRename }];
   const close: MenuEntry[] = onCloseTab === undefined ? [] : [{ label: 'Close', icon: <X />, onSelect: onCloseTab }];
-  return <ContextMenu at={at} entries={[...rename, ...(rename.length > 0 ? ['separator' as const] : []), useReopenEntry(), ...close]} label={`${label}'s menu`} onClose={onClose} />;
+  const sides = useSideEntries(id);
+  const group = (rows: MenuEntry[]): MenuEntry[] => (rows.length > 0 ? [...rows, 'separator'] : []);
+  return <ContextMenu at={at} entries={[...group(rename), ...group(sides.entries), useReopenEntry(), ...close]} label={`${label}'s menu`} onClose={onClose} onCloseFocus={sides.onCloseFocus} />;
 }
 
 /** A tab's name, in place of its label while it is renamed: Enter or clicking away saves, Escape leaves it. `onDone` once the field closes. */

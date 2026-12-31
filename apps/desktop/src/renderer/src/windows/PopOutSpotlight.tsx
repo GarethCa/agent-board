@@ -1,3 +1,4 @@
+import { windowOpensBeside } from '../chrome/board-spotlight';
 import { rowKeyOf, Spotlight, surfaceOfSubject, windowTargetOf } from '../chrome/Spotlight';
 import type { BoardSubject } from '../chrome/spotlight-results';
 import type { WindowTarget } from '../../../preload/api';
@@ -9,9 +10,10 @@ import { useLiveLists } from './use-live-lists';
  * or brings forward the OS window it is out in already, the focus back where it was here. What the board does (a
  * zone, New agent) is asked of the board's window, which comes forward; so is a session picked in a tab window, which
  * has no session of its own to switch. A pull request or page opens as a tab here; ⇧↵ opens a session, pull request
- * or page beside what this window shows, in a pane of its own.
+ * or page beside what this window shows, in a pane of its own, but not in an agent's window an agent `popped` out in
+ * another, which comes forward.
  */
-export function PopOutSpotlight({ target, onSwitched }: { target: WindowTarget; onSwitched(to: WindowTarget): void }) {
+export function PopOutSpotlight({ target, popped, onSwitched }: { target: WindowTarget; popped: readonly string[]; onSwitched(to: WindowTarget): void }) {
   const { agents, shells, zones } = useLiveLists();
   const { windows } = window.agentBoard;
 
@@ -48,7 +50,7 @@ export function PopOutSpotlight({ target, onSwitched }: { target: WindowTarget; 
       agents={agents}
       shells={shells}
       zones={zones}
-      placeOf={() => ({ context: target, mode: 'switch', current: rowKeyOf(target) })}
+      placeOf={() => ({ context: target, mode: 'switch', current: rowKeyOf(target), opensBeside: windowOpensBeside(target.kind === 'session', popped) })}
       onPick={onPick}
       canStartAgent={zones.some((zone) => zone.repoRoot !== null)}
       onNewAgent={(from, name) => void windows.requestBoard({ kind: 'newAgent', name, zoneId: zoneOf(from) })}

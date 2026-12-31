@@ -15,6 +15,7 @@ import type { RunStart, ScheduleHost } from './schedules.ts';
 import type { SessionHost } from './sessions.ts';
 import type { CharacterSet } from './character.ts';
 import type { TrackerHost } from './trackers.ts';
+import type { SubagentRef } from './transcripts.ts';
 import type { PositionColumns } from './tile-position.ts';
 import type { RoleTemplates } from './role-templates.ts';
 import type { UsageTaken } from './usage.ts';
@@ -26,7 +27,7 @@ export interface AgentHostOptions {
    * (its clock deleted or turned off), and why: the clocks answer, made before the agents.
    */
   wakeHeld?(sessionId: string, key: string | undefined): { hold: string } | { drop: string } | undefined;
-  /** Whether the agent was deleted and is only held for its Undo: until then nothing the board sends starts it again. */
+  /** Whether the agent was deleted and is only held for its Undo: until then no message, run or Retry starts it again. */
   deleteHeld?(sessionId: string): boolean;
   /** The time `starting` gives up by: the system clock by default. */
   clock?: Clock;
@@ -214,6 +215,11 @@ export interface AgentHost {
   /** Whether the agent is being deleted: from the start of `delete` until its row is gone, its worktree too. */
   isDeleting(sessionId: string): boolean;
   /**
+   * While a delete of the agent is asked for and not over, its first checks included, what resolves once it is, or has
+   * taken too long to wait for. Undefined while none is.
+   */
+  deleteOver(sessionId: string): Promise<void> | undefined;
+  /**
    * Removes the ended agent's worktree and keeps its tile, its branch and, in `keptIn`, its `.agent-board` files. It can't
    * be started meanwhile. `recheck` runs once the shell its pane dropped into has ended, and again once the folder is
    * `movedTo` where it is deleted: a reason keeps the worktree, put back if it had moved. Resolves to why it was kept, or
@@ -263,19 +269,31 @@ export interface AgentHost {
   get(sessionId: string): Agent | undefined;
   /**
    * Ends the agent and removes its worktree and branch, or with `keepWorktree` leaves them, and the work in them, alone;
-   * with `keepBranch` it removes the worktree but keeps the branch. `why` says who asked, for the log.
+   * with `keepBranch` it removes the worktree but keeps the branch. `why` says who asked, for the log. One asked for
+   * while another delete of the agent is under way waits for that: with the agent gone it is done, else it makes its own
+   * checks. One that hangs is waited for no longer than `CLOSE_WAIT_MS`. `lookNow` runs after that wait, before anything of
+   * the agent is ended: it throws to keep the agent, or says what to keep in place of `keepWorktree` and `keepBranch`.
    */
-  delete(sessionId: string, why: string, force: boolean, keepWorktree?: boolean, keepBranch?: boolean): Promise<void>;
+  delete(
+    sessionId: string,
+    why: string,
+    force: boolean,
+    keepWorktree?: boolean,
+    keepBranch?: boolean,
+    lookNow?: () => Promise<{ worktree: boolean; branch: boolean } | undefined>,
+  ): Promise<void>;
   /** Its conversation from its transcript (`TranscriptReader.read`), for the chat view. */
   transcript(sessionId: string, since: number, generation?: number): Promise<TranscriptChunk>;
   /** Its harness and the transcripts its conversations are in, the earlier ones a fresh restart left first; undefined for no agent. */
   conversationFiles(sessionId: string): { harness: Harness; paths: string[] } | undefined;
-  /** A Claude subagent's conversation (`TranscriptReader.readSubagent`), started by its call `toolUseId`. */
-  subagentTranscript(sessionId: string, toolUseId: string, agentId?: string): Promise<TranscriptChunk>;
+  /** A Claude subagent's conversation (`TranscriptReader.readSubagent`). */
+  subagentTranscript(sessionId: string, subagent: SubagentRef, since: number, generation?: number): Promise<TranscriptChunk>;
   /** The last lines of the shell the agent's call `toolUseId` left running (`agent.shellOutput`). */
   shellOutput(sessionId: string, toolUseId: string): Promise<ShellOutput>;
   /** What the workflow the agent's call `toolUseId` launched is at (`agent.workflow`). */
   workflow(sessionId: string, toolUseId: string): Promise<WorkflowRun>;
+  /** The task typed for the agent, or undefined (`agent.typedTask`). */
+  typedTask(sessionId: string): string | undefined;
   /** Links the agent to an issue in its repo zone's tracker (`repoZoneOf`), or unlinks it with null. */
   link(sessionId: string, issueId: string | null): Promise<Agent>;
   /** Mutes the agent's OS notifications, or unmutes them. */
@@ -532,6 +550,8 @@ export interface AgentHost {
    * false, an orchestrator, refused while the user is typing there.
    */
   clearUnsent(sessionId: string, byUser?: boolean): Agent;
+  /** Types a command at its prompt without Enter, unless the prompt holds something or isn't there; whether it did. */
+  typeCommand(sessionId: string, command: string): boolean;
   /**
    * Sends again, in order, what was sent to the agent before its session was up and never typed (`Agent.undelivered`),
    * as the user asked: as messages, an ended agent started again with the first. What can't be sent stays.
@@ -632,6 +652,11 @@ export interface AgentRow extends PositionColumns {
   issue_id: string | null;
   issue_title: string | null;
   issue_url: string | null;
+  /**
+   * 1 when `description` is its issue's own text, 0 when not. Null for one an older daemon started: with an issue, it may
+   * be either (migration 0146), and becomes `KEPT_WORDS` as that issue is changed or unlinked.
+   */
+  issue_words: number | null;
   /** Codex's own id for its conversation; null until its first hook says. */
   harness_session_id: string | null;
   /** The transcript its harness's hooks named; null until its first hook. */

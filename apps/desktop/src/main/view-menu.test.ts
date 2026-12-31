@@ -16,7 +16,7 @@ describe('the View menu', () => {
     expect(roles(true)).toContain('toggleDevTools');
   });
 
-  it('has no zoom roles and no keys for board zoom, as ⌘+ ⌘- ⌘0 are the terminal text’s', () => {
+  it('has no zoom roles and no keys for board zoom, as ⌘+ ⌘- ⌘0 are the interface’s and a terminal text’s', () => {
     const list = items(true);
     expect(list.map((item) => item.role)).not.toContain('zoomIn');
     for (const label of ['Zoom In', 'Zoom Out', 'Zoom to Fit']) expect(list.find((item) => item.label === label)?.accelerator).toBeUndefined();

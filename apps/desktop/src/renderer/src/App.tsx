@@ -1,6 +1,7 @@
 import { Board } from './board/Board';
 import { BoardCommandsProvider } from './board/commands';
 import { DemoCursor } from './demo/DemoCursor';
+import { InterfaceSizeKeys } from './keys/InterfaceSizeKeys';
 import { ParkThought } from './keys/ParkThought';
 import { SessionWindowsProvider } from './windows/SessionWindows';
 
@@ -12,6 +13,7 @@ export function App() {
         <Board />
         <DemoCursor />
         <ParkThought />
+        <InterfaceSizeKeys />
       </BoardCommandsProvider>
     </SessionWindowsProvider>
   );

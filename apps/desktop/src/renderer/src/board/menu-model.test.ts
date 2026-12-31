@@ -360,7 +360,7 @@ describe("an agent's menu where it is open: its pop-up, its window, its tab", ()
     expect(closeSide).toHaveBeenCalledOnce();
   });
 
-  it("has Open beside on another agent's tab, opening that one on the right", () => {
+  it("has Open beside on another agent's tab, opening that one in a side of its own", () => {
     const openBesideThis = vi.fn();
     const entries = popUpMenu({ ...agentInput(agent), openBesideThis });
     expect(row(entries, 'open-beside').label).toBe('Open beside');

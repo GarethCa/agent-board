@@ -21,6 +21,8 @@ export function tabName(surface: WindowSurface, own: Pick<Agent, 'sessionId' | '
   if (surface.kind === 'agent') return agentTabName(surface.agent);
   if (surface.kind === 'tile') return { field: 'Shell name', value: surface.shell.name, target: { kind: 'shell', shellId: surface.shell.id } };
   if (surface.kind === 'web') return { field: 'Tab name', value: surface.label, automatic: webTabLabel(surface.surface.url), target: { kind: 'web', id: surface.surface.id } };
+  // A half of the agent's own session, as its own tab is.
+  if (surface.kind === 'own-view') return own && agentTabName(own);
   if (surface.kind !== 'tab') return undefined;
   const { shell, layout } = surface.tab;
   // The window's own tab is its agent's, or its shell tile's, whose name the tile shows.

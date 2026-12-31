@@ -1,9 +1,9 @@
-import { appendFileSync, cpSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from 'node:fs';
+import { appendFileSync, closeSync, cpSync, mkdirSync, mkdtempSync, openSync, readFileSync, rmSync, writeFileSync, writeSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, test } from 'vitest';
-import { createTranscriptReader, MAX_CHUNK_ENTRIES, MAX_KEPT_ENTRIES, TAIL_START_BYTES } from '../src/transcripts.ts';
+import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
+import { createTranscriptReader, MAX_CHUNK_ENTRIES, MAX_KEPT_ENTRIES, SUBAGENT_KEEP_MS, TAIL_START_BYTES } from '../src/transcripts.ts';
 
 const fixtures = fileURLToPath(new URL('../../../fixtures/', import.meta.url));
 const CLAUDE_SESSION = '5f0c2a51-7d3e-4b8a-9c11-2e6f0a9b4c7d';
@@ -261,17 +261,82 @@ describe("reading a Claude subagent's transcript", () => {
   test('found by its agent id, or by the call that started it', async () => {
     const reader = createTranscriptReader();
     const path = join(dir, `${CLAUDE_SESSION}.jsonl`);
-    const byAgent = await reader.readSubagent('claude', path, 'toolu_unknown', 'a88af6cf82bf325bc');
+    const byAgent = await reader.readSubagent('a', 'claude', path, { toolUseId: 'toolu_unknown', agentId: 'a88af6cf82bf325bc' });
     expect(byAgent.status).toBe('ok');
     expect(byAgent.entries.map((entry) => entry.kind)).toEqual(['user', 'tool-call', 'tool-result', 'assistant']);
-    expect((await reader.readSubagent('claude', path, 'toolu_01Agent00000000000000003')).entries).toEqual(byAgent.entries);
+    expect((await reader.readSubagent('a', 'claude', path, { toolUseId: 'toolu_01Agent00000000000000003' })).entries).toEqual(byAgent.entries);
   });
 
   test("none when it can't be found, or for Codex, whose subagents talk in its own rollout", async () => {
     const reader = createTranscriptReader();
     const path = join(dir, `${CLAUDE_SESSION}.jsonl`);
-    expect(await reader.readSubagent('claude', path, 'toolu_unknown')).toMatchObject({ status: 'none', entries: [] });
-    expect(await reader.readSubagent('claude', path, 'toolu_x', '../../escape')).toMatchObject({ status: 'none' });
-    expect(await reader.readSubagent('codex', path, 'toolu_01Agent00000000000000003')).toMatchObject({ status: 'none' });
+    expect(await reader.readSubagent('a', 'claude', path, { toolUseId: 'toolu_unknown' })).toMatchObject({ status: 'none', entries: [] });
+    expect(await reader.readSubagent('a', 'claude', path, { toolUseId: 'toolu_x', agentId: '../../escape' })).toMatchObject({ status: 'none' });
+    expect(await reader.readSubagent('a', 'codex', path, { toolUseId: 'toolu_01Agent00000000000000003' })).toMatchObject({ status: 'none' });
+  });
+
+  describe('as it runs', () => {
+    const said = (text: string) => `${JSON.stringify({ type: 'user', isSidechain: true, version: '2.1.0', message: { role: 'user', content: text } })}\n`;
+    const started = { toolUseId: 'toolu_live' };
+    let path: string;
+    let file: string;
+    beforeEach(() => {
+      path = join(dir, 'live.jsonl');
+      const folder = join(dir, 'live', 'subagents');
+      mkdirSync(folder, { recursive: true });
+      file = join(folder, 'agent-b1.jsonl');
+      writeFileSync(file, said('one'));
+      writeFileSync(join(folder, 'agent-b1.meta.json'), JSON.stringify({ toolUseId: 'toolu_live' }));
+    });
+    const texts = (chunk: { entries: object[] }) => chunk.entries.map((entry) => (entry as { text: string }).text);
+
+    test('gives only what is new, and reads only the lines added', async () => {
+      const reader = createTranscriptReader();
+      const first = await reader.readSubagent('a', 'claude', path, started);
+      expect(texts(first)).toEqual(['one']);
+
+      // What was read is spoilt in place: read again, it would show.
+      const written = openSync(file, 'r+');
+      writeSync(written, said('ONE'), 0);
+      closeSync(written);
+      appendFileSync(file, said('two'));
+      const next = await reader.readSubagent('a', 'claude', path, { ...started, agentId: 'b1' }, 1, first.generation);
+      expect(next).toMatchObject({ generation: first.generation, from: 1 });
+      expect(texts(next)).toEqual(['two']);
+      expect(texts(await reader.readSubagent('a', 'claude', path, started))).toEqual(['one', 'two']);
+      expect((await reader.readSubagent('a', 'claude', path, started, 2, first.generation)).entries).toEqual([]);
+    });
+
+    test('starts afresh, in a new generation, for a file written over', async () => {
+      const reader = createTranscriptReader();
+      const first = await reader.readSubagent('a', 'claude', path, started);
+      writeFileSync(file, said('x'));
+      const next = await reader.readSubagent('a', 'claude', path, started, 1, first.generation);
+      expect(next.generation).not.toBe(first.generation);
+      expect(texts(next)).toEqual(['x']);
+    });
+
+    test('is let go once no one reads it, and with its session', async () => {
+      vi.useFakeTimers({ toFake: ['setTimeout', 'clearTimeout'] });
+      try {
+        const reader = createTranscriptReader();
+        const read = async () => (await reader.readSubagent('a', 'claude', path, started)).generation;
+        const first = await read();
+        vi.advanceTimersByTime(SUBAGENT_KEEP_MS - 1);
+        expect(await read()).toBe(first);
+        vi.advanceTimersByTime(SUBAGENT_KEEP_MS - 1);
+        expect(await read()).toBe(first);
+        vi.advanceTimersByTime(SUBAGENT_KEEP_MS);
+        const second = await read();
+        expect(second).not.toBe(first);
+        reader.forget('a');
+        expect(await read()).not.toBe(second);
+        expect(vi.getTimerCount()).toBe(1);
+        reader.close();
+        expect(vi.getTimerCount()).toBe(0);
+      } finally {
+        vi.useRealTimers();
+      }
+    });
   });
 });

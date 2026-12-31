@@ -1,6 +1,7 @@
 // A worktree's index as the board's git writes it: a copy in a folder of the daemon's own, put in place whole. Git
 // writes the index through a link an agent put at its path in the shared `.git`, over the file the link leads to.
 import { spawn } from 'node:child_process';
+import { copyFileSync, statSync, utimesSync } from 'node:fs';
 import { rm } from 'node:fs/promises';
 import { basename, join } from 'node:path';
 import { createInterface } from 'node:readline';
@@ -13,15 +14,24 @@ import { commonDirOf, entryNamedBy, samePlace, worktreeEntries } from './worktre
  * shared `.git` and goes down to the worktree's entry by the names in `way`, each checked from inside to be the folder with
  * the id given. From there it uses bare names alone, so nothing swapped in above leads it elsewhere. It takes git's own
  * lock on the index (`index.lock`, made new, so never a link), copies the index to `copy`, and waits: each line has it write
- * the copy to a new file and rename that over the index, which replaces a link, with the lock held on; the end of its input,
+ * the copy to a new file and rename that over the index, which replaces a link, with the lock held on. Both keep the time of
+ * what they copy (`copyIndex` says why). The end of its input,
  * which the daemon's own end brings too, has it drop the lock. It neither writes the index nor drops a lock once the lock is
  * no longer its own, as when somebody took it for a stale one.
  */
 const HOLD_INDEX = `
-const { closeSync, constants, fstatSync, lstatSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } = require('node:fs');
+const { closeSync, constants, fstatSync, futimesSync, lstatSync, openSync, readFileSync, renameSync, statSync, unlinkSync, writeFileSync, writeSync } = require('node:fs');
 const { randomUUID } = require('node:crypto');
 const [way, copy] = JSON.parse(process.argv[1]);
 const idOf = (stat) => stat.dev + ':' + stat.ino;
+// By the open file, never by its path, which could be a link by then.
+const writeNew = (path, mode, text, { mtimeMs }) => {
+  const file = openSync(path, 'wx', mode);
+  try {
+    writeFileSync(file, text);
+    futimesSync(file, Math.floor(mtimeMs) / 1000, Math.floor(mtimeMs) / 1000);
+  } finally { closeSync(file); }
+};
 const say = (word) => writeSync(1, word + '\\n');
 const fail = (error) => { say(error.code === 'EEXIST' ? 'index.lock is held' : error.message); process.exit(1); };
 let lock;
@@ -46,7 +56,7 @@ try {
   }
   if (index !== undefined) {
     if (!fstatSync(index).isFile()) throw new Error('its index is not a plain file');
-    writeFileSync(copy, readFileSync(index), { mode: 0o600 });
+    writeNew(copy, 0o600, readFileSync(index), fstatSync(index));
     closeSync(index);
   }
 } catch (error) { drop(); fail(error); }
@@ -55,7 +65,7 @@ process.stdin.on('data', () => {
   const beside = 'index-' + randomUUID();
   try {
     if (!isOurs()) throw new Error('its index.lock was taken away');
-    writeFileSync(beside, readFileSync(copy), { flag: 'wx', mode: 0o666 });
+    writeNew(beside, 0o666, readFileSync(copy), statSync(copy));
     renameSync(beside, 'index');
   } catch (error) {
     try { unlinkSync(beside); } catch {}
@@ -66,6 +76,19 @@ process.stdin.on('data', () => {
 });
 process.stdin.once('end', () => { drop(); process.exit(0); });
 `;
+
+/** The time of the index file at `path`, in seconds: never rounded up, for `copyIndex`. */
+export const indexTime = (path: string): number => Math.floor(statSync(path).mtimeMs) / 1000;
+
+/**
+ * Copies the index file `from` to `to`, with its time. Git compares a file's text only if it was saved no earlier than the
+ * index was written, to the second: a copy with a later time hides a change saved in the second the index was written in.
+ * So does an index git made of another where it couldn't see the files: that one's time is to be given as `time`.
+ */
+export function copyIndex(from: string, to: string, time = indexTime(from)): void {
+  copyFileSync(from, to);
+  utimesSync(to, time, time);
+}
 
 /** What `task` is given: the environment that has git use the copy, and `put`, which puts the copy in place as it is then. */
 interface HeldIndex {

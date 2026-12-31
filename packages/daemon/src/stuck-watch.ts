@@ -41,6 +41,8 @@ export interface StuckAgent {
   transcriptPath: string | null;
   /** Its permission prompts and questions waiting. */
   permissions: readonly PermissionPrompt[];
+  /** When it asked for an approval that shows only in its terminal, with nothing of it in `permissions`; null with none up. */
+  approvalSince: number | null;
   /** Whether its flags go to a lead, rather than the user: the wording says what each could do. */
   led: boolean;
 }
@@ -75,8 +77,8 @@ export interface StuckWatchOptions {
 }
 
 export interface StuckWatch {
-  /** Every hook an agent sends, its subagents' too. */
-  onHook(sessionId: string, payload: Record<string, unknown>): void;
+  /** Every hook an agent sends, its subagents' too. A `stale` one landed late, from a turn that was interrupted. */
+  onHook(sessionId: string, payload: Record<string, unknown>, stale?: boolean): void;
   /** A command the agent left in the background was seen to end, while the agent sat at its prompt. */
   runEnded(sessionId: string, run: BackgroundRun): void;
   /** Drops what the watch holds of an agent that went. Its flag is the caller's to take down. */
@@ -149,6 +151,9 @@ function callLimit(harness: Harness, call: OpenCall): number | undefined {
   return Math.min(timeout, CLAUDE_BASH_MAX_TIMEOUT_MS);
 }
 
+/** The key of the stall of an approval asked for at `since`. */
+const approvalKey = (since: number): string => `approval:${since}`;
+
 const inputOf = (value: unknown): Record<string, unknown> => (typeof value === 'object' && value !== null ? (value as Record<string, unknown>) : {});
 
 export function createStuckWatch(options: StuckWatchOptions): StuckWatch {
@@ -170,8 +175,16 @@ export function createStuckWatch(options: StuckWatchOptions): StuckWatch {
     options.lower(sessionId);
   };
 
+  const approvalStall = (agent: StuckAgent, settings: StuckWatchSettings, now: number): Stall | undefined => {
+    const since = agent.approvalSince;
+    if (since === null || now - since < settings.promptWaiting.minutes * MINUTE_MS) return undefined;
+    const could = agent.led ? 'Only the user can answer it: you could tell them, or interrupt it.' : 'Answer it there.';
+    return { kind: 'promptWaiting', key: approvalKey(since), since, reason: `A permission prompt in its terminal has waited ${spanOf(now - since)}. ${could}` };
+  };
+
   const promptStall = (agent: StuckAgent, settings: StuckWatchSettings, now: number): Stall | undefined => {
-    if (!settings.promptWaiting.on || agent.permissions.length === 0) return undefined;
+    if (!settings.promptWaiting.on) return undefined;
+    if (agent.permissions.length === 0) return approvalStall(agent, settings, now);
     const oldest = agent.permissions.reduce((a, b) => (Date.parse(b.requestedAt) < Date.parse(a.requestedAt) ? b : a));
     const since = Date.parse(oldest.requestedAt);
     if (now - since < settings.promptWaiting.minutes * MINUTE_MS) return undefined;
@@ -272,17 +285,20 @@ export function createStuckWatch(options: StuckWatchOptions): StuckWatch {
   cancel = clock.setTimer(tick, STUCK_SWEEP_MS);
 
   return {
-    onHook(sessionId, payload) {
+    onHook(sessionId, payload, stale = false) {
       const watch = watchOf(sessionId);
       const event = payload.hook_event_name;
       const own = payload.agent_id === undefined;
+      // Of a turn that is over: no move of the agent, nor of a turn it began since, and a call it opens may never end. It
+      // can still end one. A subagent may go on past the interrupt, so its hooks count as ever.
+      const late = stale && own;
       // A turn of its own, not a notification at its prompt (Claude's idle one comes a minute after its turn ends).
-      const turn = own && TURN_HOOKS.has(event as string);
+      const turn = own && !late && TURN_HOOKS.has(event as string);
       const now = clock.now();
-      watch.movedAt = now;
+      if (!late) watch.movedAt = now;
       const toolUseId = typeof payload.tool_use_id === 'string' ? payload.tool_use_id : undefined;
       const tool = boardTool(payload.tool_name);
-      if (event === 'PreToolUse' && toolUseId !== undefined && typeof payload.tool_name === 'string') {
+      if (!late && event === 'PreToolUse' && toolUseId !== undefined && typeof payload.tool_name === 'string') {
         const input = inputOf(payload.tool_input);
         if (tool === undefined) watch.calls.set(toolUseId, { tool: payload.tool_name, input, since: now });
         else {
@@ -302,10 +318,11 @@ export function createStuckWatch(options: StuckWatchOptions): StuckWatch {
       if (turn) watch.ended = undefined;
       const raised = watch.raised;
       if (raised === undefined) return;
-      if (raised.kind === 'notMoving' || (raised.kind === 'runEnded' && turn)) lower(sessionId, watch);
+      if ((raised.kind === 'notMoving' && !late) || (raised.kind === 'runEnded' && turn)) lower(sessionId, watch);
       if (raised.kind === 'promptWaiting') {
         const agent = options.agents().find((candidate) => candidate.sessionId === sessionId);
-        if (!agent?.permissions.some((prompt) => raised.key === `prompt:${prompt.id}`)) lower(sessionId, watch);
+        const approval = agent !== undefined && agent.approvalSince !== null && raised.key === approvalKey(agent.approvalSince);
+        if (!approval && !agent?.permissions.some((prompt) => raised.key === `prompt:${prompt.id}`)) lower(sessionId, watch);
       }
     },
     runEnded(sessionId, run) {

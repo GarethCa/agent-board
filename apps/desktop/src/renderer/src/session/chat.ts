@@ -45,7 +45,7 @@ export type ChatItem =
    * `from` names the agent a message came from (ADR-0023); a message without one is the user's, and `press` one they
    * sent by pressing a button of the agent's review page.
    */
-  | { kind: 'user'; key: string; text: string; from?: MessageSender; press?: PressMessage; at?: string }
+  | { kind: 'user'; key: string; text: string; from?: MessageSender; press?: PressMessage; skill?: number; at?: string }
   | { kind: 'thinking'; key: string; text: string; ms?: number; at?: string }
   | { kind: 'compacted'; key: string; at?: string }
   | { kind: 'interrupted'; key: string; stopped?: ToolCall; at?: string }
@@ -135,6 +135,7 @@ export function chatItems(entries: readonly ChatEntry[]): ChatItem[] {
             text: entry.text,
             ...(entry.from === undefined ? {} : { from: entry.from }),
             ...(entry.press === undefined ? {} : { press: entry.press }),
+            ...(entry.skill === undefined ? {} : { skill: entry.skill }),
             ...stamp(entry.at),
           });
           break;

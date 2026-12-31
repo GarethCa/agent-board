@@ -51,7 +51,12 @@ describe('useRovingTabs', () => {
     const tabs = [0, 1, 2].map((index) => ({ focus: () => focused.push(index) }));
     const list = { current: { querySelectorAll: () => tabs } as unknown as HTMLElement };
     const picked: string[] = [];
-    const onKeyDown = useRovingTabs({ list, ids: ['a', 'b', 'c'], value: 'b', onChange: (id) => picked.push(id), orientation });
+    let onKeyDown!: (event: KeyboardEvent) => void;
+    const Row = () => {
+      onKeyDown = useRovingTabs({ list, ids: ['a', 'b', 'c'], value: 'b', onChange: (id) => picked.push(id), orientation });
+      return null;
+    };
+    renderToStaticMarkup(createElement(Row));
     const press = (key: string) => {
       const event = { key, preventDefault: vi.fn() };
       onKeyDown(event as unknown as KeyboardEvent);

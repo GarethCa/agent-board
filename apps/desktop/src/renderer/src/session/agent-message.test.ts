@@ -1,6 +1,6 @@
 import { describe, expect, test } from 'vitest';
-import type { ChatEntry, MessageSender } from '@agent-board/daemon/protocol';
-import { agentMessageParts, foldAgentMessages, fromNoAgent, messageKindLabel, senderHead } from './agent-message';
+import type { Agent, ChatEntry, MessageSender } from '@agent-board/daemon/protocol';
+import { agentMessageParts, foldAgentMessages, fromNoAgent, messageKindLabel, senderHead, senderLook, senderTone } from './agent-message';
 import { chatItems, type ChatItem } from './chat';
 
 const captain: MessageSender = { ref: 'agent:944e1234', name: 'Captain', kind: 'send' };
@@ -101,5 +101,23 @@ describe('who a message is from, as its bubble heads it', () => {
 
   test('counts a clock, an intake flow and the board as no agent, and every agent kind as one', () => {
     expect([agent, { ...agent, kind: 'reply' as const }, { ...agent, kind: 'hand-off' as const }, clock, intake, board].map(fromNoAgent)).toEqual([false, false, false, true, true, true]);
+  });
+});
+
+describe("the tone of a sender's bubble", () => {
+  const agents = [
+    { sessionId: '944e1234-0000', harness: 'codex', master: true },
+    { sessionId: '1234abcd-0000', harness: 'claude', master: false },
+  ] as Agent[];
+  const tone = (ref: string, captainOn: boolean) => senderTone(senderLook(agents, ref, captainOn));
+
+  test("is the Captain's own while the Captain is on, and its harness's while it is off", () => {
+    expect(tone('agent:944e1234', true)).toBe('captain');
+    expect(tone('agent:944e1234', false)).toBe('codex');
+  });
+
+  test("is another agent's harness either way", () => {
+    expect(tone('agent:1234abcd', true)).toBe('claude');
+    expect(tone('agent:1234abcd', false)).toBe('claude');
   });
 });

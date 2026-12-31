@@ -7,10 +7,12 @@ import { CODEX_BYPASS_FLAG } from '../src/agent-spawns.ts';
 import type { DaemonClient } from '../src/client.ts';
 import type { DaemonOptions } from '../src/daemon.ts';
 import { daemonPaths } from '../src/paths.ts';
+import { createReviewHost, type ReviewHostOptions } from '../src/reviews.ts';
 import { parseReviewDoc } from '../src/review-doc.ts';
 import {
   DEFAULT_REVIEW_CAP,
   RPC_ERROR,
+  type Agent,
   type DaemonEvent,
   type HookEvent,
   type ReviewRound,
@@ -18,7 +20,7 @@ import {
 } from '../src/protocol.ts';
 import { refOf } from '../src/crew-flags.ts';
 import { markSender } from '../src/sender-marker.ts';
-import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
+import { connectTestClient, flowDb, git, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 const SIZE = { cols: 100, rows: 30 };
 
@@ -51,6 +53,46 @@ const refused = (call: Promise<unknown>, message: string | RegExp) =>
 
 /** Each round waits for the fake reviewer to type its doc: two rounds take more than the default 5s on a busy machine. */
 const ROUNDS_MS = 30_000;
+
+describe("deleting an agent's reviewers", () => {
+  /** A reviews host over agents that are only their names. `delete` runs the look it is given, as the agents host's does. */
+  function host(...names: string[]) {
+    const left = new Set(names);
+    const agents: Pick<ReviewHostOptions['agents'], 'get' | 'delete'> = {
+      get: (sessionId) => (left.has(sessionId) ? ({ sessionId } as Agent) : undefined),
+      delete: async (sessionId, _why, _force, _keepWorktree, _keepBranch, lookNow) => {
+        await lookNow?.();
+        left.delete(sessionId);
+      },
+    };
+    const reviews = createReviewHost({ db: flowDb(), agents: agents as ReviewHostOptions['agents'], pullRequests: () => [], refreshPullRequests: async () => {}, merge: async () => {}, broadcast: () => {}, log: () => {} });
+    const remove = async () => {
+      left.delete('impl');
+      return null;
+    };
+    return { left, close: (lookNow: (reviewer: string) => Promise<undefined>) => reviews.deleteAgent('impl', 'a close', remove, ['first', 'second'], lookNow) };
+  }
+
+  it('looks at each as its own delete begins', async () => {
+    const { left, close } = host('impl', 'first', 'second');
+    const seen: [string, string[]][] = [];
+    await close(async (reviewer) => void seen.push([reviewer, [...left]]));
+    expect(seen).toEqual([
+      ['first', ['impl', 'first', 'second']],
+      ['second', ['impl', 'second']],
+    ]);
+    expect([...left]).toEqual([]);
+  });
+
+  it('keeps one that its look refuses, and the agent with it', async () => {
+    const { left, close } = host('impl', 'first', 'second');
+    const closed = close(async (reviewer) => {
+      if (reviewer === 'second') throw new Error('it has unsaved work');
+    });
+    await expect(closed).rejects.toThrow('it has unsaved work');
+    expect([...left]).toEqual(['impl', 'second']);
+  });
+});
 
 describe('review rounds', { timeout: ROUNDS_MS }, () => {
   it('spawns a reviewer on a branch from the implementer, which leaves its doc and is stopped', async () => {

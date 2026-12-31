@@ -1,0 +1,275 @@
+/* The list a / opens over a message box (SkillList.tsx), and the name of a skill in the box. */
+.ui-popover.skill-pop {
+  container-type: inline-size;
+  box-sizing: border-box;
+  width: min(var(--radix-popover-trigger-width), var(--size-skills));
+  padding: 0;
+  overflow: hidden;
+  border-radius: var(--radius-card);
+  font-size: var(--font-size-md);
+}
+
+/* In the New agent card's task. */
+.skill-pop-task .skill-rows {
+  max-height: min(var(--size-skills-list-task), calc(var(--radix-popover-content-available-height, 100vh) / 2));
+}
+
+/* A huddle's small box on the board: wider than the box. */
+.ui-popover.skill-pop-compact {
+  width: min(var(--size-skills-compact), 82vw);
+}
+
+.skill-cols {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) minmax(0, 1.15fr);
+}
+
+.skill-rows {
+  box-sizing: border-box;
+  max-height: min(var(--size-skills-list), var(--radix-popover-content-available-height, 100vh));
+  padding: var(--space-1-25);
+  overflow-y: auto;
+}
+
+.skill-heading {
+  padding: var(--space-1-75) var(--space-2) var(--space-0-5);
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-bold);
+}
+
+.skill-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2-5);
+  height: var(--control-row);
+  padding: 0 var(--space-2);
+  border-radius: var(--radius-item);
+  cursor: pointer;
+}
+
+.skill-row[aria-selected='true'] {
+  background: var(--accent-soft);
+}
+
+.skill-name {
+  display: flex;
+  min-width: 0;
+  font-weight: var(--weight-bold);
+  white-space: nowrap;
+}
+
+/* The plugin's name is cut first. */
+.skill-plugin {
+  flex: 0 1000 auto;
+  min-width: var(--space-5);
+  overflow: hidden;
+  color: var(--muted);
+  font-weight: var(--weight-medium);
+  text-overflow: ellipsis;
+}
+
+.skill-own {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.skill-name mark {
+  border-radius: var(--radius-sm);
+  background: color-mix(in srgb, var(--focus) 26%, transparent);
+  color: inherit;
+}
+
+.skill-source {
+  display: flex;
+  flex: none;
+  color: var(--muted);
+}
+
+.skill-source svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+.skill-panel {
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-2-25);
+  box-sizing: border-box;
+  min-width: 0;
+  max-height: min(var(--size-skills-list), var(--radix-popover-content-available-height, 100vh));
+  padding: var(--space-3-5) var(--space-4);
+  overflow-y: auto;
+  border-left: 1px solid var(--border);
+  background: var(--panel);
+  line-height: var(--leading-roomy);
+  overflow-wrap: anywhere;
+}
+
+.skill-panel p,
+.skill-facts,
+.skill-facts dd,
+.skill-note {
+  margin: 0;
+}
+
+.skill-full {
+  font-size: var(--font-size-xl);
+  font-weight: var(--weight-heavy);
+  line-height: var(--leading-tight);
+}
+
+.skill-about {
+  display: -webkit-box;
+  flex: none;
+  overflow: hidden;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 6;
+}
+
+.skill-warning {
+  color: var(--warning-ink);
+}
+
+.skill-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-0-5) var(--space-3);
+}
+
+.skill-facts dt {
+  color: var(--muted);
+}
+
+.skill-facts dd {
+  font-weight: var(--weight-semibold);
+}
+
+.skill-example {
+  padding: var(--space-1-5) var(--space-2-25);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-item);
+  background: var(--raised);
+  font-family: var(--font-mono);
+  font-size: var(--font-size-sm);
+}
+
+.skill-example span {
+  color: var(--muted);
+}
+
+.skill-keys {
+  display: flex;
+  gap: var(--space-3);
+  margin-top: auto;
+  color: var(--muted);
+  font-size: var(--font-size-sm);
+}
+
+.skill-note {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-3-5);
+  line-height: var(--leading-roomy);
+  overflow-wrap: anywhere;
+}
+
+.skill-note > span {
+  min-width: 0;
+}
+
+.skill-note:has(> .ui-spinner) {
+  justify-content: flex-start;
+}
+
+.skill-note:not(:last-child) {
+  border-bottom: 1px solid var(--border);
+}
+
+/* Too narrow for two columns: the panel goes under the list, with less in it. */
+@container (max-width: 520px) {
+  .skill-cols {
+    grid-template-columns: minmax(0, 1fr);
+  }
+
+  .skill-rows {
+    max-height: min(var(--size-skills-list-folded), calc(var(--radix-popover-content-available-height, 100vh) / 2));
+  }
+
+  .skill-panel {
+    gap: var(--space-1-5);
+    max-height: calc(var(--radix-popover-content-available-height, 100vh) / 2);
+    padding: var(--space-2-5) var(--space-3);
+    border-top: 1px solid var(--border);
+    border-left: 0;
+  }
+
+  .skill-about {
+    -webkit-line-clamp: 3;
+  }
+
+  .skill-example,
+  .skill-keys {
+    display: none;
+  }
+}
+
+/* The box and, under it, a copy of its words that colours the skill's name: both in one cell, letter over letter. */
+.composer-type {
+  display: grid;
+  flex: 1;
+  align-self: stretch;
+  min-width: 0;
+}
+
+.composer-type > .composer-input {
+  grid-area: 1 / 1;
+}
+
+.ui-input.composer-ink {
+  overflow: auto;
+  color: var(--text);
+  white-space: pre-wrap;
+  overflow-wrap: break-word;
+  pointer-events: none;
+}
+
+.composer-ink + .ui-input.ui-input,
+.composer-ink + .ui-input.ui-input:is(:hover, :focus) {
+  position: relative;
+  color: transparent;
+  caret-color: var(--text);
+}
+
+/* The New agent card's task, whose words the box may scroll: the copy goes exactly over it. */
+.new-agent-task > .ui-textarea.new-agent-words {
+  anchor-name: --new-agent-words;
+}
+
+.new-agent-task > .ui-textarea.new-agent-ink {
+  position: absolute;
+  inset: anchor(--new-agent-words top) anchor(--new-agent-words right) anchor(--new-agent-words bottom) anchor(--new-agent-words left);
+  height: auto;
+  min-height: 0;
+}
+
+.composer-ink + .ui-input::selection {
+  background: color-mix(in srgb, var(--focus) 30%, transparent);
+  color: transparent;
+}
+
+/* No padding, which would push its letters off the box's own. */
+.composer-skill {
+  border-radius: var(--radius-sm);
+  background: var(--accent-soft);
+  color: var(--accent-ink);
+}
+
+.composer-expects {
+  color: var(--muted);
+}

@@ -158,6 +158,16 @@ describe('the view picked for a session', () => {
     expect(paneShows('chat', { own: true, agent: false })).toBe('terminal');
   });
 
+  it('says what each side of an agent\'s screen shows, for its strip to match a chat', async () => {
+    const { sideShows } = await import('./session-view');
+    const views = { own: 'terminal', picked: 'chat' } as const;
+    expect(sideShows({ key: 'own', kind: 'own' }, views)).toBe('terminal');
+    expect(sideShows({ key: 'own-view', kind: 'own-view', view: 'chat' }, views)).toBe('chat');
+    expect(sideShows({ key: 'session:agent:fern', kind: 'agent' }, views)).toBe('chat');
+    // A shell and a page have no view, whatever the switch says.
+    for (const kind of ['tab', 'web']) expect(sideShows({ key: `${kind}:1`, kind }, views)).toBeUndefined();
+  });
+
   it('keeps the choice for the run when storage cannot be written', async () => {
     vi.stubGlobal('localStorage', { getItem: () => null, setItem: () => { throw new Error('full'); } });
     const { chosenView, setChosenView } = await import('./session-view');

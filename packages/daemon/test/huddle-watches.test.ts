@@ -195,6 +195,12 @@ describe('what starts a check, and what the chat is told', () => {
         '> sam: Rename it. And test it.',
       ].join('\n'),
     );
+    // No kind of line break in what they wrote starts a line of its own, outside the quote.
+    const body = ['Rename it.', 'And', 'test', 'it.'].join('\r').replace('\rtest', '\u2028test');
+    expect(chatMessage(PULL_REQUEST, [{ kind: 'reviews', text: 'sam commented', at: '', by: 'sam', body }]).split('\n').at(-1)).toBe('> sam: Rename it. And test it.');
+    // Joined emoji come through whole; other unseen characters go.
+    const joined = 'Nice \u{1f468}\u200d\u{1f4bb}';
+    expect(chatMessage(PULL_REQUEST, [{ kind: 'reviews', text: 'sam commented', at: '', by: 'sam', body: `${joined}\u200b\u{e0061}` }]).split('\n').at(-1)).toBe(`> sam: ${joined}`);
   });
 });
 

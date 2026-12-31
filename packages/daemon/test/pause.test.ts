@@ -6,13 +6,13 @@ import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo
 const SIZE = { cols: 100, rows: 30 };
 
 /** A daemon whose agents run the fakes' `scenario`, over `dataDir` and the fakes' `home` (fresh by default). */
-async function pauseDaemon(scenario: FakeScenario, options: { dataDir?: string; home?: string; stepDelayMs?: number } = {}) {
+async function pauseDaemon(scenario: FakeScenario, options: { dataDir?: string; home?: string; stepDelayMs?: number; repeat?: boolean } = {}) {
   const home = options.home ?? tempDataDir();
   const dataDir = options.dataDir ?? tempDataDir();
   const daemon = await startTestDaemon({
     dataDir,
     worktreesDir: tempDataDir(),
-    agentEnv: fakeHarnessEnv({ scenario, home, idleNotifyMs: 200, stepDelayMs: options.stepDelayMs }),
+    agentEnv: fakeHarnessEnv({ scenario, home, idleNotifyMs: 200, stepDelayMs: options.stepDelayMs, repeat: options.repeat }),
   });
   const client = await connectTestClient(daemon);
   const recorder = recordEvents(client);
@@ -78,6 +78,28 @@ describe('pausing an agent', () => {
     await expect(setup.client.call('agent.pause', { sessionId: stopped.sessionId })).rejects.toMatchObject({
       message: expect.stringContaining('it has ended'),
     });
+  }, 15_000);
+});
+
+describe('a paused agent woken by a message', () => {
+  it("needs permission while Claude asks to use the computer for a Skill call, though it tells of it as a question, and carries on once allowed", async () => {
+    const setup = await pauseDaemon('computer-use', { repeat: true });
+    const agent = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, prompt: 'Check the window', ...SIZE });
+    await setup.client.call('session.attach', { sessionId: agent.sessionId, ...SIZE });
+    await hookAfter(setup, agent.sessionId, 'Notification', 0);
+    await setup.client.call('session.write', { sessionId: agent.sessionId, data: 'y\r' });
+    await hookAfter(setup, agent.sessionId, 'Stop', 0);
+    await setup.recorder.waitForAgent(agent.sessionId, (seen) => seen.finishedAt !== null && seen.state === 'waiting');
+    await setup.client.call('agent.pause', { sessionId: agent.sessionId });
+    const before = setup.recorder.events.length;
+
+    await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Check it again' });
+    await hookAfter(setup, agent.sessionId, 'Notification', before);
+    expect(await listed(setup, agent.sessionId)).toMatchObject({ state: 'needs-permission', lastMessage: 'Claude wants to use your computer' });
+
+    await setup.client.call('session.write', { sessionId: agent.sessionId, data: 'y\r' });
+    await hookAfter(setup, agent.sessionId, 'Stop', before);
+    expect((await listed(setup, agent.sessionId)).state).not.toBe('needs-permission');
   }, 15_000);
 });
 

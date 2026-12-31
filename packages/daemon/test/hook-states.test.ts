@@ -36,13 +36,15 @@ function setup(
   const order: string[] = [];
   const logged: string[] = [];
   const lapsed: string[] = [];
+  const subagents = createSubagentStore();
   holds = createPermissionHolds({ holdMs: 60_000, askingHoldMs: 600_000, onChange: () => {} });
   const states = createHookStates<HookStateRow>({
     permissions: holds,
-    subagents: createSubagentStore(),
+    subagents,
     firstPromptDue: () => firstPromptDue,
     onCommand: () => onCommand,
-    save(saving, state, _next, always) {
+    save(saving, state, next, always) {
+      subagents.set(saving.session_id, next);
       order.push(`save ${state}`);
       saved.push({ state, always });
       current = { ...saving, state };
@@ -59,7 +61,7 @@ function setup(
     userQueueLapsed: (sessionId) => void lapsed.push(sessionId),
   });
   const hook = (payload: Record<string, unknown>) => states.onHook(current, payload, new AbortController().signal);
-  return { states, hook, saved, unseen, finished, order, clock, startingEnded, logged, lapsed, row: () => current };
+  return { states, hook, subagents, saved, unseen, finished, order, clock, startingEnded, logged, lapsed, row: () => current };
 }
 
 describe('a starting agent', () => {
@@ -466,6 +468,101 @@ describe('hook states', () => {
     expect(states.lastMessage('a')).toBe('Which branch?');
   });
 
+  it('tells a question in the middle of a turn from waiting at the prompt, until the turn goes on or ends', () => {
+    const asks = { hook_event_name: 'Notification', notification_type: 'agent_needs_input', message: 'Which branch?' };
+    const idlePrompt = { hook_event_name: 'Notification', notification_type: 'idle_prompt' };
+    const { states, hook, row: now } = setup(row('a', { state: 'running' }));
+    hook(asks);
+    expect(states.askingMidTurn(now())).toBe(true);
+    hook(idlePrompt);
+    expect(states.askingMidTurn(now())).toBe(true);
+    hook({ hook_event_name: 'PostToolUse', tool_name: 'Bash' });
+    expect(states.askingMidTurn(now())).toBe(false);
+
+    hook({ hook_event_name: 'Stop', last_assistant_message: 'Done.' });
+    hook(asks);
+    expect(now().state).toBe('waiting');
+    expect(states.askingMidTurn(now())).toBe(false);
+
+    // Interrupted, which no hook tells of: its idle prompt says it is back at its prompt.
+    const stopped = setup(row('b', { state: 'running' }));
+    stopped.hook(idlePrompt);
+    expect(stopped.row().state).toBe('waiting');
+    expect(stopped.states.askingMidTurn(stopped.row())).toBe(false);
+
+    // One of Claude's own dialogs over the prompt of an agent whose turn is over.
+    const notice = setup(row('c'));
+    notice.hook({ ...asks, message: 'Auto mode has a classifier billing notice to acknowledge' });
+    expect(notice.row().state).toBe('waiting');
+    expect(notice.states.askingMidTurn(notice.row())).toBe(false);
+  });
+
+  describe('while Claude asks to use the computer, which no permission request tells of', () => {
+    const asks = { hook_event_name: 'Notification', notification_type: 'agent_needs_input', message: 'Claude wants to use your computer' };
+    const tool = { tool_name: 'Bash', tool_input: { command: 'ls' }, permission_suggestions: [] };
+    const asked = () => {
+      const agent = setup(row('a', { state: 'running' }));
+      agent.hook(asks);
+      expect(agent.row().state).toBe('needs-permission');
+      return agent;
+    };
+
+    it.each([
+      ["a subagent's tool call starting", { hook_event_name: 'PreToolUse', agent_id: 'sub', ...tool }],
+      ["a subagent's tool call ending", { hook_event_name: 'PostToolUse', agent_id: 'sub', ...tool }],
+      ['a subagent stopping', { hook_event_name: 'SubagentStop', agent_id: 'sub' }],
+      ['its idle prompt', { hook_event_name: 'Notification', notification_type: 'idle_prompt' }],
+      ['word of another session', { hook_event_name: 'Notification', notification_type: 'agent_needs_input', message: 'other needs your input' }],
+    ])('still needs permission after %s', (_what, payload) => {
+      const { states, hook, clock, row: now } = asked();
+      const since = states.approvalSince(now());
+      clock.advance(1000);
+      hook(payload);
+      expect(now().state).toBe('needs-permission');
+      expect(states.approvalSince(now())).toBe(since);
+    });
+
+    it("still needs permission once a subagent's own request is answered", () => {
+      const { states, hook, row: now } = asked();
+      hook({ hook_event_name: 'PermissionRequest', agent_id: 'sub', ...tool });
+      hook({ hook_event_name: 'PostToolUse', agent_id: 'sub', ...tool });
+      expect(now().state).toBe('needs-permission');
+      expect(states.approvalSince(now())).not.toBeNull();
+    });
+
+    it.each([
+      ['a yes', { hook_event_name: 'PostToolUse', tool_name: 'Skill' }, 'thinking'],
+      ['a no', { hook_event_name: 'PostToolUseFailure', tool_name: 'Skill' }, 'thinking'],
+      ['the end of its turn', { hook_event_name: 'Stop', last_assistant_message: 'Okay.' }, 'idle'],
+      ['a new prompt', { hook_event_name: 'UserPromptSubmit', prompt: 'Never mind' }, 'thinking'],
+    ])('moves on at %s', (_what, payload, state) => {
+      const { states, hook, row: now } = asked();
+      hook(payload);
+      expect(now().state).toBe(state);
+      expect(states.approvalSince(now())).toBeNull();
+      // Nothing of it is left to hold a later hook.
+      hook({ hook_event_name: 'PreToolUse', agent_id: 'sub', ...tool });
+      expect(now().state).toBe('running');
+    });
+
+    it('is not held once its turn is interrupted', () => {
+      const { states, hook, row: now } = asked();
+      states.interrupted('a');
+      expect(states.approvalSince(now())).toBeNull();
+      hook({ hook_event_name: 'UserPromptSubmit', prompt: 'Go on' });
+      expect(now().state).toBe('thinking');
+    });
+
+    it('is timed anew when it asks again', () => {
+      const { states, hook, clock, row: now } = asked();
+      const first = states.approvalSince(now())!;
+      hook({ hook_event_name: 'PostToolUse', tool_name: 'Skill' });
+      clock.advance(1000);
+      hook(asks);
+      expect(states.approvalSince(now())).toBe(first + 1000);
+    });
+  });
+
   it('holds a permission request as a new ask, and drops its late echo once it is settled', () => {
     const { hook, unseen, saved, row: now } = setup(row('a', { state: 'running' }));
     const tool = { tool_name: 'Bash', tool_input: { command: 'ls' }, permission_suggestions: [] };
@@ -593,6 +690,21 @@ describe('hook states', () => {
     hook({ hook_event_name: 'PostToolUse', tool_name: 'Bash' });
     expect(now().state).toBe('thinking');
     expect(saved).toHaveLength(2);
+  });
+
+  it.each(['claude', 'codex'] as const)("moves a %s subagent on by its hooks after the interrupt only when it can run on, and never its agent", (harness) => {
+    const { states, hook, subagents, row: now } = setup(row('a', { harness }));
+    hook({ hook_event_name: 'UserPromptSubmit', prompt: 'go' });
+    hook({ hook_event_name: 'SubagentStart', agent_id: 'a1', agent_type: 'Explore' });
+    hook({ hook_event_name: 'Stop' });
+    states.interrupted('a');
+    const { state } = now();
+    hook({ hook_event_name: 'PreToolUse', agent_id: 'a1', tool_name: 'Bash', tool_input: { command: 'ls' } });
+    hook({ hook_event_name: 'SubagentStart', agent_id: 'a2', agent_type: 'Plan' });
+    expect(subagents.of('a').map(({ id, doing }) => [id, doing?.tool])).toEqual(harness === 'claude' ? [['a1', 'Bash'], ['a2', undefined]] : [['a1', undefined]]);
+    hook({ hook_event_name: 'SubagentStop', agent_id: 'a1', last_assistant_message: 'Done' });
+    expect(subagents.of('a')[0]!.state).toBe(harness === 'claude' ? 'done' : 'running');
+    expect(now().state).toBe(state);
   });
 
   describe('interrupted, on a Claude that names the prompt its hooks are of', () => {

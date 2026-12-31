@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { besideEdge, dividerStops, MIN_PANE_COLS, MIN_PANE_ROWS, nextStop, noRoomToSplit, restingRatio, snapRatio } from './split-room';
+import { besideEdge, dividerStops, evenRatio, MIN_PANE_COLS, MIN_PANE_ROWS, nextStop, noRoomToSplit, restingRatio, snapRatio } from './split-room';
 
 // At 13px a cell is about 7.8 × 15.6 px, so a pane of 20 × 5 cells is about 156 × 78.
 describe('whether a pane has room to split', () => {
@@ -94,6 +94,14 @@ describe('a dragged divider snapping to 120 columns', () => {
 
   it('leaves a divider be where 120 columns is no stop', () => {
     expect(snapRatio(0.4, { ...sides, width: 1440 })).toBe(0.4);
+  });
+});
+
+describe("a divider let go in an agent's screen", () => {
+  it('catches at half and at a third from either end within 12 px, and stays put anywhere else', () => {
+    expect([0.49, 0.34, 0.66].map((ratio) => evenRatio(ratio, 1000))).toEqual([1 / 2, 1 / 3, 2 / 3]);
+    expect(evenRatio(0.48, 1000)).toBe(0.48);
+    expect(evenRatio(0.48, 500)).toBe(1 / 2);
   });
 });
 

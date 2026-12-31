@@ -98,7 +98,8 @@ test("split, the header's Expand all opens the calls of the chat on the side las
     await popup.getByTestId('agent-popup-split').click();
     await window.getByRole('menuitem', { name: 'Another session beside' }).click();
     await window.getByRole('menu').last().getByRole('menuitem').first().click();
-    const [left, right] = [popup.getByTestId('agent-popup-pane-left'), popup.getByTestId('agent-popup-pane-right')];
+    const side = (key: string) => popup.locator(`[data-testid="session-tab-view"][data-tab="${key}"]`);
+    const [left, right] = [side('own'), side(`session:agent:${helper.sessionId}`)];
     await expect(right).toBeVisible();
     const head = popup.locator('.agent-popup-head');
     await head.getByRole('group', { name: /^View/ }).getByRole('button', { name: 'Chat', exact: true }).click();
@@ -192,15 +193,15 @@ test("a huddle's pop-up has one row of tabs, its Board, its chat and a tab for i
     await expect(tabs).toHaveCount(3);
 
     // Open beside splits it: the helper on the right, the chat staying left; the window grows to its margin in from the
-    // board's edges (16px, the top one on macOS clear of the traffic lights), both tabs on with their sides' pills, one
-    // row, and the header's split button pressed.
+    // board's edges (16px, the top one on macOS clear of the traffic lights), each side with a strip of its own under the
+    // row, both agents' tabs marked in it, and the header's split button pressed.
     const popupBoard = (await window.locator('.board').boundingBox())!;
     const padTop = await window.getByTestId('agent-popup-scrim').evaluate((el) => parseFloat(getComputedStyle(el).paddingTop));
     const before = (await popup.boundingBox())!;
     await popup.getByTestId('agent-popup-plus').click();
     await window.getByRole('menuitem', { name: /^Open beside/ }).click();
     await window.getByRole('menu').last().getByRole('menuitem').first().click();
-    await expect(popup.getByTestId('agent-popup-pane-right')).toBeVisible();
+    await expect(panesInPopup(2)).toHaveCount(1);
     await expect(popup).toHaveAttribute('data-split', 'true');
     await expect(async () => {
       const grown = (await popup.boundingBox())!;
@@ -208,21 +209,24 @@ test("a huddle's pop-up has one row of tabs, its Board, its chat and a tab for i
       expect(Math.abs(grown.y - popupBoard.y - padTop)).toBeLessThan(2);
       expect(Math.abs(grown.width - (popupBoard.width - 32))).toBeLessThan(2);
     }).toPass();
-    await expect(tab(chat.sessionId)).toHaveAttribute('data-active', 'true');
-    await expect(tab(chat.sessionId).locator('.session-tab-pill')).toHaveText('left');
-    await expect(tab(helper.sessionId)).toHaveAttribute('data-beside', 'true');
-    await expect(tab(helper.sessionId).locator('.session-tab-pill')).toHaveText('right');
-    await expect(popup.locator('.session-tabs-list')).toHaveCount(1);
-    await expect(popup.getByTestId('agent-popup-divider')).toHaveCount(1);
+    // The side opened has the keyboard.
+    const [left, right] = [popup.getByTestId('window-pane').first(), popup.getByTestId('window-pane').last()];
+    await expect(right).toHaveAttribute('data-focused', 'true');
+    await expect(tab(helper.sessionId)).toHaveAttribute('data-active', 'true');
+    await expect(tab(chat.sessionId)).toHaveAttribute('data-beside', 'true');
+    await expect(popup.locator('.session-tabs-list')).toHaveCount(3);
+    await expect(popup.getByTestId('window-divider')).toHaveCount(1);
     const splitButton = popup.getByTestId('agent-popup-split');
     await expect(splitButton).toHaveAttribute('aria-pressed', 'true');
-    // A click on the right's tab focuses its pane; its ⋯ has Close this side, back to the chat alone at its own size.
+    // A click on an agent's tab focuses its side; the helper's ⋯ has Close this side, back to the chat alone at its own size.
+    await tab(chat.sessionId).getByRole('tab').click();
+    await expect(left).toHaveAttribute('data-focused', 'true');
     await tab(helper.sessionId).getByRole('tab').click();
     await expect(tab(helper.sessionId)).toHaveAttribute('data-active', 'true');
-    await expect(popup.getByTestId('agent-popup-pane-right')).toHaveAttribute('data-focused', 'true');
+    await expect(right).toHaveAttribute('data-focused', 'true');
     await tab(helper.sessionId).getByTestId('agent-popup-tab-more').click();
     await window.getByRole('menuitem', { name: /^Close this side/ }).click();
-    await expect(popup.getByTestId('agent-popup-pane-right')).toHaveCount(0);
+    await expect(panesInPopup(1)).toHaveCount(1);
     await expect(async () => {
       const back = (await popup.boundingBox())!;
       expect(Math.abs(back.width - before.width)).toBeLessThan(2);
@@ -233,44 +237,64 @@ test("a huddle's pop-up has one row of tabs, its Board, its chat and a tab for i
     await expect(splitButton).toHaveAttribute('aria-pressed', 'false');
     await tab(helper.sessionId).getByRole('tab').click({ button: 'right' });
     await window.getByRole('menuitem', { name: /^Open beside(?!…)/ }).click();
-    await expect(popup.getByTestId('agent-popup-pane-right')).toBeVisible();
+    await expect(panesInPopup(2)).toHaveCount(1);
     await tab(chat.sessionId).getByRole('tab').focus();
     await window.keyboard.press('Meta+3');
     await expect(tab(helper.sessionId)).toHaveAttribute('data-active', 'true');
-    await expect(popup.getByTestId('agent-popup-pane-right')).toHaveAttribute('data-focused', 'true');
+    await expect(right).toHaveAttribute('data-focused', 'true');
     await window.keyboard.press('Meta+2');
     await expect(tab(chat.sessionId)).toHaveAttribute('data-active', 'true');
-    await expect(popup.getByTestId('agent-popup-pane-left')).toHaveAttribute('data-focused', 'true');
-    // The Board's tab, picked with the right focused, is the one on, the left showing it.
-    await tab(helper.sessionId).getByRole('tab').click();
+    await expect(left).toHaveAttribute('data-focused', 'true');
+    // The Board's tab covers both sides; the helper's goes back to them, with the keyboard.
     await tab('board').getByRole('tab').click();
     await expect(tab('board')).toHaveAttribute('data-active', 'true');
-    await expect(popup.getByTestId('agent-popup-pane-left')).toHaveAttribute('data-focused', 'true');
-    await expect(popup.getByTestId('agent-popup-pane-right')).toBeVisible();
+    await tab(helper.sessionId).getByRole('tab').click();
+    await expect(tab(helper.sessionId)).toHaveAttribute('data-active', 'true');
+    await expect(right).toHaveAttribute('data-focused', 'true');
     // The pressed button ends it.
     await splitButton.click();
-    await expect(popup.getByTestId('agent-popup-pane-right')).toHaveCount(0);
-    // Split, × closes the whole pop-up, and it opens again on one agent.
-    await splitButton.click();
-    await window.getByRole('menuitem', { name: /^Another session beside/ }).click();
-    await window.getByRole('menu').last().getByRole('menuitem').first().click();
-    await expect(popup.getByTestId('agent-popup-pane-right')).toBeVisible();
+    await expect(panesInPopup(1)).toHaveCount(1);
+    // The helper's tab dragged to the right edge lights that half, each half saying what it will have; let go, it splits there.
+    const body = (await popup.getByTestId('window-panes').boundingBox())!;
+    const from = (await tab(helper.sessionId).boundingBox())!;
+    await window.mouse.move(from.x + 20, from.y + from.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(body.x + body.width - 20, body.y + body.height / 2, { steps: 16 });
+    const drop = popup.getByTestId('window-pane-drop');
+    await expect(drop).toHaveAttribute('data-zone', 'right');
+    await expect(drop.locator('.window-pane-drop-dropped')).toContainText('Build the watch settings');
+    await expect(drop.locator('.window-pane-drop-stays')).toContainText('Watch settings for a zone');
+    await expect(panesInPopup(1)).toHaveCount(1);
+    await window.mouse.up();
+    await expect(panesInPopup(2)).toHaveCount(1);
+    await expect(right).toHaveAttribute('data-focused', 'true');
+    // Let go on the dimmed board, the helper's tab goes back to its side: only a shell's or a simulator's is a tile there.
+    const dim = window.getByTestId('agent-popup-scrim');
+    const [side, around] = [(await tab(helper.sessionId).boundingBox())!, (await dim.boundingBox())!];
+    await window.mouse.move(side.x + 20, side.y + side.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(around.x + 4, around.y + around.height / 2, { steps: 16 });
+    await expect(dim).not.toHaveAttribute('data-gives-way', 'true');
+    await window.mouse.up();
+    await expect(panesInPopup(2)).toHaveCount(1);
+    await expect(tile(window)).toHaveCount(1);
+    // × closes the whole pop-up, and it opens again split as it was left, at its split size.
     await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
     await expect(popup).toHaveCount(0);
     await card.dblclick();
     await expect(popup).toBeVisible();
-    await expect(popup.getByTestId('agent-popup-pane-right')).toHaveCount(0);
-    await expect(popup).not.toHaveAttribute('data-split', 'true');
-    // So does Esc.
-    await splitButton.click();
-    await window.getByRole('menuitem', { name: /^Another session beside/ }).click();
-    await window.getByRole('menu').last().getByRole('menuitem').first().click();
-    await expect(popup.getByTestId('agent-popup-pane-right')).toBeVisible();
+    await expect(panesInPopup(2)).toHaveCount(1);
+    await expect(popup).toHaveAttribute('data-split', 'true');
+    await expect.poll(async () => Math.abs((await popup.boundingBox())!.width - (popupBoard.width - 32))).toBeLessThan(2);
+    // So does Esc; ended, it stays ended.
     await popup.locator('.agent-popup-head .session-window-head-fill').click();
     await window.keyboard.press('Escape');
     await expect(popup).toHaveCount(0);
     await card.dblclick();
-    await expect(popup.getByTestId('agent-popup-pane-right')).toHaveCount(0);
+    await expect(panesInPopup(2)).toHaveCount(1);
+    await splitButton.click();
+    await expect(panesInPopup(1)).toHaveCount(1);
+    await expect(popup).not.toHaveAttribute('data-split', 'true');
     // Its one Chat | Terminal switch, for every agent in it, is in the header.
     await expect(popup.locator('.agent-popup-head').getByRole('group', { name: 'View of every agent in this pop-up' })).toBeVisible();
     // Its helper stays off the board.

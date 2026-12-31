@@ -26,6 +26,12 @@ export function useHuddleWhiteboards(sessionId: string | undefined): readonly Wh
   return useSyncExternalStore(store.subscribe, list, list);
 }
 
+/** Whether the whiteboards have been read, so that one that isn't there is gone. */
+export function useWhiteboardsRead(): boolean {
+  const store = useContext(WhiteboardStoreContext);
+  return useSyncExternalStore(store.subscribe, store.read, store.read);
+}
+
 /** A dot while an agent is writing on one of the whiteboards `ids`. */
 export function WritingDot({ ids }: { ids: readonly string[] }) {
   const store = useContext(WhiteboardStoreContext);

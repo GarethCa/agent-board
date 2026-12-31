@@ -1,7 +1,8 @@
 import { afterAll, describe, expect, it } from 'vitest';
 import type { BoardItem, ClockData, ClockRun, ClockStatus } from '@agent-board/daemon/protocol';
-import { clockCard, clockData, clockTethers, presetCron, runningAgent } from './clocks';
+import { clockCard, clockData, clockTethers, editedClock, presetCron, runningAgent } from './clocks';
 import { itemNode } from './items/items';
+import { galleryAgent } from './TileGallery';
 import { tileNodeId } from './tiles';
 
 const savedTz = process.env.TZ;
@@ -35,6 +36,22 @@ const status = (fields: Partial<ClockStatus> = {}): ClockStatus => ({ id: 'c', n
 
 const names: Record<string, string> = { a: 'Nightly deps check' };
 const nameOf = (sessionId: string) => names[sessionId];
+
+describe('editedClock', () => {
+  const agent = { ...galleryAgent('waiting'), sessionId: 'a', description: 'Credentials are stored in the keychain.' };
+
+  it('starts a new clock on the task typed for its agent', () => {
+    expect(editedClock({ agent, typedTask: 'Check the deps' })).toEqual({ ...clockData({}), agent: 'a', prompt: 'Check the deps' });
+  });
+
+  it("starts a new clock with no prompt where its agent's description isn't a typed task", () => {
+    expect(editedClock({ agent, typedTask: null })).toEqual({ ...clockData({}), agent: 'a', prompt: '' });
+  });
+
+  it("keeps an existing clock's own prompt", () => {
+    expect(editedClock({ clockId: 'c', data: { cron: '@hourly', agent: 'a', prompt: 'Read the log' } })).toMatchObject({ cron: '@hourly', agent: 'a', prompt: 'Read the log' });
+  });
+});
 
 describe('clockData', () => {
   it('fills in what is missing as a new clock has it', () => {
