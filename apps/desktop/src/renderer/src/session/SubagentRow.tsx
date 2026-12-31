@@ -1,15 +1,15 @@
 // An agent's subagents as robots standing on its message box, and what each is doing in a box over the one pointed at or
-// focused. Who stands there, and in what words and pose, is `subagent-row.ts`.
-import { memo, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react';
-import { Bot, Check, CircleAlert, Hand, Hourglass, Square } from 'lucide-react';
+// focused. Who stands there, and in what words and pose, is `subagent-row.ts`; what a press opens is `SubagentOpen.tsx`.
+import { memo, useCallback, useContext, useEffect, useLayoutEffect, useRef, useState, useSyncExternalStore, type CSSProperties, type KeyboardEvent, type RefObject } from 'react';
 import type { Agent, Harness, Subagent } from '@agent-board/daemon/protocol';
 import { Character } from '../board/Character';
 import { useCharacterStyle } from '../board/characters';
 import { LEAVE_MS } from '../board/perch';
 import { FixedNow, useNow } from '../inbox/use-now';
 import { InfoBox } from '../ui';
-import { ToolIcon } from './chat-parts';
-import { followRow, nameOf, needsYou, places, placesIn, reachOf, robotPose, robotWords, timeOf, type Standing } from './subagent-row';
+import { DoingLine, iconOf, toneOf } from './subagent-parts';
+import { followRow, listed, nameOf, needsYou, places, placesIn, reachOf, robotPose, robotWords, timeOf, type Standing } from './subagent-row';
+import { SubagentOpen, type Opened } from './SubagentOpen';
 
 /** How tall each is drawn, in px: `--size-robot`. */
 const HEIGHT = 22;
@@ -22,8 +22,27 @@ const NAMED = 8;
 /** The "+N" among the robots' ids. */
 const MORE = '+';
 
-/** The row for `agent`, whose message box holds `text` and has its list of skills open or not. */
-export function SubagentRow({ agent, text, skillsOpen }: { agent: Agent; text: string; skillsOpen: boolean }) {
+interface SubagentRowProps {
+  agent: Agent;
+  /** What its message box holds. */
+  text: string;
+  /** Whether the list of skills is open over it, where a robot's box opens too. */
+  skillsOpen: boolean;
+  chatTheme: string | undefined;
+  /** It stands on a huddle's tile. */
+  onTile: boolean;
+  /** Shows the agent's terminal, for a prompt of a subagent's that only it can answer. */
+  onShowTerminal: (() => void) | undefined;
+}
+
+/** The keyboard back to the message, or to a robot while the message box takes none. */
+function keysBack(row: HTMLElement | null): void {
+  const message = row?.closest('.composer')?.querySelector('textarea');
+  (message?.disabled === false ? message : row?.querySelector<HTMLElement>('[data-robot][tabindex="0"]'))?.focus({ preventScroll: true });
+}
+
+/** The row for `agent`, and the box open over it. */
+export function SubagentRow({ agent, text, skillsOpen, chatTheme, onTile, onShowTerminal }: SubagentRowProps) {
   // Told of them as it is made, so they are in the first picture.
   const [row] = useState(() => {
     const made = followRow();
@@ -40,14 +59,48 @@ export function SubagentRow({ agent, text, skillsOpen }: { agent: Agent; text: s
     row.typed(text);
   }, [row, text]);
   useEffect(() => () => row.stop(), [row]);
-  return standing.length === 0 ? null : <Robots harness={agent.harness} standing={standing} still={still} onHold={row.hold} />;
+  const [asked, setOpened] = useState<Opened>();
+  // Shut once the one it is of is going, or all of them are, and while the list of skills has its place.
+  const there = listed(standing);
+  const opened = skillsOpen || there.length === 0 || (asked?.id !== undefined && !there.some(({ id }) => id === asked.id)) ? undefined : asked;
+  useLayoutEffect(() => {
+    if (asked !== opened) setOpened(undefined);
+  }, [asked, opened]);
+  const group = useRef<HTMLDivElement>(null);
+  const close = useCallback(() => {
+    setOpened(undefined);
+    keysBack(group.current);
+  }, []);
+  const leave = useCallback(() => setOpened(undefined), []);
+  /** The robot its box is open from: the "+N" for the list and one opened from it. */
+  const from = opened === undefined ? undefined : opened.fromList ? MORE : opened.id;
+  const press = useCallback((id: string) => (id === from ? close() : setOpened(id === MORE ? { fromList: true } : { id, fromList: false })), [from, close]);
+  if (standing.length === 0) return null;
+  return (
+    <>
+      <Robots group={group} harness={agent.harness} standing={standing} still={still} open={from} onPress={press} onHold={row.hold} />
+      {opened !== undefined && (
+        <SubagentOpen agent={agent} standing={standing} opened={opened} chatTheme={chatTheme} onTile={onTile} onOpen={setOpened} onClose={close} onLeave={leave} onShowTerminal={onShowTerminal} />
+      )}
+    </>
+  );
+}
+
+interface RobotsProps {
+  group: RefObject<HTMLDivElement | null>;
+  harness: Harness;
+  standing: readonly Standing[];
+  still: boolean;
+  /** The one whose box is open, or the "+N". */
+  open: string | undefined;
+  onPress(id: string): void;
+  onHold(held: boolean): void;
 }
 
 /** Drawn again as they change, not with each key typed. */
-const Robots = memo(function Robots({ harness, standing, still, onHold }: { harness: Harness; standing: readonly Standing[]; still: boolean; onHold(held: boolean): void }) {
+const Robots = memo(function Robots({ group, harness, standing, still, open, onPress, onHold }: RobotsProps) {
   const picked = useCharacterStyle();
   const now = useContext(FixedNow) ?? Date.now();
-  const group = useRef<HTMLDivElement>(null);
   const [most, setMost] = useState(() => placesIn(0));
   useLayoutEffect(() => {
     // On a huddle's tile they stand on the tile, not on its small box.
@@ -58,7 +111,7 @@ const Robots = memo(function Robots({ harness, standing, still, onHold }: { harn
     const observer = new ResizeObserver(measure);
     observer.observe(under);
     return () => observer.disconnect();
-  }, []);
+  }, [group]);
 
   const [over, setOver] = useState(false);
   const [pointedAt, setPointed] = useState<string>();
@@ -93,26 +146,30 @@ const Robots = memo(function Robots({ harness, standing, still, onHold }: { harn
       row.removeEventListener('pointerleave', leave);
       clearTimeout(timer.current);
     };
-  }, []);
+  }, [group]);
 
-  const { shown, hidden } = places(standing, most, { focused: focusedOn, pointed: pointedAt });
+  const { shown, hidden } = places(standing, most, { focused: focusedOn, pointed: pointedAt, open });
   const stops = [...shown.filter((one) => one.leavingAt === undefined).map((one) => one.latest.id), ...(hidden.length > 0 ? [MORE] : [])];
   const { pointed, focused, held } = reachOf({ over, pointed: pointedAt, focused: focusedOn }, stops);
-  useEffect(() => onHold(held), [onHold, held]);
+  useEffect(() => onHold(held || open !== undefined), [onHold, held, open]);
   useEffect(() => () => onHold(false), [onHold]);
   useLayoutEffect(() => {
     if (pointedAt !== pointed) setPointed(undefined);
     if (focusedOn === focused) return;
     setFocused(undefined);
     // The keyboard went with its robot: to the message, or to another robot while the message box takes none.
-    const row = group.current!;
-    const { activeElement, body } = row.ownerDocument;
-    if (activeElement !== null && activeElement !== body) return;
-    const message = row.closest('.composer')?.querySelector('textarea');
-    (message?.disabled === false ? message : row.querySelector<HTMLElement>('[data-robot][tabindex="0"]'))?.focus({ preventScroll: true });
+    const { activeElement, body } = document;
+    if (activeElement === null || activeElement === body) keysBack(group.current);
   });
+  // The open box shut, which may leave the keyboard on its robot, no smaller one takes its place.
+  const wasOpen = useRef(open);
+  useLayoutEffect(() => {
+    if (wasOpen.current !== undefined && open === undefined) setShut(true);
+    wasOpen.current = open;
+  }, [open]);
   const tabStop = stop !== undefined && stops.includes(stop) ? stop : stops[0];
-  const lit = still ? undefined : (pointed ?? (shut ? undefined : focused));
+  // One box at a time: none over a robot while one is open.
+  const lit = still || open !== undefined ? undefined : (pointed ?? (shut ? undefined : focused));
   const close = () => {
     clearTimeout(timer.current);
     setPointed(undefined);
@@ -121,7 +178,9 @@ const Robots = memo(function Robots({ harness, standing, still, onHold }: { harn
   const props = (id: string) => ({
     type: 'button' as const,
     'data-robot': id,
-    'data-lit': lit === id || undefined,
+    'data-lit': lit === id || open === id || undefined,
+    'aria-haspopup': 'dialog' as const,
+    'aria-expanded': open === id,
     tabIndex: tabStop === id ? 0 : -1,
     onPointerEnter: () => !still && point(id),
     onPointerLeave: () => point(undefined),
@@ -131,10 +190,10 @@ const Robots = memo(function Robots({ harness, standing, still, onHold }: { harn
       setStop(id);
     },
     onBlur: () => setFocused(undefined),
-    // Its box, again, where Esc shut it with the pointer still on it.
     onClick: () => {
-      setFocused(id);
-      setShut(false);
+      clearTimeout(timer.current);
+      setPointed(undefined);
+      onPress(id);
     },
   });
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
@@ -204,10 +263,7 @@ function RobotBox({ subagent }: { subagent: Subagent }) {
         <b>{nameOf(subagent)}</b>
         <time>{timeOf(subagent, now)}</time>
       </span>
-      <span className="subagent-box-line subagent-box-doing">
-        {iconOf(subagent)}
-        <span>{robotWords(subagent)}</span>
-      </span>
+      <DoingLine subagent={subagent} />
     </span>
   );
 }
@@ -227,15 +283,4 @@ function MoreBox({ subagents }: { subagents: readonly Subagent[] }) {
       {subagents.length > NAMED && <span className="subagent-box-line subagent-box-doing">and {subagents.length - NAMED} more</span>}
     </span>
   );
-}
-
-const toneOf = (subagent: Subagent) => (needsYou(subagent) ? 'needs' : subagent.state === 'failed' ? 'failed' : undefined);
-
-function iconOf(subagent: Subagent): ReactNode {
-  if (subagent.stopped) return <Square aria-hidden />;
-  if (subagent.state === 'failed') return <CircleAlert aria-hidden />;
-  if (subagent.endedAt !== null) return <Check aria-hidden />;
-  if (needsYou(subagent)) return <Hand aria-hidden />;
-  if (subagent.state === 'rate-limited') return <Hourglass aria-hidden />;
-  return subagent.doing === undefined ? <Bot aria-hidden /> : <ToolIcon name={subagent.doing.tool} />;
 }

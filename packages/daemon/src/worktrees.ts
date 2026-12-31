@@ -1046,7 +1046,10 @@ export async function checkLeftover(worktreesDir: string, repoRoot: string, left
   checkRemovalPath(worktreesDir, left);
   if (!isAgentWorktreePath(repoRoot, left)) throw new Error(`${left} is not in this repo's worktrees folder`);
   if (!existsSync(join(left, '.git')) || !(await isRegistered(repoRoot, left))) return;
-  if (await hasRepoInside(left, timeoutMs)) throw new Error('it has another repo inside it');
+  const checkNoRepo = async () => {
+    if (await hasRepoInside(left, timeoutMs)) throw new Error('it has another repo inside it');
+  };
+  await checkNoRepo();
   // Back first: without the ignore files that went, the installed packages still there would count as new.
   const deleted = await runGit(left, [filesAt(left), 'ls-files', '--deleted', '-z'], timeoutMs, {}, { maxBuffer: MAX_GIT_OUTPUT });
   if (!deleted.ok) throw new Error(`git could not read it: ${gitSaid(deleted, timeoutMs)}`);
@@ -1055,8 +1058,10 @@ export async function checkLeftover(worktreesDir: string, repoRoot: string, left
     const restored = await runGit(left, [filesAt(left), 'checkout-index', '--', ...ignoreFiles], timeoutMs, {}, { repoFiltersOff: true });
     if (!restored.ok) throw new Error(`git could not read it: ${gitSaid(restored, timeoutMs)}`);
   }
-  const status = await runGit(left, [filesAt(left), 'status', '--porcelain', '--untracked-files=normal', '--no-renames'], timeoutMs, {}, { repoFiltersOff: true, maxBuffer: MAX_GIT_OUTPUT });
+  const status = await runGit(left, [filesAt(left), 'status', '--porcelain', '--untracked-files=normal', '--no-renames', STOP_AT_REPOS], timeoutMs, {}, { repoFiltersOff: true, maxBuffer: MAX_GIT_OUTPUT });
   if (!status.ok) throw new Error(`git could not read it: ${gitSaid(status, timeoutMs)}`);
+  // Again: that status goes into no repo put there meanwhile, so it doesn't say what is uncommitted in one.
+  await checkNoRepo();
   // Trimmed, so the first line may have lost its space.
   if (status.stdout.split('\n').some((line) => line !== '' && !/^ ?D /.test(line))) throw new Error('it has uncommitted files');
 }

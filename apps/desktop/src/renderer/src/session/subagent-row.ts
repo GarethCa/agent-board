@@ -142,14 +142,20 @@ export function followRow() {
 /** The most places a box `width` px wide has: up to half of it. */
 export const placesIn = (width: number): number => Math.max(FEWEST, Math.min(MOST, Math.floor(width / 2 / PITCH)));
 
+/** All of them as their list has them: those that need you first, then in the order they started, without any on its way out. */
+export function listed(standing: readonly Standing[]): Subagent[] {
+  const all = standing.filter((one) => one.leavingAt === undefined).map((one) => one.latest);
+  return [...all.filter(needsYou), ...all.filter((subagent) => !needsYou(subagent))];
+}
+
 /**
  * Who gets a place of `most`, in the order they started, and who is behind the "+N", which takes the last one: those that
- * need you come first, after the ones with the keyboard and the pointer (`focused`, `pointed`), which must not go from
- * under them.
+ * need you come first, after the ones with the keyboard and the pointer (`focused`, `pointed`) and the one whose box is
+ * `open`, which must not go from under them.
  */
-export function places(standing: readonly Standing[], most: number, { focused, pointed }: Pick<Reach, 'focused' | 'pointed'> = {}): { shown: readonly Standing[]; hidden: readonly Standing[] } {
+export function places(standing: readonly Standing[], most: number, { focused, pointed, open }: Pick<Reach, 'focused' | 'pointed'> & { open?: string | undefined } = {}): { shown: readonly Standing[]; hidden: readonly Standing[] } {
   if (standing.length <= most) return { shown: standing, hidden: [] };
-  const rank = (one: Standing) => (one.latest.id === focused ? 0 : one.latest.id === pointed ? 1 : needsYou(one.subagent) ? 2 : 3);
+  const rank = (one: Standing) => (one.latest.id === focused || one.latest.id === open ? 0 : one.latest.id === pointed ? 1 : needsYou(one.subagent) ? 2 : 3);
   const placed = new Set([...standing].sort((a, b) => rank(a) - rank(b)).slice(0, most - 1));
   return { shown: standing.filter((one) => placed.has(one)), hidden: standing.filter((one) => !placed.has(one)) };
 }

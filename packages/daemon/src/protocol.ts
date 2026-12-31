@@ -7808,6 +7808,9 @@ export const MAX_INTAKE_PROPOSALS = 20;
 export const MAX_INTAKE_DESCRIPTION_LENGTH = 4000;
 export const MAX_INTAKE_WHY_LENGTH = 300;
 
+/** How typing a command at an agent's prompt went (`agent.typeCommand`): `reason` follows "it wasn't typed: ", with no full stop. */
+export type CommandTyped = { typed: true } | { typed: false; reason: string };
+
 export interface DaemonMethods {
   'daemon.health': { params: undefined; result: DaemonHealth };
   /**
@@ -8294,10 +8297,12 @@ export interface DaemonMethods {
   'agent.clearUnsent': { params: SessionRef; result: Agent };
   /**
    * Types `command`, a / and a name, at the live agent's prompt without Enter, for the user to run there, and resolves
-   * with whether it did. It types nothing onto what the prompt already holds, the user's words or an unsent message
-   * (`Agent.unsent`), nor into anything up over it. Fails with `invalidParams` for an unknown agent or what is no command.
+   * with whether it did, or why not. It types nothing onto what the prompt already holds, the user's words or an unsent
+   * message (`Agent.unsent`), nor while a message is being typed there, nor into anything up over it; at Codex, whose
+   * own prompts take a key at once, nor while an edit it may still ask about is under way. Fails with `invalidParams`
+   * for an unknown agent or what is no command.
    */
-  'agent.typeCommand': { params: SessionRef & { command: string }; result: boolean };
+  'agent.typeCommand': { params: SessionRef & { command: string }; result: CommandTyped };
   /**
    * Sends again, in order, what was sent to the agent before its session was up and never typed (`Agent.undelivered`),
    * and resolves with the agent, `undelivered` cleared, and its flag: each as a message, an ended agent started again

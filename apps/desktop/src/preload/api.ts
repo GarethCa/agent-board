@@ -60,6 +60,7 @@ import type {
   QueueView,
   TakenJob,
   ClockUpdatedEvent,
+  CommandTyped,
   Connector,
   ConnectorRemovedEvent,
   ConnectorUpdatedEvent,
@@ -1487,8 +1488,8 @@ export interface AgentsApi {
   sendUnsent(sessionId: string): Promise<Agent>;
   /** Clears the message typed at the agent's prompt and never sent (`Agent.unsent`); resolves with the agent. */
   clearUnsent(sessionId: string): Promise<Agent>;
-  /** Types a command at the agent's prompt, without Enter, unless something is there already; whether it did (`agent.typeCommand`). */
-  typeCommand(sessionId: string, command: string): Promise<boolean>;
+  /** Types a command at the agent's prompt, without Enter, or says why it typed nothing (`agent.typeCommand`). */
+  typeCommand(sessionId: string, command: string): Promise<CommandTyped>;
   /** Types the first prompt its session never said it was up for (`Agent.untypedPrompt`); resolves with the agent. */
   typeFirstPrompt(sessionId: string): Promise<Agent>;
   /** Answers Claude's trust screen with `Yes, I trust this folder` (`Agent.trustFolder`); resolves with the agent. */

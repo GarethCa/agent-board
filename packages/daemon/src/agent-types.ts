@@ -10,7 +10,7 @@ import type { SendTrail } from './send-log.ts';
 import type { HarnessPaths } from './harness-path.ts';
 import type { LaunchSettingsKeeper } from './launch-settings-keychain.ts';
 import type { HookReply } from './permissions.ts';
-import type { AgentAsk, PlanSummary, DocumentSummary, Agent, RestResult, WorkCategorySet, AgentStepsWait, RemoveAsk, AgentStart, AgentRole, DaemonEvent, Effort, EffortApplies, Harness, HarnessModels, HuddleBoardPlace, NewAgentsOn, TileMove, PermissionDecision, PromptAnswer, LinkedIssue, SessionInfo, SessionState, ShellOutput, SpawnAgentParams, StuckKind, StuckWatchSettings, TerminalSize, TilePosition, TranscriptChunk, WorkflowRun } from './protocol.ts';
+import type { AgentAsk, PlanSummary, DocumentSummary, Agent, RestResult, WorkCategorySet, AgentStepsWait, RemoveAsk, AgentStart, AgentRole, CommandTyped, DaemonEvent, Effort, EffortApplies, Harness, HarnessModels, HuddleBoardPlace, NewAgentsOn, TileMove, PermissionDecision, PromptAnswer, LinkedIssue, SessionInfo, SessionState, ShellOutput, SpawnAgentParams, StuckKind, StuckWatchSettings, TerminalSize, TilePosition, TranscriptChunk, WorkflowRun } from './protocol.ts';
 import type { RunStart, ScheduleHost } from './schedules.ts';
 import type { SessionHost } from './sessions.ts';
 import type { CharacterSet } from './character.ts';
@@ -550,8 +550,8 @@ export interface AgentHost {
    * false, an orchestrator, refused while the user is typing there.
    */
   clearUnsent(sessionId: string, byUser?: boolean): Agent;
-  /** Types a command at its prompt without Enter, unless the prompt holds something or isn't there; whether it did. */
-  typeCommand(sessionId: string, command: string): boolean;
+  /** Types a command at its prompt without Enter, or says why it typed nothing (`agent.typeCommand`). */
+  typeCommand(sessionId: string, command: string): Promise<CommandTyped>;
   /**
    * Sends again, in order, what was sent to the agent before its session was up and never typed (`Agent.undelivered`),
    * as the user asked: as messages, an ended agent started again with the first. What can't be sent stays.

@@ -162,7 +162,7 @@ describe("Claude's plan approval in the chat's live actions", () => {
       onDecide: (decision) => calls.decide.push(decision),
       onShowTerminal: () => calls.terminal++,
     });
-    const controls: ReactElement<{ children?: ReactNode; onClick?(): void; onKeyDown?(event: { key: string }): void }>[] = [];
+    const controls: ReactElement<{ children?: ReactNode; onClick?(): void; onKeyDown?(event: { key: string; currentTarget: unknown }): void }>[] = [];
     const walk = (node: ReactNode) => {
       if (Array.isArray(node)) return node.forEach(walk);
       if (!isValidElement<{ children?: ReactNode; onClick?(): void }>(node)) return;
@@ -172,7 +172,9 @@ describe("Claude's plan approval in the chat's live actions", () => {
     walk(tree);
     const text = (node: ReactNode): string => (Array.isArray(node) ? node.map(text).join('') : typeof node === 'string' ? node : '');
     const press = (words: string) => controls.find((control) => text(control.props.children) === words)!.props.onClick!();
-    const key = (key: string) => controls.find((control) => control.type === 'input')!.props.onKeyDown!({ key });
+    // Return in the field presses its button, found beside it.
+    const field = { parentElement: { querySelector: (selector: string) => (selector === '[data-keep-planning]' ? { click: () => press('Keep planning') } : null) } };
+    const key = (key: string) => controls.find((control) => control.type === 'input')!.props.onKeyDown!({ key, currentTarget: field });
     return { calls, press, key };
   };
 

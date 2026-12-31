@@ -1,7 +1,7 @@
 import type { ReactNode } from 'react';
 import { ArrowRight } from 'lucide-react';
 import { APP_NAME } from '../../../shared/brand';
-import { Character } from '../board/Character';
+import { PickedCharacter } from '../board/Character';
 import { BrandMark } from '../chrome/BrandMark';
 import { Button } from '../ui';
 
@@ -74,11 +74,11 @@ function BoardPicture() {
       <MiniTile className="pic-board-a" lines={2} />
       <MiniTile className="pic-board-b" lines={1} />
       <span className="onboarding-perch pic-board-perch">
-        <Character harness="claude" pose="running" />
-        <Character harness="codex" pose="thinking" />
+        <PickedCharacter harness="claude" pose="running" />
+        <PickedCharacter harness="codex" pose="thinking" />
       </span>
       <span className="onboarding-perch pic-board-perch-b">
-        <Character harness="claude" pose="idle" />
+        <PickedCharacter harness="claude" pose="idle" />
       </span>
     </>
   );
@@ -95,7 +95,7 @@ function InboxPicture() {
         <span className="onboarding-mini-ask" />
       </div>
       <span className="onboarding-perch pic-inbox-perch">
-        <Character harness="claude" pose="waiting" />
+        <PickedCharacter harness="claude" pose="waiting" />
       </span>
     </>
   );
@@ -113,7 +113,7 @@ function FlowPicture() {
       </svg>
       <code className="onboarding-flow-payload">plan.md</code>
       <span className="onboarding-perch pic-flow-perch">
-        <Character harness="claude" pose="handing-off" />
+        <PickedCharacter harness="claude" pose="handing-off" />
       </span>
     </>
   );

@@ -9,8 +9,7 @@ import { CHARACTER_STYLE_LABELS, type DrawnStyle } from './characters';
 
 const GALLERY_HARNESSES: Harness[] = ['claude', 'codex'];
 
-
-const STYLES: DrawnStyle[] = ['bean', 'pebble', 'pixel'];
+const STYLES: DrawnStyle[] = ['bean', 'pebble', 'pixel', 'soft', 'lamp'];
 
 /** The poses `#gallery` shows, each a subagent can strike: every pose in every style has its own page. */
 const SUBAGENT_POSES = CHARACTER_POSES.slice(0, 10);
@@ -75,10 +74,11 @@ export function CharacterLooksGallery() {
 
 const DEMO_POSES: CharacterPose[] = ['thinking', 'running', 'waiting'];
 
-/** A tile's character to change by hand, to see it hold and dip as the board's would. */
+/** A tile's character to change by hand, to see it hold and move as the board's would. */
 export function CharacterChangeDemo() {
   const [pose, setPose] = useState<CharacterPose>('thinking');
   const [shown, setShown] = useState(true);
+  const [style, setStyle] = useState<DrawnStyle>('bean');
   return (
     <div className="character-change-demo" data-testid="character-change-demo">
       {DEMO_POSES.map((each) => (
@@ -89,7 +89,12 @@ export function CharacterChangeDemo() {
       <button type="button" onClick={() => setShown(!shown)}>
         toggle
       </button>
-      {shown && <TileCharacter harness="claude" pose={pose} style="bean" height={34} />}
+      {(['bean', 'soft', 'lamp'] as const).map((each) => (
+        <button key={each} type="button" onClick={() => setStyle(each)}>
+          {CHARACTER_STYLE_LABELS[each]}
+        </button>
+      ))}
+      {shown && <TileCharacter harness="claude" pose={pose} style={style} height={34} />}
     </div>
   );
 }

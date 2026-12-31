@@ -1,64 +1,31 @@
 // How a character is drawn in each style. A drawing depends only on its style, body and pose, so each is made once and
 // kept: a tile that redraws hands React the same elements, which it skips, however many agents are on the board.
 
-import type { ReactNode } from 'react';
 import type { AgentFace, AgentProp, CharacterPose } from '@agent-board/daemon/character';
 import type { DrawnStyle } from './characters';
+import { BODY_CLASS, COMMAND, DONE, EYE, FAILED, FLOW, INK, LIMIT, NEEDS_YOU, PAPER, PAUSED, PropAt, RESTING, WORK, type CharacterBody, type CharacterDrawing, type Prop } from './character-parts';
+import { drawLamp, drawSoft, type PosedFigure } from './soft-lamp-figures';
 
 // Every pose a character can strike: the board's, and the ones an agent sets for its work.
 export { CHARACTER_POSES, type CharacterPose } from '@agent-board/daemon/character';
 
-/** A character's body: round for Claude, square for Codex. */
-export type CharacterBody = 'bean' | 'block';
+export type { CharacterBody } from './character-parts';
 
 type Face = 'blank' | 'up' | 'ahead' | 'down' | 'focus' | 'open' | 'side' | 'wide' | 'happy' | 'half' | 'closed' | 'crossed' | 'puzzled';
 type Stance = 'stand' | 'tilt' | 'busy' | 'hold' | 'carry' | 'wave' | 'hop' | 'sit' | 'sleep' | 'topple';
-type Prop =
-  | 'boot'
-  | 'dots'
-  | 'gear'
-  | 'book'
-  | 'pencil'
-  | 'flask'
-  | 'magnifier'
-  | 'wrench'
-  | 'stopwatch'
-  | 'docclock'
-  | 'doc'
-  | 'bubble'
-  | 'hourglass'
-  | 'tick'
-  | 'mug'
-  | 'zz'
-  | 'alert'
-  | 'plug';
-
-// Paint comes from theme tokens, set through `style` because presentation attributes can't hold var().
-const INK = 'var(--figure-ink)';
-const PAPER = 'var(--figure-paper)';
-/** A body's paint, one for every harness and design (app.css). */
-const BODY_CLASS = 'character-body';
-const EYE = 'var(--figure-eye)';
-
-const WORK = 'var(--accent)';
-const NEEDS_YOU = 'var(--state-waiting)';
-const LIMIT = 'var(--state-rate-limited)';
-const FAILED = 'var(--state-failed)';
-const DONE = 'var(--state-done)';
-const COMMAND = 'var(--state-on-command)';
-const FLOW = 'var(--state-handing-off-ink)';
-const PAUSED = 'var(--state-hibernated)';
-const RESTING = 'var(--state-stopped-by-restart)';
 
 /** What a pose is: the face, the stance and the prop, with the board's colour for it. */
-interface Figure {
+interface PoseFigure {
   face: Face;
   stance: Stance;
   prop: Prop;
   tone: string;
 }
 
-const FIGURES: Record<CharacterPose, Figure> = {
+/** A pose as it is drawn, with the face and prop its agent gave it. */
+type Figure = Omit<PoseFigure, 'prop'> & PosedFigure;
+
+const FIGURES: Record<CharacterPose, PoseFigure> = {
   starting: { face: 'blank', stance: 'stand', prop: 'boot', tone: WORK },
   thinking: { face: 'up', stance: 'tilt', prop: 'dots', tone: WORK },
   running: { face: 'ahead', stance: 'busy', prop: 'gear', tone: WORK },
@@ -88,6 +55,9 @@ const AGENT_FACE_DRAWN: Record<AgentFace, Face> = { neutral: 'open', focused: 'f
 function figureOf(pose: CharacterPose, face: AgentFace | undefined, prop: AgentProp | undefined): Figure {
   const figure = FIGURES[pose];
   return {
+    pose,
+    agentFace: face,
+    poseTone: figure.tone,
     face: face === undefined ? figure.face : AGENT_FACE_DRAWN[face],
     stance: figure.stance,
     prop: prop ?? figure.prop,
@@ -95,181 +65,10 @@ function figureOf(pose: CharacterPose, face: AgentFace | undefined, prop: AgentP
   };
 }
 
-/** A prop in its 12 by 12 box: outlines in ink, fills in paper and the board's colour for the pose. */
-function propDrawing(prop: Prop, tone: string): ReactNode {
-  const hair = { strokeWidth: 0.9 };
-  switch (prop) {
-    case 'dots':
-      return (
-        <g style={{ fill: tone }}>
-          <circle cx="2" cy="10" r="1.2" />
-          <circle cx="5.6" cy="6.6" r="1.5" />
-          <circle cx="9.6" cy="2.8" r="1.9" />
-        </g>
-      );
-    case 'gear':
-      return (
-        <>
-          <circle cx="6" cy="6" r="4.4" fill="none" style={{ stroke: tone }} strokeWidth="2.4" strokeDasharray="2.1 1.75" />
-          <circle cx="6" cy="6" r="3.2" style={{ fill: tone }} />
-          <circle cx="6" cy="6" r="1.2" style={{ fill: PAPER }} />
-        </>
-      );
-    case 'book':
-      return (
-        <>
-          <path d="M0.8 2.6 Q3.4 1.6 6 3.2 Q8.6 1.6 11.2 2.6 V10.2 Q8.6 9.2 6 10.8 Q3.4 9.2 0.8 10.2 Z" style={{ fill: PAPER, stroke: INK }} {...hair} strokeLinejoin="round" />
-          <path d="M6 3.2 V10.8" style={{ stroke: INK }} strokeWidth="0.8" />
-          <path d="M2.2 5 Q3.6 4.5 4.8 5.2 M2.2 7 Q3.6 6.5 4.8 7.2 M7.2 5.2 Q8.4 4.5 9.8 5 M7.2 7.2 Q8.4 6.5 9.8 7" fill="none" style={{ stroke: tone }} strokeWidth="0.8" strokeLinecap="round" />
-        </>
-      );
-    case 'pencil':
-      return (
-        <>
-          <path d="M1.4 10.6 L2 7.8 L8.4 1.4 L10.6 3.6 L4.2 10 Z" style={{ fill: tone, stroke: INK }} {...hair} strokeLinejoin="round" />
-          <path d="M1.4 10.6 L2 7.8 L4.2 10 Z" style={{ fill: PAPER, stroke: INK }} {...hair} strokeLinejoin="round" />
-          <path d="M7.2 2.6 L9.4 4.8" style={{ stroke: INK }} strokeWidth="0.8" />
-        </>
-      );
-    case 'flask': {
-      const outline = 'M4.6 1.2 V4.8 L1.6 9.8 Q1.1 11 2.4 11 H9.6 Q10.9 11 10.4 9.8 L7.4 4.8 V1.2';
-      return (
-        <>
-          <path d={outline} style={{ fill: PAPER }} />
-          <path d="M3 7.6 H9 L10.4 9.8 Q10.9 11 9.6 11 H2.4 Q1.1 11 1.6 9.8 Z" style={{ fill: tone }} />
-          <path d={outline} fill="none" style={{ stroke: INK }} {...hair} strokeLinejoin="round" />
-          <path d="M3.8 1.2 H8.2" style={{ stroke: INK }} {...hair} strokeLinecap="round" />
-          <circle cx="5.2" cy="9.3" r="0.75" style={{ fill: PAPER }} />
-        </>
-      );
-    }
-    case 'magnifier':
-      return (
-        <>
-          <circle cx="4.8" cy="4.8" r="3.6" style={{ fill: PAPER, stroke: INK }} strokeWidth="1.1" />
-          <path d="M7.4 7.4 L11 11" style={{ stroke: tone }} strokeWidth="1.9" strokeLinecap="round" />
-        </>
-      );
-    case 'wrench':
-      return (
-        <>
-          <path
-            d="M8.9 0.9 A3.1 3.1 0 0 0 6.4 5 L1.3 10.1 A1.1 1.1 0 0 0 2.9 11.7 L8 6.6 A3.1 3.1 0 0 0 12 4.2 L10.1 4.9 L8.4 3.6 L9.6 1.2 Z"
-            style={{ fill: tone, stroke: INK }}
-            strokeWidth="0.8"
-            strokeLinejoin="round"
-          />
-        </>
-      );
-    case 'stopwatch':
-      return (
-        <>
-          <path d="M6 0.8 V2.5 M4.6 0.8 H7.4" style={{ stroke: INK }} {...hair} strokeLinecap="round" />
-          <circle cx="6" cy="7" r="4.4" style={{ fill: tone, stroke: INK }} {...hair} />
-          <path d="M6 7 V4.3 M6 7 L8 8.2" style={{ stroke: PAPER }} strokeWidth="1.1" strokeLinecap="round" />
-        </>
-      );
-    case 'docclock':
-      return (
-        <>
-          <rect x="0.8" y="0.8" width="7.4" height="9.6" rx="1" style={{ fill: PAPER, stroke: INK }} {...hair} />
-          <path d="M2.4 3.4 H6.6 M2.4 5.4 H6.6 M2.4 7.4 H4.6" style={{ stroke: INK }} strokeWidth="0.7" opacity="0.6" />
-          <circle cx="8.6" cy="8.4" r="3" style={{ fill: tone, stroke: PAPER }} strokeWidth="0.8" />
-          <path d="M8.6 8.4 V6.8 M8.6 8.4 L9.7 9" style={{ stroke: PAPER }} strokeWidth="0.8" strokeLinecap="round" />
-        </>
-      );
-    case 'doc':
-      return (
-        <>
-          <rect x="2" y="0.8" width="8" height="10.4" rx="1" style={{ fill: PAPER, stroke: INK }} {...hair} />
-          <path d="M3.8 3.6 H8.2 M3.8 5.8 H8.2 M3.8 8 H6.4" style={{ stroke: tone }} strokeWidth="0.9" strokeLinecap="round" />
-        </>
-      );
-    case 'bubble':
-      return (
-        <>
-          <path d="M2.6 1 H9.4 A2.1 2.1 0 0 1 11.5 3.1 V7 A2.1 2.1 0 0 1 9.4 9.1 H5.4 L2.6 11.4 V9.1 A2.1 2.1 0 0 1 0.5 7 V3.1 A2.1 2.1 0 0 1 2.6 1 Z" style={{ fill: tone }} />
-          <g style={{ fill: PAPER }}>
-            <circle cx="3.6" cy="5.05" r="0.95" />
-            <circle cx="6" cy="5.05" r="0.95" />
-            <circle cx="8.4" cy="5.05" r="0.95" />
-          </g>
-        </>
-      );
-    case 'hourglass':
-      return (
-        <>
-          <path d="M2.4 1 H9.6 L6 6 L9.6 11 H2.4 L6 6 Z" style={{ fill: PAPER, stroke: INK }} {...hair} strokeLinejoin="round" />
-          <path d="M3.9 10.2 H8.1 L6 7.6 Z" style={{ fill: tone }} />
-          <path d="M4.4 2.6 H7.6 L6 4.6 Z" style={{ fill: tone }} opacity="0.55" />
-        </>
-      );
-    case 'tick':
-      return (
-        <>
-          <circle cx="6" cy="6" r="5.2" style={{ fill: tone }} />
-          <path d="M3.5 6.2 L5.2 7.9 L8.6 4.3" fill="none" style={{ stroke: PAPER }} strokeWidth="1.5" strokeLinecap="round" strokeLinejoin="round" />
-        </>
-      );
-    case 'mug':
-      return (
-        <>
-          <path d="M3.8 0.8 Q4.6 1.8 3.8 2.8 M6.4 0.8 Q7.2 1.8 6.4 2.8" fill="none" style={{ stroke: INK }} strokeWidth="0.8" strokeLinecap="round" opacity="0.55" />
-          <path d="M8.8 6 H9.6 A1.5 1.5 0 0 1 9.6 9 H8.8" fill="none" style={{ stroke: INK }} {...hair} />
-          <rect x="1.6" y="4.4" width="7.2" height="6.8" rx="1.4" style={{ fill: tone, stroke: INK }} {...hair} />
-        </>
-      );
-    case 'zz':
-      return (
-        <g fill="none" style={{ stroke: tone }} strokeLinecap="round" strokeLinejoin="round">
-          <path d="M1 5.4 H5 L1 10.4 H5" strokeWidth="1.4" />
-          <path d="M7 1.4 H10.4 L7 5.2 H10.4" strokeWidth="1.2" />
-        </g>
-      );
-    case 'alert':
-      return (
-        <>
-          <circle cx="6" cy="6" r="5.2" style={{ fill: tone }} />
-          <rect x="5.2" y="2.6" width="1.6" height="4.6" rx="0.8" style={{ fill: PAPER }} />
-          <circle cx="6" cy="9" r="0.95" style={{ fill: PAPER }} />
-        </>
-      );
-    case 'boot':
-      return (
-        <>
-          <circle cx="6" cy="6" r="4.4" fill="none" style={{ stroke: tone }} strokeWidth="1.4" strokeDasharray="2.2 1.8" strokeLinecap="round" />
-          <circle cx="6" cy="6" r="1.4" style={{ fill: tone }} />
-        </>
-      );
-    case 'plug':
-      return (
-        <>
-          <path d="M0.6 6 H2.4" style={{ stroke: INK }} strokeWidth="1" strokeLinecap="round" />
-          <rect x="2.4" y="3.6" width="4.2" height="4.8" rx="1" style={{ fill: PAPER, stroke: INK }} {...hair} />
-          <path d="M6.6 4.8 H8.2 M6.6 7.2 H8.2" style={{ stroke: INK }} {...hair} strokeLinecap="round" />
-          <path d="M10.6 2.8 V9.2" style={{ stroke: tone }} strokeWidth="1.4" strokeLinecap="round" />
-        </>
-      );
-  }
-}
+/** At ease, eyes open and holding nothing. It is in no state, so its light, where it has one, is unlit grey. */
+const STANDING_FIGURE: Figure = { pose: 'standing', face: 'open', stance: 'stand', prop: null, tone: RESTING, poseTone: RESTING, agentFace: undefined };
 
-/** A drawing and the box it is drawn in. */
-export interface CharacterDrawing {
-  /** `x y width height`. */
-  viewBox: string;
-  drawing: ReactNode;
-}
-
-/** The prop group; a handed-off doc can be dropped (app.css). */
-function PropAt({ transform, figure }: { transform: string; figure: Figure }) {
-  return (
-    <g className={figure.prop === 'doc' ? 'character-doc' : undefined} transform={transform}>
-      {propDrawing(figure.prop, figure.tone)}
-    </g>
-  );
-}
-
-// -- Bean & Block: the board's robot, with limbs. -------------------------------------------------------------------
+// -- Classic (Bean & Block): the board's robot, with limbs. ----------------------------------------------------------
 
 /** A limb: a line from `x1 y1` (hip or shoulder) to `x2 y2`. */
 type Limb = readonly [x1: number, y1: number, x2: number, y2: number];
@@ -294,7 +93,7 @@ const STANCES: Partial<Record<Stance, { legs?: readonly Limb[]; arms: readonly L
 const paintedAs = (paint: string | undefined) => (paint === undefined ? { className: BODY_CLASS } : { style: { fill: paint } });
 
 /** A bean or block's limbs, body and face, standing at ease with arms down unless told otherwise. */
-export function BeanBody({ body, face = 'open', legs = STANDING, arms = ARMS_DOWN, paint }: { body: CharacterBody; face?: Face; legs?: readonly Limb[]; arms?: readonly Limb[]; paint?: string }) {
+function BeanBody({ body, face = 'open', legs = STANDING, arms = ARMS_DOWN, paint }: { body: CharacterBody; face?: Face; legs?: readonly Limb[]; arms?: readonly Limb[]; paint?: string }) {
   const fill = paintedAs(paint);
   return (
     <>
@@ -374,7 +173,7 @@ function drawBean(body: CharacterBody, figure: Figure): CharacterDrawing {
           </g>
         )}
         {figureTransform === undefined ? bean : <g transform={figureTransform}>{bean}</g>}
-        <PropAt transform={prop} figure={figure} />
+        {figure.prop !== null && <PropAt transform={prop} prop={figure.prop} tone={figure.tone} />}
       </>
     ),
   };
@@ -462,7 +261,7 @@ function drawPebble(body: CharacterBody, figure: Figure): CharacterDrawing {
           )}
           <PebbleFace face={figure.face} />
         </g>
-        <PropAt transform={stance === 'carry' ? 'translate(19.5 17) scale(0.85)' : 'translate(20.5 0) scale(0.9)'} figure={figure} />
+        {figure.prop !== null && <PropAt transform={stance === 'carry' ? 'translate(19.5 17) scale(0.85)' : 'translate(20.5 0) scale(0.9)'} prop={figure.prop} tone={figure.tone} />}
       </>
     ),
   };
@@ -501,7 +300,7 @@ const GRID_WIDTH = 20;
 const GRID_HEIGHT = 14;
 
 /** The grid's cells for a pose, each a paint or empty. */
-function pixelGrid(body: CharacterBody, pose: CharacterPose, { face, stance, prop }: Figure): (PixelPaint | '.')[][] {
+function pixelGrid(body: CharacterBody, { pose, face, stance, prop }: Figure): (PixelPaint | '.')[][] {
   const grid: (PixelPaint | '.')[][] = Array.from({ length: GRID_HEIGHT }, () => Array<PixelPaint | '.'>(GRID_WIDTH).fill('.'));
   const put = (row: number, column: number, paint: PixelPaint) => {
     if (grid[row]?.[column] !== undefined) grid[row]![column] = paint;
@@ -577,6 +376,7 @@ function pixelGrid(body: CharacterBody, pose: CharacterPose, { face, stance, pro
   if (stance === 'wave') paint([[2, 13], [3, 13], [4, 13], [5, 13]], 'B');
   if (stance === 'hold') paint([[7, 13], [6, 13]], 'B');
   if (stance === 'carry') paint([[8, 13]], 'B');
+  if (prop === null) return grid;
   const [propRow, propColumn] = stance === 'carry' ? [6, 14] : slumped ? [2, 14] : [0, 14];
   SPRITES[prop].forEach((line, row) =>
     [...line].forEach((cell, column) => {
@@ -586,11 +386,11 @@ function pixelGrid(body: CharacterBody, pose: CharacterPose, { face, stance, pro
   return grid;
 }
 
-function drawPixel(body: CharacterBody, figure: Figure, pose: CharacterPose): CharacterDrawing {
+function drawPixel(body: CharacterBody, figure: Figure): CharacterDrawing {
   const { tone } = figure;
   // One path per paint, whatever the pose: a grid's worth of rects would be the costliest drawing on the board.
   const runs = new Map<PixelPaint, string>();
-  pixelGrid(body, pose, figure).forEach((line, row) => {
+  pixelGrid(body, figure).forEach((line, row) => {
     for (let column = 0; column < GRID_WIDTH; ) {
       const paint = line[column]!;
       let run = 1;
@@ -601,7 +401,8 @@ function drawPixel(body: CharacterBody, figure: Figure, pose: CharacterPose): Ch
   });
   const paints: Record<Exclude<PixelPaint, 'B'>, string> = { D: INK, E: PAPER, W: PAPER, S: tone, P: tone };
   return {
-    viewBox: '0 -2 20 16',
+    // With no prop, only as wide as the robot.
+    viewBox: figure.prop === null ? '0 -2 14 16' : '0 -2 20 16',
     drawing: (
       <g shapeRendering="crispEdges">
         {[...runs].map(([paint, d]) => (
@@ -612,23 +413,26 @@ function drawPixel(body: CharacterBody, figure: Figure, pose: CharacterPose): Ch
   };
 }
 
-const DRAWERS: Record<DrawnStyle, (body: CharacterBody, figure: Figure, pose: CharacterPose) => CharacterDrawing> = { bean: drawBean, pebble: drawPebble, pixel: drawPixel };
+const DRAWERS: Record<DrawnStyle, (body: CharacterBody, figure: Figure) => CharacterDrawing> = { bean: drawBean, pebble: drawPebble, pixel: drawPixel, soft: drawSoft, lamp: drawLamp };
 
 const drawn = new Map<string, CharacterDrawing>();
 
-/**
- * A pose in a style and body, with the face and prop the agent gave it if any, made the first time it is asked for and
- * the same elements from then on.
- */
-export function characterDrawing(style: DrawnStyle, body: CharacterBody, pose: CharacterPose, face?: AgentFace, prop?: AgentProp): CharacterDrawing {
-  const key = `${style}/${body}/${pose}/${face ?? ''}/${prop ?? ''}`;
+/** The drawing kept under `key`, made by `draw` the first time it is asked for and the same elements from then on. */
+function kept(key: string, draw: () => CharacterDrawing): CharacterDrawing {
   let drawing = drawn.get(key);
   if (drawing === undefined) {
-    drawing = DRAWERS[style](body, figureOf(pose, face, prop), pose);
+    drawing = draw();
     drawn.set(key, drawing);
   }
   return drawing;
 }
+
+/** A pose in a style and body, with the face and prop the agent gave it if any. */
+export const characterDrawing = (style: DrawnStyle, body: CharacterBody, pose: CharacterPose, face?: AgentFace, prop?: AgentProp): CharacterDrawing =>
+  kept(`${style}/${body}/${pose}/${face ?? ''}/${prop ?? ''}`, () => DRAWERS[style](body, figureOf(pose, face, prop)));
+
+/** A character standing at ease, in no state: who a message is from. */
+export const standingDrawing = (style: DrawnStyle, body: CharacterBody): CharacterDrawing => kept(`${style}/${body}/standing`, () => DRAWERS[style](body, STANDING_FIGURE));
 
 /** A Pixel character's height in px: its 16-row box at a whole number of device pixels on a Retina screen, so it never blurs. */
 export function pixelSnapped(height: number): number {

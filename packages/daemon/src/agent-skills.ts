@@ -3,7 +3,7 @@
 import { join } from 'node:path';
 import { accountEnv, type Accounts } from './accounts.ts';
 import { claudeSkills } from './claude-skills.ts';
-import { codexSkills } from './codex-skills.ts';
+import type { CodexSkills } from './codex-skills.ts';
 import type { HarnessPaths } from './harness-path.ts';
 import { quietEnv } from './intake-quick-agent.ts';
 import { absolutePathParam, invalidParams, oneOf, paramsObject, stringParam } from './params.ts';
@@ -15,6 +15,7 @@ export interface AgentSkillsOptions {
   zone(id: string): Zone | undefined;
   accounts: Pick<Accounts, 'stored'>;
   harnessPaths: Pick<HarnessPaths, 'path' | 'refresh' | 'launchEnv' | 'notFound'>;
+  codexSkills: Pick<CodexSkills, 'list'>;
   env: NodeJS.ProcessEnv;
   /** A folder of the board's own, which no project is in. */
   noProject: string;
@@ -28,7 +29,7 @@ export function agentSkillHandlers<Context>(options: AgentSkillsOptions): RpcHan
     if (harness === 'claude') return claudeSkills(cwd, env);
     const path = harnessPaths.path('codex') ?? (await harnessPaths.refresh('codex'));
     if (path === undefined) throw new Error(harnessPaths.notFound('codex'));
-    return codexSkills({ path, cwd, env: quietEnv(harnessPaths.launchEnv(env)) });
+    return options.codexSkills.list({ path, cwd, env: quietEnv(harnessPaths.launchEnv(env)) });
   };
   return {
     'agent.skills': (params) => {

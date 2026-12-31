@@ -75,13 +75,17 @@ describe('commandInTerminal', () => {
   const agent = { ...live, sessionId: 'one', unsent: null, untypedPrompt: null, trustFolder: null };
   const show = () => {};
 
-  it('types the command at the prompt and shows the terminal, even should typing it fail', () => {
-    const typeCommand = vi.fn(() => Promise.reject(new Error('gone')));
+  it.each([
+    ['typed', () => Promise.resolve({ typed: true }), undefined],
+    ['refused', () => Promise.resolve({ typed: false, reason: 'it is not at its prompt' }), "/config wasn't typed: it is not at its prompt."],
+    ['failing', () => Promise.reject(new Error("Error invoking remote method 'agent:typeCommand': Error: no such agent")), "/config wasn't typed: no such agent."],
+  ])('shows the terminal once the command is typed at the prompt, and else says why not: %s', async (_how, answer, why) => {
+    const typeCommand = vi.fn(answer);
     vi.stubGlobal('window', { agentBoard: { agents: { typeCommand } } });
     const shown = vi.fn();
-    commandInTerminal(agent, false, shown)?.('/config');
+    expect(await commandInTerminal(agent, false, shown)?.('/config')).toBe(why);
     expect(typeCommand.mock.calls).toEqual([['one', '/config']]);
-    expect(shown).toHaveBeenCalledOnce();
+    expect(shown).toHaveBeenCalledTimes(why === undefined ? 1 : 0);
     vi.unstubAllGlobals();
   });
 

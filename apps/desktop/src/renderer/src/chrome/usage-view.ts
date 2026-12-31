@@ -74,8 +74,10 @@ function usageMeter(usage: HarnessUsage, name: string | undefined, now: number, 
   const stale = usage.stale || old > USAGE_STALE_MS;
   const fullest = usage.windows.reduce((most, each) => (fuller(each, most) ? each : most));
   const windows = usage.windows.map((window) => meterWindow(window, { stale, lesser: window !== fullest }, now, when));
-  // A window the newest reading left out is older than it.
-  const older = usage.windows.flatMap(({ readAt }, index) => (readAt === undefined ? [] : [`, ${windows[index]!.name} ${age(now - Date.parse(readAt))} ago`])).join('');
+  // A window the newest reading left out is older than it: by less than a minute, it would only give the same age twice.
+  const older = usage.windows
+    .flatMap(({ readAt }, index) => (readAt === undefined || now - Date.parse(readAt) - old < 60_000 ? [] : [`, ${windows[index]!.name} ${age(now - Date.parse(readAt))} ago`]))
+    .join('');
   return {
     harness: usage.harness,
     ...(name === undefined ? {} : { name }),

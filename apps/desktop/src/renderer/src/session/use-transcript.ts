@@ -39,6 +39,7 @@ export function useTranscript(
         return;
       }
       reading = true;
+      let failed = false;
       clearTimeout(timer);
       const current = latest.current;
       try {
@@ -49,14 +50,15 @@ export function useTranscript(
           setTranscript(next);
         }
       } catch {
-        // The daemon is away for a moment: the next poll tries again.
+        // The daemon is away for a moment: try again soon, though nothing more is to be followed.
+        failed = true;
       }
       reading = false;
       if (stopped) return;
       if (again) {
         again = false;
         void poll();
-      } else if (follow) {
+      } else if (follow || failed) {
         timer = setTimeout(() => void poll(), subscribe.current ? FALLBACK_POLL_MS : POLL_MS);
       }
     };

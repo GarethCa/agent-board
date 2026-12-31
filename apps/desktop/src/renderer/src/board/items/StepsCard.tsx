@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type KeyboardEvent, type ReactNode } from 'react';
 import { ArrowDown, ArrowUp, Check, ChevronLeft, ChevronRight, Circle, Link, ListCheck, ListChecks, ListTodo, MessageSquareText, Send, ToggleRight, ArrowUpDown } from 'lucide-react';
 import type { Step, StepAnswer, StepsData } from '@agent-board/daemon/protocol';
+import { AnswerGroup } from '../../inbox/AnswerGroup';
 import { Button, ErrorText, Kbd, Truncate } from '../../ui';
 import { useScrollFade } from '../../ui/scroll-fade';
 import { scrollToShow } from './card-size';
@@ -21,13 +22,18 @@ function pickChoice(step: Step, at: number, answer: StepsCardActions['answer']):
  * Answers `step` by `key`, as the card's keys do: Space ticks a to-do, 1–9 picks a choice (or toggles one of any), and
  * 1 or 2 is Yes or No. True if the key did.
  */
-function answerByKey(step: Step, key: string, actions: Pick<StepsCardActions, 'answer' | 'tick'>): boolean {
-  if (key === ' ' && step.kind === 'todo') return (actions.tick(step.id, step.done === null), true);
+function answerByKey(step: Step, { key, repeat }: Pick<KeyboardEvent, 'key' | 'repeat'>, actions: Pick<StepsCardActions, 'answer' | 'tick'>): boolean {
+  if (key === ' ' && step.kind === 'todo') return (repeat || actions.tick(step.id, step.done === null), true);
   const digit = /^[1-9]$/.test(key) ? Number(key) - 1 : -1;
   const choices = step.kind === 'yes-no' ? 2 : step.kind === 'one' || step.kind === 'any' ? step.choices.length : 0;
   if (digit < 0 || digit >= choices) return false;
-  pickChoice(step, digit, actions.answer);
+  if (!repeat) pickChoice(step, digit, actions.answer);
   return true;
+}
+
+/** Presses the Send of the card or stepper `from` is in, if it shows and is on: a key's Send is its button's, guard and all. */
+function pressSend(from: Element): void {
+  from.closest('.steps-card, .steps-stepper')?.querySelector<HTMLButtonElement>('[data-testid="steps-send"], [data-testid="steps-stepper-send"]')?.click();
 }
 
 /** What the card asks of the board: the user's answers, ticks and Send, and leaving it. */
@@ -294,10 +300,13 @@ function Controls({ view, actions, onNext, keys, sends }: { view: StepView; acti
             if (event.key === 'Enter' && event.shiftKey) return;
             event.preventDefault();
             event.stopPropagation();
+            if (event.repeat) return;
             saveWords();
             if (event.key === 'Escape') actions.leave();
             else if (send) {
-              if (sends(step.id, words.trim())) actions.send();
+              // Words typed here are read, and not saved yet, so Send may not show; with none, it is Send's own press.
+              if (words.trim() === '') pressSend(event.currentTarget);
+              else if (sends(step.id, words.trim())) actions.send();
             }
             else onNext();
           }}
@@ -514,12 +523,12 @@ export function StepsCard({ data, lookup, look, selected, sized = false, stepped
     const current = all.find((each) => each.step.id === at);
     const handled = (() => {
       if (event.key === 'Escape') return (actions.leave(), true);
-      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) return view.send.kind === 'ready' && (actions.send(), true);
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) return (event.repeat || pressSend(event.currentTarget), true);
       if (event.key === 'ArrowDown' && !event.altKey) return (moveCursor(1), true);
       if (event.key === 'ArrowUp' && !event.altKey) return (moveCursor(-1), true);
       if (event.key === 'Enter') return (moveCursor(1), true);
       if (current === undefined || !current.yours) return false;
-      return answerByKey(current.step, event.key, actions);
+      return answerByKey(current.step, event, actions);
     })();
     if (handled) {
       event.preventDefault();
@@ -627,12 +636,14 @@ export function StepsStepper({
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     if (event.defaultPrevented || (event.target as HTMLElement).tagName === 'TEXTAREA' || fromStepLink(event.target as HTMLElement)) return;
     const handled = (() => {
-      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) return view.send.kind === 'ready' && !busy && (actions.send(), true);
+      // One held down neither runs through the questions nor sends.
+      if (event.key === 'Enter' && event.repeat) return event.target === box.current || event.metaKey || event.ctrlKey;
+      if (event.key === 'Enter' && (event.metaKey || event.ctrlKey)) return (pressSend(event.currentTarget), true);
       // ↵ on the stepper itself: a focused Back or choice keeps its own ↵, as in the quick ask.
-      if (event.key === 'Enter') return event.target === box.current && (last ? ready && !busy && (actions.send(), true) : (move(1), true));
+      if (event.key === 'Enter') return event.target === box.current && (last ? (pressSend(event.currentTarget), true) : (move(1), true));
       if (event.key === 'ArrowRight' || event.key === 'ArrowDown') return (move(1), true);
       if (event.key === 'ArrowLeft' || event.key === 'ArrowUp') return (move(-1), true);
-      return answerByKey(open.step, event.key, actions);
+      return answerByKey(open.step, event, actions);
     })();
     if (handled) {
       event.preventDefault();
@@ -671,11 +682,14 @@ export function StepsStepper({
           </button>
         )}
         <span className="steps-stepper-hint">{blocked !== undefined ? `Step ${blocked} is required` : view.send.kind === 'sent' ? 'Answers sent' : `${answered} of ${questions.length} answered`}</span>
-        {ready && (
-          <Button size="sm" className="steps-stepper-send" icon={<Send />} disabled={busy} onClick={actions.send} data-testid="steps-stepper-send">
-            {sendWords(answered)} {last && <Kbd>↵</Kbd>}
-          </Button>
-        )}
+        {/* Afresh for each question, and up as long as it is: ↵ goes on to the last one, and on it, sends. */}
+        <AnswerGroup key={open.step.id} label="Send">
+          {ready && (
+            <Button size="sm" className="steps-stepper-send" icon={<Send />} disabled={busy} onClick={actions.send} data-testid="steps-stepper-send">
+              {sendWords(answered)} {last && <Kbd>↵</Kbd>}
+            </Button>
+          )}
+        </AnswerGroup>
       </div>
       {error !== undefined && <ErrorText>{error}</ErrorText>}
     </div>

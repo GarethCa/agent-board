@@ -761,6 +761,15 @@ describe('themes', () => {
     expect(Object.fromEntries([...boardPaint()].map(([name]) => [name, hexOf(name)]))).toEqual(Object.fromEntries(boardPaint()));
   });
 
+  // --figure-work: a small graphic, which WCAG holds to 3:1.
+  it.each(THEME_SCOPES)("a robot's lamp at work shows on a tile in the $id look", ({ stack }) => {
+    expect(contrast(hexOf('--figure-work', stack), hexOf('--raised', stack))).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(THEME_SCOPES)("a robot's lamp at work is never taken for needs you, a problem or a usage limit in the $id look", ({ stack }) => {
+    for (const state of ['--state-waiting', '--state-failed', '--state-rate-limited']) expect(deltaE(hexOf('--figure-work', stack), hexOf(state, stack)), state).toBeGreaterThanOrEqual(18);
+  });
+
   it("draws every character's body in one terracotta, with no colour of its own", () => {
     expect(scopes.get(':root')!.get('--figure-body')).toBe('var(--harness-claude)');
     const painted: string[] = [];

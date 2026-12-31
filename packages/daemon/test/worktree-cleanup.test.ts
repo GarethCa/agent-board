@@ -5,7 +5,7 @@ import { join } from 'node:path';
 import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { agentWorktreePath, checkLeftover, moveAside, removalPath, removeLeftover, removeWorktree } from '../src/worktrees.ts';
 import { copyBoardFiles, processesIn, whyKeepFolder, type MergedWork } from '../src/worktree-cleanup.ts';
-import { git, openToOthers, repoInside, silentPipe, tempDataDir, tempRepo } from './helpers.ts';
+import { git, gitRunsBefore, openToOthers, repoInside, silentPipe, tempDataDir, tempRepo } from './helpers.ts';
 
 /** A repo with an agent's worktree on `fix-login`, one commit in, and the pull request that merged it. */
 function mergedWorktree() {
@@ -22,6 +22,22 @@ function mergedWorktree() {
   const why = (over: Partial<Parameters<typeof whyKeepFolder>[0]> = {}) =>
     whyKeepFolder({ repoRoot: repo, worktreesDir, worktree, branch: 'fix-login', merged, ...over });
   return { repo, worktreesDir, worktree, head, merged, why };
+}
+
+/**
+ * A repo with uncommitted work, put inside the worktree at `folder` just before the board's status of it, every time:
+ * as a file to commit, or in the commit checked out, where a status that stays out of it has nothing to say.
+ */
+function repoPutInsideLate(folder: string, how: 'added' | 'committed') {
+  const before = git(folder, 'rev-parse', 'HEAD').trim();
+  const { path, ran } = repoInside(folder);
+  const withRepo = git(folder, 'rev-parse', 'HEAD').trim();
+  const commit = git(path, 'rev-parse', 'HEAD').trim();
+  writeFileSync(join(path, 'work.txt'), 'mine\n');
+  git(folder, 'reset', '--quiet', before);
+  const put = how === 'added' ? `update-index --add --cacheinfo 160000,${commit},vendor` : `reset --quiet ${withRepo}`;
+  gitRunsBefore('status', (real) => `${real} -C '${folder}' ${put}`);
+  return { ran, withRepo, work: join(path, 'work.txt') };
 }
 
 const commit = (worktree: string, name: string) => {
@@ -87,6 +103,22 @@ describe('whether a merged worktree holds anything unsaved', () => {
     const why = await whyKeepFolder({ repoRoot: repo, worktreesDir, worktree, branch: 'fix-login', merged: { head, commits: [head] } });
     expect(existsSync(marker)).toBe(false);
     expect(why).toBe('it has another repo inside it, whose commits are not checked');
+  });
+
+  it.each(['added', 'committed'] as const)('keeps one a repo is put inside just after the board finds none (%s), and runs no filter that repo’s config names', async (how) => {
+    const { worktree, head, why } = mergedWorktree();
+    const { ran, withRepo } = repoPutInsideLate(worktree, how);
+    const kept = await why({ merged: { head: withRepo, commits: [head, withRepo] } });
+    expect(existsSync(ran)).toBe(false);
+    expect(kept).toBe('it has another repo inside it, whose commits are not checked');
+  });
+
+  it.each(['added', 'committed'] as const)('is not removed, unforced, when a repo is put inside it just before (%s), nor is that repo’s filter run', async (how) => {
+    const { repo, worktree } = mergedWorktree();
+    const { ran, work } = repoPutInsideLate(worktree, how);
+    await expect(removeWorktree(repo, worktree, 'fix-login', true, { force: false })).rejects.toThrow('could not remove the worktree');
+    expect(existsSync(ran)).toBe(false);
+    expect(existsSync(work)).toBe(true);
   });
 
   it('keeps one with a commit made after the merged ones', async () => {
@@ -388,6 +420,17 @@ describe('the processes in a folder', () => {
 });
 
 describe('the folder a worktree is moved to, to be deleted', () => {
+  it.each(['added', 'committed'] as const)('stays when a repo is put inside it just after the board finds none (%s), and runs no filter that repo’s config names', async (how) => {
+    const { repo, worktreesDir, worktree } = mergedWorktree();
+    const left = removalPath(worktreesDir, repo, 'one');
+    await moveAside(worktreesDir, repo, worktree, left);
+    const { ran, work } = repoPutInsideLate(left, how);
+    const kept = await removeLeftover(worktreesDir, repo, left).then(() => undefined, (error: Error) => error.message);
+    expect(existsSync(ran)).toBe(false);
+    expect(kept).toBe('it has another repo inside it');
+    expect(existsSync(work)).toBe(true);
+  });
+
   it('stays when a repo was put inside it since, and runs no filter that repo’s config names', async () => {
     const { repo, worktreesDir, worktree } = mergedWorktree();
     const left = removalPath(worktreesDir, repo, 'one');

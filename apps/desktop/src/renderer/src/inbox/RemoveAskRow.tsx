@@ -4,6 +4,7 @@ import { Timer } from 'lucide-react';
 import { Button, Checkbox, ErrorText } from '../ui';
 import { useAction } from '../use-action';
 import { waitLeft } from '../../../shared/needs-you';
+import { AnswerGroup } from './AnswerGroup';
 import { allowWords, heldIds, removeAskList } from './remove-ask';
 
 /**
@@ -73,14 +74,14 @@ export function RemoveAskRow({ agent, ask, now }: { agent: Agent; ask: RemoveAsk
           )}
         </div>
       )}
-      <div className="inbox-item-actions">
+      <AnswerGroup className="inbox-item-actions">
         <Button size="sm" variant="danger" disabled={busy} aria-label={`Deny ${agent.name}'s ask to ${ask.items === true ? 'delete board items' : 'remove tiles'}`} onClick={() => decide(false)}>
           Deny
         </Button>
         <Button size="sm" variant="primary" disabled={busy} aria-label={`Allow ${agent.name} to ${ask.items === true ? 'delete' : 'remove'} them`} onClick={() => decide(true)}>
           {allowWords(ask, ticked)}
         </Button>
-      </div>
+      </AnswerGroup>
       <p className="inbox-ask-timer">
         <Timer aria-hidden />
         <span>Waits {waitLeft(ask.expiresAt, now)}; no answer {ask.items === true ? 'deletes' : 'removes'} nothing</span>

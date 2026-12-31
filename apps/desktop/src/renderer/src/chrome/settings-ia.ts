@@ -110,7 +110,7 @@ export interface SettingsControl {
 
 /** Every control, in the order its section draws them. */
 export const SETTINGS_CONTROLS: readonly SettingsControl[] = [
-  { id: 'characters', label: 'Characters', home: 'general.design', also: 'robot bean block pebble pixel figure mascot status icons glyph' },
+  { id: 'characters', label: 'Characters', home: 'general.design', also: 'robot classic bean block softer body little lamp pebble pixel figure mascot status icons glyph' },
   { id: 'characterMotion', label: 'Motion', home: 'general.design', also: 'characters animation dip move still' },
   { id: 'tileDesign', label: 'Tile design', home: 'general.design', also: 'agent tile look porthole shelf card robot window' },
   { id: 'todoLook', label: 'To-do lists', home: 'general.design', also: 'todo reminders checklist card clipboard look' },

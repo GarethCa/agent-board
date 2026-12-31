@@ -4,7 +4,7 @@ import { beforeAll, describe, expect, test, vi } from 'vitest';
 import { readSkills } from './agent-skills';
 import { useSkillList, type BoxSkills } from './use-skill-list';
 
-const inTerminal = vi.fn<(command: string) => void>();
+const inTerminal = vi.fn<(command: string) => Promise<string | undefined>>(() => Promise.resolve(undefined));
 
 type Step = (skills: BoxSkills, box: { text: string; type(after: string): void; send(): void }) => void;
 
@@ -114,13 +114,13 @@ describe('a command only Terminal shows', () => {
     await readSkills('one');
   });
 
-  test('is typed there when picked, and leaves the box empty', () => {
+  test('is typed there when picked, and stays in the box until it is', () => {
     const steps = after(
       (_, box) => box.type('/config'),
       (skills) => skills.view?.onPick(0),
     );
     expect(inTerminal.mock.calls).toEqual([['/config']]);
-    expect(steps.at(-1)).toEqual({ text: '', open: false });
+    expect(steps.at(-1)).toEqual({ text: '/config', open: true });
   });
 
   test('is not listed while the box holds words, which going there would lose', () => {

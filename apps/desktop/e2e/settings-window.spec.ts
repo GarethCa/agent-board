@@ -112,15 +112,17 @@ test('every control is in the section its home names, and a change in the window
   }
 });
 
-test('Characters is Bean & Block unless picked, and keeps a pick and its Motion in Settings', async () => {
+test('Characters is Classic unless picked, and keeps a pick and its Motion in Settings', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, {});
   try {
     const settings = await openSettings(window, 'general.design');
     const section = settingsSection(settings, 'Design');
-    await expect(section.getByRole('radio', { name: 'Bean & Block' })).toBeChecked();
+    await expect(section.getByRole('radio', { name: 'Classic' })).toBeChecked();
     await section.getByRole('radio', { name: 'Pebble' }).check();
     await expect(section.getByRole('radio', { name: 'Pebble' })).toBeChecked();
+    await section.getByRole('radio', { name: 'Little lamp' }).check();
+    await expect(section.getByRole('radio', { name: 'Little lamp' })).toBeChecked();
     await section.getByRole('radio', { name: 'Off' }).check();
     await expect(section.getByRole('radio', { name: 'Off' })).toBeChecked();
     await section.getByRole('group', { name: 'Motion' }).getByRole('button', { name: 'Still' }).click();

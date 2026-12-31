@@ -2,7 +2,7 @@ import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { clickPopOut, latestAgent, screen, sessionWindow, spawnNew, tile, windowKey, withApp } from './agent-helpers.ts';
+import { clickPopOut, latestAgent, pressAgain, screen, sessionWindow, spawnNew, tile, windowKey, withApp } from './agent-helpers.ts';
 import { OWN_TAB, test } from './launch.ts';
 import { serveWebPages } from './web-server.ts';
 import { putDocsOnBoard, showTileParts } from './settings-helpers.ts';
@@ -45,6 +45,26 @@ test('a question an agent asks waits in the inbox, a button per option, and the 
     await expect(item(window, agent)).toHaveCount(0);
     await agentTile(window, agent).dispatchEvent('dblclick');
     await expect(screen(window)).toContainText('The user answered: In-memory LRU');
+  });
+});
+
+test('a double press on an answer in the inbox leaves the question that moves up under it unanswered', async () => {
+  await withPlans(async (window) => {
+    await spawnNew(window, 'Ask only: Which cache? | Redis | CDN only');
+    await spawnNew(window, 'Ask only: Which store? | Redis | CDN only');
+    await openInbox(window);
+    const asks = window.getByTestId('inbox-ask');
+    await expect(asks).toHaveCount(2);
+    const redis = asks.first().getByRole('button', { name: 'Redis', exact: true });
+    const at = (await redis.boundingBox())!;
+    await redis.click();
+    await expect(asks).toHaveCount(1);
+    // The other question's answer is where the pressed one was.
+    expect((await redis.boundingBox())!.y).toBeCloseTo(at.y, 0);
+    await pressAgain(window);
+    await expect(asks).toHaveCount(1);
+    await redis.click();
+    await expect(asks).toHaveCount(0);
   });
 });
 
@@ -137,6 +157,28 @@ test('a plan opens in a Plan tab from the inbox, changes requested there come ba
     await expect(planView(window).getByTestId('plan-version').first()).toContainText('Approved');
     await sessionWindow(window).getByRole('tab', { name: OWN_TAB }).click();
     await expect(screen(window)).toContainText('The user approved plan v2. Go ahead with it.');
+  });
+});
+
+test('a double press in the Plan tab never approves the version that comes up under it', async () => {
+  await withPlans(async (window) => {
+    const agent = await spawnNew(window, 'Plan: Cache product pages in Redis');
+    await openInbox(window);
+    await item(window, agent).getByRole('button', { name: `Show ${agent.name}'s plan` }).click();
+    const decision = planView(window).getByTestId('plan-decision');
+    await decision.getByLabel(`Comments on plan v1 for ${agent.name}`).fill('Also bust on the nightly stock import');
+    await decision.getByRole('button', { name: `Request changes to plan v1 for ${agent.name}` }).click();
+
+    // The next press of the same run, on v2's Approve as soon as it is there.
+    const approve = decision.getByRole('button', { name: `Approve plan v2 for ${agent.name}` });
+    await expect(approve).toBeVisible();
+    const { x, y, width, height } = (await approve.boundingBox())!;
+    await window.mouse.move(x + width / 2, y + height / 2);
+    await pressAgain(window);
+    await expect(planView(window).getByTestId('plan-version').first()).toContainText('To review');
+
+    await approve.click();
+    await expect(planView(window).getByTestId('plan-version').first()).toContainText('Approved');
   });
 });
 

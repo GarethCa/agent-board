@@ -1,6 +1,6 @@
 // The list of skills and commands a message box holds: whether it is open, what it shows and what a key, a press and a
 // change to the box do to it. Its rules are `skill-list.ts`; `SkillList.tsx` draws it.
-import { useId, useMemo, useState, type KeyboardEvent, type RefObject } from 'react';
+import { useId, useMemo, useRef, useState, type KeyboardEvent, type RefObject } from 'react';
 import type { Harness } from '@agent-board/daemon/protocol';
 import { readSkills, useSkills, useSkillUses, type SkillsOf } from './agent-skills';
 import { changedList, findSkills, firstSelected, FRESH, ledBy, mayLead, openedWith, pickedText, skillEntries, skillKey, takesNameOff, terminalEntries, typedName, type ListState, type SkillEntry, type SkillRow, type Uses } from './skill-list';
@@ -38,8 +38,13 @@ interface Box {
   text: string;
   setText(text: string): void;
   field: RefObject<HTMLTextAreaElement | null>;
-  /** Shows the agent's terminal with a command typed there. Left out, no command that only a terminal shows is listed. */
-  inTerminal?(command: string): void;
+  /**
+   * Shows the agent's terminal with a command typed there, or resolves with why it wasn't typed. Left out, no command
+   * that only a terminal shows is listed.
+   */
+  inTerminal?(command: string): Promise<string | undefined>;
+  /** Tells the user why a command wasn't typed. */
+  notTyped?(command: string, why: string): void;
 }
 
 export interface BoxSkills {
@@ -53,11 +58,13 @@ export interface BoxSkills {
   open(): void;
   /** Hears a change to the box, before it is drawn. */
   changed(after: string, pasted: boolean): void;
+  /** Types `command` in the terminal, as a pick of it does. */
+  go(command: string): Promise<void>;
   /** Whether a key was the list's. */
   takes(event: KeyboardEvent<HTMLTextAreaElement>): boolean;
 }
 
-export function useSkillList({ of, harness, sends, offered, text, setText, field, inTerminal }: Box): BoxSkills {
+export function useSkillList({ of, harness, sends, offered, text, setText, field, inTerminal, notTyped }: Box): BoxSkills {
   const id = useId();
   // Shut over words kept from before: only typing opens it.
   const [list, setList] = useState<ListState>(text === '' ? FRESH : { shut: true });
@@ -95,13 +102,25 @@ export function useSkillList({ of, harness, sends, offered, text, setText, field
     setList({ shut: true });
     if (kept !== undefined) put(kept.text, kept.caret);
   };
+  /** A command is on its way to the terminal: a second pick would type it twice. */
+  const going = useRef(false);
+  /** Types `command` in the terminal and empties the box; refused, the box holds it, listed again for another try. */
+  const go = async (command: string) => {
+    if (goes === undefined || going.current) return;
+    going.current = true;
+    const why = await goes(command);
+    going.current = false;
+    // Words typed meanwhile are the user's.
+    if (field.current === null || field.current.value === text) {
+      setList(FRESH);
+      put(why === undefined ? '' : command, why === undefined ? [0, 0] : [command.length, command.length]);
+    }
+    if (why !== undefined) notTyped?.(command, why);
+  };
   const pick = (at: number) => {
     const entry = rows[at]?.entry;
     if (entry === undefined) return;
-    if (entry.source === 'terminal') {
-      put('', [0, 0]);
-      return goes?.(pickedText(entry).trimEnd());
-    }
+    if (entry.source === 'terminal') return void go(pickedText(entry).trimEnd());
     const words = pickedText(entry, kept);
     setList({ shut: true, picked: entry.name });
     put(words, [words.length, words.length]);
@@ -140,6 +159,7 @@ export function useSkillList({ of, harness, sends, offered, text, setText, field
       const next = openedWith(words);
       put(next.text, [next.caret, next.caret]);
     },
+    go,
     changed: (after, pasted) => {
       setSelected({ byKey: true });
       setList(changedList(list, text, after, pasted));

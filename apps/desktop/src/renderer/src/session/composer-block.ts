@@ -1,5 +1,6 @@
 import { isOver } from '@agent-board/daemon/board-layout';
 import type { Agent } from '@agent-board/daemon/protocol';
+import { ipcErrorMessage } from '../../../shared/errors';
 import { WAITS_IN_NEEDS_YOU, waitsOnBoard } from '../../../shared/needs-you';
 import { clockTime } from '../board/items/agent-note';
 import { clockWakes } from '../board/paused';
@@ -38,15 +39,16 @@ export function composerBlock(agent: Pick<Agent, 'endedAt' | 'state' | 'reviewOf
  * Opens a command only the agent's terminal shows: typed at its prompt, for the user to press Enter, and its terminal
  * shown. Undefined, so none is listed, with no terminal to show, no free prompt to type at (one is up over it, it is
  * still starting, a message waits there unsent, or it has ended or sleeps), or files attached, which would be left
- * waiting in the box. The daemon also types nothing where the user has typed: the terminal then shows those words as they are.
+ * waiting in the box. Resolves with what to tell the user when the daemon typed nothing, the terminal then left unshown.
  */
-export function commandInTerminal(agent: Parameters<typeof composerBlock>[0] & Pick<Agent, 'sessionId' | 'unsent' | 'untypedPrompt' | 'trustFolder'>, attached: boolean, show: (() => void) | undefined): ((command: string) => void) | undefined {
+export function commandInTerminal(agent: Parameters<typeof composerBlock>[0] & Pick<Agent, 'sessionId' | 'unsent' | 'untypedPrompt' | 'trustFolder'>, attached: boolean, show: (() => void) | undefined): ((command: string) => Promise<string | undefined>) | undefined {
   if (show === undefined || attached || agent.state === 'hibernated' || composerBlock(agent) !== undefined) return undefined;
   if (agent.state === 'starting' || agent.unsent !== null || agent.untypedPrompt !== null || agent.trustFolder !== null) return undefined;
-  return (command) => {
-    // Failed, there is nothing to undo: the terminal shows what is there.
-    window.agentBoard.agents.typeCommand(agent.sessionId, command).catch(() => {});
+  return async (command) => {
+    const typed = await window.agentBoard.agents.typeCommand(agent.sessionId, command).catch((error: unknown) => ({ typed: false as const, reason: ipcErrorMessage(error) }));
+    if (!typed.typed) return `${command} wasn't typed: ${typed.reason}.`;
     show();
+    return undefined;
   };
 }
 

@@ -9,6 +9,7 @@ import { dialogStatus, isDialogPrompt } from '../board/quick-ask';
 import { PlanPromptRow } from './PlanPromptRow';
 import { popUpViewKey, setChosenView } from '../session/session-view';
 import { AskedRowInput, NoInput, useAskedLine } from './AskedInput';
+import { AnswerGroup } from './AnswerGroup';
 import { AnswerKey } from './answer-key';
 
 interface PermissionRowProps {
@@ -98,7 +99,7 @@ function ToolPermissionRow({ agent, prompt, now, onOpen }: PermissionRowProps) {
         </Button>
       )}
       {prompt.heldUntil !== null ? (
-        <div className="inbox-item-actions">
+        <AnswerGroup className="inbox-item-actions">
           {waitsOnBoard(prompt) && onOpen !== undefined && (
             <Button size="sm" variant="ghost" disabled={busy} onClick={answerInTerminal}>
               Answer in the terminal
@@ -117,7 +118,7 @@ function ToolPermissionRow({ agent, prompt, now, onOpen }: PermissionRowProps) {
             Allow
             <AnswerKey n={1} />
           </Button>
-        </div>
+        </AnswerGroup>
       ) : (
         <p className="inbox-item-note">Asking in its terminal now: open it to answer.</p>
       )}

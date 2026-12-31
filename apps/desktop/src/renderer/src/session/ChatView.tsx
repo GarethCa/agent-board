@@ -28,6 +28,7 @@ import { sentLabel, sentMessages, settle, useSentMessages, type SentMessage } fr
 import { useLiveAgents } from './use-live-board';
 import { useTranscript } from './use-transcript';
 import { composerBlock } from './composer-block';
+import { askOf, useOpenSubagent, withoutAsksOf } from './open-subagent';
 import { usePromptSeen, type PromptSeen } from './prompt-seen';
 import { findCall } from './shell-show';
 import { useChatShells } from './use-chat-shells';
@@ -118,7 +119,9 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
   // How wide its words run, when a width is set that its look takes where it is; the message box keeps its own.
   const width = useDrawnChatWidth(style, widthPlace);
   // What the agent is doing now, from its hooks and its transcript, at the end of the chat.
-  const live = useMemo(() => liveState(agent, items, transcript?.status === 'ok' ? transcript.entries : []), [agent, items, transcript]);
+  // What a subagent asks is in its own box over the message box while that is open, not here too.
+  const inBox = useOpenSubagent(sessionId);
+  const live = useMemo(() => liveState(withoutAsksOf(agent, inBox), items, transcript?.status === 'ok' ? transcript.entries : []), [agent, inBox, items, transcript]);
   // The call the live state stands for is drawn there; a running one too, but in Cards, which keeps it as its card in
   // the stream.
   const cards = look.work === 'cards';
@@ -200,6 +203,7 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
   }, [log, place, show, onShown, toggled, onToggle]);
 
   const asks = active && transcript !== undefined && composerBlock(agent) !== undefined;
+  const askedInBox = inBox !== undefined && askOf(agent, inBox) !== undefined;
   const drawsPrompt = log !== null && live !== undefined && isPrompt(live);
   const onSeen = useCallback(
     (seen: PromptSeen) => {
@@ -209,8 +213,8 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
   );
   usePromptSeen(log, active && drawsPrompt, onSeen);
   useLayoutEffect(() => {
-    if (asks && !drawsPrompt) onPromptSeen?.('none');
-  }, [asks, drawsPrompt, onPromptSeen]);
+    if (asks && !drawsPrompt) onPromptSeen?.(askedInBox ? 'in' : 'none');
+  }, [asks, drawsPrompt, askedInBox, onPromptSeen]);
 
   if (transcript?.status === 'unsupported') {
     return (

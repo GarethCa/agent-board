@@ -11,7 +11,7 @@ import { basename, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { runGit, type RunGitOptions } from './git.ts';
 import { closeCopyToOthers } from './private-files.ts';
 import type { PullRequest } from './protocol.ts';
-import { hasRepoInside, LIST_TAGGED, MAX_GIT_OUTPUT, overlooked } from './repos-inside.ts';
+import { hasRepoInside, LIST_TAGGED, MAX_GIT_OUTPUT, overlooked, STOP_AT_REPOS } from './repos-inside.ts';
 import { isAgentWorktreePath, isRegistered } from './worktrees.ts';
 import { plural } from './text-words.ts';
 
@@ -169,9 +169,14 @@ async function notOurs({ repoRoot, worktreesDir, worktree }: FolderToGo): Promis
 }
 
 async function changesIn(worktree: string): Promise<string | undefined> {
-  if (await hasRepoInside(worktree, GIT_TIMEOUT_MS)) return 'it has another repo inside it, whose commits are not checked';
+  const repoInside = async () => ((await hasRepoInside(worktree, GIT_TIMEOUT_MS)) ? 'it has another repo inside it, whose commits are not checked' : undefined);
+  const before = await repoInside();
+  if (before !== undefined) return before;
   // Every option said here: the user's own config can hide untracked files and submodules' changes from a status.
-  const status = await read(worktree, ['status', '--porcelain', '-z', '--untracked-files=normal', '--ignore-submodules=none', '--no-renames'], { repoFiltersOff: true });
+  const status = await read(worktree, ['status', '--porcelain', '-z', '--untracked-files=normal', STOP_AT_REPOS, '--no-renames'], { repoFiltersOff: true });
+  // Again: that status goes into no repo put there meanwhile, so it doesn't say what is uncommitted in one.
+  const since = await repoInside();
+  if (since !== undefined) return since;
   const changes = status.split('\0').filter(Boolean);
   if (changes.length > 0) return `it has ${plural(changes.length, 'uncommitted file')}`;
   const flagged = overlooked(await read(worktree, LIST_TAGGED)).find((file) => existsSync(join(worktree, file)));

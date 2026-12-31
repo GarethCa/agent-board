@@ -310,7 +310,12 @@ function headerNumbers(head: HTMLElement) {
     .map((each) => ({ what: each.getAttribute('class') ?? each.tagName, left: each.getBoundingClientRect().left, right: each.getBoundingClientRect().right }))
     .sort((a, b) => a.left - b.left);
   const outside = drawn.filter((each) => each.left < box.left - 0.5 || each.right > box.right + 0.5).map((each) => each.what);
-  const overlapping = drawn.flatMap((each, at) => (at > 0 && each.left < drawn[at - 1]!.right - 0.5 ? [`${drawn[at - 1]!.what} | ${each.what}`] : []));
+  // Rename lies over the end of the name, which fades out under it: it takes no room of its own.
+  const onName = (each: string, before: string) => each.includes('rename-button') && before.includes('session-window-name');
+  const overlapping = drawn.flatMap((each, at) => {
+    const before = drawn[at - 1];
+    return before && each.left < before.right - 0.5 && !onName(each.what, before.what) ? [`${before.what} | ${each.what}`] : [];
+  });
   const cut = [...head.querySelectorAll('.agent-popup-switch button, .agent-popup-switch .ui-segmented')].filter((each) => each.scrollWidth > each.clientWidth + 1).map((each) => each.textContent);
   const words = [...head.querySelectorAll('.agent-popup-switch .ui-segmented-label')].filter((each) => each.getBoundingClientRect().width > 2).map((each) => each.textContent);
   const width = (selector: string) => Math.round(head.querySelector(selector)?.getBoundingClientRect().width ?? 0);

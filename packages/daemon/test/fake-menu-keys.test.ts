@@ -62,6 +62,21 @@ it("reads a key typed the moment Codex's edit prompt is drawn", async () => {
   expect(pressed).toBe(3);
 });
 
+// As Codex's source has it (see `codexAsksAnything`), for the tests of what the board types at it.
+it.each([
+  ['drops a paste at its edit prompt, an `a` in it too, and takes the key after it', '\x1b[200~a\r\x1b[201~y', 3],
+  ['takes Enter there as its first row, a yes', '\r', 3],
+  ["takes an `a` typed there for the session's, so the second edit of a file is not asked about", 'a', 2],
+])('Codex %s', async (_what, press, times) => {
+  const pressed = await pressAt('Would you like to make the following edits?', press, 'Edits made: 3 of 3.', {
+    name: 'codex',
+    args: ['--dangerously-bypass-hook-trust', 'edit'],
+    env: { scenario: 'patch-permission' },
+  });
+
+  expect(pressed).toBe(times);
+});
+
 it("reads a pick typed the moment Claude's usage-limit menu is drawn, while its StopFailure hook still runs", async () => {
   const hooks = { hooks: { StopFailure: [{ hooks: [{ type: 'command', command: 'sleep 0.5' }] }] } };
   const pressed = await pressAt(RATE_LIMIT_MENU_TITLE, '\x1b[B\r', `Picked ${RATE_LIMIT_CREDITS_ROW}`, {

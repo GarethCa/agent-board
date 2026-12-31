@@ -1,8 +1,10 @@
 // Reading the Codex TUI's screen: as it starts, to type a Codex agent's first prompt once its session is up, and where
 // it asks to make edits, to pick its session choice for the user (ADR-0004).
 
-/** Its composer: the prompt glyph, then what is typed or its placeholder. */
-const COMPOSER = /^›(\s|$)/;
+import { BOX_DRAWING } from './sessions.ts';
+
+/** Its composer: the prompt glyph (`»` at Ultra effort, `effort_ignition.rs`), then what is typed or its placeholder. */
+const COMPOSER = /^[›»](\s|$)/;
 
 /** The pointer row of a startup screen's list (`› 1. Trust and continue`), which looks like its composer. */
 const POINTED_OPTION = /^›\s*\d+\.\s/;
@@ -31,7 +33,7 @@ const SHORTCUTS = /\? for shortcuts/;
  */
 export function codexComposerUp(lines: string[]): boolean {
   const shown = lines.map((line) => line.trim()).filter((line) => line !== '');
-  const prompt = shown.findLastIndex((line) => line.startsWith('›'));
+  const prompt = shown.findLastIndex((line) => /^[›»]/.test(line));
   if (prompt === -1 || POINTED_OPTION.test(shown[prompt]!) || !COMPOSER.test(shown[prompt]!)) return false;
   if (!STATUS_LINE.test(shown[prompt + 1] ?? '')) return false;
   const below = shown.slice(prompt + 2);
@@ -39,7 +41,7 @@ export function codexComposerUp(lines: string[]): boolean {
 }
 
 /** A line that starts a reply (`• Done`) or another prompt: never drawn between the composer and the screen's foot. */
-const REPLY_OR_PROMPT = /^[•›]/;
+const REPLY_OR_PROMPT = /^[•›»]/;
 
 /**
  * What the Codex TUI asks over an edit, and the rows and footer it asks with, whitespace out: a narrow terminal wraps
@@ -90,6 +92,75 @@ export function codexAsksEdit(lines: string[]): boolean {
   if (above === undefined) return false;
   const title = above.lastIndexOf(EDITS_TITLE);
   return title === -1 || !above.startsWith('Thread:', title + EDITS_TITLE.length);
+}
+
+/**
+ * The footer under Codex's prompts over an edit or a command, which take one key at once: `Press enter to confirm or esc
+ * to cancel`, with `or o to open thread` after it on another thread's. The user may have unbound any of the keys, which
+ * leaves its part out (`approval_footer_hint`, rust-v0.162.0-alpha.17.2, codex-rs/tui/src/bottom_pane/approval_overlay.rs).
+ */
+const ASKING_FOOTER = /Press[^.()]{1,20}to(?:confirm|cancel|openthread)(?:or[^.()]{1,20}to(?:cancel|openthread)){0,2}$/u;
+
+/** A row every such prompt has one of, as its source words them, whitespace out: only one may be in view. */
+const CHOICE_ROW = /\d\.(Yes,(proceed|justthis|grantthese|providethe)|No,(andtell|continuewithout|butcontinue)|Cancelthisrequest)/;
+
+/** A line of the footer under its composer: its status line, or a hint (`tab to queue message`). */
+const FOOTER = / · |for shortcuts|to queue|context left|again to/;
+
+/**
+ * Whether the visible `lines` of a Codex session's screen end in a prompt over an edit or a command, whichever
+ * and whoever's: to type nothing at it, as any key may answer it. Told by its footer, or, that one cut off or its keys
+ * bound to what the footer's pattern doesn't know, by its choices with no composer under them.
+ *
+ * How the board types at Codex rests on what its public source does (rust-v0.162.0-alpha.17.2, codex-rs/tui/src), read
+ * and not measured; look again when it changes:
+ * - `bottom_pane/approval_overlay.rs`, `bottom_pane/bottom_pane_view.rs`: such a prompt takes one key at once, and Enter
+ *   picks its highlighted row, the first being a yes. It handles no paste, which is dropped whole.
+ * - `bottom_pane/mod.rs` (`APPROVAL_PROMPT_TYPING_IDLE_DELAY`): one that comes within 1 s of a key or paste in the
+ *   composer waits until that second is over.
+ * - `bottom_pane/chat_composer/paste_input.rs`, `bottom_pane/chat_composer.rs` (`sync_popups`): a short paste goes into
+ *   the composer as typed text does, and a pasted `/status` opens its list of commands.
+ * So a message goes as a paste, and the screen is read before it and before every Enter.
+ */
+export function codexAsksAnything(lines: string[]): boolean {
+  if (ASKING_FOOTER.test(squash(lines.join('')))) return true;
+  const shown = lines.map((line) => line.trim());
+  // A pointed row with Codex's footer under it all is a numbered message at the composer. An empty row is over that
+  // footer, and none over the end of a cut-off choice that reads like it (`… start with echo a · b`).
+  const last = shown.findLastIndex((line) => line !== '');
+  const footer = shown.slice(shown.lastIndexOf('', last) + 1, last + 1);
+  const footed = footer.length > 0 && footer.every((line) => FOOTER.test(line));
+  const composer = shown.findLastIndex((line) => COMPOSER.test(line) && (footed || !POINTED_OPTION.test(line)));
+  return CHOICE_ROW.test(squash(shown.slice(composer + 1).join('')));
+}
+
+/** What its composer shows while empty (`chatwidget.rs`): in a conversation, and in one opened beside it. */
+const PLACEHOLDERS = ['Ask Codex to do anything', 'Ask a follow-up question'].map(squash);
+
+/** How many characters of a long message, with only its end in view, tell it. */
+const TELLING = 30;
+
+/**
+ * Whether the composer at the foot of a Codex session's screen (`lines`) holds `text` and nothing else: false if it is
+ * empty, undefined where the screen can't tell, as where the user typed there too, or no composer shows.
+ */
+export function codexHolds(lines: string[], text: string): boolean | undefined {
+  const shown = lines.map((line) => line.trim());
+  const at = shown.findLastIndex((line) => COMPOSER.test(line));
+  // `screenLines` takes box drawing out.
+  const sought = squash(text.replace(BOX_DRAWING, ''));
+  if (at === -1 || sought === '' || PLACEHOLDERS.includes(sought)) return undefined;
+  // It ends at an empty row or the screen's end, with only its footer under it; a message may have empty rows too.
+  for (let end = at + 1; end <= shown.length; end += 1) {
+    if (shown[end] !== undefined && shown[end] !== '' && !FOOTER.test(shown[end]!)) continue;
+    if (!shown.slice(end).every((line) => line === '' || FOOTER.test(line))) continue;
+    const held = squash(shown.slice(at, end).join('')).slice(1);
+    if (PLACEHOLDERS.includes(held)) return false;
+    if (held === sought || (held.length >= TELLING && sought.endsWith(held))) return true;
+    // What a paste of over 1,000 characters, or of an image's path, shows as.
+    if (held === `[PastedContent${[...text].length}chars]` || /^\[Image#\d+\]$/.test(held)) return true;
+  }
+  return undefined;
 }
 
 /** How long a Codex session's output must stay quiet before its screen is read for its composer. */

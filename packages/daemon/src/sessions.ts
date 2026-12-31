@@ -857,7 +857,7 @@ function exitHow(exit: TerminalExit): string {
 }
 
 /** Box drawing, which frames a TUI's prompt and panels: no part of what a line says. */
-const BOX_DRAWING = /[\u2500-\u257f]/g;
+export const BOX_DRAWING = /[\u2500-\u257f]/g;
 
 /** Line `y` of `model`'s buffer as text, box drawing taken out and its runs of spaces joined. */
 const lineText = (model: xtermHeadless.Terminal, y: number) =>

@@ -562,7 +562,7 @@ function MemberTile({ id, data, selected }: NodeProps<MemberNode>) {
         <span className="huddle-board-tile-line">{face.line ?? face.title}</span>
         {/* Typing here messages the huddle's chat; the tile neither drags nor zooms from it, nor opens on a double-click. */}
         <div className="huddle-board-composer nodrag nowheel" onDoubleClick={stopPropagation}>
-          <Composer agent={agent} placeholder="Message the huddle…" onShowTerminal={undefined} compact />
+          <Composer agent={agent} placeholder="Message the huddle…" onShowTerminal={undefined} onAnswerInTerminal={() => open(agent)} compact />
         </div>
         <span className="huddle-board-chat-foot">
           <span className="huddle-state" data-kind={face.wordKind}>

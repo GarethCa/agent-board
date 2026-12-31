@@ -2,11 +2,12 @@
 // Claude's own words (P1). Each button answers its held hook as the same choice in Claude's dialog would.
 import { useState } from 'react';
 import { SquareArrowOutUpRight } from 'lucide-react';
-import type { Agent, PermissionPrompt, PlanSent } from '@agent-board/daemon/protocol';
+import type { Agent, PermissionDecision, PermissionPrompt, PlanSent } from '@agent-board/daemon/protocol';
 import { Button, ErrorText } from '../ui';
 import { Markdown } from '../session/Markdown';
 import { keepPlanning, planChoices, planGlimpse, planTitle } from '../../../shared/claude-plan';
-import { usePermissionDecision } from './permission-decision';
+import { useAction } from '../use-action';
+import { AnswerGroup } from './AnswerGroup';
 
 const openLink = (url: string) => void window.agentBoard.trackers.openLink(url).catch(() => undefined);
 
@@ -40,8 +41,8 @@ function PlanSentNote({ sent, onOpen }: { sent: PlanSent; onOpen: (() => void) |
  * choices the hook can't give. `read` shows the whole plan from the start, as Read the plan does.
  */
 export function PlanPromptRow({ agent, prompt, plan, onOpen, read = false }: { agent: Agent; prompt: PermissionPrompt; plan: string; onOpen?(): void; read?: boolean }) {
-  const { busy, armed, decide, error } = usePermissionDecision(agent, prompt);
-  const off = busy || !armed;
+  const { busy, error, run } = useAction();
+  const decide = (decision: PermissionDecision) => run(() => window.agentBoard.agents.decidePermission(agent.sessionId, prompt.id, decision));
   const [all, setAll] = useState(read);
   const [changing, setChanging] = useState(false);
   const [words, setWords] = useState('');
@@ -80,27 +81,27 @@ export function PlanPromptRow({ agent, prompt, plan, onOpen, read = false }: { a
             value={words}
             onChange={(event) => setWords(event.target.value)}
           />
-          <div className="inbox-item-actions">
+          <AnswerGroup key="changing" className="inbox-item-actions">
             <Button size="sm" variant="secondary" disabled={busy} onClick={() => setChanging(false)}>
               Cancel
             </Button>
             <Button size="sm" variant="primary" disabled={busy} onClick={() => decide(keepPlanning(words))}>
               Keep planning
             </Button>
-          </div>
+          </AnswerGroup>
         </>
       ) : (
         <>
-          <div className="inbox-item-actions">
+          <AnswerGroup key="choices" className="inbox-item-actions">
             {planChoices(prompt.sessionGrant).map((choice) => (
-              <Button key={choice.label} size="sm" variant={choice.primary ? 'primary' : 'secondary'} disabled={off} onClick={() => decide(choice.decision)}>
+              <Button key={choice.label} size="sm" variant={choice.primary ? 'primary' : 'secondary'} disabled={busy} onClick={() => decide(choice.decision)}>
                 {choice.label}
               </Button>
             ))}
-            <Button size="sm" variant="secondary" disabled={off} onClick={() => setChanging(true)}>
+            <Button size="sm" variant="secondary" disabled={busy} onClick={() => setChanging(true)}>
               No, keep planning…
             </Button>
-          </div>
+          </AnswerGroup>
           <p className="quick-ask-where" data-testid="plan-where">
             Clear context or bypass permissions:{' '}
             {onOpen !== undefined ? (

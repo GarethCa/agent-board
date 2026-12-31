@@ -83,7 +83,9 @@ How the daemon reads a harness's transcript into the chat, in `packages/daemon/s
 - **Subagents.** A Claude subagent's own transcript (`<session>/subagents/agent-<id>.jsonl`) is read when its call is
   opened, and followed until the call has its result, found by the `agentId` on the call's result or the `toolUseId` in its `.meta.json`. Codex records the
   messages between agents (`agent_message`) in the parent's rollout, so they show with the calls around them; the task
-  handed on is encrypted, so only its recipient shows.
+  handed on is encrypted, so only its recipient shows. A press of a subagent's robot on the message box opens the same
+  transcript in a box, found by its `agent_id`. While that box is open, what the subagent asks is answered in it, by the
+  chat's own prompt, and the end of the chat leaves it out.
 - **Reading, bounded.** `agent.transcript` returns the entries from `since`, parsing only the bytes appended since the
   last read, a megabyte at a time, up to the last line break. A file over 8 MB is read from its first line (Codex's
   session line) and then from 8 MB before its end. A session keeps its latest 500 entries, the daemon 8 sessions, and
@@ -94,7 +96,7 @@ How the daemon reads a harness's transcript into the chat, in `packages/daemon/s
   write (writes closer together are one change), tells every client `agent.transcriptChanged`. The chat then reads at
   once, and again whenever the agent's state changes; a file not written yet can't be watched, so it also reads every
   3 s while it shows. A Claude subagent's conversation, open in its call, is still read every 750 ms until the call has
-  its result. Any read starts the watch, not only a chat's (the CLI's and MCP's reads too); at most 8 files are watched,
+  its result; in a robot's open box, until 2 s after it has ended, and not while the window is hidden. Any read starts the watch, not only a chat's (the CLI's and MCP's reads too); at most 8 files are watched,
   and a change costs every client one small event, so a reader does not ask for it.
 - **A sent message shows at once.** The chat's message box shows what it sent as a bubble straight away, saying how it
   is getting on: sending, queued (it was sent mid-turn: Claude takes it at the turn's next step, Codex once the turn

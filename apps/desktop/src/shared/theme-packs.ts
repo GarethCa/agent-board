@@ -44,6 +44,8 @@ export interface PackPalette {
   accent: string;
   /** The accent as a fill under white text, where the palette has a darker step for it. */
   accentFill?: string;
+  /** A robot's lamp and prop at work, where the accent is so warm that they would read as needs you or a problem. */
+  robotWork?: string;
   /** Running, waiting for you and failed. */
   ok: string;
   warn: string;
@@ -808,7 +810,7 @@ export const THEME_PACKS = [
         scheme: 'dark',
         palette: {
           desk: '#16120e', tile: '#201a15', panel: '#1b1612', border: '#3a3027', text: '#f2dfc4', muted: '#bba487',
-          accent: '#f0a84b', ok: '#b2c46a', warn: '#ff7f52', fail: '#ef5f5f',
+          accent: '#f0a84b', robotWork: '#d3a2c0', ok: '#b2c46a', warn: '#ff7f52', fail: '#ef5f5f',
           limited: '#e6c36a', done: '#c9c08a', paused: '#a6957f',
           stickies: { yellow: '#e8cf8a', pink: '#e2b3a8', blue: '#d6c3a8', green: '#cfd0a0' },
           hues: { blue: '#f0a84b', teal: '#b2c46a', amber: '#ff7f52', pink: '#e08a9a', violet: '#d3a2c0', cyan: '#c9c08a', red: '#ef5f5f', lime: '#d69a6a' },
@@ -829,7 +831,7 @@ export const THEME_PACKS = [
         scheme: 'light',
         palette: {
           desk: '#f2ebe2', tile: '#fdf9f4', panel: '#f7f1e9', border: '#e0d2c1', text: '#2d1f18', muted: '#6a5647',
-          accent: '#a5462a', ok: '#5b7d34', warn: '#cc5f1c', fail: '#ab2626',
+          accent: '#a5462a', robotWork: '#76609a', ok: '#5b7d34', warn: '#cc5f1c', fail: '#ab2626',
           limited: '#987320', done: '#3f7f6a', paused: '#857a72',
           stickies: { yellow: '#f6e3a6', pink: '#f1cfc4', blue: '#d5e2e4', green: '#dde6c8' },
           hues: { blue: '#a5462a', teal: '#3f7f6a', amber: '#cc5f1c', pink: '#a8506e', violet: '#76609a', cyan: '#4f8091', red: '#ab2626', lime: '#7a8a2a' },
@@ -842,7 +844,7 @@ export const THEME_PACKS = [
         scheme: 'dark',
         palette: {
           desk: '#1d1613', tile: '#271e1a', panel: '#221a16', border: '#3f322a', text: '#f0e4d8', muted: '#bba693',
-          accent: '#e8875e', ok: '#a3b86c', warn: '#f29a4f', fail: '#f07a6a',
+          accent: '#e8875e', robotWork: '#b4a0d6', ok: '#a3b86c', warn: '#f29a4f', fail: '#f07a6a',
           limited: '#d9b86a', done: '#8cbfa5', paused: '#ab9e94',
           stickies: { yellow: '#e2cf98', pink: '#dcbcb2', blue: '#c1ced0', green: '#c9d2b4' },
           hues: { blue: '#e8875e', teal: '#8cbfa5', amber: '#f29a4f', pink: '#d495b0', violet: '#b4a0d6', cyan: '#8fb0b8', red: '#f07a6a', lime: '#bccb6f' },

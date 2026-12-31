@@ -1,5 +1,5 @@
 import { DatabaseSync } from 'node:sqlite';
-import { describe, expect, it, vi } from 'vitest';
+import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { submittedText } from '../src/terminal-input.ts';
 import { drawRateLimitMenu, rateLimitMenuRows } from '@agent-board/fake-harness';
 import { createDeliveries, refusedForNow, OUTBOX_CAP, RETRY_FIRST_MS, RETRY_MOST_MS, USER_IDLE_MS, type DeliveryRow, type KeptWaiting, type OutboxStore, type PromptNow } from '../src/deliveries.ts';
@@ -10,6 +10,9 @@ import type { RunStart } from '../src/schedules.ts';
 import { createReviewPageStore, reviewFor } from '../src/review-page.ts';
 import { createReviewPresses, pressSender } from '../src/review-presses.ts';
 import { promptsIn } from '../src/transcript-adapters.ts';
+import { createHookStates, type HookStateRow } from '../src/hook-states.ts';
+import { createPermissionHolds } from '../src/permissions.ts';
+import { createSubagentStore } from '../src/subagents.ts';
 import { createFakeClock } from './fake-clock.ts';
 
 interface Row extends DeliveryRow {
@@ -115,6 +118,10 @@ function setup(
   const byId = new Map(rows.map((each) => [each.session_id, each]));
   const clock = createFakeClock(new Date('2026-10-22T10:00:00Z'));
   const prompt: { now: PromptNow } = { now: 'at-prompt' };
+  /** The hook states whose drafts these deliveries drop, where a test joins them. */
+  const keys: { states?: ReturnType<typeof createHookStates<HookStateRow>> } = {};
+  /** What a Codex agent's screen shows. */
+  const screen: { lines: string[] } = { lines: ['› Ask Codex to do anything'] };
   /** The state the agents show, and what they last said. */
   const shown: { state: AgentState; lastMessage?: string; permissions?: PermissionPrompt[] } = { state: 'idle' };
   /**
@@ -169,6 +176,8 @@ function setup(
       read();
       return prompt.now;
     },
+    lookedAtKeys: (sessionId) => keys.states?.lookedAtKeys(sessionId) ?? (() => {}),
+    codexScreen: (sessionId) => (byId.get(sessionId)?.harness === 'codex' ? Promise.resolve(screen.lines) : undefined),
     announce: (sessionId) => void announced.push({ sessionId, handingOff: deliveries.isHandingOff(sessionId) }),
     undelivered: (sessionId, what, text, reason, from) =>
       void undelivered.push(`${sessionId} ${what}: ${text} (${reason})${from === undefined ? '' : ` from ${from}`}`),
@@ -212,7 +221,7 @@ function setup(
     database.closed = true;
   };
 
-  return { deliveries, writes, wakes, waking, freshStarts, fresh, announced, undelivered, takenBefore, notSent, prompt, shown, ready, failing, held, database, transcript, clock, advance, land, closeDaemon };
+  return { deliveries, writes, wakes, waking, freshStarts, fresh, announced, undelivered, takenBefore, notSent, prompt, keys, screen, shown, ready, failing, held, database, transcript, clock, advance, land, closeDaemon };
 }
 
 describe('a long message at a Claude prompt', () => {
@@ -329,6 +338,324 @@ describe('a session ending with a message at its prompt', () => {
     await flush();
     expect(run.writes).toEqual([]);
     expect(run.undelivered).toEqual(['a Its first prompt: Resent whole (its session has ended)']);
+  });
+});
+
+describe("a message to a Codex agent, whose own prompts take one key, and Enter for a yes", () => {
+  const ASKS = ['Would you like to make the following edits?', '› 1. Yes, proceed (y)', "2. Yes, and don't ask again for these files (a)", '3. No, and tell Codex what to do differently (esc)', 'Press enter to confirm or esc to cancel'];
+  const PASTED = '\x1b[200~Also lint\x1b[201~';
+  const WAITS = 'has a prompt up in its terminal, to be answered there first';
+
+  /** Its message pasted as a prompt came up, so with no Enter; `advance` it, then answer the prompt. */
+  const heldUp = async (text = 'Also lint') => {
+    const run = setup([row('a', { harness: 'codex' })]);
+    run.prompt.now = 'working';
+    const answered = run.deliveries.answer('a', text);
+    await flush();
+    run.screen.lines = ASKS;
+    await run.advance(2_000);
+    expect(await answered).toEqual({ queued: false, unsent: 'a prompt came up in its terminal first' });
+    expect(run.writes).toEqual([['a', PASTED.replace('Also lint', text)]]);
+    expect(run.notSent.at(-1)).toEqual(['a', 'A message', 'a prompt came up in its terminal first', false]);
+    return run;
+  };
+
+  it('goes as a paste, however short, which such a prompt drops; to Claude as before', async () => {
+    const { deliveries, writes, land } = setup([row('a', { harness: 'codex' }), row('b')]);
+    for (const to of ['a', 'b']) {
+      const answered = deliveries.answer(to, 'Also lint');
+      await land(to);
+      await answered;
+    }
+    expect(writes).toEqual([['a', PASTED], ['a', '\r'], ['b', 'Also lint'], ['b', '\r']]);
+  });
+
+  it('is refused, with nothing typed, while one is on its screen', async () => {
+    const { deliveries, writes, screen, prompt } = setup([row('a', { harness: 'codex' })]);
+    prompt.now = 'working';
+    screen.lines = ASKS;
+    await expect(deliveries.answer('a', 'Also lint')).rejects.toThrow(`a ${WAITS}`);
+    expect(writes).toEqual([]);
+    expect(deliveries.unsent('a')).toBeUndefined();
+  });
+
+  it("from another agent waits, its tile saying why, and holds up neither what is behind it nor the user's own", async () => {
+    const { deliveries, writes, screen, land, advance } = setup([row('a', { harness: 'codex' })]);
+    const settled: string[] = [];
+    screen.lines = ASKS;
+    for (const text of ['First', 'Second']) deliveries.queueAfterTurn('a', { text, from: 'b', typing: () => {}, settled: (sent) => void settled.push(`${text} ${sent}`) });
+    deliveries.deliverAfterTurn('a');
+    await advance(100);
+    expect(writes).toEqual([]);
+    expect(deliveries.waitingWhy('a')).toBe(`a ${WAITS}`);
+    // The user's own is told at once, to send again.
+    await expect(deliveries.answer('a', 'Stop that')).rejects.toThrow(WAITS);
+
+    screen.lines = ['› Ask Codex to do anything'];
+    const own = deliveries.answer('a', 'Stop that');
+    await land('a');
+    await own;
+    expect(writes).toEqual([['a', '\x1b[200~Stop that\x1b[201~'], ['a', '\r']]);
+    for (let turn = 0; turn < 2; turn += 1) {
+      deliveries.deliverAfterTurn('a');
+      await land('a');
+    }
+    expect(writes.filter(([, data]) => data !== '\r').map(([, data]) => data)).toEqual(['Stop that', 'First', 'Second'].map((text) => `\x1b[200~${text}\x1b[201~`));
+    expect(settled.slice(-2)).toEqual(['First true', 'Second true']);
+  });
+
+  const EMPTY = ['• Working', '› Ask Codex to do anything', 'gpt-5.5 high · ~/work/proj'];
+  const HOLDING = ['• Working', '› Also lint', 'gpt-5.5 high · ~/work/proj'];
+
+  it('gets no Enter where one came up as it was typed, and stays unsent, untouched, whatever the agent does next', async () => {
+    const { deliveries, writes, screen, prompt, advance } = await heldUp();
+    for (const lines of [ASKS, HOLDING, EMPTY]) {
+      screen.lines = lines;
+      deliveries.turnSeen('a');
+      await advance(10_000);
+    }
+    prompt.now = 'at-prompt';
+    deliveries.turnEnded('a', true);
+    await advance(10_000);
+    expect(writes).toHaveLength(1);
+    expect(deliveries.unsent('a')).toBe('A message');
+  });
+
+  it.each([
+    ['gets Enter where the composer holds it', HOLDING, [['a', PASTED], ['a', '\r']]],
+    ['is typed again where the prompt dropped it', EMPTY, [['a', PASTED], ['a', PASTED], ['a', '\r']]],
+  ])("on the user's Send, %s", async (_what, lines, written) => {
+    const { deliveries, writes, screen, prompt, advance } = await heldUp();
+    prompt.now = 'at-prompt';
+    screen.lines = lines;
+    const sent = deliveries.send('a');
+    await advance(800);
+    deliveries.turnSeen('a');
+    expect(await sent).toEqual({ started: true });
+    expect(writes).toEqual(written);
+    expect(deliveries.unsent('a')).toBeUndefined();
+  });
+
+  it.each([
+    ['the prompt is still up', ASKS, WAITS],
+    ['the composer holds more', ['› Also lint and more', 'gpt-5.5 high · ~/work/proj'], "its terminal doesn't show whether it is still at its prompt: send or clear it there"],
+    ['no composer shows', ['• Working'], "its terminal doesn't show whether it is still at its prompt: send or clear it there"],
+  ])('is left as it is by Send where %s, which says so', async (_what, lines, why) => {
+    const { deliveries, writes, screen, prompt } = await heldUp();
+    prompt.now = 'at-prompt';
+    screen.lines = lines;
+    expect(await deliveries.send('a')).toEqual({ started: false, why });
+    expect(writes).toHaveLength(1);
+    expect(deliveries.unsent('a')).toBe('A message');
+  });
+
+  it('is typed again by one Send only, though a prompt was in the way of that one too', async () => {
+    const { deliveries, writes, screen, prompt, advance } = await heldUp();
+    prompt.now = 'at-prompt';
+    screen.lines = EMPTY;
+    const second = deliveries.send('a');
+    await flush();
+    screen.lines = ASKS;
+    await advance(1_000);
+    expect(await second).toEqual({ started: false, why: 'a prompt came up in its terminal first' });
+    deliveries.turnSeen('a');
+    expect(deliveries.unsent('a')).toBe('A message');
+    // It landed after all.
+    screen.lines = HOLDING;
+    const third = deliveries.send('a', false);
+    await advance(20_000);
+    expect(await third).toEqual({ started: false, why: 'no turn started on it after 3 presses of Enter' });
+    expect(writes.map(([, data]) => data)).toEqual([PASTED, PASTED, '\r', '\r', '\r']);
+    // An Enter may have sent it: never typed again.
+    screen.lines = EMPTY;
+    const fourth = deliveries.send('a');
+    await advance(20_000);
+    await fourth;
+    expect(writes.filter(([, data]) => data === PASTED)).toHaveLength(2);
+  });
+
+  it('gets its Enter within the second in which Codex holds its prompts back, however much its spinner prints', async () => {
+    const { deliveries, writes, prompt, advance } = setup([row('a', { harness: 'codex' })]);
+    prompt.now = 'working';
+    void deliveries.answer('a', 'Also lint');
+    for (let ms = 0; ms < 900; ms += 50) {
+      await advance(50);
+      deliveries.outputSeen('a');
+    }
+    expect(writes).toEqual([['a', PASTED], ['a', '\r']]);
+  });
+
+  /** A message a prompt held up, with the board's real account of what the user types, and their keys: `press`, or `quick` ones with no look between. */
+  const typedAtPrompt = async () => {
+    const { deliveries, screen, keys, clock } = await heldUp();
+    const permissions = createPermissionHolds({ holdMs: 60_000, askingHoldMs: 600_000, onChange: () => {} });
+    onTestFinished(() => permissions.close());
+    const working: HookStateRow = { session_id: 'a', harness: 'codex', state: 'running', description: 'a task', ended_at: null };
+    const states = createHookStates<HookStateRow>({
+      permissions,
+      subagents: createSubagentStore(),
+      firstPromptDue: () => false,
+      onCommand: () => false,
+      save: () => {},
+      unsee: () => {},
+      clock,
+      startingEnded: () => {},
+      recordFinal: () => {},
+      finished: () => {},
+      log: () => {},
+      userQueueLapsed: () => {},
+    });
+    keys.states = states;
+    const quick = async (...pressed: { key: string; lines: string[] }[]) => {
+      for (const { key, lines } of pressed) {
+        screen.lines = lines;
+        states.typed('a', key, working);
+        deliveries.typed('a', key);
+      }
+      await flush();
+    };
+    return { states, working, screen, quick, press: (key: string) => quick({ key, lines: screen.lines }) };
+  };
+
+  it('leaves no draft of the key the user answered the prompt with, only of what they type at the composer', async () => {
+    const { states, working, screen, press } = await typedAtPrompt();
+    await press('y');
+    expect(states.promptNow(working)).toBe('working');
+
+    screen.lines = EMPTY;
+    await press('y');
+    expect(states.promptNow(working)).toBe('typing');
+    // A prompt drawn over that draft: whatever answers it, the draft is still there.
+    screen.lines = ASKS;
+    for (const key of ['y', '\x7f', '\r', '\x15']) {
+      await press(key);
+      expect(states.promptNow(working)).toBe('typing');
+      expect(states.isUserQueued('a')).toBe(false);
+    }
+    screen.lines = ['› y', 'gpt-5.5 high · ~/work/proj'];
+    await press('\x7f');
+    expect(states.promptNow(working)).toBe('working');
+  });
+
+  it('leaves the line the user queued as their draft, where they answer the prompt with Escape and Codex puts it back', async () => {
+    const { states, working, screen, press } = await typedAtPrompt();
+    screen.lines = EMPTY;
+    await press('Then lint');
+    await press('\r');
+    expect(states.isUserQueued('a')).toBe(true);
+    screen.lines = ASKS;
+    await press('\x1b');
+    expect(states.promptNow(working)).toBe('typing');
+    expect(states.isUserQueued('a')).toBe(false);
+  });
+
+  it.each([
+    ['y and Enter, both at the prompt', [{ key: 'y', lines: ASKS }, { key: '\r', lines: ASKS }], 'working'],
+    ['y twice, both at the prompt', [{ key: 'y', lines: ASKS }, { key: 'y', lines: ASKS }], 'working'],
+    ['Up and Enter, both at the prompt', [{ key: '\x1b[A', lines: ASKS }, { key: '\r', lines: ASKS }], 'working'],
+    ['y at the prompt and a letter at the composer', [{ key: 'y', lines: ASKS }, { key: 'n', lines: EMPTY }], 'typing'],
+  ])('knows what is at the composer after two keys pressed before the screen is read: %s', async (_name, pressed, now) => {
+    const { states, working, quick } = await typedAtPrompt();
+    await quick(...pressed);
+    expect(states.promptNow(working)).toBe(now);
+    expect(states.isUserQueued('a')).toBe(false);
+  });
+
+  it('is unsent no more once the user sent it in the terminal with words of theirs, as its prompt tells', async () => {
+    const { deliveries, writes, screen, advance } = await heldUp();
+    screen.lines = ['› Also lint and more', 'gpt-5.5 high · ~/work/proj'];
+    deliveries.typed('a', '\r');
+    await flush();
+    deliveries.promptSubmitted('a', 'Something else');
+    expect(deliveries.unsent('a')).toBe('A message');
+    deliveries.promptSubmitted('a', 'Also lint and more');
+    expect(deliveries.unsent('a')).toBeUndefined();
+    deliveries.turnSeen('a');
+    await advance(10_000);
+    expect(writes).toHaveLength(1);
+  });
+
+  it('of a word stays unsent where the user submits a prompt with that word in it, until one that is it', async () => {
+    const { deliveries } = await heldUp('ok');
+    deliveries.promptSubmitted('a', 'that is ok for now');
+    expect(deliveries.unsent('a')).toBe('A message');
+    deliveries.promptSubmitted('a', 'ok');
+    expect(deliveries.unsent('a')).toBeUndefined();
+  });
+
+  it.each([
+    ['Ctrl-U', '\x15'],
+    ['Ctrl-C', '\x03'],
+    ['Enter', '\r'],
+  ])('is unsent no more once the user cleared or sent it in the terminal with %s; one the prompt dropped stays', async (_key, data) => {
+    const { deliveries, writes, screen, advance } = await heldUp();
+    screen.lines = EMPTY;
+    deliveries.typed('a', data);
+    await advance(10);
+    expect(deliveries.unsent('a')).toBe('A message');
+    screen.lines = HOLDING;
+    deliveries.typed('a', 'x');
+    await advance(10);
+    expect(deliveries.unsent('a')).toBe('A message');
+    deliveries.typed('a', data);
+    await advance(10);
+    expect(deliveries.unsent('a')).toBeUndefined();
+    expect(writes).toHaveLength(1);
+  });
+
+  it('keeps its flag where Ctrl-C went to the prompt, not its composer', async () => {
+    const { deliveries } = await heldUp();
+    deliveries.typed('a', '\x03');
+    await flush();
+    expect(deliveries.unsent('a')).toBe('A message');
+  });
+
+  it("given an Enter that started no turn before another thread's prompt came up, is left unsent, and never typed again", async () => {
+    const { deliveries, writes, screen, advance } = setup([row('a', { harness: 'codex' })]);
+    const answered = deliveries.answer('a', 'Also lint');
+    await advance(800);
+    expect(writes).toHaveLength(2);
+    screen.lines = ASKS;
+    await advance(2_000);
+    expect(await answered).toEqual({ queued: false, unsent: 'a prompt came up in its terminal first' });
+    expect(deliveries.unsent('a')).toBe('A message');
+    screen.lines = EMPTY;
+    const sent = deliveries.send('a');
+    await advance(20_000);
+    await sent;
+    expect(writes.filter(([, data]) => data === PASTED)).toHaveLength(1);
+  });
+
+  it("queued in a turn, is not taken for sent where another thread's prompt is up as the turn has ended", async () => {
+    const { deliveries, writes, screen, prompt, advance } = setup([row('a', { harness: 'codex' })]);
+    prompt.now = 'working';
+    const answered = deliveries.answer('a', 'Also lint');
+    await advance(1_000);
+    expect(await answered).toEqual({ queued: false, inTurn: true });
+    prompt.now = 'at-prompt';
+    screen.lines = ASKS;
+    deliveries.turnEnded('a', true);
+    await advance(2_000);
+    expect(deliveries.unsent('a')).toBe('A message');
+    screen.lines = HOLDING;
+    const sent = deliveries.send('a');
+    await advance(100);
+    deliveries.turnSeen('a');
+    expect(await sent).toEqual({ started: true });
+    expect(writes).toEqual([['a', PASTED], ['a', '\r'], ['a', '\r']]);
+  });
+
+  it('left unsent for another reason, gets no Enter from Send while one is up', async () => {
+    const { deliveries, writes, screen, advance } = setup([row('a', { harness: 'codex' })]);
+    const answered = deliveries.answer('a', 'Also lint');
+    await advance(20_000);
+    await answered;
+    expect(deliveries.unsent('a')).toBe('A message');
+    const before = writes.length;
+    screen.lines = ASKS;
+    expect(await deliveries.send('a')).toEqual({ started: false, why: 'a prompt came up in its terminal first' });
+    expect(writes).toHaveLength(before);
+    expect(deliveries.unsent('a')).toBe('A message');
   });
 });
 

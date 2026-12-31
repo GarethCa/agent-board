@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { agents, expandedTile, launch, liveSessions, setClickOpens, SHELL_ENV, spawnAgent, tile, tileAction } from './agent-helpers.ts';
+import { agents, expandedTile, launch, liveSessions, pressAgain, setClickOpens, SHELL_ENV, spawnAgent, tile, tileAction } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { showTileParts } from './settings-helpers.ts';
@@ -38,8 +38,18 @@ test('an agent that exits drops its pane into a shell in its worktree, and Wake 
     await expect(expandedScreen(window)).toContainText(agent!.cwd);
 
     // Something running in the shell: Wake from the tile's menu asks before it ends the shell.
-    await window.keyboard.type('sleep 30');
+    await window.keyboard.type("printf 'st%s\\n' arted; sleep 60");
     await window.keyboard.press('Enter');
+    await expect(expandedScreen(window)).toContainText('started');
+    // Wake over the pane asks in its place, and the second press of a double never answers that.
+    await banner.getByTestId('restart-agent').click();
+    const busy = banner.getByTestId('restart-agent-busy');
+    const anyway = (await busy.getByRole('button', { name: 'Wake anyway' }).boundingBox())!;
+    await window.mouse.move(anyway.x + anyway.width / 2, anyway.y + anyway.height / 2);
+    await pressAgain(window);
+    await expect(busy).toBeVisible();
+    expect((await agents(window))[0]!.endedAt).not.toBeNull();
+    await busy.getByRole('button', { name: 'Cancel' }).click();
     await expandedTile(window).locator('.session-window-head-fill').click();
     await window.keyboard.press('Escape');
     await expect(expandedTile(window)).toHaveCount(0);

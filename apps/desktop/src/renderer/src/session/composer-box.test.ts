@@ -1,7 +1,7 @@
 import { createElement, type ReactNode } from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, test, vi } from 'vitest';
-import type { Agent } from '@agent-board/daemon/protocol';
+import type { Agent, CommandTyped } from '@agent-board/daemon/protocol';
 import { readSkills } from './agent-skills';
 import { AttachmentRow } from './AttachmentRow';
 import type { Attachment } from './attachments';
@@ -10,6 +10,16 @@ import { messageBoxOf } from './message-box';
 import type { BoxSkills } from './use-skill-list';
 
 vi.mock('../ui/Tooltip', () => ({ Tooltip: ({ content, children }: { content: ReactNode; children: ReactNode }) => createElement('div', {}, children, createElement('div', { role: 'tooltip' }, content)) }));
+// The box's field as last drawn, whose keys a test presses.
+const field = vi.hoisted(() => ({ press: (key: string): void => void key }));
+vi.mock('../ui', async (original) => {
+  const real = await original<typeof import('../ui')>();
+  const Textarea = (props: Parameters<typeof real.Textarea>[0]) => {
+    field.press = (key) => props.onKeyDown?.({ nativeEvent: { key }, key, preventDefault: () => {}, currentTarget: { value: props.value, selectionStart: String(props.value).length, selectionEnd: String(props.value).length } } as never);
+    return createElement(real.Textarea, props);
+  };
+  return { ...real, Textarea };
+});
 // The box's own list, with what a user does to it, a step each time it is drawn, and whether it had the skills read.
 const watched = vi.hoisted(() => ({ steps: [] as ((skills: unknown) => void)[], wanted: false }));
 vi.mock('./use-skill-list', async (original) => {
@@ -94,11 +104,11 @@ describe('its list of skills', () => {
   });
 
   describe('with a command only the terminal shows', () => {
-    const typeCommand = vi.fn(() => Promise.resolve(true));
+    const typeCommand = vi.fn((): Promise<CommandTyped> => Promise.resolve({ typed: true }));
     const onShowTerminal = vi.fn();
 
     /** The rows for `/config` typed in the agent's chat's box, the first then picked. */
-    const picked = async (sessionId: string, files: File[], show: (() => void) | undefined): Promise<string[]> => {
+    const picked = async (sessionId: string, files: File[], show: (() => void) | undefined, times = 1): Promise<string[]> => {
       typeCommand.mockClear();
       onShowTerminal.mockClear();
       vi.stubGlobal('window', { agentBoard: { agents: { skills: () => Promise.resolve([]), skillUses: () => Promise.resolve([]), typeCommand, pathOfFile: () => '/x' } } });
@@ -114,7 +124,7 @@ describe('its list of skills', () => {
         (skills) => {
           const { view } = skills as BoxSkills;
           names = view!.rows.map((row) => row.entry.name);
-          view!.onPick(0);
+          for (let time = 0; time < times; time += 1) view!.onPick(0);
         },
       ];
       renderToStaticMarkup(createElement(Composer, { agent: agent({ sessionId, unsent: null, untypedPrompt: null, trustFolder: null }), onShowTerminal: show, keeps: true }));
@@ -124,8 +134,69 @@ describe('its list of skills', () => {
     test('a pick types it there, shows the terminal and empties the box', async () => {
       expect(await picked('free', [], onShowTerminal)).toEqual(['config']);
       expect(typeCommand.mock.calls).toEqual([['free', '/config']]);
+      await vi.waitFor(() => expect(messageBoxOf('free').get().text).toBe(''));
       expect(onShowTerminal).toHaveBeenCalledTimes(1);
-      expect(messageBoxOf('free').get().text).toBe('');
+    });
+
+    test('one that is refused stays in the box, with why under it until the words change', async () => {
+      typeCommand.mockResolvedValueOnce({ typed: false, reason: 'a message is being typed at its prompt. Try again in a moment' });
+      await picked('refused', [], onShowTerminal);
+      const box = messageBoxOf('refused');
+      await vi.waitFor(() => expect(box.get().notTyped).toBe("/config wasn't typed: a message is being typed at its prompt. Try again in a moment."));
+      expect(box.get().text).toBe('/config');
+      expect(onShowTerminal).not.toHaveBeenCalled();
+      const draw = () => renderToStaticMarkup(createElement(Composer, { agent: agent({ sessionId: 'refused' }), onShowTerminal, keeps: true }));
+      expect(draw()).toMatch(/role="alert"[^>]*>\/config wasn&#x27;t typed: a message is being typed/);
+    });
+
+    describe('refused, and the box drawn again with its list shut', () => {
+      const answer = vi.fn(() => Promise.resolve({}));
+      /** The box of an agent whose terminal refused `/config`, drawn again holding `words`. */
+      const again = async (sessionId: string, words = '/config', show: (() => void) | null = onShowTerminal) => {
+        typeCommand.mockResolvedValueOnce({ typed: false, reason: 'it is not at its prompt' });
+        await picked(sessionId, [], onShowTerminal);
+        const box = messageBoxOf(sessionId);
+        await vi.waitFor(() => expect(box.get().notTyped).toBeDefined());
+        box.set({ text: words });
+        typeCommand.mockClear();
+        answer.mockClear();
+        Object.assign(window.agentBoard.agents, { answer });
+        return { box, html: renderToStaticMarkup(createElement(Composer, { agent: agent({ sessionId, unsent: null, untypedPrompt: null, trustFolder: null }), onShowTerminal: show ?? undefined, keeps: true })) };
+      };
+
+      test('Enter types it in the terminal again, and never sends it as a message', async () => {
+        const { box, html } = await again('again');
+        expect(html).toContain('aria-expanded="false"');
+        field.press('Enter');
+        expect(typeCommand.mock.calls).toEqual([['again', '/config']]);
+        await vi.waitFor(() => expect(box.get()).toMatchObject({ text: '', refused: undefined, notTyped: undefined }));
+        expect(answer).not.toHaveBeenCalled();
+      });
+
+      test('with no terminal to type it in, Enter does nothing and Send says why', async () => {
+        const { box, html } = await again('nowhere', '/config', null);
+        expect(html).toContain("/config can&#x27;t be typed in its terminal now");
+        field.press('Enter');
+        expect(typeCommand).not.toHaveBeenCalled();
+        expect(answer).not.toHaveBeenCalled();
+        expect(box.get().text).toBe('/config');
+      });
+
+      test('other words in its place are a message', async () => {
+        await again('other', 'What does /config do?');
+        field.press('Enter');
+        await vi.waitFor(() => expect(answer).toHaveBeenCalled());
+        expect(typeCommand).not.toHaveBeenCalled();
+      });
+    });
+
+    test('picked twice in a row, it is typed once', async () => {
+      const answer = Promise.withResolvers<CommandTyped>();
+      typeCommand.mockReturnValueOnce(answer.promise);
+      await picked('twice', [], onShowTerminal, 2);
+      expect(typeCommand).toHaveBeenCalledTimes(1);
+      answer.resolve({ typed: true });
+      await vi.waitFor(() => expect(messageBoxOf('twice').get().text).toBe(''));
     });
 
     test('with a file attached, or no terminal to show, it is not listed', async () => {

@@ -41,7 +41,7 @@ import { createTodoHost } from './todos.ts';
 import { REMOVE_MEMORIES, saveRemovedMemories, tellRemovedMemories } from './removed-memories.ts';
 import { agentNoteAuthor } from './agent-notes.ts';
 import { createOrchestratorHost, type OrchestratorHost } from './orchestrators.ts';
-import { stopCodexSkills } from './codex-skills.ts';
+import { createCodexSkills } from './codex-skills.ts';
 import { connectorHandlers, connectorReader } from './connectors.ts';
 import { commandPlan } from './flow-approvals.ts';
 import { createConditionChecker, createShellRunner } from './flow-conditions.ts';
@@ -395,7 +395,7 @@ const DAEMON_ITSELF: SessionSubscriber & BoardConnection = { daemonItself: true,
  * Starts the daemon (ADR-0002) on `dataDir`: takes the data dir's lock, opens and migrates the database, starts the
  * hook ingress and serves JSON-RPC on the socket. Throws `DaemonAlreadyRunningError` if another daemon owns the dir.
  * It stays up while a client is connected, a session is live, an agent has an enabled schedule or a flow has a clock
- * source with a time to fire at, and exits once none has been true for `idleTimeoutMs`.
+ * source with a time to fire at, or a Codex asked for its skills is still up, and exits once none has been true for `idleTimeoutMs`.
  */
 export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const log = options.log ?? ((message: string) => console.log(logLine(message)));
@@ -773,6 +773,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
     // background: a start or a Restart waits for it only if it is still running (and finds nothing yet).
     const harnessEnv = options.agentEnv ?? process.env;
     const harnessModels = createHarnessModels(harnessEnv);
+    const codexSkills = createCodexSkills();
     const harnessPaths = createHarnessPaths({
       shell,
       shellArgs,
@@ -1893,6 +1894,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         zone: (id) => zoneTable.find(id),
         accounts,
         harnessPaths,
+        codexSkills,
         env: harnessEnv,
         noProject: paths.dataDir,
       }),
@@ -2191,6 +2193,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         log(`shutting down (${reason})`);
         clearInterval(idleTimer);
         restartPassStopping = true;
+        // From the start, beside the rest: a Codex that may be renewing a sign-in gets its moment without the exit waiting for it.
+        const codexSkillsStopped = atMost5s(codexSkills.stop());
         // What was deleted with an Undo still to run out goes now, before the clients do, so it is not back at the next start.
         await atMost5s(holds.finish().then(() => boards.close()));
         // The start's pass resumes nothing more, and the one it is resuming is up before the sessions are killed, so
@@ -2238,7 +2242,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         for (const client of clients.keys()) client.destroy();
         // Kill the sessions once no client can start more: nothing would own their PTYs once we are gone. The user
         // didn't stop them, so they are stopped by restart, and the app offers to resume them.
-        const closing: Promise<unknown>[] = [new Promise((resolve) => server.close(resolve)), ingress!.close(), sessions.killAll({ stoppedByRestart: true }), atMost5s(stopCodexSkills())];
+        const closing: Promise<unknown>[] = [new Promise((resolve) => server.close(resolve)), ingress!.close(), sessions.killAll({ stoppedByRestart: true }), codexSkillsStopped];
         await Promise.all(closing);
         asks.close();
         removeAsks.close();
@@ -2259,7 +2263,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       missingSince = isMissing(paths.dataDir) ? (missingSince ?? Date.now()) : undefined;
       if (missingSince !== undefined && Date.now() - missingSince >= dataDirGraceMs) {
         void shutdown('data-dir-removed');
-      } else if (clients.size > 0 || countLiveSessions() > 0 || schedules.hasEnabled() || intakeClockSources.hasPlanned() || sources.busy() || notices.busy()) {
+      } else if (clients.size > 0 || countLiveSessions() > 0 || schedules.hasEnabled() || intakeClockSources.hasPlanned() || sources.busy() || notices.busy() || codexSkills.busy()) {
         idleSince = undefined;
       } else if (idleSince === undefined) {
         idleSince = Date.now();

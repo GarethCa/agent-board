@@ -29,7 +29,7 @@ export function TileQuickAsk({ sessionId, name, ask }: { sessionId: string; name
   const { actions, error, busy } = useQuickAskActions(sessionId, ask.id, close);
   return (
     <AskPopover name={name} askId={ask.id} ask={ask} open={open} onOpen={setOpen} error={error}>
-      {(place) => <QuickAsk name={name} ask={ask} {...place} actions={actions} busy={busy} />}
+      {(place) => <QuickAsk key={ask.id} name={name} ask={ask} {...place} actions={actions} busy={busy} />}
     </AskPopover>
   );
 }

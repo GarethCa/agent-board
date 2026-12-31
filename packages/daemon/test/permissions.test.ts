@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { answerProblem, createPermissionHolds, permissionReply, promptCounts, questionsOf, stateWithPrompts } from '../src/permissions.ts';
+import { answerProblem, createPermissionHolds, PASSED_ON_ASKS_MS, permissionReply, promptCounts, questionsOf, stateWithPrompts } from '../src/permissions.ts';
 import { DIALOG_TAKE_MS, needsYouKind, type Agent } from '../src/protocol.ts';
 
 const BASH = { tool_name: 'Bash', tool_input: { command: 'rm -rf dist' } };
@@ -115,6 +115,7 @@ describe("a Codex edit's session choice", () => {
     expect(permissions.passOn('s2', edit('a.ts'))).toBeUndefined();
     const passed = permissions.passOn('s1', edit('a.ts'))!;
     expect(permissions.passedOn('s1', passed)).toBe(true);
+    expect(permissions.anyPassedOn('s1')).toBe(true);
     expect(permissions.prompts('s1')).toEqual([]);
 
     permissions.ended('s1');
@@ -134,10 +135,28 @@ describe("a Codex edit's session choice", () => {
     permissions.granted('s1', ask(permissions, edit('a.ts')).prompt.id);
     const passed = permissions.passOn('s1', edit('a.ts'))!;
     permissions.list('s1', passed);
+    expect(permissions.anyPassedOn('s1')).toBe(false);
     expect(permissions.prompts('s1')).toMatchObject([{ id: passed, toolName: 'apply_patch', heldUntil: null }]);
     expect(permissions.passedOn('s1', passed)).toBe(false);
     expect(permissions.afterHook('s1', { ...edit('a.ts'), hook_event_name: 'PostToolUse' })).toBe(true);
     expect(permissions.prompts('s1')).toEqual([]);
+  });
+
+  it('expects a question about an edit passed on only for a while: one that failed tells of nothing', () => {
+    vi.useFakeTimers({ toFake: ['Date'] });
+    try {
+      const { permissions } = holds();
+      permissions.granted('s1', ask(permissions, edit('a.ts')).prompt.id);
+      const passed = permissions.passOn('s1', edit('a.ts'))!;
+      vi.setSystemTime(Date.now() + PASSED_ON_ASKS_MS - 1);
+      expect(permissions.anyPassedOn('s1')).toBe(true);
+      vi.setSystemTime(Date.now() + 1);
+      expect(permissions.anyPassedOn('s1')).toBe(false);
+      // Its screen is still read for one.
+      expect(permissions.passedOn('s1', passed)).toBe(true);
+    } finally {
+      vi.useRealTimers();
+    }
   });
 
   it('forgets an edit passed on once it has run', () => {

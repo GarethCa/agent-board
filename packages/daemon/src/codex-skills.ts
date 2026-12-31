@@ -3,39 +3,63 @@
 // that may be anyone's work, so each is untrusted text, held to the limits a Claude skill's file is. The process runs
 // outside the project, one at a time for an account, and only this module's own is ever stopped: gently, as Codex may
 // renew the account's sign-in as it starts, and one cut off before it keeps the new one could sign the account out.
+// Codex's source (openai/codex at cfbdbdcc4a) is where the times come from: once its input closes it ends without
+// waiting for that renewal, so what keeps the sign-in safe is how long its input stays open.
 import { spawn } from 'node:child_process';
-import { tmpdir } from 'node:os';
+import { realpathSync } from 'node:fs';
+import { homedir, tmpdir } from 'node:os';
+import { join, resolve } from 'node:path';
 import { isSkillName, MAX_DESCRIPTION, MAX_SKILLS, oneLine } from './claude-skills.ts';
 import { isObject } from './json.ts';
 import type { AgentSkill } from './protocol.ts';
 
 /** How long each part of a server's life may take, in ms. */
 const TIMES = {
-  /** To answer. */
+  /** To answer, or for the one before it to be gone. */
   answer: 15_000,
-  /** That it stays up after its last answer, for the next question and to finish what it does as it starts. */
-  rest: 10_000,
-  /** To end once its input is closed, and again once told to, before it is made to. */
-  end: 5_000,
+  /**
+   * That its input stays open after its last answer, for the next question and for a sign-in it renews: 45 s at most for
+   * the request, 5 s for the lock it saves under, and the rest to spare. If that request fails, a second is not waited for.
+   */
+  rest: 60_000,
+  /** From its input closing until it is told to end, as a script round Codex may not hear that; and what it leaves behind has as long. */
+  told: 5_000,
+  /** From its input closing until it is made to: Codex ends itself within 45 s of either. */
+  made: 50_000,
+  /** As the daemon stops: that its input stays open, if it may be renewing a sign-in just then. */
+  lastOpen: 2_500,
+  /** How long from its start a renewal may take: the 45 s and the 5 s. */
+  renews: 50_000,
+  /** As the daemon stops, both from its input closing. With `lastOpen`, inside the 5 s the daemon waits. */
+  lastTold: 1_000,
+  lastMade: 2_000,
 };
-/** The same as the daemon stops, which waits 5 s at most: from its input closing until it is told to end, and until it is made to. */
-const LAST_MS = { told: 1_500, made: 3_500 };
-/** The most it may print for one answer before it is stopped, in bytes and in lines. */
+/** The most it may print for one answer, in bytes and in lines. */
 export const MAX_ANSWER = 4 * 1024 * 1024;
 export const MAX_LINES = 10_000;
+/** The most of what is past those that is read, and dropped, with no answer between. */
+const MAX_DROPPED = 16 * MAX_ANSWER;
 
-export interface CodexSkillsOptions {
+export interface CodexSkillsQuestion {
   /** Codex's own path. */
   path: string;
   /** The folder the agent works in. */
   cwd: string;
   env: NodeJS.ProcessEnv;
-  times?: Partial<typeof TIMES>;
+}
+
+export interface CodexSkills {
+  /** The skills a Codex agent in `cwd` has, by name, two of one name both there. Asked once however many want it at a time. */
+  list(question: CodexSkillsQuestion): Promise<AgentSkill[]>;
+  /** Whether any is still up, and so may be renewing a sign-in: a daemon nobody uses waits for it before it exits. */
+  busy(): boolean;
+  /** Ends every server for good, as the daemon stops: none is left running after it, and none started. */
+  stop(): Promise<void>;
 }
 
 interface Server {
   ask(cwd: string): Promise<AgentSkill[]>;
-  /** Whether it has been told to end, so takes no more questions. */
+  /** Whether its input has closed, or is about to, so it takes no more questions. */
   leaving(): boolean;
   /** Has it end sooner, as the daemon stops. */
   stop(): Promise<void>;
@@ -43,34 +67,52 @@ interface Server {
   gone: Promise<void>;
 }
 
-/** The one server of each account. */
-const servers = new Map<string, Server>();
-/** The daemon is stopping, so no more are started: a second would have to end after the first, past the time there is. */
-let stopping = false;
+const failed = (why: string) => new Error(`Codex didn't list its skills: ${why}`);
 
-/** The skills a Codex agent in `cwd` has, by name, two of one name both there. Asked once however many want it at a time. */
-export async function codexSkills({ path, cwd, env, times }: CodexSkillsOptions): Promise<AgentSkill[]> {
-  const key = JSON.stringify([path, env.CODEX_HOME, env.HOME]);
-  for (;;) {
-    const server = servers.get(key);
-    if (server === undefined) break;
-    if (!server.leaving()) return server.ask(cwd);
-    // Two at once could each renew the sign-in, and undo the other's.
-    await server.gone;
-  }
-  if (stopping) throw new Error("Codex didn't list its skills: the board is closing");
-  const server = start(path, env, { ...TIMES, ...times });
-  servers.set(key, server);
-  void server.gone.then(() => servers.delete(key));
-  return server.ask(cwd);
+export function createCodexSkills(given: Partial<typeof TIMES> = {}): CodexSkills {
+  const times = { ...TIMES, ...given };
+  /** The one server of each account, whichever Codex it runs: what two would both renew is the account's. */
+  const servers = new Map<string, Server>();
+  let stopping = false;
+  return {
+    async list({ path, cwd, env }) {
+      const account = realFolder(env.CODEX_HOME || join(env.HOME || homedir(), '.codex'));
+      const waitsUntil = Date.now() + times.answer;
+      for (;;) {
+        if (stopping) throw failed('the board is closing');
+        const server = servers.get(account);
+        if (server === undefined) break;
+        if (!server.leaving()) return server.ask(cwd);
+        // Two at once could each renew the sign-in, and undo the other's.
+        await within(server.gone, waitsUntil - Date.now());
+      }
+      const server = start(path, env, times);
+      servers.set(account, server);
+      void server.gone.then(() => servers.delete(account));
+      return server.ask(cwd);
+    },
+    busy: () => servers.size > 0,
+    async stop() {
+      stopping = true;
+      await Promise.all([...servers.values()].map((server) => server.stop()));
+    },
+  };
 }
 
-/** Ends every server, as the daemon stops, and fails what was waiting to start one: none is left running after it. */
-export async function stopCodexSkills(): Promise<void> {
-  stopping = true;
-  await Promise.all([...servers.values()].map((server) => server.stop()));
-  // A daemon may start again in the same process, as in tests.
-  stopping = false;
+/** `folder` as Codex knows it, links followed, so that one account is one however it is named. */
+function realFolder(folder: string): string {
+  try {
+    return realpathSync.native(folder);
+  } catch {
+    return resolve(folder);
+  }
+}
+
+/** Waits for the last server to be gone, `ms` at most. */
+async function within(gone: Promise<void>, ms: number): Promise<void> {
+  let late: NodeJS.Timeout | undefined;
+  const tooLate = new Promise<never>((_, reject) => (late = setTimeout(() => reject(failed('the last one asked is still closing')), Math.max(0, ms))));
+  await Promise.race([gone, tooLate]).finally(() => clearTimeout(late));
 }
 
 function start(path: string, env: NodeJS.ProcessEnv, times: typeof TIMES): Server {
@@ -92,28 +134,52 @@ function start(path: string, env: NodeJS.ProcessEnv, times: typeof TIMES): Serve
   let unsaid: object[] | undefined = [];
   const chunks: Buffer[] = [];
   let [size, lines] = [0, 0];
+  /** In a line too long to keep, up to its end. */
+  let skipping = false;
+  let dropped = 0;
   let leaving = false;
+  /** Why it is asked nothing more, though its input stays open for what it may be doing. */
+  let refused: Error | undefined;
+  /** It let a question go unanswered: until it answers one, the next don't keep it up. */
+  let stuck = false;
+  const started = Date.now();
+  let [exited, over] = [false, false];
   let resting: NodeJS.Timeout | undefined;
-  let ending: NodeJS.Timeout | undefined;
+  let ending: NodeJS.Timeout[] = [];
 
   let left!: () => void;
   const gone = new Promise<void>((resolve) => (left = resolve));
-  /** Has it end: its input closed, then told to, then made to. */
-  const leave = (why: string) => {
-    if (leaving) return;
+  const settleAll = (why: Error) => {
+    for (const { settle } of asked.values()) settle(why);
+  };
+  const rest = () => void (resting ??= setTimeout(() => leave('it took too long'), times.rest));
+  /** Has it end: its input closed, now or after `open`, then told to, then made to. */
+  const leave = (why: string, { open, told, made } = { open: 0, told: times.told, made: times.made }) => {
     leaving = true;
     clearTimeout(resting);
-    for (const { settle } of asked.values()) settle(new Error(`Codex didn't list its skills: ${why}`));
-    child.stdin.end();
-    ending = setTimeout(() => {
-      signal('SIGTERM');
-      ending = setTimeout(() => signal('SIGKILL'), times.end);
-    }, times.end);
+    settleAll(failed(why));
+    for (const each of ending) clearTimeout(each);
+    ending = [
+      setTimeout(() => child.stdin.end(), open),
+      setTimeout(() => signal('SIGTERM'), open + told),
+      setTimeout(() => signal('SIGKILL'), open + made),
+    ];
+  };
+  /** Asks it nothing more, and lets it rest before it ends. */
+  const refuse = (why: string) => {
+    refused ??= failed(why);
+    settleAll(refused);
+    rest();
+  };
+  /** Its own process has ended, so nothing it left behind is worth waiting for. */
+  const clear = () => {
+    if (!over) ending.push(setTimeout(() => signal('SIGTERM'), 0), setTimeout(() => signal('SIGKILL'), times.told));
   };
   /** Once its own process has ended: the rest of its group has until it is made to. */
   const follow = () => {
     if (!leaving || signal(0)) return void setTimeout(follow, 50);
-    clearTimeout(ending);
+    over = true;
+    for (const each of ending) clearTimeout(each);
     left();
   };
 
@@ -122,42 +188,73 @@ function start(path: string, env: NodeJS.ProcessEnv, times: typeof TIMES): Serve
     const answer = parsed(line);
     if (!isObject(answer) || typeof answer.id !== 'number' || 'method' in answer) return;
     if (answer.id === 1 && unsaid !== undefined) {
-      if (isObject(answer.error)) return leave(errorOf(answer.error));
+      if (isObject(answer.error)) return refuse(errorOf(answer.error));
       for (const message of [{ method: 'initialized' }, ...unsaid]) say(message);
       unsaid = undefined;
       return;
     }
     const question = asked.get(answer.id);
     if (question === undefined) return;
-    [size, lines] = [0, 0];
+    [size, lines, dropped] = [0, 0, 0];
+    stuck = false;
+    clearTimeout(resting);
+    resting = undefined;
     const skills = isObject(answer.error) ? undefined : skillsOf(answer.result);
     const why = isObject(answer.error) ? errorOf(answer.error) : 'its answer could not be read';
-    question.settle(skills ?? new Error(`Codex didn't list its skills: ${why}`));
+    question.settle(skills ?? failed(why));
+  };
+  /** What came was too much for one answer, and is dropped. The next is read: one folder's skills don't cost another its own. */
+  const drop = () => {
+    // Too many lines count as much as too many bytes, as empty ones have none.
+    dropped += Math.max(size, MAX_ANSWER);
+    [size, lines] = [0, 0];
+    chunks.length = 0;
+    stuck = true;
+    // Of several, whose it was can't be told: the others get theirs, and it runs out of time.
+    if (asked.size === 1) settleAll(failed('its answer was too long'));
+    if (dropped <= MAX_DROPPED) return;
+    // Read no further, so one that prints without end waits.
+    child.stdout.pause();
+    refuse('it prints without end');
   };
   child.stdout.on('data', (chunk: Buffer) => {
-    if (leaving) return;
-    size += chunk.length;
     let from = 0;
-    for (let at = chunk.indexOf(10); at !== -1 && size <= MAX_ANSWER && lines <= MAX_LINES; at = chunk.indexOf(10, from)) {
-      lines += 1;
-      if (at > from) chunks.push(chunk.subarray(from, at));
-      // An empty line says nothing, and there may be any number.
-      if (chunks.length > 0) hear(Buffer.concat(chunks.splice(0)).toString('utf8'));
-      from = at + 1;
+    while (from < chunk.length && !leaving && refused === undefined) {
+      const end = chunk.indexOf(10, from);
+      const part = chunk.subarray(from, end === -1 ? chunk.length : end);
+      from += part.length + 1;
+      size += part.length;
+      if (end !== -1) lines += 1;
+      if (skipping) {
+        dropped += size;
+        size = 0;
+        skipping = end === -1;
+        if (dropped > MAX_DROPPED) drop();
+      } else if (size > MAX_ANSWER || lines > MAX_LINES) {
+        skipping = end === -1;
+        drop();
+      } else {
+        // An empty line says nothing, and there may be any number.
+        if (part.length > 0) chunks.push(part);
+        if (end !== -1 && chunks.length > 0) hear(Buffer.concat(chunks.splice(0)).toString('utf8'));
+      }
     }
-    if (size > MAX_ANSWER || lines > MAX_LINES) return leave('its answer was too long');
-    if (from < chunk.length) chunks.push(chunk.subarray(from));
   });
+  const ended = (why: string) => {
+    if (!leaving) leave(why);
+    if (exited) clear();
+  };
   child.on('error', (error) => {
     // One that never started has no end to wait for.
     if (child.pid !== undefined) return;
-    leave(error.message);
+    ended(error.message);
     follow();
   });
-  child.on('close', () => leave('it ended first'));
+  child.on('close', () => ended('it ended first'));
   // Something it started may hold its output open after it, so that never closes: what it had said is in well before this.
   child.on('exit', () => {
-    setTimeout(() => leave('it ended first'), 500);
+    exited = true;
+    setTimeout(() => ended('it ended first'), leaving ? 0 : 500);
     follow();
   });
   // One that ends before it reads all it is told leaves an EPIPE here: its end says what happened.
@@ -165,21 +262,30 @@ function start(path: string, env: NodeJS.ProcessEnv, times: typeof TIMES): Serve
   say({ id: 1, method: 'initialize', params: { clientInfo: { name: 'agent-board', title: 'agent-board', version: '1' } } });
 
   const ask = (cwd: string): Promise<AgentSkill[]> => {
+    if (refused !== undefined) return Promise.reject(refused);
     for (const question of asked.values()) if (question.cwd === cwd) return question.answer;
-    clearTimeout(resting);
+    if (!stuck) {
+      clearTimeout(resting);
+      resting = undefined;
+    }
     const id = ++lastId;
-    let settles!: (result: AgentSkill[] | Error) => void;
+    let settle!: (result: AgentSkill[] | Error) => void;
     const answer = new Promise<AgentSkill[]>((resolve, reject) => {
-      const late = setTimeout(() => leave('it took too long'), times.answer);
-      settles = (result) => {
+      // Only the question is given up: Codex may be slow because it is renewing the sign-in.
+      const late = setTimeout(() => {
+        stuck = true;
+        settle(failed('it took too long'));
+        rest();
+      }, times.answer);
+      settle = (result) => {
         clearTimeout(late);
         asked.delete(id);
-        if (asked.size === 0 && !leaving) resting = setTimeout(() => leave('it was left to rest'), times.rest);
+        if (asked.size === 0 && !leaving) rest();
         if (result instanceof Error) reject(result);
         else resolve(result);
       };
     });
-    asked.set(id, { cwd, answer, settle: settles });
+    asked.set(id, { cwd, answer, settle });
     // Read afresh: a server that stays up would answer the next time from what it kept.
     const question = { id, method: 'skills/list', params: { cwds: [cwd], forceReload: true } };
     if (unsaid === undefined) say(question);
@@ -190,12 +296,12 @@ function start(path: string, env: NodeJS.ProcessEnv, times: typeof TIMES): Serve
   return {
     ask,
     leaving: () => leaving,
-    stop: async () => {
-      leave('the board is closing');
-      const [tell, make] = [setTimeout(() => signal('SIGTERM'), LAST_MS.told), setTimeout(() => signal('SIGKILL'), LAST_MS.made)];
-      await gone;
-      clearTimeout(tell);
-      clearTimeout(make);
+    stop: () => {
+      const renewing = asked.size > 0 || stuck || Date.now() - started < times.renews;
+      // One whose input has closed is past keeping open.
+      const open = renewing && !child.stdin.writableEnded ? times.lastOpen : 0;
+      leave('the board is closing', { open, told: times.lastTold, made: times.lastMade });
+      return gone;
     },
     gone,
   };

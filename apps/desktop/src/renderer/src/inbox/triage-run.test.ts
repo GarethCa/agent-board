@@ -7,7 +7,7 @@ vi.mock('../crews/prefab-drafts', () => ({ usePrefabDrafts: () => ({ drafts: [],
 vi.mock('../plan/PlanTab', () => ({ PlanDecisionBar: () => null }));
 
 const { Inbox } = await import('./Inbox');
-const { cardDismiss, triageKeyAction } = await import('./TriageRun');
+const { cardDismiss, readySkip, triageKeyAction } = await import('./TriageRun');
 const { leaveTriage, resetTriage, startOrResumeTriage, updateTriage, skipTriage, triageActive } = await import('./triage');
 const { needsYouEffortSections } = await import('../../../shared/needs-you');
 const { ToastProvider } = await import('../ui');
@@ -86,6 +86,16 @@ describe("a triage card's Dismiss", () => {
     expect(cardDismiss(rowOf('gallery-crashed')).what).toBe('problem');
     expect(cardDismiss(rowOf('gallery-limits')).what).toBe('ask');
     expect(cardDismiss(rowOf('gallery-ledger'))).toEqual({ why: 'a plan: Reject it' });
+  });
+
+  it('leaves a question alone until its Skip takes a press', () => {
+    const cardWith = (skip: object | null) => ({ querySelector: () => skip }) as unknown as HTMLElement;
+    const ready = { disabled: false, closest: () => null };
+    expect(readySkip(cardWith(ready))).toBe(ready);
+    expect(readySkip(cardWith({ ...ready, closest: () => ({}) }))).toBeUndefined();
+    expect(readySkip(cardWith({ ...ready, disabled: true }))).toBeUndefined();
+    expect(readySkip(cardWith(null))).toBeUndefined();
+    expect(readySkip(null)).toBeUndefined();
   });
 });
 

@@ -1,4 +1,5 @@
 import { systemClock, type Clock } from './clock.ts';
+import { codexAsksAnything, codexHolds } from './codex-screen.ts';
 import { recount } from './counts.ts';
 import { handOffMessage } from './handoff-text.ts';
 import { refOf } from './crew-flags.ts';
@@ -7,7 +8,7 @@ import { FIRST_PROMPT, MESSAGE_WAIT_NEXT_SESSION, questionPrompt, type Agent, ty
 import type { RunStart } from './schedules.ts';
 import { MESSAGE_RULES, planMessage, type MessageTarget } from './message-plan.ts';
 import { CONTINUE, readRateLimitScreen } from './rate-limit-screen.ts';
-import { answerInput, draftAfterInput, endsInEnter, promptLine, pastePieces, pressesKeys, promptRows, submittedText } from './terminal-input.ts';
+import { answerInput, draftAfterInput, endsInEnter, pasted, promptLine, pastePieces, pressesKeys, promptRows, submittedText } from './terminal-input.ts';
 import { cutText } from './text-words.ts';
 import type { SendTrail } from './send-log.ts';
 
@@ -29,6 +30,11 @@ const SETTLE_QUIET_MS = 150;
 
 /** The longest typed text waits to be taken in before Enter is pressed all the same. */
 const SETTLE_MAX_MS = 2_000;
+/**
+ * The same for Codex, whose spinner never goes quiet in a turn: Enter comes within the second for which a paste holds
+ * its own prompts back (`codexAsksAnything`), so none can come up between the look at its screen and Enter.
+ */
+const CODEX_SETTLE_MAX_MS = 700;
 
 /**
  * How long Enter gets to start a turn (its `UserPromptSubmit`) before it is pressed again, doubling each time: a slow
@@ -92,14 +98,16 @@ const MENU_CLOSES = 3;
  * never started a turn; the user typed there meanwhile; a turn started before Enter was pressed; or it moved on (a
  * permission prompt, a question).
  */
-const whyGaveUp = (now: PromptNow, retries = SUBMIT_RETRIES): string =>
+const whyGaveUp = (now: PressedAt, retries = SUBMIT_RETRIES): string =>
   now === 'at-prompt'
     ? `no turn started on it after ${retries + 1} presses of Enter`
     : now === 'typing'
       ? 'you typed at its prompt meanwhile'
       : now === 'working'
         ? 'a turn started before Enter was pressed'
-        : 'it moved on before Enter was pressed';
+        : now === 'asking'
+          ? 'a prompt came up in its terminal first'
+          : 'it moved on before Enter was pressed';
 
 /**
  * A message sent to an agent mid-turn, waiting for that turn to end (`queueAfterTurn`): `typing` hears its typing
@@ -260,6 +268,25 @@ const RATE_LIMITED_REASON = 'its turn hit a rate limit';
 /** `text` as Claude submits it, a tab made four spaces, to compare what was typed with what it submitted. */
 const withoutTabs = (text: string) => text.replaceAll('\t', '    ');
 
+/** Why nothing is typed at a Codex agent, after its name, while a prompt of its own is up. */
+const ASKING_REASON = 'has a prompt up in its terminal, to be answered there first';
+
+/** Where an agent's prompt stands as Enter is due: as `PromptNow`, or with a prompt of Codex's up, seen on its screen. */
+type PressedAt = PromptNow | 'asking';
+
+/**
+ * A message typed at an agent's prompt and never sent. `heldUp`, what was written, where a prompt of Codex's came up
+ * before any Enter: it dropped the message or covers it, so the user's Send looks for it at the composer first.
+ */
+interface Unsent {
+  what: string;
+  lines: number;
+  heldUp?: string;
+}
+
+/** A message of no more characters than this says too little to be known inside a longer prompt. */
+const SHORT_MESSAGE = 8;
+
 /** Why nothing more is typed at a prompt holding a message that was never sent: it would run on from it. */
 const UNSENT_REASON = 'a message typed at its prompt was never sent';
 
@@ -359,6 +386,16 @@ interface DeliveryOptions<Row extends DeliveryRow> {
   wakeHeld?(sessionId: string, key: string | undefined): { hold: string } | { drop: string } | undefined;
   /** Where the agent's prompt stands now. */
   promptNow(sessionId: string): PromptNow;
+  /**
+   * The lines on a Codex agent's screen now, null once its session is gone: read before anything is typed at it, and
+   * before every Enter, as a prompt no hook told of may be up (`codexAsksAnything`). Undefined for any other harness.
+   */
+  codexScreen?(sessionId: string): Promise<string[] | null> | undefined;
+  /**
+   * The screen is being read as the user's latest keys go in: called back once it is, with whether a prompt of Codex's
+   * took them, so they changed no draft at the agent's own (`promptNow` typing).
+   */
+  lookedAtKeys?(sessionId: string): (byPrompt: boolean) => void;
   /**
    * How much longer the user's draft at the agent's prompt holds back what others send it, in ms (`DRAFT_HOLD_MS` after
    * their last key); undefined with none there. Without it, any draft (`promptNow` typing) holds them back.
@@ -506,7 +543,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
   /** Per agent, what hears its next prompt submitted while Enter waits for its turn to start. */
   const submitting = new Map<string, () => void>();
   /** Per agent, what was typed at its prompt and never sent (`Hand-off from impl`), and in how many lines, until it is. */
-  const unsent = new Map<string, { what: string; lines: number }>();
+  const unsent = new Map<string, Unsent>();
   /** Agents whose unsent message the user's Send is pressing Enter on: it stays unsent, and blocks, until then. */
   const sending = new Set<string>();
   /**
@@ -671,7 +708,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
   };
 
   /** Keeps `kept` as the agent's unsent message, or forgets it; `why` it was given up on tells the user (`notSent`). */
-  const setUnsent = (sessionId: string, kept: { what: string; lines: number } | undefined, why?: string) => {
+  const setUnsent = (sessionId: string, kept: Unsent | undefined, why?: string) => {
     interruptedWith.delete(sessionId);
     if (kept === undefined ? !unsent.has(sessionId) : unsent.get(sessionId)?.what === kept.what) return;
     if (kept === undefined) unsent.delete(sessionId);
@@ -698,7 +735,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
         cancelQuiet();
         cancelQuiet = setTimer(done, SETTLE_QUIET_MS);
       };
-      const cancelLongest = setTimer(done, SETTLE_MAX_MS);
+      const cancelLongest = setTimer(done, getRow(sessionId)?.harness === 'codex' ? CODEX_SETTLE_MAX_MS : SETTLE_MAX_MS);
       settling.set(sessionId, heard);
       options.write(sessionId, line);
     });
@@ -729,18 +766,21 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
    * gets one Enter, which queues what was typed for after its turn, as the user's own would; no turn starts on it
    * now, so none is waited for, and `queue` keeps it for the turn's end to check on. Unless the turn starts, `gaveUp`
    * says what then: after the last press, or on finding the prompt typed at, or moved on (or working, without `queue`)
-   * before the first (nothing was submitted). It presses `retries` more times after the first, the wait doubling up to
-   * `MAX_SUBMIT_WAITS` confirm times.
+   * before the first (nothing was submitted), or, `pressed` or not, on finding a prompt of Codex's up (`asking`):
+   * another thread's may come up over an Enter that was lost. It presses `retries` more times after the first, the wait
+   * doubling up to `MAX_SUBMIT_WAITS` confirm times.
    */
   const pressEnter = async (
     sessionId: string,
-    gaveUp: (now: PromptNow) => boolean,
+    gaveUp: (now: PressedAt, pressed: boolean) => boolean,
     { queue, retries = SUBMIT_RETRIES }: { queue?: () => void; retries?: number } = {},
   ): Promise<boolean> => {
     for (let attempt = 0; ; attempt += 1) {
+      const look = options.codexScreen?.(sessionId);
+      const asks = look !== undefined && codexAsksAnything((await look) ?? []);
       // The daemon closed meanwhile: its database with it.
       if (closed) return false;
-      const now = options.promptNow(sessionId);
+      const now = asks ? 'asking' : options.promptNow(sessionId);
       // Moved on after a press: its turn started though no hook said so, or its session is gone.
       if ((now === 'moved-on' || now === 'working') && attempt > 0) return true;
       if (now === 'working' && queue !== undefined) {
@@ -748,10 +788,26 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
         queue();
         return true;
       }
-      if (now !== 'at-prompt' || attempt > retries) return gaveUp(now);
+      if (now !== 'at-prompt' || attempt > retries) return gaveUp(now, attempt > 0);
       if (attempt > 0) options.log(`pressing Enter again at ${sessionId}'s prompt: no turn started`);
       if (await enterSubmits(sessionId, confirmMs * Math.min(2 ** attempt, MAX_SUBMIT_WAITS))) return true;
     }
+  };
+
+  /**
+   * Finds the message a prompt of Codex's held up (`Unsent.heldUp`) for Send, typing it again if the composer is empty,
+   * and resolves why it can't be sent now, if it can't: nothing is pressed or typed where the screen doesn't settle it.
+   */
+  const findHeldUp = async (sessionId: string, message: string): Promise<string | undefined> => {
+    const lines = (await options.codexScreen?.(sessionId)) ?? [];
+    if (closed) return 'the daemon is shutting down';
+    if (codexAsksAnything(lines)) return ASKING_REASON;
+    const holds = codexHolds(lines, submittedText(message));
+    if (holds === undefined) return "its terminal doesn't show whether it is still at its prompt: send or clear it there";
+    const now = options.promptNow(sessionId);
+    if (now !== 'at-prompt') return whyGaveUp(now);
+    if (!holds) await typeAndSettle(sessionId, message);
+    return undefined;
   };
 
   /** Resolves after `ms`. */
@@ -800,7 +856,9 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     stillReady: () => string | undefined,
     { midTurn = false, retries = SUBMIT_RETRIES }: { midTurn?: boolean | InTurnMessage; retries?: number } = {},
   ): Promise<Typed> => {
-    const reason = unsent.has(sessionId) ? UNSENT_REASON : stillReady();
+    const look = options.codexScreen?.(sessionId);
+    const asks = look !== undefined && codexAsksAnything((await look) ?? []);
+    const reason = unsent.has(sessionId) ? UNSENT_REASON : asks ? `${getRow(sessionId)?.name ?? 'the agent'} ${ASKING_REASON}` : stillReady();
     if (reason !== undefined) return { typed: false, reason };
     // Marked before it is typed: a harness may take it up as soon as it is submitted.
     const taken = typeof midTurn === 'object' ? options.promptsFromNow?.(sessionId) : undefined;
@@ -829,11 +887,11 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     };
     const sent = await pressEnter(
       sessionId,
-      (now) => {
+      (now, pressed) => {
         why = whyGaveUp(now, retries);
         options.log(`${what} to ${sessionId} was typed at its prompt but not sent: ${why}`);
         // A session that has ended has no prompt to hold it: kept, it would stop whatever its next session is sent.
-        if (getRow(sessionId)?.ended_at === null) setUnsent(sessionId, { what, lines }, why);
+        if (getRow(sessionId)?.ended_at === null) setUnsent(sessionId, { what, lines, ...(now === 'asking' && !pressed && { heldUp: line }) }, why);
         return false;
       },
       { ...(midTurn ? { queue } : {}), retries },
@@ -846,7 +904,11 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
    * it goes as smaller ones (`pastePieces`); from what is known of Codex, it expands one as it submits it, with no wrapper,
    * so it goes whole.
    */
-  const inputFor = (sessionId: string, input: string): string => (getRow(sessionId)?.harness === 'claude' ? pastePieces(input).join('') : input);
+  const inputFor = (sessionId: string, input: string): string => {
+    const harness = getRow(sessionId)?.harness;
+    // Typed as keys, it could answer a prompt that came up just then (`codexAsksAnything`).
+    return harness === 'claude' ? pastePieces(input).join('') : harness === 'codex' ? pasted(input) : input;
+  };
 
   /**
    * Types `text` at the agent's prompt as one line (a long one pasted, `answerInput`) and submits it, as `typeInput`
@@ -1722,6 +1784,18 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
      */
     busy: (sessionId: string) => answering.has(sessionId) || sending.has(sessionId),
 
+    /**
+     * Runs `step`, which types at the agent, now, holding back whatever else would be typed at it until it is done.
+     * While something is being typed or sent there already it runs nothing, and returns undefined: `step` is the user's,
+     * who is told at once rather than kept waiting. Until the agent's session is up the queue only waits, with nothing
+     * typed: `step` then runs ahead of it, and must type before it awaits anything.
+     */
+    ifFree<T>(sessionId: string, step: () => Promise<T>): Promise<T> | undefined {
+      if (sending.has(sessionId)) return undefined;
+      if (notUp.has(sessionId)) return step();
+      return answering.has(sessionId) ? undefined : inTurn(sessionId, step);
+    },
+
     /** Whether the agent has a hand-off still landing. */
     isHandingOff: (sessionId: string) => handingOff.has(sessionId),
 
@@ -1758,7 +1832,9 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     turnSeen(sessionId: string, endsTurn = false) {
       submitting.get(sessionId)?.();
       if (endsTurn && interruptedWith.has(sessionId)) return;
-      if (!sending.has(sessionId)) setUnsent(sessionId, undefined);
+      if (sending.has(sessionId)) return;
+      // One a prompt of Codex's held up may have been dropped: a turn is no word of it (`promptSubmitted`).
+      if (unsent.get(sessionId)?.heldUp === undefined) setUnsent(sessionId, undefined);
     },
 
     /**
@@ -1769,6 +1845,13 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
      * go once a prompt holds it, one at a time as a harness may take them.
      */
     promptSubmitted(sessionId: string, prompt: unknown) {
+      const heldUp = unsent.get(sessionId)?.heldUp;
+      // The user sent it in the terminal, with words of theirs.
+      if (heldUp !== undefined && typeof prompt === 'string') {
+        const submits = withoutTabs(promptLine(submittedText(heldUp)));
+        // A word or two (`ok`) may be in any prompt of theirs.
+        if (submits.length > SHORT_MESSAGE ? promptHolds(prompt, submits) : withoutTabs(promptLine(prompt)) === submits) setUnsent(sessionId, undefined);
+      }
       const holding = held.get(sessionId);
       if (holding !== undefined) keepHeld(sessionId, typeof prompt === 'string' ? holding.filter((one) => !promptHolds(prompt, one.submits)) : []);
       const kept = queued.get(sessionId);
@@ -1801,7 +1884,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
         options.log(`no turn started at ${sessionId} on ${kept.what} queued in the turn that ended`);
         await pressEnter(sessionId, (now) => {
           // Moved on or at work without a hook: it was taken up. The user typing there: whatever is there is theirs.
-          if (now !== 'at-prompt') return true;
+          if (now !== 'at-prompt' && now !== 'asking') return true;
           options.log(`${kept.what} queued at ${sessionId} was typed at its prompt but not sent: ${whyGaveUp(now)}`);
           setUnsent(sessionId, kept, whyGaveUp(now));
           // Unsent at its prompt: the user's to send or clear now.
@@ -1882,7 +1965,23 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
         };
         lastKey.set(sessionId, { at: enter ? undefined : clock.now(), cancel: setTimer(idle, userIdleMs) });
       }
-      if (unsent.has(sessionId) && !sending.has(sessionId) && !draftAfterInput(true, data)) setUnsent(sessionId, undefined);
+      const kept = unsent.get(sessionId);
+      const look = pressesKeys(data) ? options.codexScreen?.(sessionId) : undefined;
+      if (kept !== undefined && kept.heldUp === undefined && !sending.has(sessionId) && !draftAfterInput(true, data)) setUnsent(sessionId, undefined);
+      // Read as the key goes in, the screen says what took it: a prompt of Codex's, or its composer.
+      const looked = look && options.lookedAtKeys?.(sessionId);
+      void look?.then(
+        (lines) => looked?.(codexAsksAnything(lines ?? [])),
+        () => looked?.(false),
+      );
+      void look
+        ?.then((lines) => {
+          if (codexAsksAnything(lines ?? [])) return;
+          // Sent or cleared there. One sent with words of theirs, its prompt tells (`promptSubmitted`).
+          const ends = kept?.heldUp !== undefined && !draftAfterInput(true, data) && codexHolds(lines ?? [], submittedText(kept.heldUp)) === true;
+          if (ends && unsent.get(sessionId) === kept) setUnsent(sessionId, undefined);
+        })
+        .catch((error: unknown) => options.log(`could not read ${sessionId}'s screen: ${(error as Error).message}`));
       if (!queued.has(sessionId)) return;
       if (data === '\x1b' || data.includes('\x03')) cutShort(sessionId, 'interrupted');
       else if (!draftAfterInput(true, data)) queued.delete(sessionId);
@@ -1926,9 +2025,17 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
       sending.add(sessionId);
       return inTurn(sessionId, async () => {
         try {
+          const kept = unsent.get(sessionId);
+          if (kept?.heldUp !== undefined) {
+            const why = await findHeldUp(sessionId, kept.heldUp);
+            if (why !== undefined) return { started: false, why };
+            if (unsent.get(sessionId) !== kept) return { started: false, why: 'you sent or cleared it meanwhile' };
+          }
           let why: string | undefined;
           // Gone unless the user typed at it meanwhile (their words are theirs to send), or it moved on unpressed.
-          const gone = await pressEnter(sessionId, (now) => {
+          const gone = await pressEnter(sessionId, (now, pressed) => {
+            // At the composer now, or run into the user's words there: an ordinary one, never typed again.
+            if (now !== 'asking' || pressed) delete kept?.heldUp;
             why = now === 'typing' && !byUser ? 'the user typed at its prompt meanwhile' : whyGaveUp(now);
             if (now !== 'at-prompt' || !byUser) return false;
             options.log(`no turn started at ${sessionId}'s prompt on Send: it holds nothing to send`);

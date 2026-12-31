@@ -78,7 +78,7 @@ import { EFFORT_LABELS } from '../board/AgentSetup';
 import { modelNames, useHarnessModels } from '../harness-models';
 import { BoardBackdrop } from '../board/BoardBackdrop';
 import { GlanceLine } from '../board/GlanceLine';
-import { useCharacterStyle } from '../board/characters';
+import { peekHeight, useCharacterStyle } from '../board/characters';
 import { TileCharacter } from '../board/TileCharacter';
 import { useTileDesign } from '../board/tile-design';
 import { stopPropagation, TileHead } from '../board/tile-parts';
@@ -884,8 +884,8 @@ function AgentTile({ data: { member, word, own, badge, branch, warn }, selected 
     return (
       <div className="hybrid-tile hybrid-tile-agent glance-tile shelf-tile prefab-agent" {...common}>
         {style !== 'off' && (
-          <span className="shelf-tile-peek" data-style={style} data-pose={pose}>
-            <TileCharacter harness={member.harness} pose={pose} style={style} height={36} />
+          <span className="shelf-tile-peek" data-style={style}>
+            <TileCharacter harness={member.harness} pose={pose} style={style} height={peekHeight(style)} />
           </span>
         )}
         <div className="shelf-tile-body">
