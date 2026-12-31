@@ -93,7 +93,8 @@ const NO_READ_PROGRAMS = ['-c', 'core.fsmonitor=false', '-c', 'log.showSignature
  * turn off by name are the ones the outer repo's config names, never one only the submodule's does. A fetch goes into each
  * submodule its commits move unless told not to; the others do when the config says so.
  *
- * These don't keep a `status` or `diff` of a worktree's files out: `STOP_AT_REPOS` does, or a look for repos inside first (`hasRepoInside`).
+ * These don't keep a `status` or `diff` of a worktree's files out: `STOP_AT_REPOS` does. A look for repos inside
+ * first (`hasRepoInside`) doesn't, as one may be put there just after it.
  */
 const NO_SUBMODULES = ['-c', 'submodule.recurse=false', '-c', 'fetch.recurseSubmodules=false', '-c', 'push.recurseSubmodules=no'] as const;
 

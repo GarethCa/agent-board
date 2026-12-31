@@ -8158,6 +8158,7 @@
   --severity-major: #ff7f52;
   --severity-minor: #bba487;
   --on-severity: #16120e;
+  --figure-work: #d3a2c0;
   --window-bg: #120e0b;
   --window-chrome: #1d1814;
   --window-composer: #181310;
@@ -8345,6 +8346,7 @@
   --severity-blocker: #ab2626;
   --severity-major: #b75519;
   --severity-minor: #6a5647;
+  --figure-work: #76609a;
   --window-bg: #1a1310;
   --window-chrome: #251d1a;
   --window-composer: #1f1815;
@@ -8532,6 +8534,7 @@
   --severity-major: #f29a4f;
   --severity-minor: #bba693;
   --on-severity: #1d1613;
+  --figure-work: #b4a0d6;
   --window-bg: #1a1310;
   --window-chrome: #251d1a;
   --window-composer: #1f1815;

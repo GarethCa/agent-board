@@ -401,6 +401,7 @@
   "board --figure-eye": "#1b1a19",
   "board --figure-ink": "#1f1a1b",
   "board --figure-paper": "#ffffff",
+  "board --figure-work": "#00727a",
   "board --window-bg": "#0f1213",
   "board --window-chrome": "#1a1d1e",
   "board --window-panel": "#1a1d1e",

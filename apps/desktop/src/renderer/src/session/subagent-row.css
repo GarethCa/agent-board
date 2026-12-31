@@ -84,6 +84,11 @@
   outline-offset: var(--space-0-5);
 }
 
+/* Its "!" says it: Softer body and Little lamp, whose props alone are marked so, hold no speech bubble as well. */
+.subagent-robot[data-needs] .figure-prop {
+  display: none;
+}
+
 /* Low enough on the robot to stay under the words of a bar over the message box. */
 .subagent-robot-ask {
   position: absolute;
@@ -225,6 +230,199 @@
 
 .subagent-box-card[data-tone='failed'] .subagent-box-doing,
 .subagent-box-doing[data-tone='failed'] {
+  color: var(--danger);
+}
+
+/* What a robot's open box stands on: the message box, or the huddle's tile, from the robots' heads down. */
+.subagent-open-anchor {
+  position: absolute;
+  inset: calc(var(--robot-overlap) - var(--size-robot)) 0 0;
+  visibility: hidden;
+  pointer-events: none;
+}
+
+.huddle-board-tile .subagent-open-anchor {
+  top: calc(var(--space-1-75) - var(--size-robot));
+}
+
+.ui-popover.subagent-open {
+  box-sizing: border-box;
+  display: flex;
+  flex-direction: column;
+  width: min(var(--radix-popover-trigger-width), var(--size-subagent-open));
+  max-height: min(var(--size-subagent-open-tall), var(--radix-popover-content-available-height));
+  padding: 0;
+  overflow: hidden;
+}
+
+/* A huddle's tile is small, and drawn smaller as its board is zoomed out. */
+.ui-popover.subagent-open-tile {
+  width: min(var(--size-subagent-open-tile), 90vw);
+}
+
+.subagent-open-card {
+  display: flex;
+  flex: 0 1 auto;
+  flex-direction: column;
+  min-height: 0;
+  background: var(--window-bg);
+  color: var(--window-ink);
+  font-size: var(--font-size-md);
+}
+
+.subagent-open-head {
+  display: flex;
+  flex: none;
+  align-items: center;
+  gap: var(--space-2);
+  padding: var(--space-1-25) var(--space-1-25) var(--space-1-25) var(--space-3);
+  border-bottom: 1px solid var(--window-line);
+}
+
+.subagent-open-head:has(> .subagent-open-back) {
+  padding-left: var(--space-1-25);
+}
+
+.subagent-open-head > b {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  font-weight: var(--weight-bold);
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent-open time {
+  flex: none;
+  color: var(--muted);
+  font-variant-numeric: tabular-nums;
+}
+
+.subagent-open-log {
+  container: chat / inline-size;
+  flex: 1 1 auto;
+  min-height: 0;
+  padding: var(--space-2-5) var(--space-3);
+  overflow-y: auto;
+  overscroll-behavior: contain;
+}
+
+.subagent-open-log:focus-visible {
+  outline: var(--focus-ring-width) solid var(--window-focus);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+.subagent-open-log .chat-subagent {
+  padding: 0;
+  border: 0;
+}
+
+.subagent-open-none {
+  margin: 0;
+  color: var(--muted);
+}
+
+.subagent-open-foot {
+  flex: none;
+  padding: var(--space-1-75) var(--space-3);
+  border-top: 1px solid var(--window-line);
+  color: var(--muted);
+}
+
+/* The question, with some of the output still over it. What it asks to run scrolls by itself when it is long, so the
+   answers always show. */
+.subagent-open-ask {
+  display: flex;
+  flex: none;
+  flex-direction: column;
+  max-height: min(calc(var(--size-subagent-open-tall) * 2 / 3), calc(var(--radix-popover-content-available-height, 100vh) - var(--space-16)));
+  overflow-y: auto;
+}
+
+.subagent-open-ask .chat-prompt {
+  flex: 0 1 auto;
+  min-height: 0;
+  gap: var(--space-1-5);
+  padding: var(--space-2-5) var(--space-3);
+  border-width: 1px 0 0;
+  border-radius: 0;
+}
+
+.subagent-open-ask .chat-prompt > * {
+  flex: none;
+}
+
+.subagent-open-ask .chat-prompt > .asked-input {
+  flex: 0 1 auto;
+  min-height: var(--space-9);
+}
+
+.subagent-open-ask .chat-prompt > .chat-prompt-detail {
+  flex: 0 1 auto;
+  min-height: 1lh;
+  overflow-y: auto;
+}
+
+.subagent-open-list {
+  flex: 1 1 auto;
+  min-height: 0;
+  margin: 0;
+  padding: var(--space-1);
+  overflow-y: auto;
+  list-style: none;
+}
+
+.subagent-open-row {
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-2);
+  width: 100%;
+  padding: var(--space-1-25) var(--space-2);
+  border: 0;
+  border-radius: var(--radius-item);
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: start;
+  cursor: pointer;
+}
+
+.subagent-open-row:hover {
+  background: var(--hover);
+}
+
+.subagent-open-row:focus-visible {
+  outline: var(--focus-ring-width) solid var(--window-focus);
+  outline-offset: calc(-1 * var(--focus-ring-width));
+}
+
+.subagent-open-row > svg {
+  flex: none;
+  width: var(--icon-sm);
+  height: 1lh;
+}
+
+.subagent-open-row > span {
+  display: grid;
+  flex: 1;
+  min-width: 0;
+}
+
+.subagent-open-row :is(b, .subagent-open-doing) {
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.subagent-open-doing {
+  color: var(--muted);
+}
+
+.subagent-open-row[data-tone='needs'] :is(svg, .subagent-open-doing) {
+  color: var(--state-waiting-ink);
+}
+
+.subagent-open-row[data-tone='failed'] :is(svg, .subagent-open-doing) {
   color: var(--danger);
 }
 

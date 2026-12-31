@@ -5,9 +5,10 @@ import { defaultWorkers, visualWorkers } from '../../scripts/e2e-lock/workers.ts
 const PERF = /board-perf\.spec\.ts/;
 /**
  * The benchmarks, run only by hand: `pnpm bench:render`, `pnpm bench:agents`, the pan and zoom profile
- * (docs/research/pan-zoom.md) and the frost behind a pop-up (`popup-frost-bench.spec.ts`).
+ * (docs/research/pan-zoom.md), the frost behind a pop-up (`popup-frost-bench.spec.ts`) and characters changing on a busy
+ * board (`characters-bench.spec.ts`).
  */
-const BENCH = /(render|agents|pan-zoom|popup-frost)-bench\.spec\.ts/;
+const BENCH = /(render|agents|pan-zoom|popup-frost|characters)-bench\.spec\.ts/;
 const PACKAGED = /packaged\.spec\.ts/;
 const VISUAL = /(^|\/)e2e\/visual\/[^/]+\.spec\.ts$/;
 const README = /readme-screenshots\.spec\.ts/;

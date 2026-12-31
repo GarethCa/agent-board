@@ -1,7 +1,7 @@
 import { afterEach, beforeEach, describe, expect, test, vi } from 'vitest';
 import type { Subagent } from '@agent-board/daemon/protocol';
 import { LEAVE_MS } from '../board/perch';
-import { followRow, places, placesIn, reachOf, robotPose, robotWords, stand, TICK_MS, timeOf, TYPING_MS, type Standing } from './subagent-row';
+import { followRow, listed, places, placesIn, reachOf, robotPose, robotWords, stand, TICK_MS, timeOf, TYPING_MS, type Standing } from './subagent-row';
 
 const START = Date.parse('2026-01-01T10:00:00.000Z');
 const at = (seconds: number) => new Date(START + seconds * 1_000).toISOString();
@@ -31,6 +31,17 @@ describe('how many places a box has', () => {
   test('one that needs you gets a place, in the order they started', () => {
     const { shown, hidden } = places(row(sub('1'), sub('2'), sub('3'), sub('4', { state: 'needs-permission' })), 3);
     expect([ids(shown), ids(hidden)]).toEqual(['14', '23']);
+  });
+
+  test('their list has those that need you first, and none on its way out', () => {
+    const [one, two, three] = row(sub('1'), sub('2'), sub('3', { state: 'needs-permission' }));
+    expect(listed([one!, { ...two!, leavingAt: 0 }, three!]).map(({ id }) => id)).toEqual(['3', '1']);
+  });
+
+  test('the one whose box is open keeps its place too', () => {
+    const asking = { state: 'needs-permission' } as const;
+    const { shown } = places(row(sub('1'), sub('2'), sub('3', asking), sub('4', asking)), 3, { open: '2' });
+    expect(ids(shown)).toBe('23');
   });
 
   test('the one with the keyboard keeps its place as another needs you', () => {

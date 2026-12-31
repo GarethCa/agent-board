@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import { ArrowLeft, Eye, Map as MapIcon, SquareDashedMousePointer } from 'lucide-react';
-import { Character } from '../board/Character';
+import { PickedCharacter } from '../board/Character';
 import { Button, Checkbox } from '../ui';
 import type { OnboardingEnd } from './first-run';
 
@@ -18,7 +18,7 @@ export function FinishStep({ progress, showInMenu, onShowInMenu, onBack, onEnd }
     <section className="onboarding-card onboarding-finish" role="dialog" aria-modal="true" aria-labelledby="onboarding-finish-title">
       <header className="onboarding-finish-head">
         <span className="onboarding-finish-figure" aria-hidden>
-          <Character harness="claude" pose="done" />
+          <PickedCharacter harness="claude" pose="done" />
         </span>
         <div>
           <h1 id="onboarding-finish-title" className="onboarding-title">
@@ -126,13 +126,13 @@ function SamplePicture() {
         <span className="onboarding-mini-bar" />
       </span>
       <span className="onboarding-perch pic-sample-perch-a">
-        <Character harness="claude" pose="running" />
+        <PickedCharacter harness="claude" pose="running" />
       </span>
       <span className="onboarding-perch pic-sample-perch-b">
-        <Character harness="codex" pose="needs-permission" />
+        <PickedCharacter harness="codex" pose="needs-permission" />
       </span>
       <span className="onboarding-perch pic-sample-perch-c">
-        <Character harness="claude" pose="rate-limited" />
+        <PickedCharacter harness="claude" pose="rate-limited" />
       </span>
       <span className="pic-sample-demo">
         <Eye />

@@ -105,8 +105,11 @@ test("the user's queue shows an agent's question beside its items, and goes thro
 
     // Selected again, D takes the item off and the tile shows what is left.
     await going.locator('.listcard-title').click();
-    await page.keyboard.press('d');
-    await expect.poll(async () => (await readQueue(page, queue.id)).jobs[0]?.state).toBe('done');
+    // Pressed again if it came too soon after the item did: such a press takes nothing.
+    await expect(async () => {
+      await page.keyboard.press('d');
+      await expect.poll(async () => (await readQueue(page, queue.id)).jobs[0]?.state, { timeout: 1000 }).toBe('done');
+    }).toPass();
     await expect(going.getByTestId('queue-going-place')).toHaveText('1 of 1');
     await going.getByTestId('queue-going-back').click();
     await expect(going).toBeHidden();
@@ -122,6 +125,46 @@ test("the user's queue shows an agent's question beside its items, and goes thro
     await page.keyboard.press('ArrowRight');
     await expect(going.getByTestId('queue-going-place')).toHaveText('2 of 2');
     await expect(going).toContainText('Read the release notes');
+  });
+});
+
+test('a double press of Done or Skip, or of D or S, takes only the item it was for, and the next press counts', async () => {
+  await withZone(async (page, zoneId) => {
+    const queue = await queueOf(page, zoneId, 'To look at', 'user', ['one', 'two', 'three', 'four', 'five', 'six', 'seven', 'eight', 'nine', 'ten']);
+    const going = page.getByTestId('queue-going');
+    const button = (name: RegExp) => going.getByRole('button', { name });
+    const left = async () => (await readQueue(page, queue.id)).jobs.filter((job) => job.state !== 'done').map((job) => job.text);
+    /**
+     * What `press` leaves on the queue is what `after` makes of it, and the first of that is up. Read once a press too many
+     * would have reached the queue; by then the item shown takes presses. Soft, and from what was there just before, so
+     * each kind of press passes or fails by itself.
+     */
+    const leaves = async (what: string, press: () => Promise<void>, after: (before: string[]) => string[]) => {
+      const expected = after(await left());
+      await press();
+      await page.waitForTimeout(700);
+      expect.soft(await left(), what).toEqual(expected);
+      expect.soft(await going.locator('.queue-going-title').textContent(), what).toBe(expected[0]);
+    };
+    const takenOff = ([, ...rest]: string[]) => rest;
+    const putLast = ([first, ...rest]: string[]) => [...rest, first!];
+
+    await card(page, 'To look at').getByTestId('queue-start').click();
+    await expect(going.locator('.queue-going-title')).toHaveText('one');
+    await page.waitForTimeout(700);
+
+    await leaves('Done double-clicked', () => button(/^Done/).dblclick({ delay: 40 }), takenOff);
+    await leaves('Skip double-clicked', () => button(/^Skip/).dblclick({ delay: 40 }), putLast);
+    // Typed, each key goes up before the next goes down: two presses, not one held, whose repeats never counted.
+    await leaves('D twice', () => page.keyboard.type('dd'), takenOff);
+    await leaves('S twice', () => page.keyboard.type('ss'), putLast);
+    await leaves('D once, later', () => page.keyboard.press('d'), takenOff);
+
+    // Return held down on Done presses it once, however long the next one has been up: a second `down` is a repeat.
+    await button(/^Done/).focus();
+    await leaves('Return on Done', () => page.keyboard.down('Enter'), takenOff);
+    await leaves('Return still held', () => page.keyboard.down('Enter'), (before) => before);
+    await page.keyboard.up('Enter');
   });
 });
 

@@ -319,6 +319,29 @@ export async function setZoneTracker(page: Page, zoneName: string, connect: (dia
 /** A session window's own shortcut: ⌘ on macOS, Ctrl+Shift elsewhere, where Ctrl's keys are the terminal's. */
 export const windowKey = (key: string) => `${process.platform === 'darwin' ? 'Meta' : 'Control+Shift'}+${key}`;
 
+/** The next press of a quick run, where the pointer is: the second of a double, whatever has come up under it since. */
+export async function pressAgain(page: Page): Promise<void> {
+  await page.mouse.down({ clickCount: 2 });
+  await page.mouse.up({ clickCount: 2 });
+  // Long enough for what it did, if anything, to show.
+  await page.waitForTimeout(1_000);
+}
+
+/** Waits until the answers in `scope` take a press: none does for the half second after its question comes up. */
+export async function answersReady(scope: Locator): Promise<void> {
+  await expect(scope.locator('[role="group"]').first()).toBeVisible();
+  await expect(scope.locator('[role="group"][aria-disabled="true"]')).toHaveCount(0);
+}
+
+/** Presses `first`, then `next` as the second press of the same run, as when `next` comes up under the pointer. */
+export async function pressThen(window: Page, first: Locator, next: Locator): Promise<void> {
+  await expect(next).toBeEnabled({ timeout: TURN_MS });
+  await first.click();
+  const { x, y, width, height } = (await next.boundingBox())!;
+  await window.mouse.move(x + width / 2, y + height / 2);
+  await pressAgain(window);
+}
+
 export const tile = (window: Page) => window.getByTestId('agent-tile');
 export const screen = (window: Page) => window.getByTestId('session-terminal').locator('.xterm-rows');
 

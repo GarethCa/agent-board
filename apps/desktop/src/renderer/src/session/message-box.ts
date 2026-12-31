@@ -10,6 +10,10 @@ interface Held {
   waking: boolean;
   /** Why the last try to wake it failed. */
   wakeError?: string;
+  /** The command its terminal last refused, until the box is empty: words that are just it go there again, never as a message. */
+  refused?: string;
+  /** Why it was refused, until the words change or the box is drawn again: the terminal may have been seen to since. */
+  notTyped?: string;
 }
 
 export function createMessageBox(tools: AttachmentTools = attachmentTools) {

@@ -1,13 +1,10 @@
-import { useCharacterStyle } from './characters';
+import { peekHeight, useCharacterStyle } from './characters';
 import { GlanceGlyph } from './GlanceGlyph';
 import { GlanceLine } from './GlanceLine';
 import { GlanceTimes } from './GlanceTimes';
 import { GLANCE_READER, glanceLine, type GlanceFace } from './glance-tile';
 import { SimpleTileFrame, type SimpleTileParts, type SimpleTileProps } from './SimpleTileFrame';
 import { TileCharacter } from './TileCharacter';
-
-/** How tall its character stands, peeking over the tile's top edge with only its head showing, in px. */
-const SHELF_PEEK_HEIGHT = 36;
 
 /**
  * An agent's tile drawn as a Shelf: its character peeks over the top edge, its name and the whole of what it is doing or
@@ -31,8 +28,8 @@ function ShelfFace({ face, ask, look, head, prompt, action, times, tags, repo, e
   return (
     <>
       {style !== 'off' && (
-        <span className="shelf-tile-peek" data-testid="tile-peek" data-style={style} data-pose={look.pose}>
-          <TileCharacter {...look} style={style} height={SHELF_PEEK_HEIGHT} />
+        <span className="shelf-tile-peek" data-testid="tile-peek" data-style={style}>
+          <TileCharacter {...look} style={style} height={peekHeight(style)} />
         </span>
       )}
       <div className="shelf-tile-body">

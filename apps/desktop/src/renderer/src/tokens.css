@@ -651,6 +651,7 @@
   --figure-eye: #1b1a19; /* a limbless body's flat eyes, dark on the body in every theme */
   --figure-ink: var(--text);
   --figure-paper: var(--raised);
+  --figure-work: var(--accent); /* the working colour on Softer body and Little lamp */
 
   /* Session window: a terminal is dark whatever the theme */
   --window-bg: #1b1a18; /* the terminal */
@@ -1015,6 +1016,9 @@
   --size-robot: 22px; /* a subagent's robot on a message box (session/SubagentRow.tsx has it too) */
   --size-robot-ask: 13px; /* the "!" on one that needs you */
   --robot-overlap: 6px; /* how far its feet come down over the message box's edge: what stands over the box follows from it */
+  --size-subagent-open: 480px; /* the box a press of one opens, its widest */
+  --size-subagent-open-tall: 300px; /* its tallest */
+  --size-subagent-open-tile: 340px; /* its width over a huddle's tile */
   --size-subagent-box: 300px; /* the box over a robot, its widest */
   --size-composer-max: 200px; /* the most the composer's field grows to with the lines typed, before it scrolls */
   --size-attachment: 56px; /* an image or file going with a message */
@@ -1164,6 +1168,9 @@
   --motion-ring: 1300ms; /* one ring spreading from the chat's live state */
   --motion-pop: 260ms; /* a subagent popping in */
   --motion-dip: 600ms; /* a character's one dip as it changes */
+  --motion-squash: 220ms; /* Softer body and Little lamp change: down in the old look, */
+  --motion-spring: 400ms; /* up in the new one, */
+  --motion-act: 1100ms; /* then one small act */
   --motion-handoff: 1600ms; /* a payload's trip along a flow edge; a hand-off shows for at least this long */
   --motion-pulse: 700ms; /* one pulse of a tile ⌘K showed */
   --motion-chat-jump: 2s; /* the flash on a chat message ⌘K found, as it is shown */
@@ -1461,6 +1468,9 @@
   /* Its fill can take little blue on the dark, so its edge carries it: clearly bluer than the paused slate. */
   --frost-scheduled-edge: color-mix(in srgb, var(--state-scheduled) 60%, var(--frost-scheduled-edge-base));
 
+  /* The accent is a fill for white text, too dim on a dark tile for a robot's lamp: the accent as text reads there. */
+  --figure-work: var(--accent-ink);
+
   --rail-token-send: var(--badge);
 
   /* Zones: a lighter tint on the dark desk */
@@ -1662,6 +1672,9 @@
   --shape-ink-blue: #91a7ff;
   --shape-ink-violet: #b49bfc;
   --shape-ink-pink: #f788af;
+
+  /* A robot's lamp and prop at work: the accent lifted until it shows on a dark tile */
+  --figure-work: #7c94f5;
 
   /* Flow edges: a lighter line, so a thin one shows on the dark desk */
   --flow-edge: #6c86f0;

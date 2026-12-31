@@ -81,6 +81,11 @@ describe('the usage pill', () => {
     expect(meter({ windows, stale: true }).fresh).toBe('Stale: last read 1 min ago, Weekly 2 h 5 min ago. Updates when an agent runs.');
   });
 
+  it('gives one age for windows read a moment apart', () => {
+    const windows = [{ ...FIVE, readAt: '2026-10-28T09:58:59.000Z' }, WEEK];
+    expect(meter({ windows, readAt: '2026-10-28T09:59:00.000Z' }).fresh).toBe('Read 1 min ago');
+  });
+
   it('says a stale reading is stale, and how old', () => {
     expect(meter({ readAt: '2026-10-28T09:08:00.000Z', stale: true })).toMatchObject({
       stale: true,

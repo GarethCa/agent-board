@@ -1,5 +1,22 @@
 # Changelog
 
+## v0.17.0 (2026-12-31)
+
+- Draw a robot's new look in the same frame as it starts to come up
+- Give one age for usage read a moment apart
+- Tell a cut-off Codex prompt from a numbered message, and keep a draft a prompt covers
+- Paste messages to Codex, and look at its screen before every Enter
+- Stay out of a repo put inside a worktree just before its clean-up
+- Keep a command picked in Chat in the message box, and say why, when it can't be typed yet
+- Wait a moment before Done and Skip count on the next item of a queue
+- Let Codex finish renewing its sign-in after it lists its skills
+- Drop the speech bubble beside the "!", and show a paused robot's z's whole on the Shelf
+- Lay the Rename pencil over the end of a window's name, so nothing beside it moves, and update minimatch
+- Wait half a second before a plan's Approve, and what else decides something, can be pressed
+- Make Softer body and Little lamp move as they change
+- Offer Softer body and Little lamp in Settings, and call Bean & Block Classic
+- Open a subagent's live output from its robot, and answer what it asks there
+
 ## v0.16.0 (2026-12-31)
 
 - Keep the file that stays when a crew merge deletes its namesake, and write none inside another repo

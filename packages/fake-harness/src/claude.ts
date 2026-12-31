@@ -298,21 +298,29 @@ class ClaudeTranscript implements Transcript {
     return join(this.projectDir, this.sessionId, 'subagents', `agent-${agentId}.jsonl`);
   }
 
-  /** Beside its transcript, as Claude Code 2.1.x keeps it from the subagent's start: which call started it, and its task. */
+  /** What each line of a subagent's transcript says of it. */
+  private subagentBase(agentId: string, agentType: string) {
+    return { isSidechain: true, agentId, agentType, sessionId: this.sessionId, cwd: this.cwd, version: CLAUDE_VERSION };
+  }
+
+  /** As Claude Code 2.1.x does from the subagent's start: its task opens its transcript, and beside that is which call started it. */
   subagentStarts(agentId: string, agentType: string, task: string, toolUseId: string): void {
     const path = this.subagentPath(agentId);
     mkdirSync(dirname(path), { recursive: true });
     writeFileSync(path.replace(/\.jsonl$/, '.meta.json'), `${JSON.stringify({ agentType, description: task, toolUseId })}\n`);
+    appendJsonl(path, { ...this.subagentBase(agentId, agentType), parentUuid: null, uuid: this.subagentTask(agentId), timestamp: now(), type: 'user', message: { role: 'user', content: task } });
   }
 
-  subagent(agentId: string, agentType: string, task: string, result: string): string {
+  /** The id of the line with a subagent's task. */
+  private subagentTask(agentId: string): string {
+    return `task-${agentId}`;
+  }
+
+  subagent(agentId: string, agentType: string, result: string): string {
     const path = this.subagentPath(agentId);
-    const base = { isSidechain: true, agentId, agentType, sessionId: this.sessionId, cwd: this.cwd, version: CLAUDE_VERSION };
-    const promptUuid = randomUUID();
-    appendJsonl(path, { ...base, parentUuid: null, uuid: promptUuid, timestamp: now(), type: 'user', message: { role: 'user', content: task } });
     appendJsonl(path, {
-      ...base,
-      parentUuid: promptUuid,
+      ...this.subagentBase(agentId, agentType),
+      parentUuid: this.subagentTask(agentId),
       uuid: randomUUID(),
       timestamp: now(),
       type: 'assistant',

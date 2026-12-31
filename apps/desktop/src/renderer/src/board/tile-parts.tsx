@@ -6,6 +6,7 @@ import { permissionPrompt, planPending, questionPrompt, type Agent, type Undeliv
 import { stepsWaitLine, toolSummary, WAITS_IN_NEEDS_YOU, waitsOnBoard } from '../../../shared/needs-you';
 import { Button, IconButton, usePendingAction, type IconButtonProps, type MenuEntry } from '../ui';
 import { cx } from '../ui/cx';
+import { AnswerGroup } from '../inbox/AnswerGroup';
 import { usePart } from './board-parts';
 import { MoreMenu } from './MoreMenu';
 import { askTitle, tileDialogOf } from './quick-ask';
@@ -187,17 +188,20 @@ export function TrustRow({ fitted, folder, onTrust }: { fitted: (element: HTMLEl
         )
       }
     >
-      <Button
-        size="xs"
-        variant="primary"
-        icon={<FolderCheck />}
-        className="nodrag"
-        data-testid="trust-folder"
-        disabled={pending}
-        onClick={() => void run(onTrust)}
-      >
-        Trust folder
-      </Button>
+      {/* It can take the place of the row for what wasn't delivered. */}
+      <AnswerGroup label="Trust folder">
+        <Button
+          size="xs"
+          variant="primary"
+          icon={<FolderCheck />}
+          className="nodrag"
+          data-testid="trust-folder"
+          disabled={pending}
+          onClick={() => void run(onTrust)}
+        >
+          Trust folder
+        </Button>
+      </AnswerGroup>
     </WaitRow>
   );
 }

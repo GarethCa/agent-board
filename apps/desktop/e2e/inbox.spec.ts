@@ -4,7 +4,7 @@ import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testin
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { latestAgent, listFinishedTurns, screen, sessionWindow, setClickOpens, spawnNew, tile, TURN_MS, withApp } from './agent-helpers.ts';
+import { latestAgent, listFinishedTurns, pressAgain, pressThen, screen, sessionWindow, setClickOpens, spawnNew, tile, TURN_MS, withApp } from './agent-helpers.ts';
 import { test } from './launch.ts';
 import { scratch, type Scratch } from './scratch.ts';
 
@@ -458,6 +458,21 @@ test("two subagents asking at once each get a row in the inbox, answered on thei
   });
 });
 
+test('three quick presses of Allow answer only the prompt pressed, not the one that moves up under the pointer', async () => {
+  await withInbox(scratch('subagent-permission'), async (window) => {
+    const agent = await spawnNew(window, 'Clean up');
+    const prompts = item(window, agent.sessionId).getByTestId('inbox-prompt');
+    await openInbox(window);
+    await expect(prompts).toHaveCount(2);
+    await prompts.first().getByRole('button', { name: 'Allow' }).click({ clickCount: 3, delay: 40 });
+    // Long enough for another press's answer to have been taken.
+    await window.waitForTimeout(1_000);
+    await expect(prompts).toHaveCount(1);
+    await prompts.getByRole('button', { name: 'Allow' }).click();
+    await expect(prompts).toHaveCount(0);
+  });
+});
+
 const git = (cwd: string, ...args: string[]) => execFileSync('git', ['-C', cwd, ...args], { encoding: 'utf8' }).trim();
 
 /** The moment Undo has, shortened from 10 s for these tests. */
@@ -531,6 +546,60 @@ test('changes ready to accept: Accept changes waits a moment, Undo then merges n
     await expect.poll(merges, { timeout: TURN_MS }).toEqual([`pr merge 35 --repo acme/app --squash --match-head-commit ${head}`]);
     await expect(ready).toHaveCount(0, { timeout: TURN_MS });
   });
+});
+
+test('Accept changes takes no press of a run that began on something else, and a double press on it is not undone', async () => {
+  await withChanges(async (window, agent, _head, merges) => {
+    const ready = item(window, agent.sessionId);
+    const accept = ready.getByRole('button', { name: `Accept ${agent.name}'s changes` });
+    await pressThen(window, ready.getByTestId('inbox-accept-line'), accept);
+    await expect(ready.getByTestId('inbox-accept-wait')).toHaveCount(0);
+    expect(merges()).toEqual([]);
+    // The second press of a double on it lands on Undo, in its place, and undoes nothing.
+    await accept.click();
+    const undo = (await ready.getByRole('button', { name: `Undo accepting ${agent.name}'s changes` }).boundingBox())!;
+    await window.mouse.move(undo.x + undo.width / 2, undo.y + undo.height / 2);
+    await pressAgain(window);
+    await expect.poll(merges, { timeout: TURN_MS }).toHaveLength(1);
+  });
+});
+
+test('Continue on credits takes no press of a run that began on something else, and the next one it does', async () => {
+  await withInbox(
+    scratch('rate-limit'),
+    async (window) => {
+      const agent = await spawnNew(window, 'Fix the tests');
+      const state = async () => (await latestAgent(window, agent)).state;
+      await expect.poll(state, { timeout: TURN_MS }).toBe('rate-limited');
+      await openInbox(window);
+      const limited = item(window, agent.sessionId);
+      const credits = limited.getByRole('button', { name: 'Continue on credits' });
+      await pressThen(window, limited.getByTestId('inbox-problem-line'), credits);
+      expect(await state()).toBe('rate-limited');
+      await credits.click();
+      await expect.poll(state, { timeout: TURN_MS }).not.toBe('rate-limited');
+    },
+    { FAKE_HARNESS_RATE_LIMIT_SCREEN: 'menu-credits-first' },
+  );
+});
+
+test("Trust folder takes no press of a run that began on something else, and the next one it does", async () => {
+  await withInbox(
+    scratch('waiting'),
+    async (window) => {
+      const agent = await spawnNew(window, 'Pick a database');
+      const folder = async () => (await latestAgent(window, agent)).trustFolder;
+      await expect.poll(folder, { timeout: TURN_MS }).not.toBeNull();
+      await openInbox(window);
+      const row = item(window, agent.sessionId);
+      const trust = row.getByRole('button', { name: `Trust ${agent.name}'s folder` });
+      await pressThen(window, row.getByTestId('inbox-flag'), trust);
+      expect(await folder()).not.toBeNull();
+      await trust.click();
+      await expect.poll(folder, { timeout: TURN_MS }).toBeNull();
+    },
+    { FAKE_HARNESS_TRUST_SCREEN: '1' },
+  );
 });
 
 test('an accept is dropped, merging nothing, when the agent is sent more work before its moment comes', async () => {

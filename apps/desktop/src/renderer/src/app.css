@@ -4132,9 +4132,320 @@ kbd {
   }
 }
 
+/* Softer body and Little lamp change in two parts (`TileCharacter`): a squash in the old look, eyes shut and prop put
+   away, then a spring up in the new one and one small act, which ends on the still drawing. Nothing loops. The parts are
+   named in soft-lamp-figures.tsx. */
+.tile-character:is([data-squash], [data-settle]) .character {
+  transform-origin: 50% 91.75%;
+}
+
+.figure-eyes {
+  transform-box: fill-box;
+  transform-origin: center;
+}
+
+.figure-prop {
+  transform-origin: 6px 6px;
+}
+
+.tile-character[data-squash] .character {
+  animation: figure-squash var(--motion-squash) var(--ease-in) forwards;
+}
+
+.tile-character[data-squash] .figure-eyes {
+  animation: figure-blink var(--motion-squash) var(--ease-in) forwards;
+}
+
+.tile-character[data-squash] .figure-prop {
+  animation: figure-put-away var(--motion-squash) var(--ease-in) forwards;
+}
+
+.tile-character[data-settle] .character {
+  animation:
+    figure-spring var(--motion-spring) var(--ease-out),
+    none var(--motion-act) var(--ease-in-out) var(--motion-spring);
+}
+
+.tile-character[data-settle] .figure-eyes {
+  animation: figure-blink var(--motion-spring) var(--ease-out) reverse;
+}
+
+.tile-character[data-settle] .figure-prop {
+  animation:
+    figure-take-out var(--motion-spring) var(--ease-out),
+    none var(--motion-act) var(--ease-in-out) var(--motion-spring) backwards;
+}
+
+@keyframes figure-squash {
+  to {
+    transform: scale(1.07, 0.88);
+  }
+}
+
+@keyframes figure-spring {
+  from {
+    transform: scale(1.07, 0.88);
+  }
+
+  60% {
+    transform: scale(0.98, 1.04);
+  }
+}
+
+@keyframes figure-blink {
+  to {
+    scale: 1 0;
+  }
+}
+
+@keyframes figure-put-away {
+  to {
+    scale: 0;
+  }
+}
+
+@keyframes figure-take-out {
+  from {
+    scale: 0;
+  }
+
+  60% {
+    scale: 1.1;
+  }
+}
+
+/* The acts, a pose at a time. The whole figure's and its prop's take the second place above. */
+.tile-character[data-settle][data-pose='running'] .character {
+  animation-name: figure-spring, figure-bob;
+}
+
+.tile-character[data-settle][data-pose='done'] .character {
+  animation-name: figure-spring, figure-hop;
+}
+
+.tile-character[data-settle][data-pose='handing-off'] .character {
+  animation-name: figure-spring, figure-offer;
+}
+
+.tile-character[data-settle][data-pose='testing'] .figure-prop {
+  animation-name: figure-take-out, figure-tilt;
+}
+
+.tile-character[data-settle][data-pose='writing'] .figure-prop {
+  animation-name: figure-take-out, figure-scribble;
+}
+
+.tile-character[data-settle][data-pose='idle'] .figure-prop {
+  animation-name: figure-take-out, figure-sip;
+}
+
+/* Taken out turned half over, it turns back, so it ends as it is drawn. Another prop on these poses holds still. */
+.tile-character[data-settle]:is([data-pose='running'], [data-pose='starting'], [data-pose='rate-limited']) .figure-prop:is([data-holds='gear'], [data-holds='boot'], [data-holds='hourglass']) {
+  animation-name: figure-take-out, figure-turn;
+}
+
+.tile-character[data-settle][data-pose='on-command'] .figure-prop[data-holds='stopwatch'] path:last-child {
+  transform-origin: 6px 7px;
+  animation: figure-turn var(--motion-act) var(--ease-in-out) var(--motion-spring) backwards;
+}
+
+.tile-character[data-settle][data-pose='thinking'] .figure-prop[data-holds='dots'] circle {
+  animation: figure-light var(--motion-pop) var(--ease-out) var(--motion-spring) backwards;
+}
+
+.tile-character[data-settle][data-pose='thinking'] .figure-prop[data-holds='dots'] circle:nth-child(2) {
+  animation-delay: calc(var(--motion-spring) + var(--motion-pop));
+}
+
+.tile-character[data-settle][data-pose='thinking'] .figure-prop[data-holds='dots'] circle:nth-child(3) {
+  animation-delay: calc(var(--motion-spring) + var(--motion-pop) + var(--motion-pop));
+}
+
+.tile-character[data-settle][data-pose='thinking'] .figure-body {
+  transform-origin: 20px 36.7px;
+  animation: figure-sway var(--motion-act) var(--ease-in-out) var(--motion-spring);
+}
+
+.tile-character[data-settle][data-pose='failed'] .figure-body {
+  transform-origin: 20px 27.6px;
+  animation: figure-rock var(--motion-act) var(--ease-in-out) var(--motion-spring);
+}
+
+.tile-character[data-settle][data-pose='reading'] .figure-pupils {
+  animation: figure-read var(--motion-act) var(--ease-in-out) var(--motion-spring);
+}
+
+.tile-character[data-settle][data-pose='writing'] .figure-arm {
+  animation: figure-scribble-arm var(--motion-act) var(--ease-in-out) var(--motion-spring);
+}
+
+.tile-character[data-settle][data-pose='idle'] .figure-arm {
+  animation: figure-sip-arm var(--motion-act) var(--ease-in-out) var(--motion-spring);
+}
+
+@keyframes figure-bob {
+  0%,
+  50%,
+  100% {
+    translate: 0 0;
+  }
+
+  25% {
+    translate: 0 -2%;
+  }
+
+  75% {
+    translate: 0 -1%;
+  }
+}
+
+@keyframes figure-hop {
+  0%,
+  55%,
+  100% {
+    translate: 0 0;
+  }
+
+  28% {
+    translate: 0 -10%;
+  }
+
+  76% {
+    translate: 0 -4%;
+  }
+}
+
+@keyframes figure-offer {
+  35% {
+    rotate: 4deg;
+  }
+
+  70% {
+    rotate: 0deg;
+  }
+}
+
+@keyframes figure-turn {
+  from {
+    rotate: -180deg;
+  }
+}
+
+@keyframes figure-tilt {
+  15% {
+    rotate: 16deg;
+  }
+
+  40% {
+    rotate: -11deg;
+  }
+
+  65% {
+    rotate: 6deg;
+  }
+}
+
+@keyframes figure-light {
+  from {
+    opacity: 0.25;
+  }
+}
+
+@keyframes figure-sway {
+  25% {
+    rotate: 1.6deg;
+  }
+
+  70% {
+    rotate: -1.2deg;
+  }
+}
+
+@keyframes figure-rock {
+  12% {
+    rotate: 7deg;
+  }
+
+  34% {
+    rotate: -5deg;
+  }
+
+  56% {
+    rotate: 3deg;
+  }
+
+  78% {
+    rotate: -1.5deg;
+  }
+}
+
+/* Along the page from the right, where the pupils already are: any further that way and they would leave the eye. */
+@keyframes figure-read {
+  30% {
+    translate: -1.5px 0;
+  }
+
+  50% {
+    translate: 0 0;
+  }
+
+  80% {
+    translate: -1.2px 0;
+  }
+}
+
+@keyframes figure-scribble {
+  15%,
+  45%,
+  75% {
+    translate: 0 1px;
+  }
+
+  30%,
+  60% {
+    translate: 0 -0.7px;
+  }
+}
+
+@keyframes figure-scribble-arm {
+  15%,
+  45%,
+  75% {
+    rotate: 12deg;
+  }
+
+  30%,
+  60% {
+    rotate: -8deg;
+  }
+}
+
+@keyframes figure-sip {
+  35%,
+  50% {
+    translate: 0 -4px;
+  }
+
+  85% {
+    translate: 0 0;
+  }
+}
+
+@keyframes figure-sip-arm {
+  35%,
+  50% {
+    rotate: -57deg;
+  }
+
+  85% {
+    rotate: 0deg;
+  }
+}
+
 @media (prefers-reduced-motion: reduce) {
   .subagent,
   .tile-character[data-dip] .character,
+  .tile-character:is([data-squash], [data-settle]) :is(.character, .character *),
   .subagent[data-leaving] .character-doc {
     animation: none !important;
   }
@@ -4441,6 +4752,12 @@ kbd {
   text-align: center;
 }
 
+/* Six cards: two rows of three. */
+.ui-choices:has(> .character-choice) {
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  grid-auto-flow: row;
+}
+
 .character-choice .ui-choice-label {
   font-size: var(--font-size-xs);
 }
@@ -4449,6 +4766,11 @@ kbd {
   display: flex;
   gap: var(--space-0-5);
   align-items: flex-end;
+}
+
+/* These two hold a prop out past their box, so the second stands clear of the first's. */
+.character-choice-pair:has([data-style='soft'], [data-style='lamp']) {
+  gap: var(--space-1-5);
 }
 
 .character-choice-off {
@@ -5538,6 +5860,11 @@ kbd {
   display: flex;
   flex-direction: column;
   gap: var(--space-1-5);
+}
+
+/* A guard (`AnswerGroup`) round a button among others. */
+.answer-in-place {
+  display: contents;
 }
 
 .inbox-item-actions {
@@ -12993,7 +13320,8 @@ kbd {
   font-weight: var(--weight-bold);
 }
 
-/* The pencil takes no room until its container is hovered or holds the focus, so names truncate as they always did. */
+/* The pencil shows only while its container is hovered or holds the focus. A pane's takes room only then; a tile's and a
+   window's never takes any, so nothing beside it moves. */
 .hybrid-tile-head {
   --rename-gap: var(--space-1-75);
 }
@@ -13021,21 +13349,44 @@ kbd {
   transition: opacity var(--motion-fast) var(--ease-out);
 }
 
-:is(.hybrid-tile, .session-window-head, .shell-pane-head):is(:hover, :focus-within) .ui-icon-button.rename-button,
+:is(.hybrid-tile, .shell-pane-head):is(:hover, :focus-within) .ui-icon-button.rename-button,
+.session-window-head:is(:hover, :focus-visible, :has(:focus-visible)) .ui-icon-button.rename-button,
 .ui-icon-button.rename-button:focus-visible,
 .component-gallery .ui-icon-button.rename-button {
   border-width: 1px;
-  width: var(--control-xs);
-  margin-inline-start: 0;
   opacity: 1;
   pointer-events: auto;
 }
 
-/* A tile's pencil keeps its room all the time, laid over the end of the name's own, so showing it moves nothing. */
-.hybrid-tile .ui-icon-button.rename-button,
-.hybrid-tile:is(:hover, :focus-within) .ui-icon-button.rename-button {
+.shell-pane-head:is(:hover, :focus-within) .ui-icon-button.rename-button,
+.component-gallery .ui-icon-button.rename-button {
+  width: var(--control-xs);
+  margin-inline-start: 0;
+}
+
+/* Laid over the end of the name's own box, hidden or shown. */
+:is(.hybrid-tile, .session-window-head) .ui-icon-button.rename-button {
   width: var(--control-xs);
   margin-inline-start: calc(-1 * (var(--rename-gap) + var(--control-xs)));
+}
+
+/* The name's fade (below) lifts the name over what follows it, so the pencil is lifted too: on top to see and to press. */
+.session-window-head .ui-icon-button.rename-button {
+  position: relative;
+}
+
+/* A window's name fades out under its pencil while that shows, so no letter shows through. The name itself fades, rather
+   than the header's colour covering it, so it is right on every theme. The 2px is what a pop-up's narrower gap leaves
+   after the pencil. */
+.session-window-head:is(:hover, :focus-visible, :has(:focus-visible)) .session-window-name:has(+ .rename-button) {
+  mask-image: linear-gradient(to left, transparent calc(var(--control-xs) + var(--space-0-5)), var(--text) calc(var(--control-xs) + var(--space-4)));
+}
+
+/* A narrow header draws no pencil, so its name stays whole. */
+@container (max-width: 800px) {
+  .agent-popup-head.session-window-head:is(:hover, :focus-visible, :has(:focus-visible)) .session-window-name:has(+ .rename-button) {
+    mask-image: none;
+  }
 }
 
 .shell-pane[data-headed] {
@@ -18909,7 +19260,7 @@ button.steps-link-open:focus-visible {
   white-space: nowrap;
 }
 
-.quick-ask-foot > .quick-ask-go {
+.quick-ask-foot .quick-ask-go {
   margin-left: auto;
 }
 
@@ -20407,7 +20758,7 @@ button.crew-card-row-body:focus-visible {
   white-space: nowrap;
 }
 
-.steps-stepper-foot > .steps-stepper-send {
+.steps-stepper-foot .steps-stepper-send {
   margin-left: auto;
 }
 

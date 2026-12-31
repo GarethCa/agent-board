@@ -7,6 +7,7 @@ import { useEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEv
 import { Check, ChevronLeft, ListTodo, MessageCircleQuestion, Send, SkipForward, SquareTerminal } from 'lucide-react';
 import { MAX_REPLY_LENGTH, MAX_STEP_ANSWER } from '@agent-board/daemon/protocol';
 import { Button, Kbd, type MenuEntry } from '../ui';
+import { AnswerGroup } from '../inbox/AnswerGroup';
 import { sendWords } from './items/steps-view';
 import { MoreMenu } from './MoreMenu';
 import { answerText, chipWords, nextAfter, type QuickAskAnswer, type QuickAskData } from './quick-ask';
@@ -128,25 +129,24 @@ export function QuickAsk({
   // Claude's dialog takes every answer or none: there are no gaps to skip.
   const canSend = !busy && (!dialog || allAnswered);
   const send = useRef<HTMLButtonElement>(null);
-  const ticks = useRef<((option: number) => void) | null>(null);
 
   const onKeyDown = (event: KeyboardEvent<HTMLDivElement>) => {
     // What a control did with the key is its own: a menu that opened, a field's ↵.
-    if (event.defaultPrevented || busy) return;
+    // A key held from one question never answers the next.
+    if (event.defaultPrevented || busy || (event.repeat && !event.key.startsWith('Arrow'))) return;
     const target = event.target as HTMLElement;
     const onBox = target === box.current;
     if (question !== undefined && /^[1-9]$/.test(event.key) && target.tagName !== 'TEXTAREA') {
       const option = Number(event.key) - 1;
       if (option < question.options.length) {
         event.preventDefault();
-        // A question that takes several: its key ticks the option, and Next moves on.
-        if (question.multiSelect === true) ticks.current?.(option);
-        else give({ option });
+        // Pressed, so its guard hears it: a key tapped twice never answers the next question.
+        box.current?.querySelectorAll<HTMLButtonElement>('.quick-ask-option')[option]?.click();
       }
-    } else if (event.key === 'Enter' && question === undefined && (onBox || target === send.current)) {
-      // Only on the ask itself or Send: ↵ on ⋯ or on an answer is that control's.
+    } else if (event.key === 'Enter' && question === undefined && onBox) {
+      // Only on the ask itself: ↵ on Send, on ⋯ or on an answer is that control's.
       event.preventDefault();
-      if (canSend) actions.send();
+      send.current?.click();
     } else if (onBox && event.key === 'ArrowLeft' && at > 0) {
       onAt(at - 1);
     } else if (onBox && event.key === 'ArrowRight' && at < count && (ask.answers[at] !== null || at === count - 1)) {
@@ -155,7 +155,8 @@ export function QuickAsk({
   };
 
   return (
-    <div ref={box} className="quick-ask" data-testid="quick-ask" data-keys-own tabIndex={-1} onKeyDown={onKeyDown}>
+    // Two quick presses in it are not a double-click on the tile it opened from, which opens the agent's window.
+    <div ref={box} className="quick-ask" data-testid="quick-ask" data-keys-own tabIndex={-1} onKeyDown={onKeyDown} onDoubleClick={(event) => event.stopPropagation()}>
       <div className="quick-ask-head">
         <span className="quick-ask-from" title={`${name} asks`}>
           <b>{name}</b>
@@ -175,7 +176,6 @@ export function QuickAsk({
           focus={!still}
           onBack={at > 0 ? () => onAt(at - 1) : undefined}
           give={give}
-          ticks={ticks}
           where={dialog ? <WhereLine toTerminal={actions.toTerminal} /> : null}
         />
       ) : (
@@ -189,9 +189,12 @@ export function QuickAsk({
           </div>
           <div className="quick-ask-foot">
             <span className="quick-ask-hint">{allAnswered ? 'Click to change' : dialog ? 'Answer each to send' : 'Gaps are skipped'}</span>
-            <Button ref={send} size="sm" className="quick-ask-go" icon={<Send />} disabled={!canSend} onClick={actions.send} data-testid="quick-ask-send">
-              {dialog ? 'Send to its dialog' : sendWords(answered)} <Kbd>↵</Kbd>
-            </Button>
+            {/* It takes the place of the last question's Next, and of its ↵. */}
+            <AnswerGroup label="Send">
+              <Button ref={send} size="sm" className="quick-ask-go" icon={<Send />} disabled={!canSend} onClick={actions.send} data-testid="quick-ask-send">
+                {dialog ? 'Send to its dialog' : sendWords(answered)} <Kbd>↵</Kbd>
+              </Button>
+            </AnswerGroup>
           </div>
           {dialog && <div className="quick-ask-where">{takesAllWords(count)}</div>}
         </>
@@ -211,7 +214,7 @@ function menuEntries(actions: QuickAskActions, count: number): MenuEntry[] {
 
 /**
  * One question of the ask, open: its options with their keys, and its words field, which keeps a draft by question. A
- * question that takes several answers has tick boxes and Next; its keys tick through `ticks`.
+ * question that takes several answers has tick boxes and Next.
  */
 function Question({
   ask,
@@ -221,7 +224,6 @@ function Question({
   focus,
   onBack,
   give,
-  ticks,
   where,
 }: {
   ask: QuickAskData;
@@ -231,7 +233,6 @@ function Question({
   focus: boolean;
   onBack: (() => void) | undefined;
   give(answer: QuickAskAnswer): void;
-  ticks: { current: ((option: number) => void) | null };
   where: ReactNode;
 }) {
   const question = ask.questions[at]!;
@@ -241,12 +242,6 @@ function Question({
   const [words, setWords] = useState(() => drafts?.get(at) ?? (answer !== null && 'text' in answer ? answer.text : ''));
   const [ticked, setTicked] = useState<number[]>(() => (answer !== null && 'options' in answer ? answer.options : []));
   const tick = (option: number) => setTicked((now) => (now.includes(option) ? now.filter((each) => each !== option) : [...now, option].sort((a, b) => a - b)));
-  useEffect(() => {
-    ticks.current = several ? tick : null;
-    return () => {
-      ticks.current = null;
-    };
-  });
   const field = useRef<HTMLTextAreaElement>(null);
   // A question in words takes the keys in its field as it opens, unless the user is typing elsewhere.
   useEffect(() => {
@@ -273,7 +268,7 @@ function Question({
         </span>
       </div>
       {question.options.length > 0 && (
-        <div className="quick-ask-options" role="group" aria-label="Its answers">
+        <AnswerGroup className="quick-ask-options" label="Its answers">
           {question.options.map((option, index) => (
             <button
               key={index}
@@ -297,7 +292,7 @@ function Question({
               </span>
             </button>
           ))}
-        </div>
+        </AnswerGroup>
       )}
       {question.freeText && (
         <textarea

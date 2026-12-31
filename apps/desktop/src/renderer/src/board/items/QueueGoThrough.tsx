@@ -1,13 +1,13 @@
 // The user's queue going through its things one at a time, in its own tile: agents' requests from Needs you first, then
 // its items in order. Nothing is drawn over the board, so the rest of it stays usable. While the tile is selected,
 // ↵ opens, → goes on, S puts an item last and D takes it off; ← Back returns to the list.
-import { useEffect, useRef, type ReactNode, type RefObject } from 'react';
+import { useEffect, useLayoutEffect, useRef, useState, type ReactNode, type RefObject } from 'react';
 import { jobParts } from '@agent-board/daemon/queue-lines';
 import type { QueueJob } from '@agent-board/daemon/protocol';
 import { Button, Kbd } from '../../ui';
 import { whenText, whoText } from './list-card-text';
-import { goThroughKey, nextPlace, placeAfterDone, placeIn, type GoThroughAct, type GoThroughPlace } from './go-through';
-import { itemKind, needsLine, type LookItem } from './to-look-at';
+import { goThroughGuard, goThroughKey, nextPlace, placeAfterDone, placeIn, type GoThroughAct, type GoThroughPlace } from './go-through';
+import { itemKind, lookKey, needsLine, type LookItem } from './to-look-at';
 
 export interface GoThroughActions {
   onOpen(): void;
@@ -80,7 +80,13 @@ export function GoThroughView(props: GoThroughViewProps) {
       <div className="queue-going-body nowheel">
         <GoThroughBody item={item} now={now} />
       </div>
-      <div className="queue-going-foot">
+      <div
+        className="queue-going-foot"
+        onKeyDownCapture={(event) => {
+          // Held down on a button, ↵ would press it again for each thing that comes up.
+          if (event.key === 'Enter' && event.repeat) event.preventDefault();
+        }}
+      >
         {job !== undefined && (
           <div className="queue-going-row">
             <Button size="sm" className="nodrag" title="Move it to the end of the queue, for later" onClick={onSkip}>
@@ -129,6 +135,9 @@ export function QueueGoThrough({ items, selected, place, onPlace: setPlace, star
   const index = Math.max(placeIn(items, place), 0);
   const item = items[index]!;
   const root = useRef<HTMLDivElement>(null);
+  const [guard] = useState(() => goThroughGuard());
+  const shownKey = lookKey(item);
+  useLayoutEffect(() => guard.show(shownKey), [guard, shownKey]);
   const acts: Record<GoThroughAct, () => void> = {
     open: () => {
       if (item.kind === 'needs') openAgent(item);
@@ -136,12 +145,12 @@ export function QueueGoThrough({ items, selected, place, onPlace: setPlace, star
     },
     next: () => setPlace(nextPlace(items, index)),
     skip: () => {
-      if (item.kind !== 'job') return;
+      if (item.kind !== 'job' || !guard.takes('skip')) return;
       setPlace(nextPlace(items, index));
       change(item.job, 'skip');
     },
     done: () => {
-      if (item.kind !== 'job') return;
+      if (item.kind !== 'job' || !guard.takes('done')) return;
       setPlace(placeAfterDone(items, index));
       change(item.job, 'done');
     },
@@ -179,7 +188,8 @@ function useGoThroughKeys(selected: boolean, root: RefObject<HTMLDivElement | nu
       // Caught before the board's: React Flow would move the selected tile on →.
       event.preventDefault();
       event.stopPropagation();
-      latest.current[act]();
+      // Held down, S and D would put off or take off things not yet read.
+      if (!event.repeat || act === 'next') latest.current[act]();
     };
     window.addEventListener('keydown', keys, true);
     return () => window.removeEventListener('keydown', keys, true);

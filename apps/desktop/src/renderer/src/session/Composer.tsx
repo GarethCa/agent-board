@@ -33,6 +33,8 @@ interface ComposerProps {
   compact?: boolean;
   /** Shows the agent's terminal in place of this box's chat, for the commands that only it shows. Undefined where there is none to show. */
   onShowTerminal: (() => void) | undefined;
+  /** Shows the agent's terminal some other way, where `onShowTerminal` has none: for what a subagent asks that only it can answer. */
+  onAnswerInTerminal?(): void;
   /** It is its agent's chat's own box: what it holds is kept for the next one drawn, as the chat changes side. */
   keeps?: boolean;
 }
@@ -45,11 +47,11 @@ interface ComposerProps {
  * read it, any other file stays where it is, and their paths follow the words, pasted as a terminal pastes a dropped
  * file. A / that starts the words lists the agent's skills and commands (`use-skill-list.ts`), as the + does.
  */
-export function Composer({ agent, placeholder, focusRequest, chatTheme, look, compact, onShowTerminal, keeps = false }: ComposerProps) {
+export function Composer({ agent, placeholder, focusRequest, chatTheme, look, compact, onShowTerminal, onAnswerInTerminal = onShowTerminal, keeps = false }: ComposerProps) {
   const [own] = useState(() => createMessageBox());
   const box = keeps ? messageBoxOf(agent.sessionId) : own;
-  const { text, waking, wakeError } = useSyncExternalStore(box.subscribe, box.get, box.get);
-  const setText = (words: string) => box.set({ text: words });
+  const { text, waking, wakeError, refused, notTyped } = useSyncExternalStore(box.subscribe, box.get, box.get);
+  const setText = (words: string) => box.set({ text: words, notTyped: undefined, ...(words === '' && { refused: undefined }) });
   const store = box.attachments;
   const attachments = useSyncExternalStore(store.subscribe, store.get, store.get);
   /** Files are being dragged over the box. */
@@ -64,7 +66,7 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme, look, co
   const wakes = blocked?.action === 'restart';
   const closed = blocked !== undefined && !wakes;
   const inTerminal = commandInTerminal(agent, attachments.length > 0, onShowTerminal);
-  const skills = useSkillList({ of: agent.sessionId, harness: agent.harness, sends: true, offered: !closed, text, setText, field, inTerminal });
+  const skills = useSkillList({ of: agent.sessionId, harness: agent.harness, sends: true, offered: !closed, text, setText, field, inTerminal, notTyped: (command, why) => box.set({ refused: command, notTyped: why }) });
   const { view, led } = skills;
   // Each new request (⌘⇧M in the master's panel) puts the caret in the field.
   useEffect(() => {
@@ -75,11 +77,17 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme, look, co
     const end = field.current?.value.length ?? 0;
     if (end > 0) field.current?.setSelectionRange(end, end);
   }, []);
+  useEffect(() => {
+    if (box.get().notTyped !== undefined) box.set({ notTyped: undefined });
+  }, [box]);
+  /** The box holds just a command its terminal refused: sent as a message, it would be entered there, not left to the user. */
+  const again = refused !== undefined && text.trim() === refused;
   /** Why the message can't go now, for the greyed Send to say. */
-  const waits = waking ? 'Waking the agent…' : (attachmentsWait(attachments) ?? (view?.typed === '' ? 'Pick one, or type its name' : text.trim() === '' && attachments.length === 0 ? 'Write a message first' : undefined));
+  const waits = waking ? 'Waking the agent…' : again && inTerminal === undefined ? `${refused} can't be typed in its terminal now` : (attachmentsWait(attachments) ?? (view?.typed === '' ? 'Pick one, or type its name' : text.trim() === '' && attachments.length === 0 ? 'Write a message first' : undefined));
   /** Sends what the box holds now, waking an ended agent first; anything typed or attached since stays. */
   const send = async () => {
     if (closed || waits !== undefined) return;
+    if (again) return skills.go(refused);
     const { sessionId } = agent;
     const midTurn = !wakes && agentAtWork(agent);
     box.set({ waking: wakes, wakeError: undefined });
@@ -99,7 +107,8 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme, look, co
     const action = composerKey(event.nativeEvent);
     if (action === undefined) return;
     event.preventDefault();
-    if (action === 'send') return void send();
+    // Return held from a button that gave the keyboard back here, as a subagent's box does, sends nothing.
+    if (action === 'send') return event.repeat ? undefined : void send();
     const area = event.currentTarget;
     area.setRangeText('\n', area.selectionStart, area.selectionEnd, 'end');
     setText(area.value);
@@ -138,7 +147,7 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme, look, co
     store.retry(id);
     field.current?.focus();
   };
-  const robots = <SubagentRow key={agent.sessionId} agent={agent} text={text} skillsOpen={view !== undefined} />;
+  const robots = <SubagentRow key={agent.sessionId} agent={agent} text={text} skillsOpen={view !== undefined} chatTheme={chatTheme} onTile={compact === true} onShowTerminal={onAnswerInTerminal} />;
   return (
     <form
       className="composer"
@@ -238,6 +247,7 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme, look, co
       {compact && robots}
       {!closed && <SkillListSays view={view} />}
       {view !== undefined && <SkillList view={view} field={edge} box={field} compact={compact} />}
+      {notTyped !== undefined && <ErrorText className="composer-error">{notTyped}</ErrorText>}
       {wakes && wakeError && <ErrorText className="composer-error">{wakeError}</ErrorText>}
     </form>
   );

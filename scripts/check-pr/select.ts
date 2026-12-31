@@ -54,6 +54,7 @@ export const SCANNERS: ReadonlyArray<{ tests: readonly string[]; globs: readonly
       'apps/desktop/src/renderer/src/board/zone-tab-presses.test.ts',
       'apps/desktop/src/renderer/src/board/zone-tab-tools.test.ts',
       'apps/desktop/src/renderer/src/board/items/shape-label.test.ts',
+      'apps/desktop/src/renderer/src/session/header-pencil-room.test.ts',
       'apps/desktop/src/renderer/src/session/tab-row-look.test.ts',
       'apps/desktop/src/renderer/src/session/terminal-layers.test.ts',
     ],

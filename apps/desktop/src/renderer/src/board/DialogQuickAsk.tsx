@@ -103,7 +103,7 @@ export function TileDialogAsk({ sessionId, name, prompt, onOpen }: { sessionId: 
     <AskPopover name={name} askId={prompt.id} ask={ask} open={open} onOpen={setOpen} error={error}>
       {(place) =>
         dialogStatus(prompt) === 'open' ? (
-          <QuickAsk name={name} ask={ask} {...place} actions={actions} busy={busy} dialog />
+          <QuickAsk key={prompt.id} name={name} ask={ask} {...place} actions={actions} busy={busy} dialog />
         ) : (
           <DialogNote prompt={prompt} onOpen={toTerminal} />
         )

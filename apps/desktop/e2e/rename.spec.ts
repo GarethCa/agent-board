@@ -128,8 +128,22 @@ test('renames from the session window header, the menus and a popped-out window,
     await field(window).press('Enter');
     await expect(head).toHaveText('From window');
     await expect(name).toHaveText('From window');
+    // The pencil shows as the pointer arrives, and what stands after it stays where it was.
+    const pencil = sessionWindow(window).getByRole('button', { name: 'Rename', exact: true });
+    /** How far after the name's start the part after the pencil starts: the state's own words may change meanwhile. */
+    const afterPencil = () =>
+      head.evaluate((element) => {
+        const next = element.nextElementSibling!.nextElementSibling!.firstElementChild!;
+        return next.getBoundingClientRect().left - element.getBoundingClientRect().left;
+      });
+    const middle = (await sessionWindow(window).boundingBox())!;
+    await window.mouse.move(middle.x + middle.width / 2, middle.y + middle.height / 2);
+    await expect(pencil).toHaveCSS('opacity', '0');
+    const atRest = await afterPencil();
     await sessionWindow(window).locator('.session-window-head').hover();
-    await sessionWindow(window).getByRole('button', { name: 'Rename', exact: true }).click();
+    await expect(pencil).toHaveCSS('opacity', '1');
+    expect(await afterPencil()).toBe(atRest);
+    await pencil.click();
     await field(window).fill('By pencil');
     await field(window).press('Enter');
     await expect(head).toHaveText('By pencil');

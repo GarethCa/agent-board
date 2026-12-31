@@ -264,6 +264,9 @@ export function submittedText(input: string): string {
   return input.replace(/\x1b\[20[01]~/g, '');
 }
 
+/** `input` (`answerInput`) as a bracketed paste, which it may be already. */
+export const pasted = (input: string): string => (input.startsWith(PASTE_START) ? input : `${PASTE_START}${input}${PASTE_END}`);
+
 /** Text as one line at a prompt: a line break would submit what came before it on its own. */
 export function promptLine(text: string): string {
   return text.replace(/\s*[\r\n]+\s*/g, ' ').trim();

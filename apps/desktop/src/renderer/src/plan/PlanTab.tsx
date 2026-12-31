@@ -19,6 +19,7 @@ import { approveLabel, planStamp, shownPlan, versionAuthor } from './plan-view';
 import { useUnsavedEdit } from './unsaved-edits';
 import { useCopyText } from '../board/use-copy-text';
 import { AnswerKey } from '../inbox/answer-key';
+import { AnswerGroup } from '../inbox/AnswerGroup';
 
 const openLink = (url: string) => void window.agentBoard.trackers.openLink(url).catch(() => {});
 
@@ -320,7 +321,8 @@ export function PlanDecisionBar({ agent, plan, compact = false }: PlanDecisionBa
         value={comments}
         onChange={(event) => setComments(event.target.value)}
       />
-      <div className="plan-decision-actions">
+      {/* Afresh for each version: one takes the last one's place, under the pointer. */}
+      <AnswerGroup key={plan.id} className="plan-decision-actions">
         <Button size="sm" variant="danger" disabled={stopped} tooltip={held} aria-label={`Reject ${named}`} data-answer="3" onClick={() => decide('rejected')}>
           Reject
           <AnswerKey n={3} />
@@ -340,7 +342,7 @@ export function PlanDecisionBar({ agent, plan, compact = false }: PlanDecisionBa
           {approveLabel(plan)}
           <AnswerKey n={1} />
         </Button>
-      </div>
+      </AnswerGroup>
       {held !== undefined && (
         <p className="review-meta plan-decision-note" data-testid="plan-held" role="status">
           You have an unsaved edit of this plan in its Plan tab: save or cancel it there to decide.

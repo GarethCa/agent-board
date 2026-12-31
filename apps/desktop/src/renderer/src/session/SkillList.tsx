@@ -4,6 +4,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef, useState, type RefObject 
 import { Folder, Package, Puzzle, SquareSlash, SquareTerminal, User, type LucideIcon } from 'lucide-react';
 import { AnchoredPopover, Button, Spinner, type Measured } from '../ui';
 import { cx } from '../ui/cx';
+import { pressedIn } from './pressed-in';
 import { ownStart, RUNNERS, SIGNS, sourceWords, type SkillEntry, type SkillRow, type SkillSource } from './skill-list';
 import type { SkillListView } from './use-skill-list';
 
@@ -73,7 +74,7 @@ export function SkillList({ view, field, box, compact = false, inTask = false }:
       onOpenAutoFocus={stay}
       onCloseAutoFocus={stay}
       onPointerDownOutside={(event) => {
-        if (field.current?.contains(event.target as Node | null) || pressedIn(event, field.current)) event.preventDefault();
+        if (pressedIn(event, field.current)) event.preventDefault();
       }}
       onEscapeKeyDown={(event) => {
         // The box hears Esc itself, and leaves an input method its own.
@@ -84,12 +85,6 @@ export function SkillList({ view, field, box, compact = false, inTask = false }:
       <SkillListCard view={view} />
     </AnchoredPopover>
   );
-}
-
-/** Whether a press outside the list, as Radix tells of one, was inside `element`. */
-function pressedIn(event: Event, element: HTMLElement | null): boolean {
-  const pressed = (event as CustomEvent<{ originalEvent?: Event } | null>).detail?.originalEvent?.target;
-  return pressed instanceof Node && element !== null && element.contains(pressed);
 }
 
 /** What the list says in place of rows, for a screen reader; '' while it has some, or is shut. */

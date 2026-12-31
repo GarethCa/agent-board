@@ -5,7 +5,7 @@ import { selectionOf } from './selection.ts';
 import { COMPUTER_USE_SKILL, PLAN_TOOL, type FakeSession } from './session.ts';
 
 /** The scripted runs every fake harness can replay. Pick one with FAKE_HARNESS_SCENARIO. */
-export const SCENARIOS = ['output', 'waiting', 'permission', 'two-permissions', 'long-permission', 'edit-permission', 'patch-permission', 'patch-beside-subagent', 'subagent', 'subagent-permission', 'subagent-ask', 'subagents-working', 'review', 'board', 'ask-plan', 'orchestrate', 'crash', 'rate-limit', 'markdown', 'emoji-link', 'ask-selection', 'ask-questions', 'plan-mode', 'computer-use', 'background', 'workflow', 'busy', 'demo-plan', 'demo-implement', 'demo-review', 'demo-codex', 'demo-migration', 'demo-ask', 'demo-work'] as const;
+export const SCENARIOS = ['output', 'waiting', 'permission', 'two-permissions', 'long-permission', 'edit-permission', 'patch-permission', 'patch-beside-subagent', 'subagent', 'subagent-permission', 'subagent-ask', 'subagents-asking', 'subagents-working', 'review', 'board', 'ask-plan', 'orchestrate', 'crash', 'rate-limit', 'markdown', 'emoji-link', 'ask-selection', 'ask-questions', 'plan-mode', 'computer-use', 'background', 'workflow', 'busy', 'demo-plan', 'demo-implement', 'demo-review', 'demo-codex', 'demo-migration', 'demo-ask', 'demo-work'] as const;
 export type FakeScenario = (typeof SCENARIOS)[number];
 
 export function isScenario(name: string): name is FakeScenario {
@@ -387,6 +387,24 @@ const scripts: Record<FakeScenario, Script> = {
       }),
     ]);
     await session.say('Both workers are done.');
+    await session.stop();
+  },
+
+  /**
+   * Sends 14 subagents at once, each asking to remove a part of its own, and the first to remove two at once: 15
+   * requests in flight together, more subagents than the message box has room for.
+   */
+  async 'subagents-asking'(session, prompt) {
+    await session.submit(prompt);
+    await session.say("I'll send a worker for each part.");
+    const work = (part: number) =>
+      session.spawnSubagent('general-purpose', `Remove part ${part}`, async (inside) => {
+        const remove = (command: string) => session.runTool(session.shellTool, { command }, { stdout: '', stderr: '', interrupted: false }, true, inside);
+        const ran = await Promise.all([remove(`rm -rf part-${part}`), ...(part === 1 ? [remove('rm -rf part-1-cache')] : [])]);
+        return ran.every(Boolean) ? `Removed part ${part}.` : `Left some of part ${part}.`;
+      });
+    await Promise.all(Array.from({ length: 14 }, (_, index) => work(index + 1)));
+    await session.say('All the workers are done.');
     await session.stop();
   },
 

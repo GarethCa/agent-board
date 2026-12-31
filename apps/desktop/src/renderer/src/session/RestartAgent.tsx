@@ -3,6 +3,7 @@ import type { Agent } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
 import { restartsInPlace, WAKE_ENDED_HINT, wakeBusyText } from '../board/paused';
 import { WakeButton } from '../board/WakeButton';
+import { AnswerGroup } from '../inbox/AnswerGroup';
 import { Button, ErrorText, usePendingAction } from '../ui';
 
 export { canRestart } from '../board/paused';
@@ -35,9 +36,12 @@ export function WakeBusyConfirm({ message, pending, onWake, onCancel, className 
   return (
     <span className={`restart-agent ${className ?? ''}`} role="alert" data-testid="restart-agent-busy">
       {wakeBusyText(message)} Wake it anyway?
-      <Button size="xs" variant="danger" disabled={pending} onClick={onWake}>
-        Wake anyway
-      </Button>
+      {/* It takes Wake's place, and ends what the shell runs. */}
+      <AnswerGroup label="Wake anyway">
+        <Button size="xs" variant="danger" disabled={pending} onClick={onWake}>
+          Wake anyway
+        </Button>
+      </AnswerGroup>
       <Button size="xs" variant="ghost" onClick={onCancel}>
         Cancel
       </Button>

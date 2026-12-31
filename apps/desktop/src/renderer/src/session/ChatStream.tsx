@@ -7,10 +7,10 @@ import { AgentMessage, HiddenAgents } from './AgentMessage';
 import { useSkillLength } from './agent-skills';
 import { PressMessage } from './PressMessage';
 import { Markdown } from './Markdown';
-import { chatItems, duration, msBetween, toolKind, toolLine, toolWhole, type ChatItem, type SubagentMessage, type ToolCall } from './chat';
+import { chatItems, duration, msBetween, toolKind, toolLine, toolWhole, type ChatItem, type SubagentMessage, type ToolCall, type Transcript } from './chat';
 import { workRuns, type WorkRun } from './chat-chips';
 import { CHAT_LOOKS } from './chat-looks';
-import { callName, callStatus, CallOutcome, ChatSettingContext, ToolBody, ToolIcon, useChatSetting, useOpen, type CallStatus, type StateTone } from './chat-parts';
+import { callName, callStatus, CallOutcome, ChatSettingContext, ToolBody, ToolIcon, useChatSetting, useOpen, type CallStatus, type ChatSetting, type StateTone } from './chat-parts';
 import { LongText } from './LongText';
 import { ShellBadge, ShellChips, useCallShell } from './ShellBadge';
 import { isShort, OWN_LINES } from './long-text';
@@ -330,23 +330,33 @@ function SubagentThread({ call, detailed }: { call: ToolCall; detailed: boolean 
   const setting = useChatSetting();
   const agentId = call.result?.agentId;
   const transcript = useTranscript(true, (since, generation) => window.agentBoard.agents.subagentTranscript(setting.sessionId, call.id, agentId, since, generation), { follow: call.result === undefined });
-  const items = useMemo(() => (transcript?.status === 'ok' ? chatItems(transcript.entries) : []), [transcript]);
-  const inner = useMemo(
-    () => ({ style: setting.style, harness: 'claude' as const, sessionId: setting.sessionId, onOpenLink: setting.onOpenLink, atWork: call.result === undefined, subagent: true }),
-    [setting.style, setting.sessionId, setting.onOpenLink, call.result],
-  );
   if (transcript === undefined) return null;
-  if (items.length === 0) {
-    return (
-      <>
-        {!detailed && <ToolBody call={call} />}
-        <p className="chat-turn-notice">Its own conversation isn't in a transcript the chat can read.</p>
-      </>
-    );
-  }
+  const none = (
+    <>
+      {!detailed && <ToolBody call={call} />}
+      <p className="chat-turn-notice">{UNREAD}</p>
+    </>
+  );
+  return <SubagentTalk transcript={transcript} style={setting.style} sessionId={setting.sessionId} onOpenLink={setting.onOpenLink} atWork={call.result === undefined} none={none} />;
+}
+
+/** What stands for a subagent's conversation that can't be read. */
+export const UNREAD = "Its own conversation isn't in a transcript the chat can read.";
+
+interface SubagentTalkProps extends Pick<ChatSetting, 'style' | 'sessionId' | 'onOpenLink' | 'atWork'> {
+  transcript: Transcript | undefined;
+  /** What shows while there is nothing in it. */
+  none: ReactNode;
+}
+
+/** A Claude subagent's own conversation, in its call in the chat or in its robot's open box. */
+export function SubagentTalk({ transcript, style, sessionId, onOpenLink, atWork, none }: SubagentTalkProps) {
+  const items = useMemo(() => (transcript?.status === 'ok' ? chatItems(transcript.entries) : []), [transcript]);
+  const inner = useMemo<ChatSetting>(() => ({ style, harness: 'claude', sessionId, onOpenLink, atWork, subagent: true }), [style, sessionId, onOpenLink, atWork]);
+  if (items.length === 0) return none;
   return (
-    <div className="chat-subagent" data-style={setting.style} aria-label="Subagent conversation" data-testid="chat-subagent">
-      {transcript.earlier && <p className="chat-turn-notice">Its earlier messages are in the terminal.</p>}
+    <div className="chat-subagent" data-style={style} aria-label="Subagent conversation" data-testid="chat-subagent">
+      {transcript?.earlier && <p className="chat-turn-notice">Its earlier messages are in the terminal.</p>}
       <ChatSettingContext.Provider value={inner}>
         <ChatStream items={items} />
       </ChatSettingContext.Provider>

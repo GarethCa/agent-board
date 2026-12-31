@@ -4,7 +4,7 @@ import { afterEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import { AGENT_FACES, AGENT_PROPS } from '@agent-board/daemon/character';
 import type { Agent, NeedsYouShows, Subagent } from '@agent-board/daemon/protocol';
 import { agentFixture } from '../../../../../../packages/daemon/test/agent-fixture';
-import { Character } from './Character';
+import { Character, Sender } from './Character';
 import { CHARACTER_POSES } from './character-figures';
 import { CharacterGallery, CharacterLooksGallery, CharacterStylesGallery } from './CharacterGallery';
 import { HybridTile } from './HybridTile';
@@ -13,6 +13,10 @@ import { QUIET_TILE } from './tile-shows';
 import { restoreViewSettings } from './view-settings';
 import { MAX_PERCHED } from './perch';
 import type { TileData } from './tile';
+
+const STYLES = ['bean', 'pebble', 'pixel', 'soft', 'lamp'] as const;
+/** The styles whose working colour is a robot's own, not the accent. */
+const ownWorkColour = (style: (typeof STYLES)[number]) => style === 'soft' || style === 'lamp';
 
 /** What the needs-you inbox lists, as the window's setting says: a tile reads it to know whether it needs the user. */
 const setting = vi.hoisted(() => ({ shows: 'explicit' as NeedsYouShows }));
@@ -45,7 +49,7 @@ describe('the character gallery', () => {
     expect(new Set(pick(gallery, 'data-pose').flat())).toEqual(new Set(CHARACTER_POSES.slice(0, 10)));
     const page = charactersIn(renderToStaticMarkup(createElement(CharacterStylesGallery)));
     expect(new Set(pick(page, 'data-pose').flat())).toEqual(new Set(CHARACTER_POSES));
-    expect(page).toHaveLength(CHARACTER_POSES.length * 6);
+    expect(page).toHaveLength(CHARACTER_POSES.length * STYLES.length * 2);
   });
 
   it('draws each pose with a bean body for Claude and a block body for Codex', () => {
@@ -59,7 +63,7 @@ describe('the character gallery', () => {
   });
 
   it('gives each pose its own drawing, but for the two that both need the user, in every style', () => {
-    for (const style of ['bean', 'pebble', 'pixel'] as const) {
+    for (const style of STYLES) {
       const drawings = CHARACTER_POSES.filter((pose) => pose !== 'needs-permission').map((pose) => charactersIn(renderToStaticMarkup(createElement(Character, { harness: 'claude', pose, style })))[0]!.drawing);
       expect(new Set(drawings).size, style).toBe(CHARACTER_POSES.length - 1);
     }
@@ -67,8 +71,8 @@ describe('the character gallery', () => {
 
   it('draws every face and prop an agent may give its pose, each its own drawing, in every style, on the page with the poses', () => {
     const page = charactersIn(renderToStaticMarkup(createElement(CharacterLooksGallery)));
-    expect(page).toHaveLength((AGENT_FACES.length + AGENT_PROPS.length) * 6);
-    for (const style of ['bean', 'pebble', 'pixel'] as const) {
+    expect(page).toHaveLength((AGENT_FACES.length + AGENT_PROPS.length) * STYLES.length * 2);
+    for (const style of STYLES) {
       const drawing = (look: { face?: (typeof AGENT_FACES)[number]; prop?: (typeof AGENT_PROPS)[number] }) =>
         charactersIn(renderToStaticMarkup(createElement(Character, { harness: 'claude', pose: 'reading', style, ...look })))[0]!.drawing;
       const plain = drawing({});
@@ -82,18 +86,19 @@ describe('the character gallery', () => {
   });
 
   it("draws a prop the agent gave in the working colour, while its pose's own keeps the board's colour for it", () => {
-    for (const style of ['bean', 'pebble', 'pixel'] as const) {
+    for (const style of STYLES) {
       const drawing = (prop?: 'docclock' | 'magnifier') =>
         charactersIn(renderToStaticMarkup(createElement(Character, { harness: 'claude', pose: 'waiting-on-review', style, ...(prop === undefined ? {} : { prop }) })))[0]!.drawing;
       expect(drawing(), style).toContain('var(--state-hibernated)');
       expect(drawing('docclock'), style).toBe(drawing());
-      expect(drawing('magnifier'), style).toContain('var(--accent)');
-      expect(drawing('magnifier'), style).not.toContain('var(--state-');
+      expect(drawing('magnifier'), style).toContain(ownWorkColour(style) ? 'var(--figure-work)' : 'var(--accent)');
+      // Little lamp's lamp keeps the colour of its pose.
+      if (style !== 'lamp') expect(drawing('magnifier'), style).not.toContain('var(--state-');
     }
   });
 
   it("paints every style's body with one class, so the design picks its colour and the harness never does", () => {
-    for (const style of ['bean', 'pebble', 'pixel'] as const) {
+    for (const style of STYLES) {
       for (const harness of ['claude', 'codex'] as const) {
         const { drawing } = charactersIn(renderToStaticMarkup(createElement(Character, { harness, pose: 'testing', style })))[0]!;
         expect(drawing, `${style} ${harness}`).toContain('class="character-body"');
@@ -103,19 +108,21 @@ describe('the character gallery', () => {
 
   it('keeps every drawing small, for a board of 40 tiles: each element is one more on every tile', () => {
     const elements = (drawing: string) => (drawing.match(/<(?!\/)/g) ?? []).length;
-    for (const style of ['bean', 'pebble', 'pixel'] as const) {
+    // Softer body has up to four more, to move its parts apart, and Little lamp's lamp is two more again.
+    const most = (style: string | undefined) => (style === 'lamp' ? 19 : style === 'soft' ? 17 : 13);
+    for (const style of STYLES) {
       for (const pose of CHARACTER_POSES) {
         const { drawing } = charactersIn(renderToStaticMarkup(createElement(Character, { harness: 'claude', pose, style })))[0]!;
-        expect(elements(drawing), `${style} ${pose}`).toBeLessThanOrEqual(13);
+        expect(elements(drawing), `${style} ${pose}`).toBeLessThanOrEqual(most(style));
       }
     }
     for (const { attributes, drawing } of charactersIn(renderToStaticMarkup(createElement(CharacterLooksGallery)))) {
-      expect(elements(drawing), `${attributes['data-style']} ${attributes['data-face'] ?? attributes['data-prop']}`).toBeLessThanOrEqual(13);
+      expect(elements(drawing), `${attributes['data-style']} ${attributes['data-face'] ?? attributes['data-prop']}`).toBeLessThanOrEqual(most(attributes['data-style']));
     }
   });
 
   it('tells the bodies apart by shape in every style, not colour', () => {
-    for (const style of ['bean', 'pebble', 'pixel'] as const) {
+    for (const style of STYLES) {
       const [bean, block] = (['claude', 'codex'] as const).map((harness) => charactersIn(renderToStaticMarkup(createElement(Character, { harness, pose: 'testing', style })))[0]!.drawing);
       expect(bean, style).not.toBe(block);
     }
@@ -125,10 +132,112 @@ describe('the character gallery', () => {
 /** Every paint in rendered markup: each `fill` and `stroke`, as an attribute or in a `style`. */
 const paints = (html: string) => [...html.matchAll(/(?:^|[\s;"])(?:fill|stroke)(?:="|:)([^";]+)/g)].map(([, paint]) => paint!.trim());
 
+describe('Softer body and Little lamp', () => {
+  const NEW_STYLES = ['soft', 'lamp'] as const;
+  type Look = Omit<Parameters<typeof Character>[0], 'harness'>;
+  const drawn = (look: Look, harness: 'claude' | 'codex' = 'claude') => charactersIn(renderToStaticMarkup(createElement(Character, { harness, ...look })))[0]!;
+
+  /** The shapes of a drawing's prop, the working colour aside: Classic's is its last group, the new styles' the one before the arms. */
+  const propIn = (drawing: string) => {
+    const found = /<g class="figure-prop"[^>]*>(.+)<\/g><\/g>(?:<g [^>]+>)*<path [^>]*stroke-width="2.2"/.exec(drawing) ?? /<g [^>]*scale\([\d.]+\)">(.+)<\/g>$/.exec(drawing);
+    return found?.[1]!.replaceAll('--figure-work', '--accent');
+  };
+
+  it('draw every pose, on both bodies, holding the prop Classic holds, whether its own or one its agent gave', () => {
+    for (const style of NEW_STYLES) {
+      for (const harness of ['claude', 'codex'] as const) {
+        for (const pose of CHARACTER_POSES) {
+          for (const prop of [undefined, ...AGENT_PROPS]) {
+            const look = { pose, ...(prop && { prop }) };
+            const { drawing } = drawn({ style, ...look }, harness);
+            const name = [style, harness, pose, prop].join(' ');
+            expect(drawing, name).not.toMatch(/NaN|undefined|Infinity/);
+            expect(propIn(drawing), name).toBeDefined();
+            expect(propIn(drawing), name).toBe(propIn(drawn({ style: 'bean', ...look }, harness).drawing));
+          }
+        }
+      }
+    }
+  });
+
+  it('draw each face an agent may give on every pose, on both bodies, sleepy with its lids lower than focused', () => {
+    const lidEdge = (drawing: string) => Number([...drawing.matchAll(/<path d="M[\d.]+ ([\d.]+)A[^"]*" class="character-body"/g)].at(-1)?.[1]);
+    for (const style of NEW_STYLES) {
+      for (const harness of ['claude', 'codex'] as const) {
+        for (const pose of CHARACTER_POSES) {
+          const name = [style, harness, pose].join(' ');
+          const face = (given: (typeof AGENT_FACES)[number]) => drawn({ style, pose, face: given }, harness).drawing;
+          expect(new Set(AGENT_FACES.map(face)).size, name).toBe(AGENT_FACES.length);
+          for (const given of AGENT_FACES) expect(face(given), name).not.toMatch(/NaN|undefined|Infinity/);
+          expect(lidEdge(face('sleepy')), name).toBeGreaterThan(lidEdge(face('focused')));
+        }
+      }
+    }
+  });
+
+  it('name the parts that move, each pose the ones its act needs, and no other style any', () => {
+    const parts = (look: Look) => new Set([...drawn(look).drawing.matchAll(/class="(figure-[\w-]+)"/g)].map(([, part]) => part));
+    for (const style of NEW_STYLES) {
+      for (const pose of CHARACTER_POSES) for (const part of ['figure-eyes', 'figure-prop', 'figure-arm']) expect(parts({ style, pose }), `${style} ${pose}`).toContain(part);
+      expect(parts({ style, pose: 'reading' })).toEqual(new Set(['figure-eyes', 'figure-pupils', 'figure-prop', 'figure-arm']));
+      expect(parts({ style, pose: 'thinking' })).toContain('figure-body');
+      expect(parts({ style, pose: 'failed' })).toContain('figure-body');
+      expect(drawn({ style, pose: 'on-command' }).drawing).toMatch(/data-holds="stopwatch">.*<path d="M6 7 V4.3[^>]*><\/path><\/g>/);
+      expect(drawn({ style, pose: 'thinking' }).drawing).toMatch(/data-holds="dots"><g [^>]*>(<circle[^>]*><\/circle>){3}<\/g>/);
+    }
+    for (const style of ['bean', 'pebble', 'pixel'] as const) for (const pose of CHARACTER_POSES) expect(parts({ style, pose })).toEqual(new Set());
+  });
+
+  it("stand in a box of today's shape, so every place they are drawn keeps its width", () => {
+    for (const style of NEW_STYLES) {
+      for (const height of [18, 22, 25, 34, 36, 40]) expect(drawn({ style, pose: 'idle', height }).attributes.width, `${style} ${height}`).toBe(drawn({ style: 'bean', pose: 'idle', height }).attributes.width);
+    }
+  });
+
+  it("light the lamp in the pose's colour, whatever prop the agent gives, and only on Little lamp", () => {
+    const lamp = (look: Look) => /<circle cx="20" cy="3.6" r="2.9" style="fill:([^"]+)"/.exec(drawn(look).drawing)?.[1];
+    expect(lamp({ style: 'lamp', pose: 'waiting' })).toBe('var(--state-waiting)');
+    expect(lamp({ style: 'lamp', pose: 'running' })).toBe('var(--figure-work)');
+    expect(lamp({ style: 'lamp', pose: 'waiting-on-review', prop: 'gear' })).toBe('var(--state-hibernated)');
+    expect(lamp({ style: 'soft', pose: 'running' })).toBeUndefined();
+  });
+
+  it('stand at ease as a message\'s sender, holding nothing, the lamp unlit', () => {
+    const sender = (style: 'soft' | 'lamp') => renderToStaticMarkup(createElement(Sender, { harness: 'claude', style }));
+    expect(sender('lamp')).toContain('<circle cx="20" cy="3.6" r="2.9" style="fill:var(--state-stopped-by-restart)"');
+    for (const style of NEW_STYLES) expect(sender(style)).not.toMatch(/figure-work|scale\(/);
+  });
+
+  it('bend the lamp up on a robot that fell over, so it stays inside a round window', () => {
+    expect(drawn({ style: 'lamp', pose: 'failed' }).drawing).toContain('<circle cx="14.4" cy="5.6" r="2.9"');
+  });
+
+  it("hold any prop but the pencil out to write with, where the writing hand would cross it", () => {
+    const arms = (look: Look) => [...drawn({ style: 'soft', ...look }).drawing.matchAll(/<path d="([^"]+)"[^>]*stroke-width="2.2"/g)].at(-1)![1];
+    expect(arms({ pose: 'writing' })).not.toBe(arms({ pose: 'testing' }));
+    expect(arms({ pose: 'writing', prop: 'pencil' })).toBe(arms({ pose: 'writing' }));
+    for (const prop of AGENT_PROPS.filter((each) => each !== 'pencil')) expect(arms({ pose: 'writing', prop }), prop).toBe(arms({ pose: 'testing' }));
+  });
+});
+
 describe('the palette', () => {
   it("paints each pose in every style only with the figure's tokens and the colour the board gives its state", () => {
     const html = renderToStaticMarkup(createElement(CharacterStylesGallery)) + renderToStaticMarkup(createElement(CharacterLooksGallery));
-    expect(new Set(paints(html).filter((paint) => !/^var\(--(figure-(ink|paper|body|eye)|accent|state-[\w-]+)\)$/.test(paint)))).toEqual(new Set(['none']));
+    expect(new Set(paints(html).filter((paint) => !/^var\(--(figure-(ink|paper|body|eye|work)|accent|state-[\w-]+)\)$/.test(paint)))).toEqual(new Set(['none']));
+  });
+});
+
+describe("a message's sender", () => {
+  const sender = (style: (typeof STYLES)[number], harness: 'claude' | 'codex' = 'claude') => renderToStaticMarkup(createElement(Sender, { harness, style }));
+
+  it('is drawn in every style, in no state: no colour but its body, ink and an unlit light', () => {
+    const drawings = STYLES.flatMap((style) => (['claude', 'codex'] as const).map((harness) => sender(style, harness)));
+    expect(new Set(drawings).size).toBe(STYLES.length * 2);
+    for (const drawing of drawings) expect(drawing).not.toMatch(/var\(--(accent|figure-work|state-(?!stopped-by-restart))/);
+  });
+
+  it('is only as wide as the robot as Pixel, with no room kept for a prop', () => {
+    expect(sender('pixel')).toContain('viewBox="0 -2 14 16"');
   });
 });
 

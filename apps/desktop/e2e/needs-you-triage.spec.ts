@@ -1,7 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { rmSync } from 'node:fs';
-import { launch, spawnNew } from './agent-helpers.ts';
+import { answersReady, launch, spawnNew } from './agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 
@@ -35,6 +35,7 @@ test('a triage run answers three requests card by card: an answer, Later, Dismis
     await expect(card(window)).toHaveAttribute('data-session-id', asking.sessionId);
 
     // 2 answers with the second option; the answered card drops out and the run moves on.
+    await answersReady(card(window));
     await window.keyboard.press('2');
     await expect(card(window)).toHaveAttribute('data-session-id', first.sessionId);
     // Later sends it to the end of its section.

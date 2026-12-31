@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { screen, sessionWindow, spawnNew, tile, withApp } from './agent-helpers.ts';
+import { answersReady, pressThen, screen, sessionWindow, spawnNew, tile, withApp } from './agent-helpers.ts';
 import { test } from './launch.ts';
 
 // A steps card an agent waits on, in Needs you and above its composer: a set to answer (the fake claude's `Steps: …`),
@@ -54,6 +54,29 @@ test('a set an agent waits on is answered and sent from Needs you, in its steppe
   });
 });
 
+test('Return tapped twice, or held, shows the last question of a set and sends nothing', async () => {
+  await withApp(async (window) => {
+    await spawnNew(window, 'Steps: # Release 1.4 ;; ? Which store? [Redis | SQLite] ;; ? Which cache? [Redis | SQLite]');
+    await window.getByTestId('inbox-count').click();
+    await inbox(window).getByTestId('steps-wait-answer').click();
+    const stepper = inbox(window).getByTestId('steps-stepper');
+    await expect(stepper).toBeFocused();
+    await window.keyboard.press('1');
+    await expect(stepper).toContainText('1 of 2 answered');
+    await window.keyboard.down('Enter');
+    await window.waitForFunction(() => document.querySelector('.steps-stepper [aria-label="Question 2 of 2"]') !== null);
+    // Playwright's second `down` of a key is its repeat.
+    await window.keyboard.down('Enter');
+    await window.keyboard.up('Enter');
+    await window.keyboard.press('Enter');
+    await window.waitForTimeout(1_000);
+    await expect(stepper).toContainText('Which cache?');
+    await answersReady(stepper);
+    await window.keyboard.press('Enter');
+    await expect(inbox(window).getByTestId('steps-wait')).toHaveCount(0);
+  });
+});
+
 test('a to-do of yours an agent waits on is ticked from Needs you, and the agent is told', async () => {
   await withApp(async (window) => {
     const agent = await spawnNew(window, 'Steps, then wait on 2: # Deploy checklist ;; - [ ] Pull main ;; - [ ] Rotate the deploy key @user');
@@ -63,7 +86,11 @@ test('a to-do of yours an agent waits on is ticked from Needs you, and the agent
     await expect(row).toContainText('Rotate the deploy key');
     await expect(row).toContainText('Deploy checklist');
 
-    await row.getByRole('button', { name: 'Done' }).click();
+    // Not by the next press of a run that began on something else.
+    const done = row.getByRole('button', { name: 'Done' });
+    await pressThen(window, row.locator('.steps-wait-text'), done);
+    await expect(done).toBeVisible();
+    await done.click();
     await expect(inbox(window).getByTestId('steps-wait')).toHaveCount(0);
     await window.keyboard.press('Escape');
     await openSession(window, agent);

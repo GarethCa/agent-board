@@ -20,15 +20,16 @@ overrides:
   # app-builder-lib 26 asks for semver ~7.7.3; the slow range parsing (GHSA-rfgr-cjwv-66j6) is fixed in 7.8.6.
   "app-builder-lib>semver": ^7.8.6
   # minimatch < 11.0.1 has a denial of service via globparts amplification (GHSA-g3hv-75wg-m249), and
-  # 11.0.0 to 11.0.7 have slow compiles and a wrong escape() (GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4).
+  # 11.0.0 to 11.0.24 have slow compiles and a wrong escape() (GHSA-cf2h-pxjq-68xw, GHSA-c859-jr93-m5j4,
+  # GHSA-p9q2-3w37-w9wr).
   # These parents only use the named exports (minimatch, Minimatch), which 11 keeps. @electron/asar,
   # dir-compare, glob@7 and filelist import it as a default function, which 11 dropped, so they
   # stay on 3/5.
-  "eslint>minimatch": ^11.0.8
-  "@eslint/config-array>minimatch": ^11.0.8
-  "@typescript-eslint/typescript-estree>minimatch": ^11.0.8
-  "app-builder-lib>minimatch": ^11.0.8
-  "@electron/universal>minimatch": ^11.0.8
+  "eslint>minimatch": ^11.0.25
+  "@eslint/config-array>minimatch": ^11.0.25
+  "@typescript-eslint/typescript-estree>minimatch": ^11.0.25
+  "app-builder-lib>minimatch": ^11.0.25
+  "@electron/universal>minimatch": ^11.0.25
   # plist < 5.0.1 recurses without limit on a crafted binary plist (a high-severity advisory). electron-builder 26 and
   # 27 pin 3.x. Their users call just parse() and build(), which 5 keeps as named exports, and Node 24 can require()
   # this ES module. scripts/app-install/packaging-plist.test.ts holds this.

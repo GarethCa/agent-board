@@ -2,7 +2,7 @@
 // several, more than fit, one that needs you, under a bar of shells, in each chat look and on a huddle's tile. Fixed data
 // and no daemon, so its shots are the same every run; the robots can be pointed at and focused.
 import { useLayoutEffect, useMemo, useRef } from 'react';
-import type { Agent, ChatEntry, Subagent } from '@agent-board/daemon/protocol';
+import type { Agent, ChatEntry, PermissionPrompt, Subagent, TranscriptChunk } from '@agent-board/daemon/protocol';
 import { galleryAgent } from '../board/TileGallery';
 import { FixedNow } from '../inbox/use-now';
 import { chatItems } from './chat';
@@ -14,6 +14,7 @@ import { Composer } from './Composer';
 import { CLOSED_CARD } from './shell-card';
 import { ShellTray } from './ShellTray';
 import { chatShells, type Shell } from './shells';
+import { ReadOutputContext } from './SubagentOpen';
 import { useShellFocus } from './use-shell-focus';
 
 const at = (time: string) => `2026-01-01T${time}.000Z`;
@@ -53,6 +54,18 @@ const SHELL = chatShells(
   [{ toolUseId: 'dev', command: 'pnpm dev', startedAt: at('10:00:00'), running: true }],
 ).list;
 
+/** What each has said and done, for its open box. */
+const OUTPUT: ChatEntry[] = [
+  { kind: 'user', text: 'Map the checkout: which files show the total, and what works it out?', at: at('10:09:20') },
+  { kind: 'assistant', text: 'I will start from the page and follow the total back.', at: at('10:09:24') },
+  { kind: 'tool-call', id: 'grep', name: 'Grep', input: { pattern: 'orderTotal' }, at: at('10:09:26') },
+  { kind: 'tool-result', id: 'grep', output: 'src/checkout/Total.tsx\nsrc/cart/Cart.tsx\nsrc/api/orders.ts', isError: false, at: at('10:09:27') },
+  { kind: 'assistant', text: 'Three files use it. `orders.ts` works it out; the other two only show it.', at: at('10:09:40') },
+  { kind: 'tool-call', id: 'read', name: 'Read', input: { file_path: 'src/checkout/Total.tsx' }, at: at('10:12:01') },
+];
+const readOutput = (_session: string, _subagent: Subagent, since: number): Promise<TranscriptChunk> => Promise.resolve({ status: 'ok', generation: 1, from: since, earlier: false, entries: OUTPUT.slice(since) });
+const ASKS: PermissionPrompt = { ...galleryAgent('needs-permission').permissions[0]!, id: 'ask-remove', toolInput: { command: 'rm -rf build' }, subagent: { id: 'remove', type: 'general-purpose' }, heldUntil: at('10:20:00') };
+
 /** The card stays closed, so no shell's lines are read. */
 const NOT_READ = { lastOf: () => undefined, watch: () => () => {}, subscribe: () => () => {} };
 
@@ -64,12 +77,23 @@ interface WindowProps {
   shells?: Shell[];
   /** How wide it is: a side of a split window can be narrow. */
   width?: number;
+  /** Taller, with room for a robot's open box. */
+  tall?: boolean;
 }
 
-const agentWith = (sessionId: string, subagents: Subagent[]): Agent => ({ ...galleryAgent('running'), harness: 'claude', sessionId, subagents });
+/** A script of a dozen lines: what it asks scrolls, and its answers stay in sight. */
+const SCRIPT = ['set -e', ...['build', 'dist', 'coverage', '.cache', '.turbo', 'out', 'tmp', 'logs', 'reports', '.next', '.vite'].map((folder) => `rm -rf ${folder}`)].join('\n');
+
+const agentWith = (sessionId: string, subagents: Subagent[]): Agent => ({
+  ...galleryAgent('running'),
+  harness: 'claude',
+  sessionId,
+  subagents,
+  permissions: subagents.includes(REMOVE) ? [sessionId === 'subagents-open-long' ? { ...ASKS, toolInput: { command: SCRIPT, description: 'Remove everything a build leaves' } } : ASKS] : [],
+});
 
 /** A session window's chat and message box, with the agent's subagents on the box. */
-function Window({ subagents, caption, testId, style = 'folded', shells = [], width }: WindowProps) {
+function Window({ subagents, caption, testId, style = 'folded', shells = [], width, tall = false }: WindowProps) {
   const agent = useMemo(() => agentWith(testId, subagents), [testId, subagents]);
   const items = useMemo(() => chatItems(SAID), []);
   const { focus } = useShellFocus();
@@ -80,7 +104,7 @@ function Window({ subagents, caption, testId, style = 'folded', shells = [], wid
   return (
     <figure className="shelves-gallery-frame" data-testid={testId}>
       <figcaption>{caption}</figcaption>
-      <div className="shells-gallery-window" data-surface="window" style={{ height: 300, width }}>
+      <div className="shells-gallery-window" data-surface="window" style={{ height: tall ? 460 : 300, width }}>
         <div className="session-panes">
           <div className="session-own-view">
             <div className="session-chat-view" data-chat-theme="match">
@@ -93,7 +117,7 @@ function Window({ subagents, caption, testId, style = 'folded', shells = [], wid
               </div>
             </div>
             <ShellTray outputs={NOT_READ} runs={NOT_READ} shells={shells} card={CLOSED_CARD} place="above-bar" focus={focus} onBar={() => {}} onRow={() => {}} onClose={() => {}} onShow={() => {}} chatTheme="match" />
-            <Composer agent={agent} chatTheme="match" look={style} onShowTerminal={undefined} />
+            <Composer agent={agent} chatTheme="match" look={style} onShowTerminal={undefined} onAnswerInTerminal={() => {}} />
           </div>
         </div>
       </div>
@@ -105,6 +129,7 @@ const ON_TILE = agentWith('subagents-tile', [REMOVE, MAP, CALLERS]);
 
 export function SubagentsGallery() {
   return (
+    <ReadOutputContext.Provider value={readOutput}>
     <FixedNow.Provider value={NOW}>
       <section className="shelves-gallery" data-testid="subagents-gallery" aria-label="Subagents on a message box">
         <h2>Subagents on a message box</h2>
@@ -134,13 +159,21 @@ export function SubagentsGallery() {
                 </span>
                 <span className="huddle-board-tile-line">Add discount codes</span>
                 <div className="huddle-board-composer">
-                  <Composer agent={ON_TILE} placeholder="Message the huddle…" compact onShowTerminal={undefined} />
+                  <Composer agent={ON_TILE} placeholder="Message the huddle…" compact onShowTerminal={undefined} onAnswerInTerminal={() => {}} />
                 </div>
               </div>
             </div>
           </figure>
         </div>
+        {/* Room over each for the box a press of a robot opens. */}
+        <div className="shelves-gallery-row" data-testid="subagents-gallery-open">
+          <Window testId="subagents-open" caption="Press one for its output" subagents={[MAP, CALLERS, TESTS]} tall />
+          <Window testId="subagents-open-needs" caption="Press the one that needs you" subagents={[MAP, REMOVE, TESTS]} tall />
+          <Window testId="subagents-open-long" caption="One that asks to run a long command" subagents={[MAP, REMOVE, TESTS]} tall />
+          <Window testId="subagents-open-more" caption="Press the +N for all of them" subagents={[...many(13), REMOVE]} tall />
+        </div>
       </section>
     </FixedNow.Provider>
+    </ReadOutputContext.Provider>
   );
 }

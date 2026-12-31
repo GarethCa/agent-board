@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { screen, sessionWindow, spawnNew, tile, withApp } from './agent-helpers.ts';
+import { answersReady, pressAgain, screen, sessionWindow, spawnNew, tile, withApp } from './agent-helpers.ts';
 import { test } from './launch.ts';
 
 // The quick ask on an agent's tile: the fake claude's `Ask several: …` asks up to four questions and waits. The chip
@@ -38,6 +38,7 @@ test('the chip on an asking tile opens its ask, stepped through by key, and Send
     expect(open.x).toBeGreaterThanOrEqual(frame.x + frame.width);
     expect(Math.abs(open.y - frame.y)).toBeLessThan(4);
     // A key picks; the next question opens.
+    await answersReady(quickAsk(window));
     await window.keyboard.press('2');
     await expect(quickAsk(window)).toContainText('Keep the old limit?');
     // esc closes it, keeping the answer: it opens again where it was left.
@@ -45,6 +46,7 @@ test('the chip on an asking tile opens its ask, stepped through by key, and Send
     await expect(quickAsk(window)).toHaveCount(0);
     await chip(window).click();
     await expect(quickAsk(window).getByRole('img', { name: 'Question 2 of 3' })).toBeVisible();
+    await answersReady(quickAsk(window));
     await window.keyboard.press('1');
 
     // A question in words: typed, and ↵ answers it.
@@ -57,8 +59,11 @@ test('the chip on an asking tile opens its ask, stepped through by key, and Send
     await expect(quickAsk(window).getByRole('listitem')).toHaveText(['1. SQLite', '2. Yes', '3. Ship it on Friday']);
     await expect(quickAsk(window).getByTestId('quick-ask-send')).toContainText('Send 3 answers');
     await quickAsk(window).getByRole('listitem').nth(1).click();
+    await expect(quickAsk(window)).toContainText('Keep the old limit?');
+    await answersReady(quickAsk(window));
     await window.keyboard.press('2');
     await expect(quickAsk(window).getByRole('listitem').nth(1)).toHaveText('2. No');
+    await answersReady(quickAsk(window));
     await window.keyboard.press('Enter');
 
     await expect(chip(window)).toHaveCount(0);
@@ -66,6 +71,44 @@ test('the chip on an asking tile opens its ask, stepped through by key, and Send
     await expect(screen(window)).toContainText('The user answered:');
     await expect(screen(window)).toContainText('SQLite');
     await expect(screen(window)).toContainText('Ship it on Friday');
+  });
+});
+
+test('a double press on an answer, or its key tapped twice or held, leaves the next question unanswered and the answers unsent', async () => {
+  await withApp(async (window) => {
+    await spawnNew(window, 'Ask several: Which store? | Redis | SQLite ;; Which cache? | Redis | SQLite ;; Which queue? | Redis | SQLite ;; Which lock? | Redis | SQLite');
+    await chip(window).click();
+    await quickAsk(window).getByRole('button', { name: /Redis/ }).click();
+    const at = (n: number) => quickAsk(window).getByRole('img', { name: `Question ${n} of 4` });
+    await expect(at(2)).toBeVisible();
+    await pressAgain(window);
+    await expect(at(2)).toBeVisible();
+    // Nor is it a double-click on the tile, which would open the agent's window over the question.
+    await expect(sessionWindow(window)).toHaveCount(0);
+
+    /** Taps `first`, then `second` in the frame after `selector` comes up, as a double tap of a key does. */
+    const tap = async (first: string, selector: string, second: string) => {
+      await answersReady(quickAsk(window));
+      await window.keyboard.press(first);
+      await window.waitForFunction((shown) => document.querySelector(shown) !== null, selector);
+      await window.keyboard.press(second);
+      await window.waitForTimeout(1_000);
+    };
+    await tap('1', '.quick-ask [aria-label="Question 3 of 4"]', '1');
+    await expect(at(3)).toBeVisible();
+    // Nor does one held down, however long: Playwright's second `down` of a key is its repeat.
+    await window.keyboard.down('1');
+    await expect(at(4)).toBeVisible();
+    await answersReady(quickAsk(window));
+    await window.keyboard.down('1');
+    await window.waitForTimeout(500);
+    await window.keyboard.up('1');
+    await expect(at(4)).toBeVisible();
+    // The last answer brings Send, which the next key doesn't press; once it has been up a while, it does.
+    await tap('1', '[data-testid="quick-ask-send"]', 'Enter');
+    await expect(quickAsk(window).getByTestId('quick-ask-send')).toContainText('Send 4 answers');
+    await window.keyboard.press('Enter');
+    await expect(chip(window)).toHaveCount(0);
   });
 });
 
@@ -98,6 +141,7 @@ test('⋯ › Put on the board turns the ask into a steps card, whose Send answe
   await withApp(async (window) => {
     const agent = await spawnNew(window, QUESTIONS);
     await chip(window).click();
+    await answersReady(quickAsk(window));
     await window.keyboard.press('1');
 
     await quickAsk(window).getByRole('button', { name: 'More', exact: true }).click();

@@ -79,6 +79,8 @@ export interface FakeHarnessEnvOptions {
   losePromptHooks?: number;
   /** How many turns end with no `Stop` hook, as a hook lost on a loaded machine; the turn ends all the same. Defaults to 0. */
   loseStopHooks?: number;
+  /** How many times Codex asks for permission in its terminal with no `PermissionRequest` hook, as one lost. Defaults to 0. */
+  losePermissionHooks?: number;
   /** How long a session that quits waits after its `SessionEnd` before it exits, still reading what is typed. Defaults to 0. */
   sessionEndExitMs?: number;
   /**
@@ -216,6 +218,7 @@ export function fakeHarnessEnv(options: FakeHarnessEnvOptions): NodeJS.ProcessEn
     FAKE_HARNESS_LOSE_PROMPT_HOOKS: String(options.losePromptHooks ?? 0),
     FAKE_HARNESS_RAW_INPUT: options.rawInput ? '1' : '0',
     FAKE_HARNESS_LOSE_STOP_HOOKS: String(options.loseStopHooks ?? 0),
+    FAKE_HARNESS_LOSE_PERMISSION_HOOKS: String(options.losePermissionHooks ?? 0),
     FAKE_HARNESS_SESSION_END_EXIT_MS: String(options.sessionEndExitMs ?? 0),
     FAKE_HARNESS_IDLE_COMPACT_MS: String(options.idleCompactMs ?? 0),
     FAKE_HARNESS_IDLE_NEEDS_INPUT_MS: String(options.idleNeedsInputMs ?? 0),

@@ -14,6 +14,7 @@ import { useNeedsYouShows } from '../needs-you-setting';
 import { useNow } from './use-now';
 import { acceptLater, undoAccept, usePendingAccept } from './accept-later';
 import { AnswerKey } from './answer-key';
+import { AnswerGroup } from './AnswerGroup';
 
 /* The bodies of the Needs-you rows that aren't requests: changes ready to accept, and a crashed or stuck agent. */
 
@@ -78,11 +79,12 @@ function AcceptActions({ agent, number, pullRef, gated }: { agent: Agent; number
     const seconds = Math.max(1, Math.ceil((until - now) / 1000));
     return (
       <>
-        <div className="inbox-item-actions">
+        {/* It takes Accept's place: the second press of a double would undo the first. */}
+        <AnswerGroup key="undo" className="inbox-item-actions">
           <Button size="sm" variant="primary" icon={<Undo2 />} aria-label={`Undo accepting ${agent.name}'s changes`} onClick={() => undoAccept(agent.sessionId)}>
             Undo
           </Button>
-        </div>
+        </AnswerGroup>
         <p className="inbox-row-meta" data-testid="inbox-accept-wait">
           Merging in {seconds} second{seconds === 1 ? '' : 's'}. Undo stops it; nothing is merged until then.
         </p>
@@ -91,12 +93,13 @@ function AcceptActions({ agent, number, pullRef, gated }: { agent: Agent; number
   }
   return (
     <>
-      <div className="inbox-item-actions">
+      {/* Afresh for each commit: what it merges is what was shown. */}
+      <AnswerGroup key={String(head)} className="inbox-item-actions">
         <Button size="sm" variant="primary" icon={<GitMerge />} disabled={why !== undefined} aria-label={`Accept ${agent.name}'s changes`} data-answer="1" onClick={accept}>
           Accept changes
           <AnswerKey n={1} />
         </Button>
-      </div>
+      </AnswerGroup>
       <p className="inbox-row-meta" data-testid="inbox-accept-why">
         {why ?? mergePlanText(cleanupFor(agent, cleanup), mergeNames(agent))}
       </p>
@@ -130,10 +133,13 @@ export function ProblemBody({ agent }: { agent: Agent }) {
                 <AnswerKey n={1} />
               </Button>
             ) : (
-              <Button size="sm" variant="primary" icon={<Coins />} loading={busy} data-answer="1" onClick={() => run(() => window.agentBoard.agents.continueOnCredits(agent.sessionId))}>
-                Continue on credits
-                <AnswerKey n={1} />
-              </Button>
+              // It spends the user's credits; Wake decides nothing.
+              <AnswerGroup label="Continue on credits">
+                <Button size="sm" variant="primary" icon={<Coins />} loading={busy} data-answer="1" onClick={() => run(() => window.agentBoard.agents.continueOnCredits(agent.sessionId))}>
+                  Continue on credits
+                  <AnswerKey n={1} />
+                </Button>
+              </AnswerGroup>
             )}
           </div>
           {error && <ErrorText>{error}</ErrorText>}

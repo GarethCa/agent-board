@@ -28,7 +28,8 @@ export const accepting = (): ReadonlySet<string> => accepts.waiting();
 
 /** When the agent's waiting accept runs, kept current. */
 export function usePendingAccept(sessionId: string): number | undefined {
-  return useSyncExternalStore(accepts.onChange, () => accepts.pendingAt(sessionId));
+  const pending = () => accepts.pendingAt(sessionId);
+  return useSyncExternalStore(accepts.onChange, pending, pending);
 }
 
 /** The agents whose accept waits on its Undo, kept current. */

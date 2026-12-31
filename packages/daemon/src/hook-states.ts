@@ -116,6 +116,39 @@ export function asksSomething(message: string | undefined): boolean {
   return message !== undefined && message.trim().split(/\n\s*\n/).at(-1)!.includes('?');
 }
 
+/** What the user has at an agent's own prompt: a draft, and whether the harness holds a line they sent mid-turn. */
+interface TypedAt {
+  draft: (Draft & { at: number }) | undefined;
+  queued: boolean;
+}
+
+/** Keys the user pressed in an agent's terminal, `midTurn` or not, and whether a prompt no hook told of took them. */
+interface Keys {
+  data: string;
+  cols: number | undefined;
+  at: number;
+  midTurn: boolean;
+  byPrompt: boolean;
+}
+
+/** Keys pressed one after another, what was at the prompt before them, and how many looks at the screen are still out. */
+interface LastKeys {
+  before: TypedAt;
+  keys: Keys[];
+  looks: number;
+}
+
+/** What is at the agent's own prompt after `keys`. */
+function typedAfter({ draft, queued }: TypedAt, { data, cols, at, midTurn, byPrompt }: Keys): TypedAt {
+  // Mid-turn the user types a draft too, key by key, before the Enter that queues it.
+  const queues = midTurn && submitsDraft(draft, data, cols);
+  // Escape puts a queued line back at the prompt, from a prompt over it too: that one's Escape interrupts the turn.
+  if ((queued || queues) && pressesEscape(data)) return { draft: { length: undefined, at }, queued: false };
+  if (byPrompt) return { draft, queued };
+  const next = draftAfter(draft, data, cols);
+  return { draft: next && { ...next, at }, queued: queued || queues };
+}
+
 /**
  * How the hooks of a live agent's harness become its state (ADR-0004), with what they leave behind between turns: what
  * it last said, whether it sits at its prompt or was interrupted, whether you are typing at it, and whether its last
@@ -173,6 +206,8 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
   const noMessage = new Set<string>();
   /** Agents with a draft the user typed at their prompt (`draftAfter`) and hasn't submitted, and when they last pressed a key there. */
   const drafts = new Map<string, Draft & { at: number }>();
+  /** Per agent, the user's last keys: those whose looks at the screen (`lookedAtKeys`) aren't all back, or the latest. */
+  const lastKeys = new Map<string, LastKeys>();
   /**
    * Agents the user submitted a draft to mid-turn, until their next prompt: the harness holds it for after the turn,
    * and Escape, interrupting the turn, puts it back at the prompt as their draft. Nothing others send is typed at the
@@ -193,6 +228,13 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
   const dropQueued = (sessionId: string) => {
     queuedByUser.get(sessionId)?.();
     queuedByUser.delete(sessionId);
+  };
+  const setTypedAt = (sessionId: string, { draft, queued }: TypedAt) => {
+    if (draft === undefined) drafts.delete(sessionId);
+    else drafts.set(sessionId, draft);
+    if (!queued) dropQueued(sessionId);
+    // Another line sent in the same turn joins the first in the harness's queue.
+    else if (!queuedByUser.has(sessionId)) queuedByUser.set(sessionId, undefined);
   };
   /**
    * The turn the user sent the agent a line in has ended: the line holds back what others send it for
@@ -368,6 +410,24 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
     /** Whether the user has a draft at the agent's prompt they typed and haven't submitted (`draftAfterInput`). */
     isDrafting: (sessionId: string) => drafts.has(sessionId),
 
+    /**
+     * The screen is being read as the user's latest keys (`typed`) go in. Call what it gives back once it is, with
+     * whether a prompt no hook told of took them: they are then left out of what is at the agent's own prompt.
+     */
+    lookedAtKeys(sessionId: string): (byPrompt: boolean) => void {
+      const last = lastKeys.get(sessionId);
+      const keys = last?.keys.at(-1);
+      if (last === undefined || keys === undefined) return () => {};
+      last.looks += 1;
+      return (byPrompt) => {
+        last.looks -= 1;
+        // What was at the prompt has gone since, with a prompt taken up or the session.
+        if (!byPrompt || lastKeys.get(sessionId) !== last) return;
+        keys.byPrompt = true;
+        setTypedAt(sessionId, last.keys.reduce(typedAfter, last.before));
+      };
+    },
+
     draftHeldFor,
 
     /** Whether a line the user sent the agent mid-turn is still to be taken up as a prompt of its own (`queuedByUser`). */
@@ -484,6 +544,7 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
         interrupted.delete(sessionId);
         noMessage.delete(sessionId);
         drafts.delete(sessionId);
+        lastKeys.delete(sessionId);
         dropQueued(sessionId);
       } else if (isStale(sessionId, payload)) {
         // The agent stays as it is, but a Claude subagent in the background goes on past the interrupt, and so do its hooks.
@@ -602,18 +663,13 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
      * `cols`, its terminal's width, says how long a line fits on one row of its prompt, all of which Ctrl-U clears.
      */
     typed(sessionId: string, data: string, row?: Row, cols?: number) {
-      if (row !== undefined && overPrompt(row)) return;
-      const draft = drafts.get(sessionId);
-      // Mid-turn the user types a draft too, key by key, before the Enter that queues it.
-      if (row !== undefined && promptUnderDraft(row) === 'working' && submitsDraft(draft, data, cols)) {
-        // Another line sent in the same turn joins the first in the harness's queue.
-        if (!queuedByUser.has(sessionId)) queuedByUser.set(sessionId, undefined);
-      }
-      const restored = queuedByUser.has(sessionId) && pressesEscape(data);
-      if (restored) dropQueued(sessionId);
-      const next = restored ? { length: undefined } : draftAfter(draft, data, cols);
-      if (next === undefined) drafts.delete(sessionId);
-      else drafts.set(sessionId, { ...next, at: clock.now() });
+      if (row !== undefined && overPrompt(row)) return void lastKeys.delete(sessionId);
+      const before: TypedAt = { draft: drafts.get(sessionId), queued: queuedByUser.has(sessionId) };
+      const keys: Keys = { data, cols, at: clock.now(), midTurn: row !== undefined && promptUnderDraft(row) === 'working', byPrompt: false };
+      const last = lastKeys.get(sessionId);
+      if (last !== undefined && last.looks > 0) last.keys.push(keys);
+      else lastKeys.set(sessionId, { before, keys: [keys], looks: 0 });
+      setTypedAt(sessionId, typedAfter(before, keys));
     },
 
     /** The agent's turn was interrupted: hooks still landing from its work are stale until its next turn, and after. */
@@ -621,6 +677,7 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       // A line the user sent in the turn is no longer waiting for one. No draft is made of it: Claude may have taken it
       // at a step already, and a draft the prompt never had would hold hand-offs and runs till the user pressed a key.
       dropQueued(sessionId);
+      lastKeys.delete(sessionId);
       interrupted.set(sessionId, new Set(promptsSeen.get(sessionId)));
       noMessage.add(sessionId);
       compacting.delete(sessionId);
@@ -641,6 +698,7 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       startFailed.delete(sessionId);
       lastMessages.delete(sessionId);
       drafts.delete(sessionId);
+      lastKeys.delete(sessionId);
       dropQueued(sessionId);
     },
 
@@ -656,6 +714,7 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       askedMidTurn.delete(sessionId);
       approvals.delete(sessionId);
       drafts.delete(sessionId);
+      lastKeys.delete(sessionId);
       dropQueued(sessionId);
       compacting.delete(sessionId);
     },
@@ -673,6 +732,7 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
       askedMidTurn.delete(sessionId);
       approvals.delete(sessionId);
       drafts.delete(sessionId);
+      lastKeys.delete(sessionId);
       dropQueued(sessionId);
       lastMessages.delete(sessionId);
     },

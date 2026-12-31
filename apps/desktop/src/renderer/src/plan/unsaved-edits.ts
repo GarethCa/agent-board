@@ -53,4 +53,4 @@ export function subscribeUnsavedEdits(listener: () => void): () => void {
 
 /** Whether the agent's plan `planId` has an unsaved edit in a Plan tab of any window, followed as it changes. */
 export const useUnsavedEdit = (sessionId: string, planId: string): boolean =>
-  useSyncExternalStore(subscribeUnsavedEdits, () => hasUnsavedEdit(sessionId, planId));
+  useSyncExternalStore(subscribeUnsavedEdits, () => hasUnsavedEdit(sessionId, planId), () => hasUnsavedEdit(sessionId, planId));

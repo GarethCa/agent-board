@@ -115,4 +115,37 @@ for (const { theme, suffix } of THEMES) {
       await removeDataDir(dataDir);
     }
   });
+  test(`Softer body and Little lamp over a Shelf tile's edge: what each holds shows whole over its head, a paused one's z's too, ${theme}`, async () => {
+    const styles = ['soft', 'lamp'];
+    needsBaselines(...styles.map((style) => `shelf-tile-paused-${style}${suffix}`));
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('shelf-tile-gallery'));
+    try {
+      for (const style of styles) {
+        await window.evaluate((picked) => localStorage.setItem('agent-board.character-style', picked), style);
+        await window.reload();
+        const peeks = window.getByTestId('shelf-tile-gallery').locator(`.shelf-tile-peek[data-style="${style}"]`);
+        await expect(peeks.first()).toBeVisible();
+        await pinFonts(window);
+        await ignorePointer(window);
+        await settle(window);
+        const cut = await peeks.evaluateAll((all) =>
+          all.flatMap((peek) => {
+            const over = Number(/^inset\((-?[\d.]+)px/.exec(getComputedStyle(peek).clipPath)![1]);
+            const prop = peek.querySelector('.figure-prop')!.getBoundingClientRect();
+            return prop.top < peek.getBoundingClientRect().top + over ? [peek.querySelector('[data-pose]')!.getAttribute('data-pose')] : [];
+          }),
+        );
+        expect.soft(cut, style).toEqual([]);
+        // With the room over its cell, which the z's reach into.
+        const paused = window.getByTestId('shelf-tile-paused');
+        await paused.scrollIntoViewIfNeeded();
+        const box = (await paused.boundingBox())!;
+        await expect.soft(window).toHaveScreenshot(`shelf-tile-paused-${style}${suffix}.png`, { ...SHOT, clip: { x: box.x, y: box.y - 10, width: box.width, height: box.height + 10 } });
+      }
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+    }
+  });
 }

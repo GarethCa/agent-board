@@ -10,12 +10,12 @@ function skill(root: string, name: string, description = `Does ${name}.`): void 
   writeFileSync(path, `---\nname: ${name}\ndescription: ${description}\n---\n`);
 }
 
-async function board() {
+async function board(options: { idleTimeoutMs?: number; log?(message: string): void } = {}) {
   const home = tempDataDir();
   skill(join(home, '.claude'), 'tidy');
   skill(join(home, '.codex'), 'sort');
   const dataDir = tempDataDir();
-  const daemon = await startTestDaemon({ dataDir, worktreesDir: tempDataDir(), agentEnv: fakeHarnessEnv({ scenario: 'waiting', home }) });
+  const daemon = await startTestDaemon({ dataDir, worktreesDir: tempDataDir(), agentEnv: fakeHarnessEnv({ scenario: 'waiting', home }), ...options });
   return { dataDir, client: await connectTestClient(daemon) };
 }
 
@@ -56,6 +56,15 @@ describe('agent.skillsAt', () => {
     expect(await at({ zoneId: null, repo: { scratch: true } })).toEqual(['tidy yours']);
     await client.call('zone.setDefaultRepo', { id: group.id, path: picked });
     expect(await at({ zoneId: group.id })).toEqual(['bake project', 'tidy yours']);
+  });
+
+  it('keeps a daemon nobody uses up while the Codex it asked may still be renewing its sign-in', async () => {
+    const said: string[] = [];
+    const { client } = await board({ idleTimeoutMs: 200, log: (message) => said.push(message) });
+    await client.call('agent.skillsAt', { harness: 'codex', zoneId: null, repo: { scratch: true } });
+    client.close();
+    await new Promise((resolve) => setTimeout(resolve, 1_500));
+    expect(said.join('\n')).not.toContain('shutting down');
   });
 
   it("reads the zone's own account", async () => {

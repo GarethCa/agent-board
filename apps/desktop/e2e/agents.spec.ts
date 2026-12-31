@@ -2,7 +2,7 @@ import { expect, type ElectronApplication } from '@playwright/test';
 import { execFileSync } from 'node:child_process';
 import { existsSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, launch, openSubmenu, listFinishedTurns, pickInChip, recordCharacters, recordedCharacters, recordedStates, recordStates, screen, spawnAgent, tile, tileAction, TURN_MS, zoneNamed, zones } from './agent-helpers.ts';
+import { agents, launch, openSubmenu, listFinishedTurns, pickInChip, pressThen, recordCharacters, recordedCharacters, recordedStates, recordStates, screen, spawnAgent, tile, tileAction, TURN_MS, zoneNamed, zones } from './agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone, openAddZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 
@@ -160,7 +160,12 @@ test("a Claude agent on Claude's trust screen offers Trust folder on its tile, a
     await expect(trust).toHaveText(/^Claude asks to trust this folder: \//, { timeout: TURN_MS });
     await expect(tile(window).getByTestId('tile-untyped')).toBeHidden();
 
-    await trust.getByRole('button', { name: 'Trust folder' }).click();
+    // Not by the next press of a run that began on something else.
+    const answer = trust.getByRole('button', { name: 'Trust folder' });
+    await pressThen(window, trust.locator('.hybrid-tile-text'), answer);
+    await expect(answer).toBeVisible();
+    expect((await agents(window))[0]!.trustFolder).not.toBeNull();
+    await answer.click();
     await expect(trust).toBeHidden();
     await tile(window).dblclick();
     await expect(screen(window)).toContainText('> Pick a database', { timeout: TURN_MS });

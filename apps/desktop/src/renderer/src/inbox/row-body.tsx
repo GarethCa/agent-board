@@ -17,6 +17,7 @@ import { KIND_TAGS } from './kind-tags';
 import { useAskAnswer } from './use-ask-answer';
 import { AcceptBody, ProblemBody } from './request-bodies';
 import { AnswerKey, OnCard } from './answer-key';
+import { AnswerGroup } from './AnswerGroup';
 /**
  * What a Needs-you row says and answers, under its head: the request itself (a permission prompt, a question, a plan,
  * a steps card, changes to accept, a problem, a flag's reason) with its buttons, and a command to run outside the app.
@@ -132,10 +133,12 @@ function OutsideCommand({ agent, run }: { agent: Agent; run: string }) {
           Copy
           <AnswerKey n={1} />
         </Button>
-        <Button size="sm" variant="primary" icon={<Check />} loading={busy} data-answer="2" data-testid="triage-done-it" title={`Tells ${agent.name}: Done: ${run}`} onClick={done}>
-          I&apos;ve done it
-          <AnswerKey n={2} />
-        </Button>
+        <AnswerGroup key={run} label="I've done it">
+          <Button size="sm" variant="primary" icon={<Check />} loading={busy} data-answer="2" data-testid="triage-done-it" title={`Tells ${agent.name}: Done: ${run}`} onClick={done}>
+            I&apos;ve done it
+            <AnswerKey n={2} />
+          </Button>
+        </AnswerGroup>
       </div>
       {error && <ErrorText>{error}</ErrorText>}
     </>
@@ -155,14 +158,14 @@ function AskRow({ agent, ask, now }: { agent: Agent; ask: AgentAsk; now: number 
       <p className="inbox-ask-question">{ask.question}</p>
       {elsewhere !== undefined && <p className="inbox-ask-timer">{elsewhere}</p>}
       {elsewhere === undefined && ask.options.length > 0 && (
-        <div className="inbox-ask-options" role="group" aria-label={`Answers for ${agent.name}`}>
+        <AnswerGroup className="inbox-ask-options" label={`Answers for ${agent.name}`}>
           {ask.options.map((option, index) => (
             <Button key={index} size="sm" className="inbox-ask-option" disabled={busy} aria-keyshortcuts={index < 9 ? String(index + 1) : undefined} onClick={() => answer({ option: index })}>
               <Truncate text={option} />
               {index < 9 && <Kbd aria-hidden>{index + 1}</Kbd>}
             </Button>
           ))}
-        </div>
+        </AnswerGroup>
       )}
       {ask.freeText && (
         <div className="inbox-item-actions">
@@ -182,9 +185,11 @@ function AskRow({ agent, ask, now }: { agent: Agent; ask: AgentAsk; now: number 
         <Timer aria-hidden />
         <span>Waits {waitLeft(ask.expiresAt, now)}, then carries on without an answer</span>
         <span aria-hidden>·</span>
-        <button type="button" className="inbox-ask-skip" disabled={busy} aria-label={`Skip ${agent.name}'s question`} onClick={() => answer({ skip: true })}>
-          Skip
-        </button>
+        <AnswerGroup label="Skip">
+          <button type="button" className="inbox-ask-skip" disabled={busy} aria-label={`Skip ${agent.name}'s question`} onClick={() => answer({ skip: true })}>
+            Skip
+          </button>
+        </AnswerGroup>
       </p>
       {error && <ErrorText>{error}</ErrorText>}
     </form>
@@ -227,7 +232,7 @@ function FlagRow({ agent, flag, now }: { agent: Agent; flag: AgentFlag; now: num
         </div>
       )}
       {agent.trustFolder !== null && (
-        <div className="inbox-item-actions">
+        <AnswerGroup className="inbox-item-actions">
           <Button
             size="sm"
             variant="primary"
@@ -240,7 +245,7 @@ function FlagRow({ agent, flag, now }: { agent: Agent; flag: AgentFlag; now: num
             Trust folder
             <AnswerKey n={1} />
           </Button>
-        </div>
+        </AnswerGroup>
       )}
       {error && <ErrorText>{error}</ErrorText>}
     </>

@@ -39,6 +39,9 @@ export const ASKING_PERMISSION_HOLD_MS = 24 * 60 * 60_000;
  */
 export const TURN_BOUNDARIES = new Set(['Stop', 'StopFailure', 'Interrupt', 'UserPromptSubmit', 'SubagentStop']);
 
+/** How long a request passed on may take to be asked about: after that a prompt for it is on the screen, or won't come. */
+export const PASSED_ON_ASKS_MS = 10_000;
+
 export interface PermissionHoldsOptions {
   /** How long a request is held while its terminal waits on the hook. */
   holdMs: number;
@@ -118,6 +121,11 @@ export interface PermissionHolds {
   passOn(sessionId: string, payload: Record<string, unknown>): string | undefined;
   /** Whether a request passed on (`passOn`) has still neither run nor been listed. */
   passedOn(sessionId: string, requestId: string): boolean;
+  /**
+   * Whether the session has any request passed on within the last `PASSED_ON_ASKS_MS` that has neither run nor been
+   * listed: its harness may be about to ask. One that failed without asking runs no hook, and stays until its turn ends.
+   */
+  anyPassedOn(sessionId: string): boolean;
   /** Codex asks in its terminal about a request passed on, after all: lists it, for the terminal to answer. */
   list(sessionId: string, requestId: string): void;
   /** Forgets the session's prompts, releasing their hooks with no decision. */
@@ -556,6 +564,8 @@ export function createPermissionHolds(options: PermissionHoldsOptions): Permissi
     },
 
     passedOn: (sessionId, requestId) => find(sessionId, requestId)?.unlisted === true,
+
+    anyPassedOn: (sessionId) => (sessions.get(sessionId) ?? []).some((entry) => entry.unlisted === true && Date.now() - Date.parse(entry.prompt.requestedAt) < PASSED_ON_ASKS_MS),
 
     list(sessionId, requestId) {
       delete find(sessionId, requestId)?.unlisted;

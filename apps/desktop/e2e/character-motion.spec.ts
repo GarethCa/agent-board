@@ -93,3 +93,57 @@ test('a character never dips under Still, with reduced motion or below half zoom
     await removeDataDir(dataDir);
   }
 });
+
+test('Softer body and Little lamp go down in the old look and come up in the new, then hold still', async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, {});
+  try {
+    const demo = await demoPage(window);
+    const span = demo.locator('.tile-character');
+    /** Each phase as it starts and ends, with the pose drawn then: read before a frame can be, so none shows a phase in the wrong look. */
+    await span.evaluate((element) => {
+      const phases: string[] = [];
+      (window as unknown as { phases: string[] }).phases = phases;
+      new MutationObserver((changes) => {
+        for (const { attributeName } of changes) phases.push(`${attributeName} ${element.hasAttribute(attributeName!) ? 'on' : 'off'} ${element.getAttribute('data-pose')}`);
+      }).observe(element, { attributes: true, attributeFilter: ['data-squash', 'data-settle'] });
+    });
+    const phases = () => window.evaluate(() => (window as unknown as { phases: string[] }).phases.splice(0));
+    const moving = () => span.evaluate((element) => element.getAnimations({ subtree: true }).length);
+    const change = async (pose: string) => {
+      await pick(demo, pose);
+      await expect(character(demo)).toHaveAttribute('data-pose', pose, { timeout: 4000 });
+    };
+
+    for (const style of ['Softer body', 'Little lamp']) {
+      await pick(demo, style);
+      await pick(demo, 'waiting');
+      await expect(span).toHaveAttribute('data-pose', 'waiting');
+      // Its animations end a moment before its phase does.
+      await expect(span).not.toHaveAttribute('data-settle', '', { timeout: 3000 });
+      await expect.poll(moving).toBe(0);
+      await phases();
+
+      await change('running');
+      await expect(span).toHaveAttribute('data-settle', '');
+      // The robot, its eyes, and its gear both growing and turning.
+      expect(await moving(), style).toBeGreaterThan(2);
+      await expect(span).not.toHaveAttribute('data-settle', '', { timeout: 3000 });
+      expect(await phases(), style).toEqual(['data-squash on waiting', 'data-squash off running', 'data-settle on running', 'data-settle off running']);
+      expect(await moving(), style).toBe(0);
+    }
+    expect(await dips(window)).toEqual([]);
+
+    // Nothing moves off screen, or in a window that isn't showing: the new look is there at once.
+    await demo.evaluate((element) => void (element.style.transform = 'translateX(-5000px)'));
+    await demo.getByRole('button', { name: 'waiting', exact: true }).dispatchEvent('click');
+    await expect(span).toHaveAttribute('data-pose', 'waiting');
+    await demo.evaluate((element) => void (element.style.transform = ''));
+    await window.evaluate(() => Object.defineProperty(document, 'hidden', { configurable: true, get: () => true }));
+    await change('thinking');
+    expect(await phases()).toEqual([]);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});

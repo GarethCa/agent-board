@@ -47,6 +47,15 @@ const NO_DISMISS: Partial<Record<NeedsYouRowKind, string>> = {
   accept: 'changes: Open to close them',
 };
 
+/**
+ * A question card's Skip, once a press of it counts. Before that (`AnswerGroup`) its card stays: gone from the run, its
+ * agent would wait on.
+ */
+export function readySkip(card: Pick<HTMLElement, 'querySelector'> | null): HTMLButtonElement | undefined {
+  const skip = card?.querySelector<HTMLButtonElement>('.inbox-ask-skip') ?? undefined;
+  return skip === undefined || skip.disabled || skip.closest('[aria-disabled="true"]') !== null ? undefined : skip;
+}
+
 /** How a card's Dismiss clears its request, or why it has none: a question's is its Skip, heard as no answer. */
 export function cardDismiss(row: NeedsYouRow): { what: 'flag' | 'problem' | 'ask'; why: string } | { what?: undefined; why: string } {
   const what = dismissal(row);
@@ -117,8 +126,8 @@ export function TriageRun({ run, sections, agents, zones, now, onOpen }: TriageR
     const how = cardDismiss(row);
     if (how.what === undefined) return;
     if (how.what === 'ask') {
-      const skip = card.current?.querySelector<HTMLButtonElement>('.inbox-ask-skip');
-      if (skip == null || skip.disabled) return;
+      const skip = readySkip(card.current);
+      if (skip === undefined) return;
       updateTriage((each) => dismissTriage(each, current!.key));
       skip.click();
       return;
@@ -136,6 +145,8 @@ export function TriageRun({ run, sections, agents, zones, now, onOpen }: TriageR
       return;
     }
     if (event.defaultPrevented || current === undefined) return;
+    // An answer's key held down never goes on to answer the next card.
+    if (event.repeat && (action === 'main' || typeof action === 'number')) return;
     const done =
       action === 'later'
         ? (updateTriage((each) => laterTriage(each, current.key)), true)

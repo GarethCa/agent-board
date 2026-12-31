@@ -273,7 +273,8 @@ function rowKeys(event: KeyboardEvent<HTMLLIElement>, open: () => void, dismiss:
     const button = row.querySelector<HTMLButtonElement>(selector);
     if (button === null || button.disabled) return;
     event.preventDefault();
-    button.click();
+    // A key held from one question never answers the next.
+    if (!event.repeat) button.click();
   };
   if (action === 'open') {
     event.preventDefault();

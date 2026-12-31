@@ -224,8 +224,8 @@ const gateAndPause = (page: Page, agent: Agent, command: string) =>
     [agent.zoneId!, agent.sessionId, command] as const,
   );
 
-/** Takes `target`'s picture in each theme. */
-async function shootInThemes(page: Page, shot: string, target: Locator) {
+/** Takes `target`'s picture in each theme: with nothing hovered, or with the pointer on the start of `under`. */
+async function shootInThemes(page: Page, shot: string, target: Locator, under?: Locator) {
   // Off what was last clicked, into the board's corner: a header shows more of its buttons while the pointer is on it.
   await page.mouse.move(2, 2);
   for (const { theme, suffix } of THEMES) {
@@ -234,12 +234,17 @@ async function shootInThemes(page: Page, shot: string, target: Locator) {
     await page.emulateMedia({ colorScheme: theme });
     await expect(page.locator('html')).toHaveAttribute('data-theme', theme);
     await pinRandomText(page);
-    await shootAtRest(page, target, `${shot}${suffix}.png`);
+    if (under === undefined) await shootAtRest(page, target, `${shot}${suffix}.png`);
+    else {
+      await under.hover({ position: { x: 4, y: 4 } });
+      await settle(page);
+      await expect.soft(target).toHaveScreenshot(`${shot}${suffix}.png`, SHOT);
+    }
   }
 }
 
-test("a header with a gate, light and dark: an expanded tile's, paused with Run gate and then failed, and a narrow window's", async () => {
-  needsBaselines(...THEMES.flatMap(({ suffix }) => ['expanded-tile-paused-run-gate', 'expanded-tile-gate-failed', 'narrow-header-gate-failed'].map((shot) => `${shot}${suffix}`)));
+test("a header with a gate, light and dark: an expanded tile's, paused with Run gate, pointed at, and then failed, and a narrow window's", async () => {
+  needsBaselines(...THEMES.flatMap(({ suffix }) => ['expanded-tile-paused-run-gate', 'header-pencil', 'expanded-tile-gate-failed', 'narrow-header-gate-failed'].map((shot) => `${shot}${suffix}`)));
   const { dir, repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, TMPDIR: dir, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
@@ -262,6 +267,9 @@ test("a header with a gate, light and dark: an expanded tile's, paused with Run 
     await expect(head.getByRole('button', { name: 'Wake' })).toBeVisible();
     await expect(head.getByTestId('header-run-gate')).toBeVisible();
     await shootInThemes(window, 'expanded-tile-paused-run-gate', head);
+    // The Rename pencil, over the end of the name, which fades out under it.
+    await shootInThemes(window, 'header-pencil', head, head.locator('.session-window-name'));
+    await expect(head.getByRole('button', { name: 'Rename', exact: true })).toHaveCSS('opacity', '1');
 
     await head.getByRole('button', { name: 'Wake' }).click();
     // Its board tile is not drawn while it is expanded, so its state is read from the daemon.

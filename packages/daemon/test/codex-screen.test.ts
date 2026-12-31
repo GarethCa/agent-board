@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codexAsksEdit, codexComposerUp, codexSessionKey } from '../src/codex-screen.ts';
+import { codexAsksAnything, codexAsksEdit, codexComposerUp, codexHolds, codexSessionKey } from '../src/codex-screen.ts';
 
 // Screens the real Codex TUI (codex-cli 0.162.0-alpha.17.2) drew as it started, no prompt given, as `screenLines`
 // reads them: box drawing taken out, runs of spaces joined, its logo left out.
@@ -102,6 +102,41 @@ describe('codexComposerUp', () => {
 
 // Codex's prompt over an edit, as `screenLines` reads it, from its source (rust-v0.162.0-alpha.17.2,
 // codex-rs/tui/src/bottom_pane/approval_overlay.rs and apply_patch_header.rs).
+it("knows Codex's composer up at Ultra effort, by its other glyph", () => {
+  expect(codexComposerUp(['› Tidy up', '• Done', '» Ask Codex to do anything', 'gpt-5.5 ultra · ~/work/proj'])).toBe(true);
+  expect(codexComposerUp(['› Tidy up', 'gpt-5.5 ultra · ~/work/proj', '» 1'])).toBe(false);
+});
+
+describe('codexHolds', () => {
+  const STATUS = ['', 'gpt-5.5 high · ~/work/proj', '? for shortcuts'];
+  const LONG = 'Tidy the docs, then check every link in them, and tell me which ones are gone for good';
+
+  it.each([
+    ['a short message', ['› ok', ...STATUS], 'ok', true],
+    ['one that wraps', ['› Tidy the docs, then check', 'every link in them, and tell me', 'which ones are gone for good', ...STATUS], LONG, true],
+    ['the end of a long one, its start scrolled away', ['• Working', '› them, and tell me which ones are', 'gone for good', ...STATUS], `Read the plan. ${LONG}`, true],
+    ['a long paste folded', ['› [Pasted Content 1200 chars]', ...STATUS], 'x'.repeat(1_200), true],
+    ['another long paste folded', ['› [Pasted Content 1300 chars]', ...STATUS], 'x'.repeat(1_200), undefined],
+    ["an image's path, shown as its number", ['› [Image #1]', ...STATUS], '/tmp/shot.png', true],
+    ['no composer on the screen', ['• Working'], 'ok', undefined],
+    ['a list where the composer would be', ['› 1. gpt-5.5', '2. gpt-5.4'], 'ok', undefined],
+    ['a past message drawn last, its reply under it', ['› Tidy up', '', '• Done'], 'ok', undefined],
+    ['a tree, its lines taken out of the screen', ['› src', 'a.ts is missing', ...STATUS], '├── src\n└── a.ts is missing', true],
+    ['its placeholder, which starts as the message does', ['› Ask Codex to do anything', ...STATUS], 'Ask Codex', false],
+    ['its placeholder, in a conversation beside another', ['› Ask a follow-up question', ...STATUS], 'ok', false],
+    ['a message that reads as its placeholder', ['› Ask Codex to do anything', ...STATUS], 'Ask Codex to do anything', undefined],
+    ['a message, at Ultra effort', ['› Tidy up', '', '• Done', '', '» ok', ...STATUS], 'ok', true],
+    ["nothing at Ultra effort, a past message of the same sender's above", ['› ⟨send from Implementer · agent:9c1e⟩ Tidy up', '', '• Done', '', '» Ask Codex to do anything', ...STATUS], '⟨send from Implementer · agent:9c1e⟩ Then lint', false],
+    ['another message of the same sender', ['› ⟨send from Implementer · agent:9c1e⟩ Tidy up', ...STATUS], '⟨send from Implementer · agent:9c1e⟩ Then lint', undefined],
+    ["the user's words after it", ['› ok but wait', ...STATUS], 'ok', undefined],
+    ["the user's words under it, past an empty row", ['› ok', '', 'but wait', ...STATUS], 'ok', undefined],
+    ['a message with an empty row in it, a turn under way', ['› One', '', 'Two', '', 'tab to queue message', '100% context left'], 'One\n\nTwo', true],
+    ['a command, in shell mode', ['› ok', '', '! ls', ...STATUS], '! ls', undefined],
+    ['its placeholder, which holds the letters of a short one', ['› Ask Codex to do anything', ...STATUS], 'do', false],
+    ['the same message sent before, its composer empty', ['› ok', '', '• Done', '', '› Ask Codex to do anything', ...STATUS], 'ok', false],
+  ])('%s', (_what, lines, text, holds) => expect(codexHolds(lines, text)).toBe(holds));
+});
+
 describe('codexSessionKey', () => {
   const FILES = ['/work/proj/src/a.ts', '/work/proj/src/b.ts'];
   const CHOICES = ['› 1. Yes, proceed (y)', "2. Yes, and don't ask again for these files (a)", '3. No, and tell Codex what to do differently (esc)'];
@@ -177,4 +212,29 @@ describe('codexSessionKey', () => {
     ["another thread's edit", asking({ header: ['Thread: Robie [explorer]', '', 'Description: Apply proposed file edits'] })],
     ['a prompt already answered, more drawn under it', [...asking(), '› Ask Codex to do anything']],
   ])('codexAsksEdit says nothing of %s', (_what, lines) => expect(codexAsksEdit(lines)).toBe(false));
+
+  it.each([
+    ['an edit', asking(), true],
+    ["another thread's edit", asking({ header: ['Thread: Robie [explorer]', '', 'Description: Apply proposed file edits'], footer: ['', 'Press enter to confirm or esc to cancel or o to open thread'] }), true],
+    ["another thread's, its other keys unbound", ['Thread: Robie [explorer]', '› 1. Yes, proceed (y)', 'Press ctrl + o to open thread'], true],
+    ['a command', ['Would you like to run the following command?', '', '$ rm -rf dist', '', '› 1. Yes, proceed (y)', '2. No, and tell Codex what to do differently (esc)', ...FOOTER], true],
+    ['a footer a narrow terminal wraps', ['› 1. Yes, proceed (y)', 'Press enter to con', 'firm or esc to cancel'], true],
+    ['an edit, its footer cut off', asking({ footer: [] }), true],
+    ['an edit, its keys bound to what the footer pattern does not know', asking({ footer: ['', 'Press ctrl + . to confirm or ( to cancel'] }), true],
+    ['an edit, every key of its footer unbound, its pointer on another row', asking({ choices: ['1. Yes, proceed', "2. Yes, and don't ask again for these files", '› 3. No, and tell Codex what to do differently'], footer: [] }), true],
+    ['nothing asked', ['› Ask Codex to do anything'], false],
+    ['a message that starts like a choice, at its composer', ['› 1. Yes, do it', 'gpt-5.5 high · ~/work/proj'], false],
+    ['a prompt already answered, more drawn under it', [...asking(), '› Ask Codex to do anything'], false],
+    ['an edit in a narrow terminal, its rows wrapped and its footer cut off', ['› 1. Yes,', 'proceed (y)', '2. Yes, and', "don't ask", '3. No, and', 'tell Codex what'], true],
+    ['an edit, only its yes in view', ['› 1. Yes, proceed (y)'], true],
+    ['an edit, only its no in view', ['3. No, and tell Codex what to do differently (esc)', 'Press ctrl + . to confirm'], true],
+    ['a command cut off after its second row, which ends like the footer', ['$ echo a · b', '', '› 1. Yes, proceed (y)', "2. Yes, and don't ask again for commands that start with `echo a · b` (p)"], true],
+    ['the same in a narrow terminal, that row wrapped', ['', '› 1. Yes, proceed (y)', "2. Yes, and don't ask again for", 'commands that start with', '`echo a · b` (p)', ''], true],
+    ['a numbered message at its composer, a hint under its status line', ['› 1. Yes, proceed with that', '', 'gpt-5.5 high · ~/work/proj', '? for shortcuts', ''], false],
+    ['a numbered message that starts as a yes does, at its composer', ['› 1. Yes, proceed with that', '', 'gpt-5.5 high · ~/work/proj'], false],
+    ['one already answered, its rows wrapped, at Ultra effort', ['› 1. Yes,', 'proceed (y)', '2. No, and', 'tell Codex what', '» Ask Codex to do anything'], false],
+    ['numbered answers of the user at its composer', ['› 1. Yes, do that', '2. No, leave it', 'gpt-5.5 high · ~/work/proj'], false],
+    ['a prompt already answered, its footer cut off', [...asking({ footer: [] }), '› Ask Codex to do anything'], false],
+    ["another thread's, answered", [...asking({ footer: ['Press enter to confirm or esc to cancel or o to open thread'] }), '› Ask Codex to do anything'], false],
+  ])('codexAsksAnything of %s', (_what, lines, asks) => expect(codexAsksAnything(lines)).toBe(asks));
 });

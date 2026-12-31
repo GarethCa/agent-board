@@ -163,7 +163,8 @@ describe('Claude agents', () => {
     ]);
     // Its parent kept the state its own hooks gave it.
     expect(finished.state).toBe('running');
-    expect(await client.call('agent.list')).toEqual([expect.objectContaining({ subagents: finished.subagents })]);
+    // It stays listed as it finished. What its transcript tells of it, its description and call, may be read just after.
+    expect((await client.call('agent.list'))[0]!.subagents).toEqual(finished.subagents.map((each) => expect.objectContaining(each)));
   });
 
   it('authenticates its hooks with a token from its environment, never its command line', async () => {
@@ -230,11 +231,12 @@ describe('Claude agents', () => {
     const type = (command: string) => client.call('agent.typeCommand', { sessionId, command });
 
     await client.call('session.write', { sessionId, data: 'fix the' });
-    expect(await type('/config')).toBe(false);
+    const refused = { typed: false, reason: 'something is already typed at its prompt, in its terminal' };
+    expect(await type('/config')).toEqual(refused);
     await client.call('session.write', { sessionId, data: '\x15' });
-    expect(await type('/config')).toBe(true);
+    expect(await type('/config')).toEqual({ typed: true });
     // The command is a line of the user's now: a second is not typed after it.
-    expect(await type('/usage')).toBe(false);
+    expect(await type('/usage')).toEqual(refused);
     for (const command of ['config', '/', '/config\r', '/config now']) await expect(type(command)).rejects.toThrow('command must be');
     expect(recorder.events.some(isHook(sessionId, 'UserPromptSubmit'))).toBe(false);
   });
@@ -244,8 +246,73 @@ describe('Claude agents', () => {
     const zone = await addZone(client, tempRepo());
     const { sessionId } = await spawnAttached(client, zone.id, 'Tidy the docs');
     await untilState(recorder, sessionId, 'running');
-    expect(await client.call('agent.typeCommand', { sessionId, command: '/config' })).toBe(true);
+    expect(await client.call('agent.typeCommand', { sessionId, command: '/config' })).toEqual({ typed: true });
     await recorder.waitForText(sessionId, '/config');
+  });
+
+  it('types no command while a message is being typed at the agent, nor after it', async () => {
+    const { client, recorder } = await agentDaemon('output', { hangTool: true });
+    const zone = await addZone(client, tempRepo());
+    const { sessionId } = await spawnAttached(client, zone.id);
+    // Up, so a message sent now is typed now.
+    await untilHook(recorder, sessionId, 'SessionStart');
+
+    // Both reach the daemon together: the message is typed and waits to be entered, and the prompt reads as free.
+    const [, command] = await Promise.all([
+      client.call('agent.answer', { sessionId, text: 'Tidy the docs' }),
+      client.call('agent.typeCommand', { sessionId, command: '/config' }),
+    ]);
+    expect(command).toEqual({ typed: false, reason: 'a message is being typed at its prompt. Try again in a moment' });
+    await untilState(recorder, sessionId, 'running');
+    const prompts = recorder.events.filter(isHook(sessionId, 'UserPromptSubmit')) as HookEvent[];
+    expect(prompts.map((each) => each.payload.prompt)).toEqual(['Tidy the docs']);
+    expect(recorder.screenText(sessionId)).not.toContain('/config');
+  });
+
+  it('types a command at a Codex agent at its prompt', async () => {
+    const { client, recorder } = await agentDaemon('output');
+    const zone = await addZone(client, tempRepo());
+    const { sessionId } = await spawnAttached(client, zone.id, 'Tidy the docs', 'codex');
+    await recorder.waitForAgent(sessionId, (a) => a.state === 'waiting' || a.state === 'idle');
+    expect(await client.call('agent.typeCommand', { sessionId, command: '/status' })).toEqual({ typed: true });
+    // As a paste, which a prompt of Codex's own that comes up just then drops: the terminal echoes its markers.
+    await recorder.waitForText(sessionId, '[200~/status^[[201~');
+  });
+
+  it('types no command at a Codex agent whose session is not up yet, where a startup screen may take its keys', async () => {
+    const { client, recorder } = await agentDaemon('output', { startScreen: 'folder-trust' });
+    const zone = await addZone(client, tempRepo());
+    const { sessionId } = await spawnAttached(client, zone.id, undefined, 'codex');
+    await recorder.waitForText(sessionId, 'Trust this folder?');
+    expect(await client.call('agent.typeCommand', { sessionId, command: '/status' })).toEqual({ typed: false, reason: "its session isn't up yet. Try again in a moment" });
+  });
+
+  it("answers no prompt of Codex's own, that no hook told of, with a message sent to it", async () => {
+    const { client, recorder } = await agentDaemon('patch-permission', { losePermissionHooks: 1, rawInput: true });
+    const zone = await addZone(client, tempRepo());
+    const { sessionId } = await spawnAttached(client, zone.id, 'Change two files', 'codex');
+    await recorder.waitForText(sessionId, 'esc to cancel');
+    // Typed as keys its `a` would allow the files for the session, and its Enter allow the edit.
+    await expect(client.call('agent.answer', { sessionId, text: 'Also tidy up' })).rejects.toThrow('has a prompt up in its terminal, to be answered there first');
+    expect((await client.call('agent.list'))[0]).toMatchObject({ state: 'running', permissions: [] });
+    await client.call('session.write', { sessionId, data: 'y' });
+    await recorder.waitForAgent(sessionId, (a) => a.permissions.length === 1);
+    expect(recorder.screenText(sessionId)).not.toContain('Allowed these files for the session');
+  });
+
+  it("types no command into a prompt of Codex's own that no hook told of", async () => {
+    const { client, recorder } = await agentDaemon('patch-permission', { losePermissionHooks: 1 });
+    const zone = await addZone(client, tempRepo());
+    const { sessionId } = await spawnAttached(client, zone.id, 'Change two files', 'codex');
+    await recorder.waitForText(sessionId, 'esc to cancel');
+    // As far as the board knows, it works on.
+    expect((await client.call('agent.list'))[0]).toMatchObject({ state: 'running', permissions: [] });
+    expect(await client.call('agent.typeCommand', { sessionId, command: '/status' })).toEqual({ typed: false, reason: 'it is asking you something in its terminal' });
+
+    // Still up, for the user to answer: the /status would have allowed its files for the session, with its `a`.
+    await client.call('session.write', { sessionId, data: 'y' });
+    await recorder.waitForAgent(sessionId, (a) => a.permissions.length === 1);
+    expect(recorder.screenText(sessionId)).not.toContain('Allowed these files for the session');
   });
 
   it('says the board hears nothing from an agent given up on as starting with no hook, until its first hook', async () => {
@@ -2722,6 +2789,11 @@ describe('the needs-you inbox', () => {
       const { client, recorder, sessionId, requestId } = await askingToEdit({ patchAsksAgain: true });
       const decided = recorder.events.length;
       await client.call('agent.decidePermission', { sessionId, requestId, ...EVERY });
+      // Until the board reads its screen the agent shows as working: a command picked then would answer the prompt.
+      await untilHook(recorder, sessionId, 'PermissionRequest', (e) => recorder.events.indexOf(e) >= decided);
+      const early = await client.call('agent.typeCommand', { sessionId, command: '/status' });
+      // Its second reason: on a slow machine the screen was read first, and the prompt is listed.
+      expect(['it is making an edit it may ask you about. Try again in a moment', 'it is not at its prompt']).toContain(early.typed ? 'typed' : early.reason);
       const again = await recorder.waitForAgent(sessionId, (a) => a.permissions.some((prompt) => prompt.id !== requestId), decided);
       expect(again).toMatchObject({ state: 'needs-permission', permissions: [{ toolName: 'apply_patch', heldUntil: null }] });
       const typed = recorder.events.length;

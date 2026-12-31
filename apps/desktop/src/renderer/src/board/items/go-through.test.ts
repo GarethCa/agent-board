@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { QueueJob } from '@agent-board/daemon/protocol';
-import { FIRST_PLACE, goThroughKey, leavesArrowToGoingThrough, nextPlace, placeAfterDone, placeIn } from './go-through';
+import { FIRST_PLACE, goThroughGuard, goThroughKey, leavesArrowToGoingThrough, nextPlace, placeAfterDone, placeIn, TAKES_AFTER_MS } from './go-through';
 import { lookItems, lookKey, type LookItem } from './to-look-at';
 
 const job = (id: string) => ({ id, text: `item ${id}`, link: null, state: 'queued', kind: 'backlog' }) as QueueJob;
@@ -36,6 +36,53 @@ describe('going through a queue in its tile', () => {
     expect(shown(items('a', 'c'), placeIn(items('a', 'c'), { key: 'b', index: 1 }))).toBe('c');
     expect(shown(items('a'), placeIn(items('a'), { key: 'b', index: 4 }))).toBe('a');
     expect(placeIn([], { key: 'a', index: 0 })).toBe(-1);
+  });
+});
+
+describe('a double press of Done or Skip', () => {
+  const start = () => {
+    let at = 1000;
+    const guard = goThroughGuard(() => at);
+    guard.show('a');
+    return { guard, wait: (ms: number) => void (at += ms) };
+  };
+
+  it('takes only the thing it was for, by Done or by Skip', () => {
+    for (const act of ['done', 'skip'] as const) {
+      const { guard, wait } = start();
+      wait(2000);
+      expect(guard.takes(act)).toBe(true);
+      guard.show('b');
+      wait(150);
+      expect(guard.takes(act)).toBe(false);
+    }
+  });
+
+  it('takes every one of a quick run on purpose, and one pressed again after a press too soon', () => {
+    const { guard, wait } = start();
+    for (const next of ['b', 'c', 'd']) {
+      wait(TAKES_AFTER_MS);
+      expect(guard.takes('done')).toBe(true);
+      guard.show(next);
+    }
+    wait(200);
+    expect(guard.takes('done')).toBe(false);
+    wait(100);
+    expect(guard.takes('done')).toBe(true);
+  });
+
+  it('is one press on the only thing left, which stays up until the queue has changed', () => {
+    const { guard, wait } = start();
+    wait(2000);
+    expect(guard.takes('done')).toBe(true);
+    guard.show('a');
+    wait(150);
+    expect(guard.takes('done')).toBe(false);
+  });
+
+  it('never holds back Next or opening, which take nothing off', () => {
+    const { guard } = start();
+    expect([guard.takes('next'), guard.takes('open')]).toEqual([true, true]);
   });
 });
 

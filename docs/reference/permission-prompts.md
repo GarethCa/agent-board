@@ -125,6 +125,13 @@ In `packages/daemon/src/permissions.ts`, `hook-states.ts`, `hook-forwarder.ts` a
 - **The user is told, as the terminal shows nothing.** The tile and the line over the agent's terminal or chat say it waits
   for an answer in Needs you. Both the line and the card have **Answer in the terminal** (Review… on a destructive call),
   which lets go of the hook (`agent.releasePermission`), so Codex asks there. The card has no countdown.
+- **A press only answers the question it was meant for.** Every Allow and Deny is in an `AnswerGroup` (`inbox/AnswerGroup.tsx`):
+  a press that began before the question had been up for half a second does nothing, nor does a later press of a quick run whose
+  first was on something else, by mouse, key or a card's key. A new place that offers Allow uses it too.
+  So are the other buttons that decide something and can come up under the pointer: a board plan's Approve, Request changes
+  and Reject, a question's options, Send and Skip, Accept changes and its Undo, Continue on credits in Needs you,
+  Trust folder, I've done it, a to-do's Done, a steps card's Send in Needs you and an agent's window, and Wake anyway. A key that answers presses
+  the button, so it is guarded too, and one held down never answers. Wake itself decides nothing, so it has no guard.
 - **Nothing is allowed but by a click on Allow.** Each of these ends the hold with no decision, so Codex asks in its
   terminal: the cap, a daemon that stops or restarts, a lost connection, a reply cut short. A second answer to a card is
   refused. A closed app changes nothing: the daemon keeps the hold, and the card is there when the app opens.

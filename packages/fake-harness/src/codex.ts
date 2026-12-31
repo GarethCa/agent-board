@@ -274,7 +274,7 @@ class CodexRollout implements Transcript {
     this.append('response_item', { type: 'custom_tool_call_output', call_id: id, output: report });
   }
 
-  subagent(agentId: string, agentType: string, task: string, result: string): string {
+  subagent(agentId: string, agentType: string, result: string, task: string): string {
     const path = join(this.codexHome, 'sessions', 'subagents', `rollout-${agentId}.jsonl`);
     const line = (type: string, payload: unknown) => appendJsonl(path, { timestamp: new Date().toISOString(), type, payload });
     line('session_meta', { id: agentId, cwd: this.cwd, agent_type: agentType, cli_version: CODEX_VERSION });

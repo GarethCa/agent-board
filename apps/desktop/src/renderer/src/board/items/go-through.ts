@@ -34,6 +34,34 @@ export function placeAfterDone(items: readonly LookItem[], index: number): GoThr
 
 export type GoThroughAct = 'open' | 'next' | 'skip' | 'done';
 
+/**
+ * How long a thing must have been up before Done or Skip takes it. No one sees a new thing and presses for it in less,
+ * so a sooner press is the second of a double one. Shorter than `ANSWERS_AFTER_MS`, and by time alone, not by runs of
+ * clicks: whoever knows what is on the queue may go through it at three a second.
+ */
+export const TAKES_AFTER_MS = 300;
+
+/** Keeps the second of a double press of Done or Skip, or of D or S, off the thing that comes up after the first. */
+export function goThroughGuard(now: () => number = () => performance.now()) {
+  let shown: string | undefined;
+  let since = 0;
+  return {
+    /** The thing with this key is up: its wait starts, unless it was up already. */
+    show(key: string) {
+      if (key === shown) return;
+      shown = key;
+      since = now();
+    },
+    /** Whether a press of `act` counts. One of Done or Skip starts the wait again: its thing may stay up until the queue has changed. */
+    takes(act: GoThroughAct): boolean {
+      if (act === 'open' || act === 'next') return true;
+      if (now() - since < TAKES_AFTER_MS) return false;
+      since = now();
+      return true;
+    },
+  };
+}
+
 const KEYS: Record<string, GoThroughAct> = { Enter: 'open', ArrowRight: 'next', s: 'skip', S: 'skip', d: 'done', D: 'done' };
 
 /** What a key press is near: enough of an element for the checks below. */

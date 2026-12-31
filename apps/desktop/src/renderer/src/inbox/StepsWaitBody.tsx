@@ -8,6 +8,7 @@ import { useAction } from '../use-action';
 import { StepLink, StepsStepper, type StepsCardActions } from '../board/items/StepsCard';
 import type { StepsLookup } from '../board/items/steps-view';
 import { stepsLeftWords } from '../../../shared/needs-you';
+import { AnswerGroup } from './AnswerGroup';
 
 /** Cards given by id instead of read from the board: for the gallery, whose rows name cards no board holds. */
 export const GivenStepsCards = createContext<Readonly<Record<string, StepsData>>>({});
@@ -103,9 +104,11 @@ export function StepsWaitBody({ wait, agents, open = false, onOpen }: { wait: Ag
           </Button>
         )}
         {todo ? (
-          <Button size="sm" className="steps-wait-go" icon={<Check />} disabled={busy} onClick={() => actions.tick(wait.stepId, true)}>
-            Done
-          </Button>
+          <AnswerGroup label="Done">
+            <Button size="sm" className="steps-wait-go" icon={<Check />} disabled={busy} onClick={() => actions.tick(wait.stepId, true)}>
+              Done
+            </Button>
+          </AnswerGroup>
         ) : (
           // Until its card is read, there is nothing to step through.
           <Button size="sm" className="steps-wait-go" icon={<ListTodo />} loading={data === undefined} onClick={() => {

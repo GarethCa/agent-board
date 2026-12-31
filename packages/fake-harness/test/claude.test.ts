@@ -532,6 +532,14 @@ describe('fake claude', () => {
     expect(new Set(stops.map((event) => event.agent_id)).size).toBe(3);
   });
 
+  it('subagents-asking: 14 subagents ask at once, the first for two things', async () => {
+    const result = await runFake('claude', { scenario: 'subagents-asking', args: ['-p', '--settings', settings(), 'clean up'] });
+    expect(result.code).toBe(0);
+    const asked = recorder.events.filter((event) => event.hook_event_name === 'PermissionRequest');
+    expect(asked).toHaveLength(15);
+    expect(new Set(asked.map((event) => event.agent_id)).size).toBe(14);
+  });
+
   it('subagent-permission: two subagents ask permission at once, each with its own agent_id, and each decision settles its own', async () => {
     await recorder.close();
     // Hold every PermissionRequest until both are in, so they are provably in flight together.

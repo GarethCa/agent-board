@@ -12,7 +12,7 @@ import { CLOSE_WAIT_MS } from './agent-close.ts';
 import { isClosed } from './board-layout.ts';
 import { isSkillName } from './claude-skills.ts';
 import { systemClock } from './clock.ts';
-import { codexAsksEdit, codexSessionKey, createComposerWatch } from './codex-screen.ts';
+import { codexAsksAnything, codexAsksEdit, codexSessionKey, createComposerWatch } from './codex-screen.ts';
 import { reviewsItself } from './codex-reviewer.ts';
 import { createCodexUsageWatch } from './codex-usage.ts';
 import { createAgentSpawns, issueColumns, issueWords } from './agent-spawns.ts';
@@ -78,6 +78,7 @@ import {
   type AgentFlag,
   type UndeliveredMessage,
   SEND_TRAILER,
+  type CommandTyped,
   type DaemonMethods,
   type PromptAnswer,
   type PromptQuestion,
@@ -107,7 +108,7 @@ import {
 } from './quiet-turns.ts';
 import { createSubagentRecords } from './subagent-records.ts';
 import { createSubagentStore, isWorkflows, subagentsAfterEnd, subagentsAfterExit } from './subagents.ts';
-import { promptLine, submitsDraft } from './terminal-input.ts';
+import { pasted, promptLine, submitsDraft } from './terminal-input.ts';
 import { flagLeadOf, isHuddleChatKind } from './huddles.ts';
 import { huddleWatchOf } from './huddle-watches.ts';
 import { KEPT_WORDS, storedPrompt, typedTask } from './issue-prompt.ts';
@@ -1111,6 +1112,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       const row = getRow(sessionId);
       return row === undefined || row.ended_at !== null ? 'moved-on' : hookStates.promptNow(row);
     },
+    codexScreen: (sessionId) => (getRow(sessionId)?.harness === 'codex' ? sessions.screenLines(sessionId) : undefined),
+    lookedAtKeys: hookStates.lookedAtKeys,
     draftHeldFor: hookStates.draftHeldFor,
     userQueued: hookStates.isUserQueued,
     announce: (sessionId) => announce(sessionId),
@@ -2130,16 +2133,35 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       return get(sessionId)!;
     },
 
-    typeCommand(sessionId, command) {
+    async typeCommand(sessionId, command) {
       requireAgent(sessionId);
-      const row = getRow(sessionId)!;
-      const now = row.ended_at === null ? hookStates.promptNow(row) : 'moved-on';
-      if ((now !== 'at-prompt' && now !== 'working') || deliveries.unsent(sessionId) !== undefined) return false;
-      sessions.write(sessionId, command);
-      // The user's to send or clear from here, as if they had typed it.
-      hookStates.typed(sessionId, command, row);
-      deliveries.typed(sessionId, command);
-      return true;
+      const whyNot = (): string | undefined => {
+        const row = getRow(sessionId);
+        if (row === undefined || row.ended_at !== null) return 'its session has ended';
+        if (deliveries.unsent(sessionId) !== undefined) return 'a message typed at its prompt was never sent';
+        // Its startup screens take one key too. Claude's session may never say it is up, and its user may type there.
+        if (row.harness === 'codex' && deliveries.whyNotUp(sessionId) !== undefined) return "its session isn't up yet. Try again in a moment";
+        const now = hookStates.promptNow(row);
+        if (now === 'typing') return 'something is already typed at its prompt, in its terminal';
+        if (now === 'moved-on') return 'it is not at its prompt';
+        return permissions.anyPassedOn(sessionId) ? 'it is making an edit it may ask you about. Try again in a moment' : undefined;
+      };
+      const typed = deliveries.ifFree(sessionId, async (): Promise<CommandTyped> => {
+        let reason = whyNot();
+        if (reason === undefined && getRow(sessionId)?.harness === 'codex') {
+          // Codex's own prompts take one key, with no Enter, and one may be up that no hook told of: `/status` has an `a`.
+          const lines = await sessions.screenLines(sessionId);
+          reason = lines === null ? 'its session has ended' : codexAsksAnything(lines) ? 'it is asking you something in its terminal' : whyNot();
+        }
+        if (reason !== undefined) return { typed: false, reason };
+        // Nothing is awaited between the last look and here.
+        sessions.write(sessionId, getRow(sessionId)?.harness === 'codex' ? pasted(command) : command);
+        // The user's to send or clear from here, as if they had typed it.
+        hookStates.typed(sessionId, command, getRow(sessionId));
+        deliveries.typed(sessionId, command);
+        return { typed: true };
+      });
+      return typed ?? { typed: false, reason: 'a message is being typed at its prompt. Try again in a moment' };
     },
 
     async typeFirstPrompt(sessionId) {

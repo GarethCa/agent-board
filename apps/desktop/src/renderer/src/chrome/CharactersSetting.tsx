@@ -15,18 +15,18 @@ import { Choice, Choices, Fieldset, Hint, Segmented } from '../ui';
 /** How tall a card's preview stands, in px. */
 const PREVIEW_HEIGHT = 40;
 
-/** A card's live preview: both bodies in the style, or what Off leaves in place of them. Done is each style's most distinct silhouette. */
+/** A card's live preview, left out for screen readers, as the card's name says it: both bodies in the style, or what Off leaves in place of them. Done is each style's most distinct silhouette. */
 function StylePreview({ style }: { style: CharacterStyle }) {
   if (style === 'off') return <span className="character-choice-off">—</span>;
   return (
     <span className="character-choice-pair">
-      <Character harness="claude" pose="done" style={style} height={PREVIEW_HEIGHT} />
-      <Character harness="codex" pose="done" style={style} height={PREVIEW_HEIGHT} />
+      <Character harness="claude" pose="done" style={style} height={PREVIEW_HEIGHT} decorative />
+      <Character harness="codex" pose="done" style={style} height={PREVIEW_HEIGHT} decorative />
     </span>
   );
 }
 
-/** The four choices as cards, one for each style with its live preview: in Settings and in the board menu. */
+/** The choices as cards, one for each style with its live preview: in Settings and in the board menu. */
 export function CharacterStyleChoices() {
   const picked = useCharacterStyle();
   return (

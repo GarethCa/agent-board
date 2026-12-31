@@ -52,14 +52,41 @@
   pointer-events: none;
 }
 
-/* A figure that sits, sleeps or has toppled lies low in its box: it is raised, so its head still shows over the edge.
+/* A figure that sits, sleeps or has toppled lies low in its box: it is raised, so its head still shows over the edge. The
+   pose is the one drawn (`TileCharacter`), which holds the old look for a moment as the tile's own moves on.
    A pixel figure only drops a pixel, so it stays put. */
-.shelf-tile-peek:is([data-style='bean'], [data-style='pebble']):is([data-pose='idle'], [data-pose='hibernated']) > * {
+.shelf-tile-peek:is([data-style='bean'], [data-style='pebble']) > :is([data-pose='idle'], [data-pose='hibernated']) {
   margin-top: calc(-1 * var(--space-2));
 }
 
-.shelf-tile-peek:is([data-style='bean'], [data-style='pebble'])[data-pose='failed'] > * {
+.shelf-tile-peek:is([data-style='bean'], [data-style='pebble']) > [data-pose='failed'] {
   margin-top: calc(-1 * var(--space-3));
+}
+
+/* Softer body and Little lamp hold a prop out past their box: the window is wider on its right, the robot where it was. */
+.shelf-tile-peek:is([data-style='soft'], [data-style='lamp']) {
+  right: calc(var(--space-4) - var(--space-1-25));
+  padding-right: var(--space-1-25);
+  /* Cut at the tile's edge, but not over their heads, where a raised one's prop reaches. */
+  overflow: visible;
+  clip-path: inset(calc(-1 * var(--space-2)) 0 0);
+}
+
+/* Their props are lower too, so the figure is raised until its prop shows, but not one that fell over: its alert is above it. */
+.shelf-tile-peek[data-style='soft'] > :not([data-pose='failed']) {
+  margin-top: calc(-1 * var(--space-1));
+}
+
+.shelf-tile-peek[data-style='soft'] > :is([data-pose='thinking'], [data-pose='starting'], [data-pose='waiting'], [data-pose='needs-permission'], [data-pose='done']) {
+  margin-top: calc(-1 * var(--space-0-5));
+}
+
+.shelf-tile-peek[data-style='soft'] > :is([data-pose='idle'], [data-pose='hibernated']) {
+  margin-top: calc(-1 * var(--space-2));
+}
+
+.shelf-tile-peek[data-style='lamp'] > :is([data-pose='idle'], [data-pose='hibernated']) {
+  margin-top: calc(-1 * var(--space-0-5));
 }
 
 .shelf-tile-body {

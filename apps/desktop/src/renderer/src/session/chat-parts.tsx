@@ -19,10 +19,11 @@ import {
   Wrench,
   type LucideIcon,
 } from 'lucide-react';
-import { continuesOnCredits, type Agent, type Harness, type PermissionDecision, type PermissionPrompt, type ReviewPage } from '@agent-board/daemon/protocol';
+import { continuesOnCredits, type Agent, type Harness, type PermissionDecision, type ReviewPage } from '@agent-board/daemon/protocol';
 import { Button, ErrorText } from '../ui';
 import { useAction } from '../use-action';
 import { changeOf } from '../../../shared/asked-change';
+import { AnswerGroup } from '../inbox/AnswerGroup';
 import { ChangeLines } from '../inbox/ChangeLines';
 import { toolSummary, waitsOnBoard } from '../../../shared/needs-you';
 import { keepPlanning, planChoices, planTitle } from '../../../shared/claude-plan';
@@ -242,7 +243,7 @@ export function liveLine(live: LiveState): LiveLine {
         const [first] = live.prompt.questions;
         return { tone: 'wait', Icon: MessageCircleQuestion, label: first?.question ?? 'Asks you questions', detail: toolSummary(live.prompt), going: false };
       }
-      // Claude's plan approval reads as its plan, answered in Claude's words (`PlanActions`), never as an allow.
+      // Claude's plan approval reads as its plan, answered in Claude's words (`PlanChoices`), never as an allow.
       if (live.prompt.plan !== null) {
         const label = live.prompt.subagent ? `Its ${live.prompt.subagent.type} subagent has a plan` : 'Plan ready';
         return { tone: 'wait', Icon: ClipboardList, label, detail: planTitle(live.prompt.plan), going: false };
@@ -332,7 +333,17 @@ function Answers({ agent, live, onOpenPlan, onShowTerminal, roomy = false }: Liv
             Answer in the terminal
           </Button>
         ) : prompt.plan !== null ? (
-          <PlanActions sessionId={sessionId} prompt={prompt} busy={busy} run={run} size={size} onShowTerminal={onShowTerminal} />
+          <PlanChoices
+            step={replying ? 'changing' : 'choices'}
+            size={size}
+            words={reply}
+            busy={busy}
+            sessionGrant={prompt.sessionGrant}
+            onStep={(step) => setReplying(step === 'changing')}
+            onWords={setReply}
+            onDecide={(decision) => run(() => window.agentBoard.agents.decidePermission(sessionId, prompt.id, decision))}
+            onShowTerminal={onShowTerminal}
+          />
         ) : (
           <>
             {waitsOnBoard(prompt) && (
@@ -432,7 +443,10 @@ function Answers({ agent, live, onOpenPlan, onShowTerminal, roomy = false }: Liv
   }
   return (
     <>
-      <span className="chat-live-actions">{actions}</span>
+      {/* Afresh as a field for words comes or goes: a plan's yes takes the place of its Cancel. */}
+      <AnswerGroup key={String(replying)} className="chat-live-actions">
+        {actions}
+      </AnswerGroup>
       {error && <ErrorText className="chat-live-error">{error}</ErrorText>}
     </>
   );
@@ -472,14 +486,15 @@ export function PlanChoices({ step, size, words, busy, sessionGrant, onStep, onW
           disabled={busy}
           onChange={(event) => onWords(event.target.value)}
           onKeyDown={(event: KeyboardEvent<HTMLInputElement>) => {
-            if (event.key === 'Enter') onDecide(keepPlanning(words));
+            // Its button's press, so a Return tapped twice on No, keep planning… sends nothing yet.
+            if (event.key === 'Enter') event.currentTarget.parentElement?.querySelector<HTMLButtonElement>('[data-keep-planning]')?.click();
             if (event.key === 'Escape') onStep('choices');
           }}
         />
         <Button size={size} variant="ghost" disabled={busy} onClick={() => onStep('choices')}>
           Cancel
         </Button>
-        <Button size={size} variant="primary" disabled={busy} onClick={() => onDecide(keepPlanning(words))}>
+        <Button size={size} variant="primary" data-keep-planning disabled={busy} onClick={() => onDecide(keepPlanning(words))}>
           Keep planning
         </Button>
       </>
@@ -503,14 +518,6 @@ export function PlanChoices({ step, size, words, busy, sessionGrant, onStep, onW
       </span>
     </>
   );
-}
-
-/** Claude's plan approval held for the board, answered from the chat through its hook (`PlanChoices`). */
-function PlanActions({ sessionId, prompt, busy, run, size, onShowTerminal }: { sessionId: string; prompt: PermissionPrompt; busy: boolean; run: ReturnType<typeof useAction>['run']; size: 'xs' | 'sm' | 'md'; onShowTerminal(): void }) {
-  const [step, setStep] = useState<PlanStep>('choices');
-  const [words, setWords] = useState('');
-  const decide = (decision: PermissionDecision) => run(() => window.agentBoard.agents.decidePermission(sessionId, prompt.id, decision));
-  return <PlanChoices step={step} size={size} words={words} busy={busy} sessionGrant={prompt.sessionGrant} onStep={setStep} onWords={setWords} onDecide={decide} onShowTerminal={onShowTerminal} />;
 }
 
 /** A live state's actions, if it has any: the kinds that wait on the user, or that the user can move on. */

@@ -195,7 +195,7 @@ export interface Transcript {
   /** Notes the subagent's task and the call `toolUseId` that started it, as it starts (Claude). */
   subagentStarts?(agentId: string, agentType: string, task: string, toolUseId: string): void;
   /** Writes the subagent's own transcript, and returns its path. */
-  subagent(agentId: string, agentType: string, task: string, result: string): string;
+  subagent(agentId: string, agentType: string, result: string, task: string): string;
   turnComplete(turnId: string, lastMessage: string): void;
   /** The plan's usage limit stopped the turn (Codex's `token_count`, naming the limit reached). */
   rateLimited?(turnId: string): void;
@@ -323,6 +323,9 @@ export interface SubagentScope {
 /** How soon a second Ctrl-C at the prompt must follow the first to exit. */
 const EXIT_PRESS_WINDOW_MS = 2000;
 
+/** How long nothing must have been typed at Codex's composer before it draws a prompt of its own over it. */
+const CODEX_PROMPT_IDLE_MS = 1_000;
+
 /** The markers a terminal wraps a bracketed paste in. */
 const PASTE_START = '\x1b[200~';
 const PASTE_END = '\x1b[201~';
@@ -387,6 +390,9 @@ export class FakeSession {
   private readonly rawInput = process.env.FAKE_HARNESS_RAW_INPUT === '1';
   /** How many turns still to end with no `Stop` hook (`FAKE_HARNESS_LOSE_STOP_HOOKS`): the turn ends all the same. */
   private stopHooksToLose = Number(process.env.FAKE_HARNESS_LOSE_STOP_HOOKS ?? 0);
+
+  /** How many times Codex still asks with no `PermissionRequest` hook (`FAKE_HARNESS_LOSE_PERMISSION_HOOKS`). */
+  private permissionHooksToLose = Number(process.env.FAKE_HARNESS_LOSE_PERMISSION_HOOKS ?? 0);
   /** Whether the prompt about to be submitted was typed at it. */
   private promptTyped = false;
   /** How many folded pastes it has shown, each numbered as Claude numbers its placeholders. */
@@ -397,6 +403,9 @@ export class FakeSession {
   private readonly joinQueuedMs = Number(process.env.FAKE_HARNESS_JOIN_QUEUED_MS ?? 0);
   /** When the last turn's queue is taken, as one prompt (`joinQueuedMs`); undefined once it has been, or with none. */
   private queueTakenAt: number | undefined;
+  /** When something was last typed at Codex's composer, and whether a prompt of its own is up instead (`askCodexEdit`). */
+  private composerTypedAt = 0;
+  private overComposer = false;
   /** Keys a menu read raw, which the line reader holds as the start of its next line (`readKeys`). */
   private heldKeys = '';
   /** What it put at its prompt itself, as Claude puts `continue` there after a rate limit: Enter submits it. */
@@ -424,6 +433,7 @@ export class FakeSession {
     if (this.rawInput) keysAsTheyCome();
     ownClearKey();
     this.lines = createInterface({ input: process.stdin, terminal: false })[Symbol.asyncIterator]();
+    if (dialect.interactive && dialect.harness === 'codex') process.stdin.on('data', () => (this.composerTypedAt = this.overComposer ? this.composerTypedAt : Date.now()));
     // Like the real TUIs: Ctrl-C (SIGINT, or \x03 through a PTY) interrupts a turn; twice at the prompt exits.
     // Print and exec modes keep the default and die.
     if (dialect.interactive) process.on('SIGINT', () => this.onCtrlC());
@@ -859,7 +869,7 @@ export class FakeSession {
       if (!this.dialect.demo) this.print(`${result}\n`);
     }
     if (this.dialect.demo) this.printLines(demo.toolResult(this.dialect.harness, agentType, {}, result, this.dialect.cwd));
-    const agentTranscriptPath = this.dialect.transcript.subagent(agentId, agentType, task, result);
+    const agentTranscriptPath = this.dialect.transcript.subagent(agentId, agentType, result, task);
     await this.fire('SubagentStop', {
       stop_hook_active: false,
       agent_id: agentId,
@@ -1378,15 +1388,31 @@ export class FakeSession {
     // `FAKE_HARNESS_PATCH_ASKS_AGAIN=1`: it asks all the same, as Codex does to try again an edit its sandbox refused.
     const allowed = files.every((file) => this.filesAllowedForSession.has(file));
     if (allowed && process.env.FAKE_HARNESS_PATCH_ASKS_AGAIN !== '1') return true;
+    // Codex holds its prompt back until nothing was typed at its composer for a second.
+    for (let left; (left = this.composerTypedAt + CODEX_PROMPT_IDLE_MS - Date.now()) > 0; ) await this.untilInterrupted(this.sleep(left));
+    this.overComposer = true;
+    try {
+      return await this.codexEditPicked(files, allowed);
+    } finally {
+      this.overComposer = false;
+    }
+  }
+
+  /** The user's pick in Codex's prompt over an edit of `files`, drawn now. A paste there is dropped whole, as Codex does. */
+  private async codexEditPicked(files: string[], allowed: boolean): Promise<boolean> {
     this.takeKeysRaw();
     this.printLines(codexEditPrompt(files, allowed ? 'command failed; retry without sandbox?' : undefined));
+    let read = '';
     for (;;) {
       const typed = await this.untilInterrupted(this.readKeys());
       // Nothing at all is its input closed.
       if (typed === '') return false;
+      // The line reader has all of them, dropped or not.
+      read += typed;
+      this.heldKeys = read.replace(/[\r\n]/g, '');
       // One read can bring several keys, as one pressed before the prompt was up; an arrow's three characters are one key.
       // eslint-disable-next-line no-control-regex -- the arrow keys' escape sequences
-      for (const [key] of typed.matchAll(/\x1b\[[\d;]*[A-Za-z~]|[^]/g)) {
+      for (const [key] of typed.replace(/\x1b\[200~[^]*?\x1b\[201~/g, '').matchAll(/\x1b\[[\d;]*[A-Za-z~]|[^]/g)) {
         if (key === 'a') {
           for (const file of files) this.filesAllowedForSession.add(file);
           this.print('  ⎿ Allowed these files for the session\n');
@@ -1427,7 +1453,9 @@ export class FakeSession {
     const alongside = this.dialect.harness === 'claude' && inside === undefined && !personOnly;
     // Claude's plan dialog takes a hook's allow only with the call's input (`planDecision`); any other call, any allow.
     const decide = this.dialect.harness === 'claude' && name === PLAN_TOOL ? planDecision : permissionDecision;
-    const hook = alongside ? this.fireBeside('PermissionRequest', fields) : this.fire('PermissionRequest', fields);
+    const lost = this.dialect.harness === 'codex' && this.permissionHooksToLose > 0;
+    if (lost) this.permissionHooksToLose -= 1;
+    const hook = lost ? Promise.resolve([]) : alongside ? this.fireBeside('PermissionRequest', fields) : this.fire('PermissionRequest', fields);
     if (alongside) await this.showPermissionPrompt(name, input);
     const first = alongside ? await this.hookOrLine(hook, decide) : { outputs: await hook };
     if ('outputs' in first) {

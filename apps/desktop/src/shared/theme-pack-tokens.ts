@@ -87,6 +87,7 @@ function packTokens(theme: PackTheme, base: BaseThemes, required: readonly strin
   set('--primary-edge', mix(accentFill, dark ? WHITE : BLACK, 0.85));
   set('--primary-hover', fillUnder(mix(accentFill, BLACK, 0.88), WHITE));
   set('--flow-edge', p.accent);
+  if (p.robotWork !== undefined) set('--figure-work', p.robotWork);
 
   // Feedback
   const dangerSoft = mix(p.fail, p.tile, dark ? 0.16 : 0.07);
