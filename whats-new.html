@@ -1,0 +1,430 @@
+<!doctype html>
+<!-- Made from Markdown: don't edit it here. -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>What’s new · agent-board</title>
+<meta name="description" content="What changed in the newest releases of agent-board." />
+<link rel="canonical" href="https://garethca.github.io/agent-board/whats-new.html" />
+<meta property="og:type" content="article" />
+<meta property="og:site_name" content="agent-board" />
+<meta property="og:url" content="https://garethca.github.io/agent-board/whats-new.html" />
+<meta property="og:title" content="What’s new · agent-board" />
+<meta property="og:description" content="What changed in the newest releases of agent-board." />
+<meta property="og:image" content="https://garethca.github.io/agent-board/share.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="What’s new · agent-board" />
+<meta name="twitter:description" content="What changed in the newest releases of agent-board." />
+<meta name="twitter:image" content="https://garethca.github.io/agent-board/share.png" />
+<link rel="icon" href="favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
+<link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<link rel="preload" href="fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="fonts/manrope.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="site.css" />
+<link rel="stylesheet" href="guide.css" />
+<script>
+document.documentElement.classList.add('js');
+</script>
+</head>
+<body class="guide green">
+<a class="skip" href="#the-guide">Skip to the guide</a>
+<div class="paper top">
+<header class="head wrap">
+<a class="home" href="./" aria-label="agent-board, home"><svg viewBox="0 0 64 64" width="48" height="48" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="64" height="64" rx="15" fill="#EEEDE8" />
+              <rect x="5" y="16" width="54" height="42" rx="9" fill="#E3E7F3" stroke="#2347B8" stroke-width="3" />
+              <rect x="10" y="10" width="18" height="10" rx="3" fill="#2347B8" />
+              <path d="M38 14v-3" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="38" cy="8.5" r="5" stroke="#F4A26B" stroke-width="1.5" />
+              <circle cx="38" cy="8.5" r="2.8" fill="#C2410C" stroke="#1C1C1E" stroke-width="2" />
+              <path d="M46 24l6-7" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="53" cy="15.5" r="2.4" fill="#D97757" stroke="#1C1C1E" stroke-width="2" />
+              <rect x="29" y="14" width="18" height="23" rx="9" fill="#D97757" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="32.5" cy="28.5" r="1.7" fill="#B9553A" />
+              <circle cx="43.5" cy="28.5" r="1.7" fill="#B9553A" />
+              <circle cx="35" cy="23.5" r="1.9" fill="#1C1C1E" />
+              <circle cx="41" cy="23.5" r="1.9" fill="#1C1C1E" />
+              <circle cx="38" cy="31" r="1.5" fill="#1C1C1E" />
+              <rect x="11" y="34" width="42" height="17" rx="4" fill="#FFFFFF" stroke="#1C1C1E" stroke-width="2.5" />
+              <path d="M16 45h20" stroke="#E6E4DD" stroke-width="3" />
+              <path d="M16 45h12" stroke="#2347B8" stroke-width="3" />
+              <path d="M35 37v6M41 37l2 5.5" stroke="#1C1C1E" stroke-width="2.5" />
+            </svg><span class="name">agent-board</span></a>
+<a href="https://github.com/GarethCa/agent-board">GitHub</a>
+</header>
+<div class="title wrap">
+<h1>What’s new</h1>
+<svg class="r bob" width="96" height="108" aria-hidden="true"><use href="#block-done" /></svg>
+</div>
+</div>
+<div class="cols2 wrap">
+<div class="side">
+<nav aria-label="Guides">
+<ul class="guides">
+<li><a href="quick-start.html">Quick start</a></li>
+<li><a href="tour.html">Tour</a></li>
+<li><a href="install.html">Install</a></li>
+<li><a href="faq.html">FAQ</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+<li><a href="whats-new.html" aria-current="page">What’s new</a></li>
+</ul>
+<details class="toc">
+<summary>On this page</summary>
+<ul>
+<li><a href="#v0.16.0">0.16.0</a></li>
+<li><a href="#v0.15.0">0.15.0</a></li>
+<li><a href="#v0.14.0">0.14.0</a></li>
+<li><a href="#v0.13.1">0.13.1</a></li>
+<li><a href="#v0.13.0">0.13.0</a></li>
+</ul>
+</details>
+<script>
+if (matchMedia('(min-width: 960px)').matches) document.querySelector('.toc').open = true;
+</script>
+</nav>
+</div>
+<main id="the-guide" tabindex="-1">
+<article>
+<section class="card release">
+<div class="when"><h2 id="v0.16.0">0.16.0</h2> <span class="chip">Latest</span> <time datetime="2026-12-31">31 December 2026</time></div>
+<p><strong>Split an agent's screen.</strong> Drag any tab to an edge and that half lights up; let go and it opens there. Put the chat beside the terminal, or the Board, Activity, Review or a whiteboard beside either, up to four sides when there's room. Make one side bigger, or split from a tab's menu or the keyboard (⌃⌘ and an arrow on a Mac, Shift+Alt and an arrow on Linux). Each agent's split is saved.</p>
+<p><strong>Skills in the chat.</strong> Type / in an agent's message box, or in the New agent card, to see its skills and commands, and pick one. It works for Claude and Codex agents, and the ones you use most come first. A skill you send shows in the chat with its name highlighted. A command that only the terminal can show, like /config, opens there.</p>
+<p><strong>See an agent's subagents from its chat.</strong> Each one stands on the message box as a small robot, posed for what it is doing: reading, editing, running a command. Point at one for its task, what it is on and how long it has been going. One that needs you raises its hand. When it's done it shows a tick and leaves.</p>
+<p><strong>Show only the parts of the board you want.</strong> Turn off the Captain, the dock, the minimap, tile footers and more, in Settings, from View › Show, or by right-clicking the part. ⌘. on a Mac hides everything but the board, and brings it back. With the Captain off, it carries on as an ordinary agent on the board.</p>
+<p><strong>Change the size from the keyboard.</strong> ⌘+, ⌘− and ⌘0 on a Mac change the size of the whole interface when you're not in a terminal. In a terminal they still change its text size.</p>
+<p><strong>Also new</strong></p>
+<ul>
+<li>An agent opened large on the board starts wide enough to split side by side.</li>
+<li>An agent asking to use your computer shows as needing permission, even after its pull request has merged.</li>
+<li>Another agent's message in the chat follows your theme.</li>
+<li>An issue's title and description reach an agent as a quote, marked as the words of whoever filed it.</li>
+<li>When an agent's issue changes, retrying or restarting the agent uses the issue it has now.</li>
+<li>An agent that a restart stopped reads Paused on its tile, not In review.</li>
+<li>One press of × closes a side whose shell has exited.</li>
+<li>A note already on a huddle's own board opens for editing.</li>
+<li>A key pressed right after Esc on a whiteboard note is no longer lost.</li>
+<li>Closing an agent and its reviewer or helper at the same moment no longer leaves one of them on the board.</li>
+<li>Codex usage keeps up to date after your computer's clock has been set back.</li>
+<li>When a file can't be saved, the message names the real folder, and says so if it is gone.</li>
+<li>A crew merge is refused when it would bring two files whose names are the same on your disk, and it names them both. Deleting a file no longer takes another whose name differs only in capitals with it.</li>
+<li>An edit you save while a crew merge runs is no longer missed.</li>
+</ul>
+<p><strong>Worth knowing:</strong> restart the daemon after updating, from the banner in the app. Split screens need it.</p>
+<details><summary>All changes</summary>
+<ul>
+<li>Keep the file that stays when a crew merge deletes its namesake, and write none inside another repo</li>
+<li>Stand an agent's subagents on its message box, with what each is doing over it</li>
+<li>Open an expanded tile wide enough to split side by side</li>
+<li>The most used skills come first, and commands only Terminal shows open there</li>
+<li>Codex agents and the New agent card list their skills</li>
+<li>Name the real folder when a save is refused, and say when it is gone</li>
+<li>Take Codex usage after the clock is set back, and keep an unanswered run's note past a late hook</li>
+<li>Give waits in tests of real processes 10 s, not 1 s</li>
+<li>Have the git guard know its own checkout's objects, wherever the checkout is</li>
+<li>Refuse a crew merge that brings names this disk takes for one</li>
+<li>Close an agent and the reviewer or helper it takes at the same moment</li>
+<li>Wait for a failed start's session to close before it is retried</li>
+<li>Name an agent's issue on a fresh start, and keep an issue's words out of a new clock</li>
+<li>Send the issue an agent has now when its failed start is retried</li>
+<li>Keep an agent's words right when its issue changes</li>
+<li>Delete half a selector and the other styles left from agent memories</li>
+<li>Draw no message box under a simulator alone on its sample page</li>
+<li>Give the shells sample page the app's own layout</li>
+<li>Name the board's own hooks so the hook-order lint sees them</li>
+<li>Lint the desktop app for hooks called in a changing order</li>
+<li>A key pressed right after Esc on a whiteboard note is never lost</li>
+<li>One press of × closes a side whose shell has exited, wherever the keyboard is</li>
+<li>Limit an agent's screen to four readable sides, make one bigger, and split by menu and keys</li>
+<li>A note already on a huddle's own board can be opened for editing</li>
+<li>Give the Board, Activity, Review and whiteboards a side of an agent's screen</li>
+<li>Put an agent's chat beside its terminal, and fill the side a tab leaves</li>
+<li>Drag any tab to an edge to split an agent's screen, and keep the split</li>
+<li>The daemon tells each subagent's task and how it ended, and serves its live output</li>
+<li>Turn the Captain off, and it runs on as an ordinary agent</li>
+<li>Hide everything but the board with ⌘., and hide a part by right-clicking it</li>
+<li>Turn parts of the board on and off, in Settings, the View popover's levels and View › Show</li>
+<li>⌘+, ⌘− and ⌘0 change the interface size outside a terminal</li>
+<li>Typing / in Chat lists the agent's skills and commands</li>
+<li>An issue's title and description reach an agent quoted, as the words of whoever filed it</li>
+<li>Another agent's message in the chat follows the theme</li>
+<li>An agent a restart stopped reads Paused on a glance tile, not In review</li>
+<li>A skill you send shows in the chat, its name highlighted</li>
+<li>An agent asking to use your computer shows as needing permission, even after its pull request merged</li>
+</ul>
+</details>
+</section>
+<section class="card release">
+<div class="when"><h2 id="v0.15.0">0.15.0</h2> <time datetime="2026-12-27">27 December 2026</time></div>
+<p><strong>Make the whole app bigger.</strong> Settings › General › Appearance has an Interface size, from 100% to 200%. It scales every window, for a large or distant screen. The board's own zoom works on top of it.</p>
+<p><strong>See what an agent is running.</strong> An agent's chat and tile show its background shells and its workflows while they run, with a card for each one's output or progress. Open the card beside the chat to keep it in view.</p>
+<p><strong>Notifications where you want them.</strong> Send them to ntfy, Slack, Discord or any webhook, and choose for each kind of event where it goes. Stuck items and merges can notify you too. It's all in Settings › Alerts.</p>
+<p><strong>Undo for the things that hurt.</strong> Reopen a closed tab with ⌘⇧T, or from the tab's menu on Linux. Put a deleted session back with ⌘Z. An unsaved document or plan draft comes back if its window was replaced. Deleting an ended agent asks first when a command, helper or reviewer is still running.</p>
+<p><strong>Shorter menus, clearer starts.</strong> The new tab menu is short and has a search field. Right-click a tab to rename it. Right-click the board, or use the empty board's buttons, to start something. An agent's menu has the same shape everywhere, a zone's menu is about ten rows, and one × takes you back to the tile.</p>
+<p><strong>A tidier message box.</strong> A + adds images and files, and Send is a clear square button. Pictures and files you send still show as pictures and files after a restart.</p>
+<p><strong>Links in the terminal open again.</strong> A click on a claude.ai link opens your browser, and ⌘-click opens any link, even when the program on screen keeps redrawing.</p>
+<p><strong>Also new</strong></p>
+<ul>
+<li>A blank whiteboard offers ways to begin: a Mermaid diagram, a Markdown note, or a message to an agent.</li>
+<li>Allow a Codex edit's files for the whole session from its permission prompt.</li>
+<li>A setting folds the cards along the top of zones, so the row stays short.</li>
+<li>Plan and document controls read clearly in the light theme.</li>
+<li>Terminals use UTF-8 when your Mac or Linux machine sets no language.</li>
+<li>Tiles do less layout work while agents are busy, and records of deleted agents are cleared out.</li>
+<li>The board is more careful with files when it removes a worktree, merges a crew's work or puts lost work back.</li>
+<li>Agents can start reviewers again in a repo whose agent settings link to other files in it, if those files haven't changed.</li>
+<li>Settings › Intake lists your flow boards, each with a button to open it.</li>
+</ul>
+<p><strong>Worth knowing:</strong> the Simplified design is gone from Settings. The other themes and tile designs stay.</p>
+<details><summary>All changes</summary>
+<ul>
+<li>Polls in tests of real processes wait 10 s, not 1 s</li>
+<li>The fake CLIs read keys from the moment a menu is drawn</li>
+<li>Pictures and files in a sent message still show as such after a restart</li>
+<li>Tiles stop re-measuring their footers, and an agent's old crew records go when its crew is gone</li>
+<li>Settings has an Interface size, which draws every window larger</li>
+<li>README pictures and words match the app for 0.15.0</li>
+<li>The message box has a + for images and files, a square Send, and no hint line</li>
+<li>A crew's work is recorded and put back under names the disk takes for one, and past files git overlooks</li>
+<li>Give shells and agents a UTF-8 character set when no language is set</li>
+<li>Take direction marks out of what notification channels and banners are sent</li>
+<li>A selected tile's resize edge leaves the zone bar's buttons their presses</li>
+<li>A tile's running-command row keeps clear of its footer</li>
+<li>Menus too tall for their space show that they scroll, and New agent keeps its last rows in view</li>
+<li>Plan and document controls read clearly in the light theme</li>
+<li>Show an agent's running workflows in its chat and on its tile</li>
+<li>The daemon knows an agent's running workflows, how each ended and what it is at</li>
+<li>Messages with Undo sit under the top bar, not on top of New agent</li>
+<li>An unsaved document or plan draft comes back when its window was replaced</li>
+<li>⌘F opens find after a click on a blank part of a plan or web tab</li>
+<li>Deleting an ended agent asks when its terminal is running a command, and names it</li>
+<li>Tighten the plan view's session</li>
+<li>Remove what the slop audit chose: the Simplified design, repeated code, tests and documents</li>
+<li>A click beside a session window keeps an unsaved draft, as Minimise does</li>
+<li>Deleting an ended agent asks when a helper or reviewer still runs, and names who would end</li>
+<li>A closed tab opens again with ⌘⇧T, and ⌘Z puts back a deleted session (Part 2)</li>
+<li>One × back to the tile, Minimise in ⋯, the same ⌘Esc and the same split menu</li>
+<li>A zone's menu is about ten rows with one word for tidying, and its bar ends in ⋯ with no Fold button</li>
+<li>A session deleted without a question can be put back</li>
+<li>The kinds of new agent say what you get, and the library is the Crew library everywhere</li>
+<li>A tab opened over the Board or Review comes to the front, and four design fixes to the new tab menu</li>
+<li>Right-click a tab to rename it: shells, web pages, whiteboards and agents</li>
+<li>⌘[ and ⌘] only move between sessions, and the shortcut sheet shows Simulator keys only for a simulator</li>
+<li>⌘K on the board: ↵ opens the session, ⇧↵ shows it on the board</li>
+<li>The new tab menu is short, with a search field and lists at its side</li>
+<li>One shape for an agent's menu everywhere, with its stopping rows together in Run</li>
+<li>A plain click on a claude.ai link in a terminal opens the browser</li>
+<li>A ⌘-click opens a terminal link though its program redraws the row</li>
+<li>Starting something is easy to find: right-click, the empty board and New agent's pressed label</li>
+<li>The board menu keeps Crew library and Settings in view, on one left edge</li>
+<li>Daemon tests pass on Linux, with an older git and without lsof</li>
+<li>The shells card opens in the sidebar when it is open beside the chat</li>
+<li>A crew worktree's changed files are read through no link</li>
+<li>The full check stops a stuck test run, not a slow one, and a recheck runs only the tests it still owes</li>
+<li>A crew's lost work is put back through no link swapped in, and over nothing saved meanwhile</li>
+<li>A crew's merge writes no file through a link swapped in, nor does a branch's upstream, and neither it nor a removal can hang</li>
+<li>Notifications can go to a webhook, as Slack, Discord or plain JSON</li>
+<li>Deleting a worktree, and git's writes in the shared .git, follow no link an agent put there</li>
+<li>Removing a worktree deletes only its own record in .git, and follows no link there</li>
+<li>The daemon's reads with a repo's filters off run on a copy of its config</li>
+<li>Stuck items and merges can notify you</li>
+<li>Keep an idle session's old usage figures from replacing newer ones</li>
+<li>Start a reviewer where project config is a link, and put its config back as the repo's HEAD has git write it</li>
+<li>Choose in Settings › Alerts where each event is sent, and add, test, fix and remove an ntfy channel</li>
+<li>Compare the files behind a project config link, and how git writes the config, before a worker starts</li>
+<li>Check the project config a flow's replacement agent would run under</li>
+<li>Check the project config of a worktree an agent names as its repo, and record which ones the user chose</li>
+<li>Send notifications to ntfy, with its token in the keychain</li>
+<li>The daemon decides what to notify about, and keeps it until it is sent</li>
+<li>Main checks a drawn Mermaid picture itself before keeping it</li>
+<li>Show an agent's running shells in its chat: a badge, a bar and the Shells card</li>
+<li>Allow a Codex edit's files for the session from the pane's permission prompt</li>
+<li>Start a blank whiteboard with a card or by asking an agent</li>
+<li>A setting folds the cards along the top of zones, so the row stays short</li>
+<li>Retire the per-zone flow tile and link Settings to flow boards</li>
+<li>Write the user's save in the folder it was read from</li>
+<li>After an interrupt, a turn that takes up a command's report counts as a turn</li>
+<li>Keep a Classic zone's flow chip in place while its tab opens on hover, and even out two chip widths</li>
+</ul>
+</details>
+</section>
+<section class="card release">
+<div class="when"><h2 id="v0.14.0">0.14.0</h2> <time datetime="2026-12-24">24 December 2026</time></div>
+<p><strong>Whiteboards on the board.</strong> A whiteboard no longer has to live inside a huddle. Start an empty one with <code>W</code>, from the toolbar's More to add menu, or with a right-click, and move one between the board and a huddle's tab from its menu. Closing a huddle asks what to do with its whiteboard. Put Mermaid diagrams, Markdown notes and code on it. Mermaid draws as you type, and a diagram can be turned into shapes you can move, and back again.</p>
+<p><strong>Watch a flow board at work.</strong> Items move along the lines as they are handled, each line shows how many took it in the last hour, and a stuck step says why, with a button for the way out. Items waiting for your approval are listed on their step, each with an OK and a Drop button. Follow one item to light up its path and read every step it took. A zone, a queue's job and an agent's tile each link back to the flow that sent the work there.</p>
+<p><strong>More ways to start and steer a flow.</strong> Start items on a schedule. End a flow with a message to a pull request's implementer or reviewer. Queues and flows can stop taking new work past a usage level you set, and carry on after the reset.</p>
+<p><strong>Reviews keep up with the code.</strong> The board keeps every review, a tile shows the verdict, and a push after requested changes starts the next round. The Review tab opens beside the pull request and jumps to the line, and an old review says it was written on an earlier commit.</p>
+<p><strong>The simulator joins the agent.</strong> When an agent boots an iPhone simulator, it opens as a tab in that agent's huddle. Split it beside the chat, or drag it onto the board and back.</p>
+<p><strong>Agents can wait for something to happen.</strong> An agent can subscribe to events on the board and is woken when one fires, instead of checking again and again.</p>
+<p><strong>Tidier disk.</strong> Once an agent has ended and its pull request is merged, the board can remove its worktree, as long as nothing in it is unsaved. It is off until you turn it on in Settings, which also shows the disk your worktrees use.</p>
+<p><strong>Safer by default.</strong> Files in the app's data folder are private to your user. Git commands the board runs itself no longer run hooks or filters that a repo's config names. When an agent starts a reviewer, the board first checks the agent settings in that checkout and refuses if they have changed.</p>
+<p><strong>Worth knowing:</strong> if a repo's agent settings link to other files in the same repo, agents can no longer start reviewers there. You still can, with New agent.</p>
+<details><summary>All changes</summary>
+<ul>
+<li>A flow line's end stays in your hand when the board changes mid-drag</li>
+<li>Shorter Mermaid mistakes, blocks that fit their drawing, and menu hints on their own line</li>
+<li>A running crew and the flow board say &quot;your approval&quot; too, and the prefab pill fits it</li>
+<li>Link zones, queue jobs and tiles to the flow that made them</li>
+<li>Move a whiteboard between the board and a huddle's tab, and ask about it as a huddle closes</li>
+<li>A whiteboard on the board: a frame with a live picture, opened in a pop-up</li>
+<li>The daemon reads a background shell's last lines, safely</li>
+<li>Never wait on a pipe in show_doc, and tell nothing of files it cannot show</li>
+<li>Close four gaps in the project config check on agents other agents start</li>
+<li>The daemon knows which background shells run, mid-turn too, and how each ended</li>
+<li>Read plans only from the agent's folders, and ignore strangers' forks in PR checks</li>
+<li>Convert a whiteboard's Mermaid block to shapes, and back</li>
+<li>Mermaid blocks on a whiteboard, drawn live and safely</li>
+<li>Markdown and code cards on a whiteboard</li>
+<li>Keep the data dir's files and folders private to the user</li>
+<li>Close four small security gaps in intake</li>
+<li>A crew takes an open pull request for its own only from its repo, at the commit it pushed</li>
+<li>Chat and Terminal in a split pop-up's header bring the hidden agent tab forward</li>
+<li>Refuse another agent's change to a flow draft, naming its drafter</li>
+<li>Drag a huddle's simulator tab onto the board, and bring it back</li>
+<li>The board menu lists Crew library with Settings… at the bottom</li>
+<li>Refuse to start a reviewer again once its checkout's project config has changed</li>
+<li>Follow one item through its flow: its path lit, and every step it took</li>
+<li>Don't remove an agent unasked while a moved, interrupted or unlisted background command may run</li>
+<li>A split pop-up's header presses the button of the pane last used</li>
+<li>A tile shows starting, not Scheduled, while its fresh run starts</li>
+<li>The daemon's git runs no hook a repo's config names</li>
+<li>The daemon's git reads never run a command through a partial clone's lazy fetch</li>
+<li>Run a flow's replays one at a time, and count those under way towards its limit of 20</li>
+<li>Settings components read and follow their setting through one shared hook</li>
+<li>A new review never covers an agent's waiting question, in a session window or an expanded tile too</li>
+<li>Refuse an unasked remove while the process list can't be read and a command may still run</li>
+<li>The simulator stream host answers only to its per-run token, and the window's image policy covers only its path</li>
+<li>Level the Shelf foot's “+1”, and keep the picked tab's word in the narrow view switch</li>
+<li>List ⇧⌫ in the to-do Board view's key hints</li>
+<li>A Settings row for the Markdown reading width</li>
+<li>Harden intake: repo owners, a cap on a replay's script runs, and items' words marked as data</li>
+<li>The daemon reads repos inside a worktree without running the filters their config names</li>
+<li>Keep a settings change that arrives ahead of the window's older first read</li>
+<li>Agents subscribe to board events, and the daemon wakes them when one fires</li>
+<li>Keep an item made while the board loads on the board</li>
+<li>In a huddle, the simulator is a tab you can split beside the chat</li>
+<li>The daemon removes a merged agent's worktree once nothing in it is unsaved, and Settings shows the disk they use</li>
+<li>A verdict chip on the tile, and the pop-up opens on the review</li>
+<li>A flow outcome that messages the pull request's implementer or reviewer, or a new one in its huddle</li>
+<li>Watch a flow board live: items moving, counts on lines, and stuck steps with the way out</li>
+<li>One commit starts three new reviewers at most, and the ones left out are logged</li>
+<li>A simulator made and booted through a variable gets its tile from that command</li>
+<li>A review page records the commit it was written on, and says when its findings are from an older one</li>
+<li>The Review tab opens beside the pull request, jumps to a line, and sends the agent's buttons</li>
+<li>A board pause still waiting when the daemon stops reaches its agent after the restart</li>
+<li>A pause no longer ends the command of a turn that failed or was interrupted</li>
+<li>The weekly usage hold keeps on an old reading, until the week resets or a newer reading is under it</li>
+<li>A Simulator tile appears by itself when an agent boots a simulator</li>
+<li>The daemon keeps every review, and a push after changes requested starts the next round</li>
+<li>A clock source for flows: start items on a schedule</li>
+<li>Flow board marks the steps a dragged line can join, keeps lines apart, and says when a flow is not set up</li>
+<li>Queues and flows stop taking new work past a usage level you set, until the reset</li>
+<li>A board's resume calls off a pause still waiting for the process list</li>
+<li>No key along the bottom, no box round a flow, and the board shows what needs you</li>
+<li>The message box marks focus clearly on a huddle's board and in the Captain's panel</li>
+<li>Chat width: one for chats open on the board, one for full screen</li>
+<li>Presses inside an open menu stay in the menu</li>
+<li>The whiteboard history names a note by its plain text</li>
+</ul>
+</details>
+</section>
+<section class="card release">
+<div class="when"><h2 id="v0.13.1">0.13.1</h2> <time datetime="2026-12-22">22 December 2026</time></div>
+<p><strong>Flow boards are easier to build.</strong> Every answer on a step shows where its line goes, and one that goes nowhere has a + that offers the likely next step. Each answer draws its own line, and pointing at one lights its path. Drag the end of a line to move it to another step. Long names wrap instead of being cut short.</p>
+<p><strong>Edit a step where it stands.</strong> A step's settings now open inside the step, and the board makes room for it. If a change can't be saved, the step says why in plain words, with buttons to fix it where one press will do.</p>
+<p><strong>A blank flow board gets you started.</strong> It says what a flow is, offers four sources and four ready-made starts, and then asks for each setting still missing, one at a time.</p>
+<p><strong>A new README, and an orange robot.</strong> The README shows the app as it is now, with new pictures and GIFs, and the logo robot is classic orange.</p>
+<details><summary>All changes</summary>
+<ul>
+<li>READMEs show the app as it is now, with new pictures, GIFs and the orange logo</li>
+<li>The logo robot is classic orange</li>
+<li>A flow board's steps no longer restyle the whole page as they are first drawn</li>
+<li>Starter instruction checks send to their own tagged hold</li>
+<li>A blank flow board says what a flow is and how to start one</li>
+<li>Edit a step where it stands (part 2: errors on the step)</li>
+<li>Edit a step where it stands (part 1: open in place)</li>
+<li>Lines you can follow from each answer to its step</li>
+<li>Every step shows where its lines go, and long names wrap</li>
+</ul>
+</details>
+</section>
+<section class="card release">
+<div class="when"><h2 id="v0.13.0">0.13.0</h2> <time datetime="2026-12-18">18 December 2026</time></div>
+<p><strong>Six chat looks, with Folded as the new default.</strong> The chat now comes in Thread, Hover, Chips, Folded, Cards and Column. Folded tucks each run of actions into one line you can open; Thread hangs actions off a thin rule beside the prose; Hover keeps them quiet until you point at a line, then shows the whole command or path, its result and its time; Chips turns each action into a small chip. Side notes, Compact and Document are gone: if you had picked one, the chat switches to Folded. Pick a look in Settings or from the chat's View menu.</p>
+<p><strong>Choose how wide the chat reads.</strong> A width slider in Settings and the View menu sets each look's reading width, from narrow to the full pane. Set it for one look and the others follow until you give them their own.</p>
+<p><strong>Actions read apart from the prose.</strong> In every look, the line for an edit, a read or a command is set in a quieter colour than the agent's words, so the two are easy to tell apart. Times no longer crowd the text beside them.</p>
+<p><strong>Tables fill the chat and copy as Markdown.</strong> A wide table now grows to the width of the pane. Copy gives the table as Markdown, and a second button copies it for a spreadsheet.</p>
+<p><strong>Show all only for long messages.</strong> Your own messages fold past 16 lines and an agent's past 6, so ordinary messages show in full.</p>
+<p><strong>The message box uses the whole width.</strong> The box you type in now spans the pane, whatever width the chat reads at.</p>
+<details><summary>All changes</summary>
+<ul>
+<li>Six chat looks, with Thread and Hover, and Folded by default</li>
+<li>A slider for how wide each chat look's words run</li>
+<li>Chips and Folded chat looks</li>
+<li>Show long chat messages in full before folding them</li>
+<li>Copy gives a chat table as Markdown, and a wide table grows to the pane</li>
+<li>Chat action lines muted in every look, Compact's times clear of the text, and a full-width message box</li>
+</ul>
+</details>
+</section>
+</article>
+<nav class="cta more" aria-label="More guides">
+<a class="go" href="https://github.com/GarethCa/agent-board/blob/main/CHANGELOG.md">Older releases on GitHub</a>
+<a class="go2" href="troubleshooting.html">Back: Troubleshooting</a>
+</nav>
+</main>
+</div>
+<footer class="wrap">
+        <nav aria-label="Docs">
+          <a href="quick-start.html">Quick start</a>
+          <a href="tour.html">Tour</a>
+          <a href="install.html">Install</a>
+          <a href="faq.html">FAQ</a>
+          <a href="troubleshooting.html">Troubleshooting</a>
+          <a href="whats-new.html" aria-current="page">What’s new</a>
+          <a href="https://github.com/GarethCa/agent-board/blob/main/LICENSE">MIT licence</a>
+        </nav>
+        <p>agent-board is my side project. It’s not connected to my employer.</p>
+        <p class="small" style="max-width: 70ch">
+          Claude and Claude Code are trademarks of Anthropic, PBC. Codex is a
+          trademark of OpenAI. agent-board isn’t affiliated with or endorsed by either.
+        </p>
+      </footer>
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+<symbol id="block-done" viewBox="0 0 32 36" overflow="visible">
+        <g transform="translate(0 -3)">
+          <path
+            d="M13 28L12 31.5M19 28L20 31.5M9 18L5 13M23 18L27 13"
+            fill="none"
+            style="stroke: var(--limb)"
+            stroke-width="2"
+            stroke-linecap="round"
+          ></path>
+          <rect x="8.5" y="8.5" width="15" height="20" rx="2.5" fill="#d97757"></rect>
+          <path
+            d="M11.2 16.3Q13 13.6 14.8 16.3M17.2 16.3Q19 13.6 20.8 16.3"
+            fill="none"
+            style="stroke: #ffffff"
+            stroke-width="1.3"
+            stroke-linecap="round"
+          ></path>
+        </g>
+        <g transform="translate(21.5 -3) scale(0.78)">
+          <circle cx="6" cy="6" r="5.2" style="fill: #2b8a3e"></circle>
+          <path
+            d="M3.5 6.2 L5.2 7.9 L8.6 4.3"
+            fill="none"
+            style="stroke: #ffffff"
+            stroke-width="1.5"
+            stroke-linecap="round"
+            stroke-linejoin="round"
+          ></path>
+        </g>
+      </symbol>
+</svg>
+<script src="copy.js"></script>
+</body>
+</html>

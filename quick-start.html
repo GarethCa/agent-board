@@ -1,0 +1,146 @@
+<!doctype html>
+<!-- Made from Markdown: don't edit it here. -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Quick start · agent-board</title>
+<meta name="description" content="Your first zone, your first agent and your first answer in agent-board." />
+<link rel="canonical" href="https://garethca.github.io/agent-board/quick-start.html" />
+<meta property="og:type" content="article" />
+<meta property="og:site_name" content="agent-board" />
+<meta property="og:url" content="https://garethca.github.io/agent-board/quick-start.html" />
+<meta property="og:title" content="Quick start · agent-board" />
+<meta property="og:description" content="Your first zone, your first agent and your first answer in agent-board." />
+<meta property="og:image" content="https://garethca.github.io/agent-board/share.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Quick start · agent-board" />
+<meta name="twitter:description" content="Your first zone, your first agent and your first answer in agent-board." />
+<meta name="twitter:image" content="https://garethca.github.io/agent-board/share.png" />
+<link rel="icon" href="favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
+<link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<link rel="preload" href="fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="fonts/manrope.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="site.css" />
+<link rel="stylesheet" href="guide.css" />
+<script>
+document.documentElement.classList.add('js');
+</script>
+</head>
+<body class="guide ">
+<a class="skip" href="#the-guide">Skip to the guide</a>
+<div class="paper top">
+<header class="head wrap">
+<a class="home" href="./" aria-label="agent-board, home"><svg viewBox="0 0 64 64" width="48" height="48" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="64" height="64" rx="15" fill="#EEEDE8" />
+              <rect x="5" y="16" width="54" height="42" rx="9" fill="#E3E7F3" stroke="#2347B8" stroke-width="3" />
+              <rect x="10" y="10" width="18" height="10" rx="3" fill="#2347B8" />
+              <path d="M38 14v-3" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="38" cy="8.5" r="5" stroke="#F4A26B" stroke-width="1.5" />
+              <circle cx="38" cy="8.5" r="2.8" fill="#C2410C" stroke="#1C1C1E" stroke-width="2" />
+              <path d="M46 24l6-7" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="53" cy="15.5" r="2.4" fill="#D97757" stroke="#1C1C1E" stroke-width="2" />
+              <rect x="29" y="14" width="18" height="23" rx="9" fill="#D97757" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="32.5" cy="28.5" r="1.7" fill="#B9553A" />
+              <circle cx="43.5" cy="28.5" r="1.7" fill="#B9553A" />
+              <circle cx="35" cy="23.5" r="1.9" fill="#1C1C1E" />
+              <circle cx="41" cy="23.5" r="1.9" fill="#1C1C1E" />
+              <circle cx="38" cy="31" r="1.5" fill="#1C1C1E" />
+              <rect x="11" y="34" width="42" height="17" rx="4" fill="#FFFFFF" stroke="#1C1C1E" stroke-width="2.5" />
+              <path d="M16 45h20" stroke="#E6E4DD" stroke-width="3" />
+              <path d="M16 45h12" stroke="#2347B8" stroke-width="3" />
+              <path d="M35 37v6M41 37l2 5.5" stroke="#1C1C1E" stroke-width="2.5" />
+            </svg><span class="name">agent-board</span></a>
+<a href="https://github.com/GarethCa/agent-board">GitHub</a>
+</header>
+<div class="title wrap">
+<h1>Quick start</h1>
+<svg class="r bob" width="96" height="108" aria-hidden="true"><use href="#bean-writing" /></svg>
+</div>
+</div>
+<div class="cols2 wrap">
+<div class="side">
+<nav aria-label="Guides">
+<ul class="guides">
+<li><a href="quick-start.html" aria-current="page">Quick start</a></li>
+<li><a href="tour.html">Tour</a></li>
+<li><a href="install.html">Install</a></li>
+<li><a href="faq.html">FAQ</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+<li><a href="whats-new.html">What’s new</a></li>
+</ul>
+</nav>
+</div>
+<main id="the-guide" tabindex="-1">
+<article>
+<p>Once agent-board is <a href="install.html">installed</a>, open it. A short first-run flow checks your tools and tours the board; <strong>Help › Getting started</strong> brings it back.</p>
+<ol class="steps">
+<li><div><h2 id="add-a-zone">Add a zone</h2>
+<p>Open the board menu (top left) and choose <strong>Add a zone</strong>, or press <code>Z</code> and drag one out. Pick a GitHub repo, a Linear team or a recent folder, or start with a group and bind it later. A zone for a folder inside a repo (say <code>apps/web</code>) keeps its agents to that folder.</p></div></li>
+<li><div><h2 id="start-an-agent">Start an agent</h2>
+<p>Click <strong>New agent</strong> in the zone's tab, choose Claude or Codex, write the task (it is optional: with none the agent sits at its prompt) and press <strong>Start</strong>. Or press <code>A</code> and click where you want it; outside a repo zone a picker on its tile asks which repo, or a scratch repo, to start from. agent-board makes a worktree and a branch for it, and a tile appears with its live state. <strong>Shell</strong> (<code>`</code>) puts a plain shell where you drop it.</p></div></li>
+<li><div><h2 id="answer-it">Answer it</h2>
+<p>When it needs you, the orange <strong>Needs you</strong> pill counts it: answer from the popover, or double-click the tile to open it.</p></div></li>
+<li><div><h2 id="connect-your-trackers">Connect your trackers</h2>
+<p>GitHub needs only <code>gh auth login</code>. Linear needs a personal API key, which agent-board keeps in the macOS Keychain. Start an agent from an issue and its branch is named after it.</p></div></li>
+<li><div><h2 id="pick-up-sessions-started-elsewhere">Pick up sessions started elsewhere</h2>
+<p>Turn on <strong>Global hooks</strong> in onboarding (Help › Getting started), and a <code>claude</code> or <code>codex</code> started in any terminal shows up as a tile you can resume inside agent-board. It adds hooks to <code>~/.claude/settings.json</code> and <code>~/.codex/hooks.json</code>, beside your own, and turning it off takes them out again.</p></div></li>
+</ol>
+<aside class="note"><p>Quit the app and open it again: every agent and shell is still running, because a background daemon owns them.</p></aside>
+<p>For every feature see the <a href="tour.html">tour</a>; if something goes wrong, <a href="troubleshooting.html">troubleshooting</a> has the common causes.</p>
+</article>
+<nav class="cta more" aria-label="More guides">
+<a class="go" href="tour.html">Next: Tour</a>
+</nav>
+</main>
+</div>
+<footer class="wrap">
+        <nav aria-label="Docs">
+          <a href="quick-start.html" aria-current="page">Quick start</a>
+          <a href="tour.html">Tour</a>
+          <a href="install.html">Install</a>
+          <a href="faq.html">FAQ</a>
+          <a href="troubleshooting.html">Troubleshooting</a>
+          <a href="whats-new.html">What’s new</a>
+          <a href="https://github.com/GarethCa/agent-board/blob/main/LICENSE">MIT licence</a>
+        </nav>
+        <p>agent-board is my side project. It’s not connected to my employer.</p>
+        <p class="small" style="max-width: 70ch">
+          Claude and Claude Code are trademarks of Anthropic, PBC. Codex is a
+          trademark of OpenAI. agent-board isn’t affiliated with or endorsed by either.
+        </p>
+      </footer>
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+<symbol id="bean-writing" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 19L25.5 14"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+        <path
+          d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path d="M11.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM17.9 16a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z" style="fill: #1c1c1e"></path>
+        <path d="M10.4 12.8h5.2v2.0999999999999996h-5.2zM16.4 12.8h5.2v2.0999999999999996h-5.2z" fill="#d97757"></path>
+        <g transform="translate(20 1) scale(0.95)">
+          <path
+            d="M1.4 10.6 L2 7.8 L8.4 1.4 L10.6 3.6 L4.2 10 Z"
+            style="fill: #3b5bdb; stroke: var(--limb)"
+            stroke-width="0.9"
+            stroke-linejoin="round"
+          ></path>
+          <path d="M1.4 10.6 L2 7.8 L4.2 10 Z" style="fill: #ffffff; stroke: var(--limb)" stroke-width="0.9" stroke-linejoin="round"></path>
+          <path d="M7.2 2.6 L9.4 4.8" style="stroke: var(--limb)" stroke-width="0.8"></path>
+        </g>
+      </symbol>
+</svg>
+<script src="copy.js"></script>
+</body>
+</html>

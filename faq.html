@@ -1,0 +1,145 @@
+<!doctype html>
+<!-- Made from Markdown: don't edit it here. -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>FAQ · agent-board</title>
+<meta name="description" content="Short answers about keys, tokens, privacy and platforms." />
+<link rel="canonical" href="https://garethca.github.io/agent-board/faq.html" />
+<meta property="og:type" content="article" />
+<meta property="og:site_name" content="agent-board" />
+<meta property="og:url" content="https://garethca.github.io/agent-board/faq.html" />
+<meta property="og:title" content="FAQ · agent-board" />
+<meta property="og:description" content="Short answers about keys, tokens, privacy and platforms." />
+<meta property="og:image" content="https://garethca.github.io/agent-board/share.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="FAQ · agent-board" />
+<meta name="twitter:description" content="Short answers about keys, tokens, privacy and platforms." />
+<meta name="twitter:image" content="https://garethca.github.io/agent-board/share.png" />
+<link rel="icon" href="favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
+<link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<link rel="preload" href="fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="fonts/manrope.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="site.css" />
+<link rel="stylesheet" href="guide.css" />
+<script>
+document.documentElement.classList.add('js');
+</script>
+</head>
+<body class="guide plum">
+<a class="skip" href="#the-guide">Skip to the guide</a>
+<div class="paper top">
+<header class="head wrap">
+<a class="home" href="./" aria-label="agent-board, home"><svg viewBox="0 0 64 64" width="48" height="48" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="64" height="64" rx="15" fill="#EEEDE8" />
+              <rect x="5" y="16" width="54" height="42" rx="9" fill="#E3E7F3" stroke="#2347B8" stroke-width="3" />
+              <rect x="10" y="10" width="18" height="10" rx="3" fill="#2347B8" />
+              <path d="M38 14v-3" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="38" cy="8.5" r="5" stroke="#F4A26B" stroke-width="1.5" />
+              <circle cx="38" cy="8.5" r="2.8" fill="#C2410C" stroke="#1C1C1E" stroke-width="2" />
+              <path d="M46 24l6-7" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="53" cy="15.5" r="2.4" fill="#D97757" stroke="#1C1C1E" stroke-width="2" />
+              <rect x="29" y="14" width="18" height="23" rx="9" fill="#D97757" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="32.5" cy="28.5" r="1.7" fill="#B9553A" />
+              <circle cx="43.5" cy="28.5" r="1.7" fill="#B9553A" />
+              <circle cx="35" cy="23.5" r="1.9" fill="#1C1C1E" />
+              <circle cx="41" cy="23.5" r="1.9" fill="#1C1C1E" />
+              <circle cx="38" cy="31" r="1.5" fill="#1C1C1E" />
+              <rect x="11" y="34" width="42" height="17" rx="4" fill="#FFFFFF" stroke="#1C1C1E" stroke-width="2.5" />
+              <path d="M16 45h20" stroke="#E6E4DD" stroke-width="3" />
+              <path d="M16 45h12" stroke="#2347B8" stroke-width="3" />
+              <path d="M35 37v6M41 37l2 5.5" stroke="#1C1C1E" stroke-width="2.5" />
+            </svg><span class="name">agent-board</span></a>
+<a href="https://github.com/GarethCa/agent-board">GitHub</a>
+</header>
+<div class="title wrap">
+<h1>FAQ</h1>
+<svg class="r bob" width="96" height="108" aria-hidden="true"><use href="#bean-thinking" /></svg>
+</div>
+</div>
+<div class="cols2 wrap">
+<div class="side">
+<nav aria-label="Guides">
+<ul class="guides">
+<li><a href="quick-start.html">Quick start</a></li>
+<li><a href="tour.html">Tour</a></li>
+<li><a href="install.html">Install</a></li>
+<li><a href="faq.html" aria-current="page">FAQ</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+<li><a href="whats-new.html">What’s new</a></li>
+</ul>
+</nav>
+</div>
+<main id="the-guide" tabindex="-1">
+<article>
+<section class="card"><h2 id="does-agent-board-need-my-api-keys-or-spend-tokens-of-its-own">Does agent-board need my API keys, or spend tokens of its own?</h2>
+<p>No. It starts your own <code>claude</code> and <code>codex</code> through your login shell, with their own logins, settings and models. It never sees an Anthropic or OpenAI key. Its test suite runs on fake CLIs and spends no tokens at all.</p></section>
+<section class="card"><h2 id="does-it-read-my-terminal-to-know-what-an-agent-is-doing">Does it read my terminal to know what an agent is doing?</h2>
+<p>No. Each session it starts reports its state through the CLIs' own hooks, to a daemon on your machine (<a href="https://github.com/GarethCa/agent-board/blob/main/docs/adr/0004-agent-telemetry.md">ADR-0004</a>). Nothing leaves your machine except what your CLIs and <code>gh</code> already send, and what goes to services you connect yourself, such as Linear or a notification channel.</p></section>
+<section class="card"><h2 id="what-happens-to-my-sessions-when-i-close-the-app">What happens to my sessions when I close the app?</h2>
+<p>They keep running. A background process, <code>agent-board daemon</code>, owns them, and the app reconnects when it opens. After a reboot, their tiles keep their last output and offer <strong>Resume</strong>, which picks the conversation up where it stopped (an agent that never got one starts fresh).</p></section>
+<section class="card"><h2 id="where-does-it-put-my-code">Where does it put my code?</h2>
+<p>Each agent works in its own git worktree under <code>~/.agent-board/worktrees/</code>, on its own branch, so agents never trip over each other or your checkout.</p></section>
+<section class="card"><h2 id="does-it-approve-things-for-my-agents">Does it approve things for my agents?</h2>
+<p>No. It does what the CLIs do and no more: permission prompts wait for you, in the inbox or the terminal. Edge conditions that run a command run only after you approve that exact command (<a href="https://github.com/GarethCa/agent-board/blob/main/docs/adr/0009-edge-condition-approvals.md">ADR-0009</a>).</p></section>
+<section class="card"><h2 id="linux-or-windows">Linux or Windows?</h2>
+<p>macOS and Linux (x86-64). On Linux, <code>pnpm package</code> builds a <code>.deb</code> and a <code>.tar.gz</code> and installs the <code>.deb</code> on Debian and Ubuntu; <a href="install.html#linux">Linux</a> says what doesn't work there yet. Windows isn't supported yet: there is no Windows build.</p></section>
+<section class="card"><h2 id="is-it-made-by-anthropic-or-openai">Is it made by Anthropic or OpenAI?</h2>
+<p>No. agent-board is an independent project, not affiliated with or endorsed by either.</p></section>
+</article>
+<nav class="cta more" aria-label="More guides">
+<a class="go" href="troubleshooting.html">Next: Troubleshooting</a>
+<a class="go2" href="install.html">Back: Install</a>
+</nav>
+</main>
+</div>
+<footer class="wrap">
+        <nav aria-label="Docs">
+          <a href="quick-start.html">Quick start</a>
+          <a href="tour.html">Tour</a>
+          <a href="install.html">Install</a>
+          <a href="faq.html" aria-current="page">FAQ</a>
+          <a href="troubleshooting.html">Troubleshooting</a>
+          <a href="whats-new.html">What’s new</a>
+          <a href="https://github.com/GarethCa/agent-board/blob/main/LICENSE">MIT licence</a>
+        </nav>
+        <p>agent-board is my side project. It’s not connected to my employer.</p>
+        <p class="small" style="max-width: 70ch">
+          Claude and Claude Code are trademarks of Anthropic, PBC. Codex is a
+          trademark of OpenAI. agent-board isn’t affiliated with or endorsed by either.
+        </p>
+      </footer>
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+<symbol id="bean-thinking" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 19L20 23"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+        <path
+          d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path
+          d="M12.200000000000001 14.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM18.2 14.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z"
+          style="fill: #1c1c1e"
+        ></path>
+        <g transform="translate(19 -1) scale(0.9)">
+          <g style="fill: #3b5bdb">
+            <circle cx="2" cy="10" r="1.2"></circle>
+            <circle cx="5.6" cy="6.6" r="1.5"></circle>
+            <circle cx="9.6" cy="2.8" r="1.9"></circle>
+          </g>
+        </g>
+      </symbol>
+</svg>
+<script src="copy.js"></script>
+</body>
+</html>

@@ -1129,13 +1129,4 @@
       );
     },
   });
-  $$('.copy').forEach((b) =>
-    b.addEventListener('click', () => {
-      navigator.clipboard.writeText(b.previousElementSibling.textContent).then(
-        () => (b.textContent = 'Copied'),
-        () => (b.textContent = 'Select it and copy'),
-      );
-      setTimeout(() => (b.textContent = 'Copy'), 2000);
-    }),
-  );
 }

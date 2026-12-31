@@ -1,0 +1,185 @@
+<!doctype html>
+<!-- Made from Markdown: don't edit it here. -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Install · agent-board</title>
+<meta name="description" content="How to install and update agent-board on macOS and Linux." />
+<link rel="canonical" href="https://garethca.github.io/agent-board/install.html" />
+<meta property="og:type" content="article" />
+<meta property="og:site_name" content="agent-board" />
+<meta property="og:url" content="https://garethca.github.io/agent-board/install.html" />
+<meta property="og:title" content="Install · agent-board" />
+<meta property="og:description" content="How to install and update agent-board on macOS and Linux." />
+<meta property="og:image" content="https://garethca.github.io/agent-board/share.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Install · agent-board" />
+<meta name="twitter:description" content="How to install and update agent-board on macOS and Linux." />
+<meta name="twitter:image" content="https://garethca.github.io/agent-board/share.png" />
+<link rel="icon" href="favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
+<link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<link rel="preload" href="fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="fonts/manrope.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="site.css" />
+<link rel="stylesheet" href="guide.css" />
+<script>
+document.documentElement.classList.add('js');
+</script>
+</head>
+<body class="guide green">
+<a class="skip" href="#the-guide">Skip to the guide</a>
+<div class="paper top">
+<header class="head wrap">
+<a class="home" href="./" aria-label="agent-board, home"><svg viewBox="0 0 64 64" width="48" height="48" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="64" height="64" rx="15" fill="#EEEDE8" />
+              <rect x="5" y="16" width="54" height="42" rx="9" fill="#E3E7F3" stroke="#2347B8" stroke-width="3" />
+              <rect x="10" y="10" width="18" height="10" rx="3" fill="#2347B8" />
+              <path d="M38 14v-3" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="38" cy="8.5" r="5" stroke="#F4A26B" stroke-width="1.5" />
+              <circle cx="38" cy="8.5" r="2.8" fill="#C2410C" stroke="#1C1C1E" stroke-width="2" />
+              <path d="M46 24l6-7" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="53" cy="15.5" r="2.4" fill="#D97757" stroke="#1C1C1E" stroke-width="2" />
+              <rect x="29" y="14" width="18" height="23" rx="9" fill="#D97757" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="32.5" cy="28.5" r="1.7" fill="#B9553A" />
+              <circle cx="43.5" cy="28.5" r="1.7" fill="#B9553A" />
+              <circle cx="35" cy="23.5" r="1.9" fill="#1C1C1E" />
+              <circle cx="41" cy="23.5" r="1.9" fill="#1C1C1E" />
+              <circle cx="38" cy="31" r="1.5" fill="#1C1C1E" />
+              <rect x="11" y="34" width="42" height="17" rx="4" fill="#FFFFFF" stroke="#1C1C1E" stroke-width="2.5" />
+              <path d="M16 45h20" stroke="#E6E4DD" stroke-width="3" />
+              <path d="M16 45h12" stroke="#2347B8" stroke-width="3" />
+              <path d="M35 37v6M41 37l2 5.5" stroke="#1C1C1E" stroke-width="2.5" />
+            </svg><span class="name">agent-board</span></a>
+<a href="https://github.com/GarethCa/agent-board">GitHub</a>
+</header>
+<div class="title wrap">
+<h1>Install</h1>
+<svg class="r bob" width="96" height="108" aria-hidden="true"><use href="#block-running" /></svg>
+</div>
+</div>
+<div class="cols2 wrap">
+<div class="side">
+<nav aria-label="Guides">
+<ul class="guides">
+<li><a href="quick-start.html">Quick start</a></li>
+<li><a href="tour.html">Tour</a></li>
+<li><a href="install.html" aria-current="page">Install</a></li>
+<li><a href="faq.html">FAQ</a></li>
+<li><a href="troubleshooting.html">Troubleshooting</a></li>
+<li><a href="whats-new.html">What’s new</a></li>
+</ul>
+<details class="toc">
+<summary>On this page</summary>
+<ul>
+<li><a href="#linux">Linux</a></li>
+<li><a href="#how-it-runs-your-clis">How it runs your CLIs</a></li>
+<li><a href="#update">Update</a></li>
+</ul>
+</details>
+<script>
+if (matchMedia('(min-width: 960px)').matches) document.querySelector('.toc').open = true;
+</script>
+</nav>
+</div>
+<main id="the-guide" tabindex="-1">
+<article>
+<p>agent-board installs from source, on macOS (Apple silicon or Intel) or <a href="#linux">Linux</a> (x86-64). Windows isn't supported yet. You need:</p>
+<ul>
+<li><a href="https://nodejs.org">Node.js</a> 24 or later, and pnpm 11: <code>npm install -g pnpm@11</code>.</li>
+<li><code>git</code> 2.38 or later. An older one works for all but crews.</li>
+<li>Optional, on Linux: <code>lsof</code>, to show which ports a shell's command listens on. macOS has it.</li>
+<li>The <a href="https://code.claude.com/docs"><code>claude</code></a> CLI, installed and logged in. The <a href="https://github.com/openai/codex"><code>codex</code></a> CLI is optional.</li>
+<li>Optional, for GitHub zones, issues and pull requests on tiles: the <a href="https://cli.github.com"><code>gh</code></a> CLI, logged in.</li>
+</ul>
+<p>The CLIs must be on your login shell's <code>PATH</code>: agent-board reads it when it starts, because an app opened from the Dock gets a bare one.</p>
+<div class="code"><pre tabindex="0" role="group" aria-label="Commands">git clone https://github.com/GarethCa/agent-board.git
+cd agent-board
+pnpm install
+pnpm package</pre>
+<button type="button" class="copy ctl">Copy</button></div>
+<p><code>pnpm package</code> builds an unsigned macOS app and installs it as <code>~/Applications/agent-board.app</code>, replacing any earlier copy, so there is nothing to drag. If agent-board is running, it quits it first and asks whether to reopen it afterwards; your sessions keep running in the daemon. It installs only once the build has succeeded, so a failed build never removes the app you have. <code>pnpm package --no-install</code> only builds, leaving the app in <code>apps/desktop/dist/</code>. Your data lives in <code>~/Library/Application Support/agent-board</code>.</p>
+<h2 id="linux">Linux</h2>
+<p>On Linux (x86-64), the same commands build the app, with the same tools as on macOS; electron-builder downloads the rest.</p>
+<p><code>pnpm package</code> builds a <code>.deb</code> and a <code>.tar.gz</code> in <code>apps/desktop/dist/</code>. On Debian, Ubuntu and their kin it then installs the <code>.deb</code> with <code>sudo apt-get install --reinstall</code>, so it asks for your password. apt installs the libraries the app needs too (Electron's, and <code>git</code>), puts the app in <code>/opt/agent-board</code>, adds <code>agent-board</code> to your <code>PATH</code> and to your app menu, and sets up Chromium's sandbox. If agent-board is running, <code>pnpm package</code> quits it first and asks whether to reopen it, as on macOS; your sessions keep running in the daemon. Without apt it builds only the tar.gz and installs nothing: unpack it anywhere and run <code>agent-board</code> in it. Run <code>pnpm package</code> as yourself, not with <code>sudo</code>: it asks for sudo itself, for the apt step only. <code>pnpm package --no-install</code> only builds. <code>--install-dir</code> is macOS only.</p>
+<p>Your data lives in <code>~/.config/agent-board</code> (or <code>$XDG_CONFIG_HOME/agent-board</code>), and Linear keys in your desktop's keyring through <code>secret-tool</code> (the <code>.deb</code> installs it; with the tar.gz, install <code>libsecret-tools</code>).</p>
+<p>Linux is newer than macOS, and some things don't work there yet:</p>
+<ul>
+<li><strong><code>pnpm update:app</code> is macOS only.</strong> To update, run <code>git pull</code>, <code>pnpm install</code> and <code>pnpm package</code> in your clone.</li>
+<li><strong>x86-64 only.</strong> An arm64 build is untested.</li>
+<li><strong>The tar.gz needs Chromium's sandbox set up by hand.</strong> The <code>.deb</code> does it for you. Unpacked elsewhere, the app may not start on Ubuntu 24.04 and later, which restrict the user namespaces the sandbox needs; make <code>chrome-sandbox</code> in the unpacked folder owned by root with mode 4755 (<code>sudo chown root:root chrome-sandbox &amp;&amp; sudo chmod 4755 chrome-sandbox</code>).</li>
+<li><strong>Unsigned, and no apt repository.</strong> You build and install it yourself, as on macOS.</li>
+<li><strong>macOS-only features don't apply:</strong> the menu-bar icon (Linux has no tray icon or tray count of what needs you yet), and the app staying open with no windows. On a desktop with no keyring, web tabs' logins are encrypted with a fixed key, as Chrome does there, which is no better than plain text.</li>
+</ul>
+<h2 id="how-it-runs-your-clis">How it runs your CLIs</h2>
+<p><strong>Using your own <code>claude</code> and <code>codex</code>.</strong> agent-board starts each agent through your login shell, so it runs the same <code>claude</code> or <code>codex</code> that <code>which claude</code> finds in a new terminal, with that install's own login, settings and model. To use a different install, put its folder first on <code>PATH</code> in your shell profile (for zsh, <code>~/.zprofile</code>). New agents pick it up, and onboarding's <strong>Re-check</strong> shows which one was found.</p>
+<p><strong>Compacting earlier.</strong> Long Claude sessions re-read their whole context on every call. In Settings, <strong>Compact agents' context at</strong> (Off, 200k, 400k or a custom size) starts the Claude agents agent-board launches with Claude Code's own <code>CLAUDE_CODE_AUTO_COMPACT_WINDOW</code> set to that size, so they summarise sooner and read fewer tokens per call. Off, the default, passes nothing. Codex has no equivalent, so it is not affected. It applies to agents started or restarted after the change.</p>
+<p><strong>Clickable links.</strong> In Settings, <strong>Clickable links from Claude</strong> (on by default) starts the Claude agents agent-board launches with <code>FORCE_HYPERLINK=1</code>, so the links Claude prints, such as PR titles and long addresses it wraps across lines, open on ⌘-click. Every command Claude runs inherits the variable, so a tool's output can carry link escape codes. Codex agents and shells are not affected, and a <code>FORCE_HYPERLINK</code> you set yourself is kept. A change applies to agents started or restarted after it; with Claude agents running, Settings offers a button to restart them.</p>
+<h2 id="update">Update</h2>
+<div class="code"><pre tabindex="0" role="group" aria-label="Commands">pnpm update:app</pre>
+<button type="button" class="copy ctl">Copy</button></div>
+<p>Run it in your clone whenever you want the latest release. If your clone predates the command and <code>pnpm update:app</code> is missing, run <code>git pull</code> once first. It fast-forwards the clone (<code>git pull --ff-only</code>), runs <code>pnpm install --frozen-lockfile</code> and <code>pnpm package</code> (which quits the app, installs the new one over <code>~/Applications/agent-board.app</code> and opens it again). It is macOS only for now; on Linux, see <a href="#linux">Linux</a>. It prints the old and new version and a link to the release notes. It never runs by itself.</p>
+<ul>
+<li>It refuses, and changes nothing, if the clone has uncommitted changes or has diverged from <code>origin</code>. It says what to do.</li>
+<li>If the build fails, the app you have stays installed. Fix the cause and run it again.</li>
+<li>Your sessions live in the daemon, not the app, so they keep running. If the daemon is from an older build than the new app, the app shows its <strong>Restart daemon</strong> banner. Restarting ends running sessions, so you choose when.</li>
+<li><code>--no-launch</code> installs without opening the app, <code>--install-dir &lt;dir&gt;</code> installs elsewhere, and <code>--force</code> builds again even when you are up to date.</li>
+</ul>
+</article>
+<nav class="cta more" aria-label="More guides">
+<a class="go" href="faq.html">Next: FAQ</a>
+<a class="go2" href="tour.html">Back: Tour</a>
+</nav>
+</main>
+</div>
+<footer class="wrap">
+        <nav aria-label="Docs">
+          <a href="quick-start.html">Quick start</a>
+          <a href="tour.html">Tour</a>
+          <a href="install.html" aria-current="page">Install</a>
+          <a href="faq.html">FAQ</a>
+          <a href="troubleshooting.html">Troubleshooting</a>
+          <a href="whats-new.html">What’s new</a>
+          <a href="https://github.com/GarethCa/agent-board/blob/main/LICENSE">MIT licence</a>
+        </nav>
+        <p>agent-board is my side project. It’s not connected to my employer.</p>
+        <p class="small" style="max-width: 70ch">
+          Claude and Claude Code are trademarks of Anthropic, PBC. Codex is a
+          trademark of OpenAI. agent-board isn’t affiliated with or endorsed by either.
+        </p>
+      </footer>
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+<symbol id="block-running" viewBox="0 0 32 36" overflow="visible">
+        <g style="stroke: var(--limb)" stroke-width="1.2" stroke-linecap="round" opacity="0.45">
+          <line x1="0.5" y1="15" x2="4" y2="15"></line>
+          <line x1="0" y1="20" x2="4.5" y2="20"></line>
+        </g>
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L5.5 21M23 19L26.5 16.5"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <rect x="8.5" y="8.5" width="15" height="20" rx="2.5" fill="#d97757"></rect>
+        <path
+          d="M10.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0zM16.7 15.5a2.3 2.3 0 1 0 4.6 0a2.3 2.3 0 1 0 -4.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path
+          d="M12.700000000000001 15.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0zM18.7 15.5a1.1 1.1 0 1 0 2.2 0a1.1 1.1 0 1 0 -2.2 0z"
+          style="fill: #1c1c1e"
+        ></path>
+        <g transform="translate(20 1) scale(0.95)">
+          <circle cx="6" cy="6" r="4.4" fill="none" style="stroke: #3b5bdb" stroke-width="2.4" stroke-dasharray="2.1 1.75"></circle>
+          <circle cx="6" cy="6" r="3.2" style="fill: #3b5bdb"></circle>
+          <circle cx="6" cy="6" r="1.2" style="fill: #ffffff"></circle>
+        </g>
+      </symbol>
+</svg>
+<script src="copy.js"></script>
+</body>
+</html>

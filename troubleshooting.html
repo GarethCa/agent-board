@@ -1,0 +1,160 @@
+<!doctype html>
+<!-- Made from Markdown: don't edit it here. -->
+<html lang="en">
+<head>
+<meta charset="utf-8" />
+<meta name="viewport" content="width=device-width, initial-scale=1" />
+<title>Troubleshooting · agent-board</title>
+<meta name="description" content="Common problems with agent-board, and how to fix them." />
+<link rel="canonical" href="https://garethca.github.io/agent-board/troubleshooting.html" />
+<meta property="og:type" content="article" />
+<meta property="og:site_name" content="agent-board" />
+<meta property="og:url" content="https://garethca.github.io/agent-board/troubleshooting.html" />
+<meta property="og:title" content="Troubleshooting · agent-board" />
+<meta property="og:description" content="Common problems with agent-board, and how to fix them." />
+<meta property="og:image" content="https://garethca.github.io/agent-board/share.png" />
+<meta property="og:image:width" content="1200" />
+<meta property="og:image:height" content="630" />
+<meta name="twitter:card" content="summary_large_image" />
+<meta name="twitter:title" content="Troubleshooting · agent-board" />
+<meta name="twitter:description" content="Common problems with agent-board, and how to fix them." />
+<meta name="twitter:image" content="https://garethca.github.io/agent-board/share.png" />
+<link rel="icon" href="favicon.svg" type="image/svg+xml" />
+<link rel="icon" href="favicon-32.png" sizes="32x32" type="image/png" />
+<link rel="apple-touch-icon" href="apple-touch-icon.png" />
+<link rel="preload" href="fonts/bricolage.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="preload" href="fonts/manrope.woff2" as="font" type="font/woff2" crossorigin />
+<link rel="stylesheet" href="site.css" />
+<link rel="stylesheet" href="guide.css" />
+<script>
+document.documentElement.classList.add('js');
+</script>
+</head>
+<body class="guide rust">
+<a class="skip" href="#the-guide">Skip to the guide</a>
+<div class="paper top">
+<header class="head wrap">
+<a class="home" href="./" aria-label="agent-board, home"><svg viewBox="0 0 64 64" width="48" height="48" fill="none" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+              <rect width="64" height="64" rx="15" fill="#EEEDE8" />
+              <rect x="5" y="16" width="54" height="42" rx="9" fill="#E3E7F3" stroke="#2347B8" stroke-width="3" />
+              <rect x="10" y="10" width="18" height="10" rx="3" fill="#2347B8" />
+              <path d="M38 14v-3" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="38" cy="8.5" r="5" stroke="#F4A26B" stroke-width="1.5" />
+              <circle cx="38" cy="8.5" r="2.8" fill="#C2410C" stroke="#1C1C1E" stroke-width="2" />
+              <path d="M46 24l6-7" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="53" cy="15.5" r="2.4" fill="#D97757" stroke="#1C1C1E" stroke-width="2" />
+              <rect x="29" y="14" width="18" height="23" rx="9" fill="#D97757" stroke="#1C1C1E" stroke-width="2.5" />
+              <circle cx="32.5" cy="28.5" r="1.7" fill="#B9553A" />
+              <circle cx="43.5" cy="28.5" r="1.7" fill="#B9553A" />
+              <circle cx="35" cy="23.5" r="1.9" fill="#1C1C1E" />
+              <circle cx="41" cy="23.5" r="1.9" fill="#1C1C1E" />
+              <circle cx="38" cy="31" r="1.5" fill="#1C1C1E" />
+              <rect x="11" y="34" width="42" height="17" rx="4" fill="#FFFFFF" stroke="#1C1C1E" stroke-width="2.5" />
+              <path d="M16 45h20" stroke="#E6E4DD" stroke-width="3" />
+              <path d="M16 45h12" stroke="#2347B8" stroke-width="3" />
+              <path d="M35 37v6M41 37l2 5.5" stroke="#1C1C1E" stroke-width="2.5" />
+            </svg><span class="name">agent-board</span></a>
+<a href="https://github.com/GarethCa/agent-board">GitHub</a>
+</header>
+<div class="title wrap">
+<h1>Troubleshooting</h1>
+<svg class="r wave" width="96" height="108" aria-hidden="true"><use href="#bean-needs-permission" /></svg>
+</div>
+</div>
+<div class="cols2 wrap">
+<div class="side">
+<nav aria-label="Guides">
+<ul class="guides">
+<li><a href="quick-start.html">Quick start</a></li>
+<li><a href="tour.html">Tour</a></li>
+<li><a href="install.html">Install</a></li>
+<li><a href="faq.html">FAQ</a></li>
+<li><a href="troubleshooting.html" aria-current="page">Troubleshooting</a></li>
+<li><a href="whats-new.html">What’s new</a></li>
+</ul>
+</nav>
+</div>
+<main id="the-guide" tabindex="-1">
+<article>
+<section class="card"><h2 id="the-connect-step-says-claude-isnt-found">The Connect step says <code>claude</code> isn't found</h2>
+<p>The daemon looks on your login shell's <code>PATH</code>. Check that <code>which claude</code> works in a fresh terminal, fix your shell profile if not, then click <strong>Re-check</strong>. <code>~/Library/Application Support/agent-board/daemon.log</code> says which <code>PATH</code> it adopted.</p></section>
+<section class="card"><h2 id="an-agent-starts-and-then-fails-straight-away">An agent starts and then fails straight away</h2>
+<p>Run <code>claude</code> in a terminal first: it must be logged in, and it may be waiting for you to trust the folder or accept its terms.</p></section>
+<section class="card"><h2 id="an-agent-got-a-message-later-than-it-was-sent">An agent got a message later than it was sent</h2>
+<p><code>daemon.log</code> has a timed line for each step of every message sent to an agent, by an agent or from the app: <code>send &lt;id&gt; to &lt;session&gt; (&lt;n&gt; chars): …</code>. It says when the message was queued (until the agent's turn ended, or until its session was up), typed at its prompt, taken up by a turn, or left there as a draft, and why. What became of a draft follows as <code>send draft at &lt;session&gt;: …</code> (sent on, or cleared). Read these lines: other lines may tell of the same steps, without the id. It never logs what a message says, only its length.</p></section>
+<section class="card"><h2 id="an-expanded-tile-collapsed-or-the-board-moved-on-its-own">An expanded tile collapsed, or the board moved, on its own</h2>
+<p><code>expanded-tiles.log</code>, beside <code>daemon.log</code>, has a timed line for each collapse of an expanded tile and each time the board moved the view rather than you panning or zooming. Each line names the code path (<code>path=</code>), what set it off (<code>trigger=</code>: the event, such as <code>keydown Escape</code> or <code>click</code>, a cause of the board's own, or <code>none</code>) and where the keyboard was (<code>focus=</code>), plus the tiles and the view before and after. A move on a huddle's own board has a path starting <code>huddleBoard.</code>. Zoom buttons and their keys, the fit as the board opens, and the Ask Claude capture each log under their own path, so <code>path=unexplained</code> is a collapse or a move with no known cause. A collapse of more than 20 tiles names the first 20 and counts the rest. The file starts again past 1 MB, keeping the one before as <code>expanded-tiles.log.1</code>. It never logs a character you typed or anything a terminal shows.</p></section>
+<section class="card"><h2 id="codex-asks-me-to-review-hooks">Codex asks me to review hooks</h2>
+<p>If a repo has Codex config of its own, agent-board explains it before it starts an agent there. This is Codex's hook trust, and it is expected.</p></section>
+<section class="card"><h2 id="github-says-it-needs-a-login">GitHub says it needs a login</h2>
+<p>Run <code>gh auth status</code> and, if needed, <code>gh auth login</code>, then reopen Add zone.</p></section>
+<section class="card"><h2 id="linear-rejects-my-key">Linear rejects my key</h2>
+<p>Make a new personal API key, with access to the teams you want, and paste it again. To remove a stored key: <code>security delete-generic-password -s agent-board -a linear</code>.</p></section>
+<section class="card"><h2 id="macos-keeps-asking-to-access-downloads-desktop-photos-or-other-apps-data">macOS keeps asking to access Downloads, Desktop, Photos or other apps' data</h2>
+<p>Agents run as part of agent-board, so macOS asks on its behalf. Run <code>pnpm signing:setup</code> once, and macOS keeps your answers across updates; Don't Allow is a fine answer. <a href="https://github.com/GarethCa/agent-board/blob/main/docs/macos-folder-prompts.md">Why macOS asks for folders</a> explains it, and Full Disk Access as your own choice.</p></section>
+<section class="card"><h2 id="a-banner-says-the-daemon-is-from-an-older-build">A banner says the daemon is from an older build</h2>
+<p>The daemon outlives the app by design, so after an upgrade it can be the old one. Click <strong>Restart daemon</strong>; it warns first if sessions are running, because restarting ends them.</p></section>
+<section class="card"><h2 id="an-older-build-says-the-database-is-newer-than-it-knows">An older build says the database is newer than it knows</h2>
+<p>A newer build migrated the board. The daemon backs the database up before each migration, and the message names the backup and the command that restores it. See <a href="https://github.com/GarethCa/agent-board/blob/main/docs/rolling-back.md">Rolling back</a>.</p></section>
+<section class="card"><h2 id="delete-agent-stops-short">&quot;Delete agent&quot; stops short</h2>
+<p>The agent's worktree has uncommitted changes, or its branch has commits no other branch has. Push or merge them, or confirm that you want them gone.</p></section>
+<section class="card"><h2 id="start-over">Start over</h2>
+<p>This deletes your boards and settings for good, and ends every running session. Quit the app and stop the daemon, whose process id is in <code>daemon.lock</code> in the data folder. Then delete that folder: on macOS, <code>rm -rf ~/Library/Application\ Support/agent-board</code>; on Linux, <code>rm -rf ~/.config/agent-board</code>, or <code>$XDG_CONFIG_HOME/agent-board</code> if you set that. Agent worktrees stay under <code>~/.agent-board/worktrees/</code> because they may hold unpushed work.</p></section>
+<p>Anything else: search the <a href="https://github.com/GarethCa/agent-board/issues">issues</a>, and when you open one, include the build from the window title.</p>
+</article>
+<nav class="cta more" aria-label="More guides">
+<a class="go" href="whats-new.html">Next: What’s new</a>
+<a class="go2" href="faq.html">Back: FAQ</a>
+</nav>
+</main>
+</div>
+<footer class="wrap">
+        <nav aria-label="Docs">
+          <a href="quick-start.html">Quick start</a>
+          <a href="tour.html">Tour</a>
+          <a href="install.html">Install</a>
+          <a href="faq.html">FAQ</a>
+          <a href="troubleshooting.html" aria-current="page">Troubleshooting</a>
+          <a href="whats-new.html">What’s new</a>
+          <a href="https://github.com/GarethCa/agent-board/blob/main/LICENSE">MIT licence</a>
+        </nav>
+        <p>agent-board is my side project. It’s not connected to my employer.</p>
+        <p class="small" style="max-width: 70ch">
+          Claude and Claude Code are trademarks of Anthropic, PBC. Codex is a
+          trademark of OpenAI. agent-board isn’t affiliated with or endorsed by either.
+        </p>
+      </footer>
+<svg width="0" height="0" style="position: absolute" aria-hidden="true">
+<symbol id="bean-needs-permission" viewBox="0 0 32 36" overflow="visible">
+        <path
+          d="M13 28L13 33M19 28L19 33M9 19L6 24M23 17L28.5 9"
+          fill="none"
+          style="stroke: var(--limb)"
+          stroke-width="2"
+          stroke-linecap="round"
+        ></path>
+        <path d="M16 8 C22.5 8 24.5 12.5 24 19 C23.5 25.5 21 29 16 29 C10.5 29 7.8 25.5 8 18.5 C8.2 12 10 8 16 8 Z" fill="#d97757"></path>
+        <path
+          d="M10.2 15.3a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0 -5.6 0zM16.2 15.3a2.8 2.8 0 1 0 5.6 0a2.8 2.8 0 1 0 -5.6 0z"
+          style="fill: #ffffff"
+        ></path>
+        <path
+          d="M11.7 15.3a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0zM17.7 15.3a1.3 1.3 0 1 0 2.6 0a1.3 1.3 0 1 0 -2.6 0z"
+          style="fill: #1c1c1e"
+        ></path>
+        <g transform="translate(-1 -1) scale(0.82)">
+          <path
+            d="M2.6 1 H9.4 A2.1 2.1 0 0 1 11.5 3.1 V7 A2.1 2.1 0 0 1 9.4 9.1 H5.4 L2.6 11.4 V9.1 A2.1 2.1 0 0 1 0.5 7 V3.1 A2.1 2.1 0 0 1 2.6 1 Z"
+            style="fill: #f76707"
+          ></path>
+          <g style="fill: #ffffff">
+            <circle cx="3.6" cy="5.05" r="0.95"></circle>
+            <circle cx="6" cy="5.05" r="0.95"></circle>
+            <circle cx="8.4" cy="5.05" r="0.95"></circle>
+          </g>
+        </g>
+      </symbol>
+</svg>
+<script src="copy.js"></script>
+</body>
+</html>
