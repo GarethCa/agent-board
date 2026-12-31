@@ -75,11 +75,11 @@ document.documentElement.classList.add('js');
 <details class="toc">
 <summary>On this page</summary>
 <ul>
+<li><a href="#v0.17.0">0.17.0</a></li>
 <li><a href="#v0.16.0">0.16.0</a></li>
 <li><a href="#v0.15.0">0.15.0</a></li>
 <li><a href="#v0.14.0">0.14.0</a></li>
 <li><a href="#v0.13.1">0.13.1</a></li>
-<li><a href="#v0.13.0">0.13.0</a></li>
 </ul>
 </details>
 <script>
@@ -90,7 +90,41 @@ if (matchMedia('(min-width: 960px)').matches) document.querySelector('.toc').ope
 <main id="the-guide" tabindex="-1">
 <article>
 <section class="card release">
-<div class="when"><h2 id="v0.16.0">0.16.0</h2> <span class="chip">Latest</span> <time datetime="2026-12-31">31 December 2026</time></div>
+<div class="when"><h2 id="v0.17.0">0.17.0</h2> <span class="chip">Latest</span> <time datetime="2026-12-31">31 December 2026</time></div>
+<p><strong>Open a subagent from its robot.</strong> Click one of the small robots on an agent's message box to see what that subagent is doing, live: its messages, the commands it runs, the files it edits. When it asks for permission, allow or deny it right there.</p>
+<p><strong>Two new robot styles.</strong> Softer body and Little lamp are in Settings, beside the robots you know, which are now called Classic and stay the default. They squash, spring up and settle as an agent's work changes, then hold still. They follow your motion setting.</p>
+<p><strong>Buttons that decide something wait for you to read.</strong> Allow, Deny, a plan's Approve and other answers can be pressed half a second after the question appears. Done and Skip in a queue wait a moment too.</p>
+<p><strong>Steadier messages to Codex agents.</strong> The board looks at Codex's screen before it sends a message or types a command you picked in the chat. If Codex is asking you something, the board waits or tells you, and keeps your words.</p>
+<p><strong>Also new</strong></p>
+<ul>
+<li>A command that can't be typed in the terminal right now stays in the message box, with the reason under it.</li>
+<li>An open window's + no longer moves as your pointer reaches it: Rename lies over the end of the name.</li>
+<li>Codex has time to finish renewing its sign-in after the board asks for its skills.</li>
+<li>Cleaning up a worktree takes more care with a repo that was put inside it moments before.</li>
+<li>Usage no longer gives the same reading time twice.</li>
+</ul>
+<p><strong>Worth knowing:</strong> restart the daemon after updating, from the banner in the app. The Codex changes need it.</p>
+<details><summary>All changes</summary>
+<ul>
+<li>Draw a robot's new look in the same frame as it starts to come up</li>
+<li>Give one age for usage read a moment apart</li>
+<li>Tell a cut-off Codex prompt from a numbered message, and keep a draft a prompt covers</li>
+<li>Paste messages to Codex, and look at its screen before every Enter</li>
+<li>Stay out of a repo put inside a worktree just before its clean-up</li>
+<li>Keep a command picked in Chat in the message box, and say why, when it can't be typed yet</li>
+<li>Wait a moment before Done and Skip count on the next item of a queue</li>
+<li>Let Codex finish renewing its sign-in after it lists its skills</li>
+<li>Drop the speech bubble beside the &quot;!&quot;, and show a paused robot's z's whole on the Shelf</li>
+<li>Lay the Rename pencil over the end of a window's name, so nothing beside it moves, and update minimatch</li>
+<li>Wait half a second before a plan's Approve, and what else decides something, can be pressed</li>
+<li>Make Softer body and Little lamp move as they change</li>
+<li>Offer Softer body and Little lamp in Settings, and call Bean &amp; Block Classic</li>
+<li>Open a subagent's live output from its robot, and answer what it asks there</li>
+</ul>
+</details>
+</section>
+<section class="card release">
+<div class="when"><h2 id="v0.16.0">0.16.0</h2> <time datetime="2026-12-31">31 December 2026</time></div>
 <p><strong>Split an agent's screen.</strong> Drag any tab to an edge and that half lights up; let go and it opens there. Put the chat beside the terminal, or the Board, Activity, Review or a whiteboard beside either, up to four sides when there's room. Make one side bigger, or split from a tab's menu or the keyboard (⌃⌘ and an arrow on a Mac, Shift+Alt and an arrow on Linux). Each agent's split is saved.</p>
 <p><strong>Skills in the chat.</strong> Type / in an agent's message box, or in the New agent card, to see its skills and commands, and pick one. It works for Claude and Codex agents, and the ones you use most come first. A skill you send shows in the chat with its name highlighted. A command that only the terminal can show, like /config, opens there.</p>
 <p><strong>See an agent's subagents from its chat.</strong> Each one stands on the message box as a small robot, posed for what it is doing: reading, editing, running a command. Point at one for its task, what it is on and how long it has been going. One that needs you raises its hand. When it's done it shows a tick and leaves.</p>
@@ -348,25 +382,6 @@ if (matchMedia('(min-width: 960px)').matches) document.querySelector('.toc').ope
 <li>Edit a step where it stands (part 1: open in place)</li>
 <li>Lines you can follow from each answer to its step</li>
 <li>Every step shows where its lines go, and long names wrap</li>
-</ul>
-</details>
-</section>
-<section class="card release">
-<div class="when"><h2 id="v0.13.0">0.13.0</h2> <time datetime="2026-12-18">18 December 2026</time></div>
-<p><strong>Six chat looks, with Folded as the new default.</strong> The chat now comes in Thread, Hover, Chips, Folded, Cards and Column. Folded tucks each run of actions into one line you can open; Thread hangs actions off a thin rule beside the prose; Hover keeps them quiet until you point at a line, then shows the whole command or path, its result and its time; Chips turns each action into a small chip. Side notes, Compact and Document are gone: if you had picked one, the chat switches to Folded. Pick a look in Settings or from the chat's View menu.</p>
-<p><strong>Choose how wide the chat reads.</strong> A width slider in Settings and the View menu sets each look's reading width, from narrow to the full pane. Set it for one look and the others follow until you give them their own.</p>
-<p><strong>Actions read apart from the prose.</strong> In every look, the line for an edit, a read or a command is set in a quieter colour than the agent's words, so the two are easy to tell apart. Times no longer crowd the text beside them.</p>
-<p><strong>Tables fill the chat and copy as Markdown.</strong> A wide table now grows to the width of the pane. Copy gives the table as Markdown, and a second button copies it for a spreadsheet.</p>
-<p><strong>Show all only for long messages.</strong> Your own messages fold past 16 lines and an agent's past 6, so ordinary messages show in full.</p>
-<p><strong>The message box uses the whole width.</strong> The box you type in now spans the pane, whatever width the chat reads at.</p>
-<details><summary>All changes</summary>
-<ul>
-<li>Six chat looks, with Thread and Hover, and Folded by default</li>
-<li>A slider for how wide each chat look's words run</li>
-<li>Chips and Folded chat looks</li>
-<li>Show long chat messages in full before folding them</li>
-<li>Copy gives a chat table as Markdown, and a wide table grows to the pane</li>
-<li>Chat action lines muted in every look, Compact's times clear of the text, and a full-width message box</li>
 </ul>
 </details>
 </section>
