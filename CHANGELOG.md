@@ -5,7 +5,6 @@
 - Keep the file that stays when a crew merge deletes its namesake, and write none inside another repo
 - Stand an agent's subagents on its message box, with what each is doing over it
 - Open an expanded tile wide enough to split side by side
-- Make the home page's guides pages of the site, in its style
 - The most used skills come first, and commands only Terminal shows open there
 - Codex agents and the New agent card list their skills
 - Name the real folder when a save is refused, and say when it is gone
@@ -40,7 +39,6 @@
 - Another agent's message in the chat follows the theme
 - An agent a restart stopped reads Paused on a glance tile, not In review
 - A skill you send shows in the chat, its name highlighted
-- Home page for agent-board, as plain files in site/
 - An agent asking to use your computer shows as needing permission, even after its pull request merged
 
 ## v0.15.0 (2026-12-27)
