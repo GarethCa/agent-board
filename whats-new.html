@@ -75,11 +75,11 @@ document.documentElement.classList.add('js');
 <details class="toc">
 <summary>On this page</summary>
 <ul>
+<li><a href="#v0.18.0">0.18.0</a></li>
 <li><a href="#v0.17.0">0.17.0</a></li>
 <li><a href="#v0.16.0">0.16.0</a></li>
 <li><a href="#v0.15.0">0.15.0</a></li>
 <li><a href="#v0.14.0">0.14.0</a></li>
-<li><a href="#v0.13.1">0.13.1</a></li>
 </ul>
 </details>
 <script>
@@ -90,7 +90,97 @@ if (matchMedia('(min-width: 960px)').matches) document.querySelector('.toc').ope
 <main id="the-guide" tabindex="-1">
 <article>
 <section class="card release">
-<div class="when"><h2 id="v0.17.0">0.17.0</h2> <span class="chip">Latest</span> <time datetime="2026-12-31">31 December 2026</time></div>
+<div class="when"><h2 id="v0.18.0">0.18.0</h2> <span class="chip">Latest</span> <time datetime="2027-01-01">1 January 2027</time></div>
+<p><strong>Export a whiteboard.</strong> Save the whole sheet, or one section of it, as a PNG, an SVG or a PDF, or copy it as an image. You can also take out its Mermaid and Markdown source. An agent can export one too, into its own worktree.</p>
+<p><strong>⌘K takes you there.</strong> Picking an agent always moves the board to it, also when you only open its chat or terminal. Enter keeps you on the side you are on, the board or the agent's window, and Shift+Enter goes to the other. The list starts with Recents and Need you, then your zones.</p>
+<p><strong>Every tab follows your theme.</strong> Documents, reviews, pull requests, to-dos, gates, activity, web pages' own bars and a huddle's board are light in a light theme. Terminals stay dark. A document's contents can be hidden with a button or ⌘, and ⌘F marks every match.</p>
+<p><strong>A calmer board behind a window.</strong> While an agent's window is open, the board's controls fade away. Only the sign that someone needs you stays.</p>
+<p><strong>A new agent's tile tells you what to do.</strong> It says what a click will do, and you can place it from the keyboard: arrows to move it, Enter to start it, Esc to cancel.</p>
+<p><strong>Sessions stay ready when you pan away.</strong> The last eight terminals and twelve chats you looked at are kept, so coming back to them is smoother. It uses more memory, and you can turn it off in Settings.</p>
+<p><strong>Also new</strong></p>
+<ul>
+<li>Drag a whiteboard's tab out onto the board, or its frame onto a huddle.</li>
+<li>A tile shows whole lines of text only, and its name always stays in view.</li>
+<li>Words from issues, reviews, scripts and flows reach an agent as a quote, with a clear start and end.</li>
+<li>On a queue card you edit a job's first line, and the rest of the job stays as it was.</li>
+<li>A job's message puts the job first, then how to finish it.</li>
+<li>A <code>!</code> command you put on a queue is typed once and marked done. A queue that starts agents by itself leaves it for you, and its card says &quot;Waits for you: hand it on to run it&quot;.</li>
+<li>An intake flow isn't saved with a password or token in it. The message says which step to change.</li>
+<li>Messages from one agent to another are typed in the order they were sent.</li>
+<li>A message that wakes an agent with a long conversation is no longer lost to Claude's &quot;resume&quot; menu. The board carries on from the summary and says so on the tile.</li>
+<li>A message with an image, sent while Claude works, shows in the chat.</li>
+<li>In every menu, Enter or Space picks the row an arrow key or a letter just moved to, however fast you press them.</li>
+<li>Words copied from a whiteboard's PDF keep all their letters.</li>
+<li>A clock set to pause its agent does so even when the running programs couldn't be read the first time.</li>
+<li>A message that wakes an agent is typed once, however long the agent takes to start.</li>
+<li>The board draws again when an agent ended before it had a place on it.</li>
+<li>The theme and the Dock setting you picked stay after Restart daemon.</li>
+<li>An agent isn't started when its project's settings link into another agent's folder. The message says which link to change.</li>
+<li>ws, js-yaml and tar are updated to versions with their security fixes.</li>
+</ul>
+<p><strong>Worth knowing</strong></p>
+<ul>
+<li>Restart the daemon after updating, from the banner in the app. The fix for lost messages needs it.</li>
+<li>A job you put on a queue before this update that starts with <code>/</code> or <code>!</code> no longer runs as a command. Add it again if you want that.</li>
+</ul>
+<details><summary>All changes</summary>
+<ul>
+<li>A job handed on while an agent starts stays in its queue until the agent is ready</li>
+<li>Explain two packaging settings</li>
+<li>A queue job's message puts the job first, and a <code>!</code> job you added is typed once</li>
+<li>Refuse a flow that looks like it holds a secret</li>
+<li>Put agents' names in quotation marks in the board's messages</li>
+<li>Say whose words a linked issue's text is</li>
+<li>Keep sessions while off screen by default, at most 8 terminals a window</li>
+<li>Quote other people's words between the board's own marks, and say whose a queue job is</li>
+<li>A tile an agent moves is no longer marked as put down by hand</li>
+<li>Keep a review while its pull request is open</li>
+<li>An agent's whiteboard exports go to new files in its own worktree, and a repo made later is found</li>
+<li>Bring the size limits for drawn pictures up to date</li>
+<li>A tile's name never gives way to the line under it</li>
+<li>A tile shows whole lines of text only</li>
+<li>Words copied from a whiteboard's PDF keep all their letters</li>
+<li>Remake the 46 baselines with the old logo's pixels, and keep a stray pictures folder out of the gates</li>
+<li>The board waits longer after each try that fails, up to 30 seconds</li>
+<li>Have lint leave out what git does</li>
+<li>Bring a decision record up to date</li>
+<li>Work out an agent's folder the same way everywhere</li>
+<li>List every visual baseline that differs from a fresh run by any amount</li>
+<li>An agent's messages are typed in the order they were sent</li>
+<li>Show the right folder for a resumed agent</li>
+<li>The undo hint gives a whiteboard's ref, and save dialogs ask before replacing a file</li>
+<li>In a menu, Enter right after a letter picks the row the letter goes to</li>
+<li>Keep a new tile clear of a folded agent's whole tile</li>
+<li>Waking an agent with a message tries to wake it once</li>
+<li>Agents export a whiteboard</li>
+<li>Keep the picked theme and dock after Restart daemon</li>
+<li>Update ws, js-yaml and tar to the versions with their security fixes</li>
+<li>Draw a closed agent that never got a place, in a free spot</li>
+<li>Bring tests and pictures up to date</li>
+<li>A menu's Enter or Space picks the row the arrow key just moved to</li>
+<li>A message that wakes an agent is not lost to Claude's resume menu</li>
+<li>The rest of a window's tabs follow the app's light or dark theme</li>
+<li>The Review and pull request tabs follow the app's light or dark theme</li>
+<li>Fade the board's controls while a window is open over it</li>
+<li>Let a new agent's tile say what a click will do, and place it by keyboard</li>
+<li>An agent isn't started when its project's settings link into another agent's folder</li>
+<li>Export a whiteboard as a PNG, SVG or PDF, or as its Mermaid and Markdown source</li>
+<li>Write the git commands given to an agent more exactly</li>
+<li>Move the board to the agent picked in ⌘K whatever opens, and drop its Windows group</li>
+<li>A clock pauses its agent once the running processes can be read again</li>
+<li>Drag a whiteboard's tab onto the board, and its frame onto a huddle</li>
+<li>Documents follow the app's light or dark theme, with a button to hide their contents</li>
+<li>Let an agent start a reviewer of a branch that changes shared settings</li>
+<li>Know that Codex puts a queued line back for every No that ends its turn</li>
+<li>A message with an image sent while Claude works shows in the chat</li>
+<li>Match a sent picture by where Claude says it came from, not by its message's words alone</li>
+<li>Wait for what a busy machine starts or ends late, in two tests</li>
+<li>Let Enter in ⌘K stay on the side you are on, and Shift+Enter go to the other</li>
+</ul>
+</details>
+</section>
+<section class="card release">
+<div class="when"><h2 id="v0.17.0">0.17.0</h2> <time datetime="2026-12-31">31 December 2026</time></div>
 <p><strong>Open a subagent from its robot.</strong> Click one of the small robots on an agent's message box to see what that subagent is doing, live: its messages, the commands it runs, the files it edits. When it asks for permission, allow or deny it right there.</p>
 <p><strong>Two new robot styles.</strong> Softer body and Little lamp are in Settings, beside the robots you know, which are now called Classic and stay the default. They squash, spring up and settle as an agent's work changes, then hold still. They follow your motion setting.</p>
 <p><strong>Buttons that decide something wait for you to read.</strong> Allow, Deny, a plan's Approve and other answers can be pressed half a second after the question appears. Done and Skip in a queue wait a moment too.</p>
@@ -362,26 +452,6 @@ if (matchMedia('(min-width: 960px)').matches) document.querySelector('.toc').ope
 <li>Chat width: one for chats open on the board, one for full screen</li>
 <li>Presses inside an open menu stay in the menu</li>
 <li>The whiteboard history names a note by its plain text</li>
-</ul>
-</details>
-</section>
-<section class="card release">
-<div class="when"><h2 id="v0.13.1">0.13.1</h2> <time datetime="2026-12-22">22 December 2026</time></div>
-<p><strong>Flow boards are easier to build.</strong> Every answer on a step shows where its line goes, and one that goes nowhere has a + that offers the likely next step. Each answer draws its own line, and pointing at one lights its path. Drag the end of a line to move it to another step. Long names wrap instead of being cut short.</p>
-<p><strong>Edit a step where it stands.</strong> A step's settings now open inside the step, and the board makes room for it. If a change can't be saved, the step says why in plain words, with buttons to fix it where one press will do.</p>
-<p><strong>A blank flow board gets you started.</strong> It says what a flow is, offers four sources and four ready-made starts, and then asks for each setting still missing, one at a time.</p>
-<p><strong>A new README, and an orange robot.</strong> The README shows the app as it is now, with new pictures and GIFs, and the logo robot is classic orange.</p>
-<details><summary>All changes</summary>
-<ul>
-<li>READMEs show the app as it is now, with new pictures, GIFs and the orange logo</li>
-<li>The logo robot is classic orange</li>
-<li>A flow board's steps no longer restyle the whole page as they are first drawn</li>
-<li>Starter instruction checks send to their own tagged hold</li>
-<li>A blank flow board says what a flow is and how to start one</li>
-<li>Edit a step where it stands (part 2: errors on the step)</li>
-<li>Edit a step where it stands (part 1: open in place)</li>
-<li>Lines you can follow from each answer to its step</li>
-<li>Every step shows where its lines go, and long names wrap</li>
 </ul>
 </details>
 </section>
