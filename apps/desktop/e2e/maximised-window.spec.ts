@@ -8,7 +8,7 @@ const zoneButton = (page: Page, name: string) => page.getByRole('group', { name:
 const tileNamed = (page: Page, name: string) => tile(page).filter({ hasText: name });
 const dockItemNamed = (page: Page, name: string) => page.getByTestId('dock-item').filter({ hasText: name });
 
-test('with a session window maximised, a click on a zone button only minimises it and the dock keeps working; a window opened from a compact tile leaves it compact', async () => {
+test('with a session window maximised, a click where a zone button was only minimises it and the dock keeps working; a window opened from a compact tile leaves it compact', async () => {
   const { repo, env } = scratch('waiting');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -30,16 +30,19 @@ test('with a session window maximised, a click on a zone button only minimises i
     await tileNamed(window, 'Second').dblclick();
     await minimiseWindow(window);
     await expect(dockItemNamed(window, 'Second')).toHaveAttribute('data-placement', 'docked');
+    const elsewhere = (await zoneButton(window, 'Elsewhere').boundingBox())!;
     await tileNamed(window, 'Pick a database').dblclick();
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
 
-    // A click on a zone button minimises the window and does not also take the view to that zone.
+    // The zone buttons have faded. A click where one was lands on the board: it minimises the window, and does not also
+    // take the view to that zone.
     const before = await viewTransform(window);
-    await zoneButton(window, 'Elsewhere').click();
+    await expect(zoneButton(window, 'Elsewhere')).toBeHidden();
+    await window.mouse.click(elsewhere.x + elsewhere.width / 2, elsewhere.y + elsewhere.height / 2);
     await expect(dockItemNamed(window, 'Pick a database')).toHaveAttribute('data-placement', 'docked');
     expect(await viewTransform(window)).toBe(before);
 
-    // With nothing maximised, the same button does take the view there.
+    // With nothing maximised, the button is back, and does take the view there.
     await zoneButton(window, 'Elsewhere').click();
     await expect.poll(() => viewTransform(window)).not.toBe(before);
 

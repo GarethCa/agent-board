@@ -167,6 +167,9 @@ export interface SideViews extends RowViews {
   onReviewDismissed(implementer: string): void;
 }
 
+/** What shows a session: a terminal, dark in every theme, or a chat, as the user picked. Every other tab is in the app's theme. */
+const SESSION_SURFACES: ReadonlySet<WindowSurface['kind']> = new Set(['tab', 'own-view', 'agent', 'tile']);
+
 /**
  * What dismissing the latest round in a review's tab does: in an agent's screen (`views`) the tab closes, as its row's
  * Review does. In a shell's or a tab window it stays shown, and closes as any tab does.
@@ -349,7 +352,7 @@ export function SessionBody({
     // window opens (a row of the shells chip) still shows.
     if (next !== 'terminal' && ownStrip) select?.(OWN_SURFACE);
   };
-  // ⌘↵ on a message ⌘K found in this agent's conversation: the chat shows, for it to scroll to the message.
+  // A message ⌘K found in this agent's conversation, opened there: the chat shows, for it to scroll to the message.
   const jumpAsked = useChatJump(shown && agent !== undefined ? agent.sessionId : undefined) !== undefined;
   const showChat = useRef(() => {});
   showChat.current = () => {
@@ -378,13 +381,13 @@ export function SessionBody({
     <>
       <BlockedBanner agent={agent} chat={chat} chatTheme={chatTheme} promptSeen={promptSeen} onShowTerminal={onShowTerminal} />
       {canRestart(agent) && (
-        <div className="agent-exit-banner" data-chat-theme={chat ? chatTheme : undefined} role="status" data-testid="agent-exit-banner">
+        <div className="agent-exit-banner" data-page-theme={chat ? chatTheme : undefined} role="status" data-testid="agent-exit-banner">
           {exitText(agent)}
           <RestartAgent agent={agent} />
         </div>
       )}
       {agent.cleanedUp !== undefined && (
-        <div className="agent-exit-banner" data-chat-theme={chat ? chatTheme : undefined} role="status" data-testid="agent-cleaned-up-banner">
+        <div className="agent-exit-banner" data-page-theme={chat ? chatTheme : undefined} role="status" data-testid="agent-cleaned-up-banner">
           Done. Its pull request merged, so its worktree was cleaned up. Its branch is kept.
         </div>
       )}
@@ -419,7 +422,7 @@ export function SessionBody({
       </div>
       )}
       {agent && only !== 'terminal' && (
-        <div className="session-chat-view" hidden={!chatPicked} data-chat-theme={chatTheme}>
+        <div className="session-chat-view" hidden={!chatPicked} data-page-theme={chatTheme}>
           <KeptChatView
             key={agent.sessionId}
             agent={agent}
@@ -483,7 +486,8 @@ export function SessionBody({
   // The pop-up's row keeps every tab while the only pane beside the chat's is a simulator's, so neither draws a strip.
   const inRow = panes !== undefined && !ownStrip && rowCarriesPanes(panes.panes.map((pane) => pane.surfaces.map((surface) => surface.kind)));
   const stripless = panes?.panes.length === 1 || inRow;
-  const chatThemeOf = (pane: PaneView) => (agent !== undefined && !ownStrip && sideShows(pane.active, { own: ownView, picked: pickedView }) === 'chat' ? chatTheme : undefined);
+  // The strip over a pane is the page's under it: a terminal's stays dark, a chat's is as the user picked, and any other tab's follows the app.
+  const pageThemeOf = (pane: PaneView) => (!SESSION_SURFACES.has(pane.active.kind) ? 'match' : agent !== undefined && !ownStrip && sideShows(pane.active, { own: ownView, picked: pickedView }) === 'chat' ? chatTheme : undefined);
   usePaneRow(onRow, content.kind === 'session' ? content.sessionId : '', panes, here, panes === undefined ? [] : rowPaneTabs(panes.panes.map((pane) => pane.surfaces.filter((surface) => !isOwnKey(surface.key)).map(stripTabOf)), stripless));
   const renderSurface = (surface: WindowSurface, visible: boolean) => {
     if (panes === undefined) return null;
@@ -624,7 +628,7 @@ export function SessionBody({
         {tellsOver && banners}
         <div className="session-panes">
           {panes ? (
-            <WindowPanes panes={panes} stripTab={stripTabOf} renderSurface={renderSurface} here={here} panelId={tabPanel} inlineStrip={stripless} dropView={ownStrip ? undefined : pickedView} chatThemeOf={chatThemeOf} trailingOf={(pane) => (ownStrip && pane.surfaces.some((surface) => surface.key === OWN_SURFACE) ? viewSwitch : undefined)} />
+            <WindowPanes panes={panes} stripTab={stripTabOf} renderSurface={renderSurface} here={here} panelId={tabPanel} inlineStrip={stripless} dropView={ownStrip ? undefined : pickedView} pageThemeOf={pageThemeOf} trailingOf={(pane) => (ownStrip && pane.surfaces.some((surface) => surface.key === OWN_SURFACE) ? viewSwitch : undefined)} />
           ) : content.kind === 'session' ? (
             sessionView
           ) : content.kind === 'tabs' ? null : (
@@ -854,7 +858,7 @@ function BlockedBanner({ agent, chat, chatTheme, promptSeen, onShowTerminal }: {
     else if (!focusTerminal(from)) setProblem('the terminal is not attached yet');
   };
   return (
-    <div className="agent-exit-banner" data-chat-theme={chat ? chatTheme : undefined} role="status" data-testid="agent-blocked-banner">
+    <div className="agent-exit-banner" data-page-theme={chat ? chatTheme : undefined} role="status" data-testid="agent-blocked-banner">
       {blocked.reason}
       <Button
         type="button"
@@ -890,7 +894,7 @@ function SideView({ keyboard, opening, children }: { keyboard: boolean; opening:
     leaveBe.current = false;
   }, [keyboard]);
   return (
-    <div ref={root} className="session-side-view" data-testid="session-side-view" tabIndex={-1}>
+    <div ref={root} className="session-side-view" data-page-theme="match" data-testid="session-side-view" tabIndex={-1}>
       {children}
     </div>
   );

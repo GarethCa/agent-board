@@ -2,6 +2,7 @@ import { useRef, type ComponentProps, type ReactElement, type ReactNode, type Re
 import * as RadixPopover from '@radix-ui/react-popover';
 import { cx } from './cx';
 import { placementProps } from './placement';
+import { focusAfterClose, outOfUse } from './popover-focus';
 import { useFitInWindow } from './use-fit-in-window';
 
 interface PopoverProps {
@@ -32,7 +33,7 @@ interface PopoverProps {
 
 /**
  * A card that opens from a button, over the page, for a few controls that don't need a dialog. Esc or a click
- * elsewhere closes it and gives focus back to the button.
+ * elsewhere closes it and gives focus back to the button, or to what had it before while the button has faded out.
  */
 export function Popover({
   children,
@@ -51,6 +52,7 @@ export function Popover({
   ...rest
 }: PopoverProps) {
   const button = useRef<HTMLButtonElement>(null);
+  const before = useRef<HTMLElement>(null);
   return (
     <RadixPopover.Root open={open} onOpenChange={onOpenChange}>
       <RadixPopover.Trigger ref={button} asChild>{children}</RadixPopover.Trigger>
@@ -65,8 +67,18 @@ export function Popover({
           onKeyDown={(event) => event.stopPropagation()}
           onPointerDownOutside={onPointerDownOutside}
           onInteractOutside={onInteractOutside}
-          onOpenAutoFocus={onOpenAutoFocus}
-          onCloseAutoFocus={onCloseAutoFocus}
+          onOpenAutoFocus={(event) => {
+            before.current = document.activeElement instanceof HTMLElement ? document.activeElement : null;
+            onOpenAutoFocus?.(event);
+          }}
+          onCloseAutoFocus={(event) => {
+            onCloseAutoFocus?.(event);
+            if (event.defaultPrevented || button.current === null) return;
+            const to = focusAfterClose({ buttonOut: outOfUse(button.current), taken: document.activeElement !== null && document.activeElement !== document.body, before: before.current });
+            if (to === undefined) return;
+            event.preventDefault();
+            to?.focus();
+          }}
           onEscapeKeyDown={onEscapeKeyDown}
         >
           {content}

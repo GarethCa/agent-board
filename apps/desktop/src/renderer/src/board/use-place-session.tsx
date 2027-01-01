@@ -3,6 +3,7 @@
 import { useCallback, useMemo } from 'react';
 import type { CreateShellTileParams, Shell, Zone, ZoneLayout } from '@agent-board/daemon/protocol';
 import { agentStartIn, dropPlace, inFreeDrop, quickStart } from './place-session';
+import { landingIn, type Landing, type PlacedTool } from './placing';
 
 export interface PlaceSessionOptions {
   zones(): Zone[];
@@ -14,6 +15,8 @@ export interface PlaceSessionOptions {
 }
 
 export interface PlaceSession {
+  /** What putting a new agent or shell down with its centre at board point `at` would do. */
+  landing(tool: PlacedTool, at: { x: number; y: number }): Landing;
   /**
    * Puts a new agent with its centre at board point `at`: started at once in a repo zone, else asked for in the New agent
    * dialog.
@@ -33,6 +36,8 @@ export function usePlaceSession({ zones, zoneLayouts, onShell, onDialog, report 
     },
     [zones, zoneLayouts],
   );
+
+  const landing = useCallback((tool: PlacedTool, at: { x: number; y: number }) => landingIn(tool, placeAt(at).zone), [placeAt]);
 
   const placeAgent = useCallback(
     (at: { x: number; y: number }) => {
@@ -65,5 +70,5 @@ export function usePlaceSession({ zones, zoneLayouts, onShell, onDialog, report 
     [placeAt, onShell, report],
   );
 
-  return useMemo(() => ({ placeAgent, placeShell }), [placeAgent, placeShell]);
+  return useMemo(() => ({ landing, placeAgent, placeShell }), [landing, placeAgent, placeShell]);
 }

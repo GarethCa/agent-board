@@ -44,11 +44,13 @@ export function setCharacterMotion(motion: CharacterMotion): void {
   storedMotion.set(motion);
 }
 
-const styleNow = () => characterStyleOf(storedStyle.get());
+/** The style now, and its changes here or in another window, for what outlives every component. */
+export const characterStyleNow = (): CharacterStyle => characterStyleOf(storedStyle.get());
+export const onCharacterStyle = storedStyle.subscribe;
 
 /** The picked style, kept current as it is picked here or in another window. */
 export function useCharacterStyle(): CharacterStyle {
-  return useSyncExternalStore(storedStyle.subscribe, styleNow, styleNow);
+  return useSyncExternalStore(storedStyle.subscribe, characterStyleNow, characterStyleNow);
 }
 
 /** What a picked style draws where a character always shows: Classic with Characters off. */

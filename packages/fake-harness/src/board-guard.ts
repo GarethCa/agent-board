@@ -53,3 +53,15 @@ export function scrubBoardEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.Proc
   }
   return env;
 }
+
+/**
+ * `scrubBoardEnv` for Playwright's own setup, which also keeps where `sh scripts/visual.sh fresh` puts its pictures: the
+ * workers read the config after it. No run knob, so a gate drops one left in the shell and compares with the baselines.
+ * A bare `test:visual` keeps one left there: `visual.sh` is what drops it.
+ */
+export function scrubPlaywrightEnv(env: NodeJS.ProcessEnv = process.env): NodeJS.ProcessEnv {
+  const pictures = env.AGENT_BOARD_VISUAL_PICTURES;
+  scrubBoardEnv(env);
+  if (pictures !== undefined) env.AGENT_BOARD_VISUAL_PICTURES = pictures;
+  return env;
+}

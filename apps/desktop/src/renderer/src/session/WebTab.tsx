@@ -157,7 +157,7 @@ export function WebTab({ web, visible, servers, keyboard, autoFocus, sides, onNa
   }, [blank, keyboard]);
   const shownProblem = problem ?? state.problem;
   return (
-    <div className="web-view" ref={view} data-testid="web-view" data-web-tab={web.id} aria-busy={state.loading}>
+    <div className="web-view" data-page-theme="match" ref={view} data-testid="web-view" data-web-tab={web.id} aria-busy={state.loading}>
       <form className="web-head" onSubmit={go}>
         <IconButton icon={<ArrowLeft />} aria-label="Back" size="xs" disabled={!state.canGoBack} onClick={() => fromPage(() => window.agentBoard.webTabs.back(web.id))} />
         <IconButton icon={<ArrowRight />} aria-label="Forward" size="xs" disabled={!state.canGoForward} onClick={() => fromPage(() => window.agentBoard.webTabs.forward(web.id))} />

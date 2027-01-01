@@ -100,6 +100,9 @@ describe('the live state at the end of the chat, from a recorded transcript and 
     // One that comes after the reply starts the next turn.
     const next: ChatEntry[] = [...turn, { kind: 'notified', at: at(50) }, { kind: 'assistant', text: 'And that passed.', at: at(55) }];
     expect(liveState(facts(), chatItems(next), next)).toEqual({ kind: 'done', ms: 5_000 });
+    // Nor one just after a message with an image.
+    const image: ChatEntry[] = [{ kind: 'user', text: '[Image #1]', at: at(0) }, { kind: 'image-sources', paths: ['/a.png'], at: at(0) }, { kind: 'notified', at: at(2) }, { kind: 'assistant', text: 'A cat.', at: at(9) }];
+    expect(liveState(facts(), chatItems(image), image)).toEqual({ kind: 'done', ms: 9_000 });
   });
 
   test('at work: the call with no result yet, from when it was written, or thinking since the transcript last heard from it', () => {

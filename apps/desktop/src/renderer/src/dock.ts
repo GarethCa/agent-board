@@ -1,13 +1,14 @@
 import { useSyncExternalStore } from 'react';
+import { WINDOW_QUERY } from '../../preload/api';
 import { DEFAULT_DOCK, dockFrom, type DockMode } from '../../shared/dock';
+import { followSetting, keepInAddress, type FollowedSetting } from './follow-setting';
 
 // The Dock setting (shared/dock.ts): `data-dock` on the root while it is not Show everything, so a window opens with
 // the right dock and every pick shows at once. Show everything, the default, sets nothing, so what it draws is untouched.
 
-/** What `followDock` needs of the setting: its value as the window opened, and its changes. */
-export interface DockSource {
+/** What `followDock` needs of the setting: its value as the window opened, its value now, and its changes. */
+interface DockSource extends FollowedSetting<DockMode> {
   initial: DockMode;
-  onChanged(listener: (dock: DockMode) => void): () => void;
 }
 
 /** Shows the setting on `root`, now and whenever it is picked in any window. Returns a stop function. */
@@ -17,7 +18,10 @@ export function followDock(root: { dataset: DOMStringMap } = document.documentEl
     else root.dataset.dock = dock;
   };
   show(source.initial);
-  return source.onChanged(show);
+  return followSetting(source, (dock) => {
+    keepInAddress(WINDOW_QUERY.dock, dock);
+    show(dock);
+  });
 }
 
 /** The setting `root` shows. */

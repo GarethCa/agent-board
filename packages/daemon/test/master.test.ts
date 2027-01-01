@@ -307,7 +307,7 @@ describe('a message to the Captain', () => {
     await until(client, master.sessionId, (agent) => atPrompt(agent) && agent.messagesWaiting === 0 && /Slow work done\.[\s\S]*Morning summary/.test(setup.recorder.screenText(master.sessionId)));
 
     // The Captain is told who it is from: it hears from leads all over the board.
-    expect(setup.recorder.screenText(master.sessionId)).toContain(`[agent-board] From kobo lead (agent:${lead.sessionId.slice(0, 8)})`);
+    expect(setup.recorder.screenText(master.sessionId)).toContain(`[agent-board] From “kobo lead” (agent:${lead.sessionId.slice(0, 8)})`);
     expect(await connection.call('orchestrator.send', { token, sessionId: master.sessionId, text: 'One more thing' })).toMatchObject({ delivery: 'started' });
     await until(client, master.sessionId, atPrompt);
     // It reads the Captain as any agent, and removes it only by asking the user, finished or not.

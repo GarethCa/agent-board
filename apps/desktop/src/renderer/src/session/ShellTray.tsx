@@ -32,7 +32,7 @@ export function ShellTray({ outputs, runs, shells, card, place, focus, onBar, on
   return (
     <>
       {listed.length > 0 && place === 'above-bar' && (
-        <div className="shell-tray" data-chat-theme={chatTheme}>
+        <div className="shell-tray" data-page-theme={chatTheme}>
           <ShellsCard outputs={outputs} runs={runs} shells={listed} at={openShellOf(card, shells)} focus={focus} onRow={onRow} onClose={onClose} onShow={onShow} />
         </div>
       )}
@@ -46,7 +46,7 @@ export function ShelfShells({ outputs, runs, shells, card, place, focus, onClose
   const listed = listedIn(card, shells);
   if (listed.length === 0 || place === 'above-bar') return null;
   return (
-    <div className="shelf-shells" data-chat-theme="match">
+    <div className="shelf-shells" data-page-theme="match">
       <ShellsCard outputs={outputs} runs={runs} shells={listed} at={openShellOf(card, shells)} focus={focus} onClose={onClose} onShow={onShow} />
     </div>
   );

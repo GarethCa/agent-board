@@ -2,6 +2,7 @@
 // Read by the daemon (a merge waits for no open blockers) and the app's review viewer, which share the rules below for
 // when a round may start or approve a merge.
 import { oneLine, plural } from './text-words.ts';
+import { typedName } from './typed-name.ts';
 import type { Agent, ReviewRound } from './protocol.ts';
 
 export const SEVERITIES = ['blocker', 'major', 'minor'] as const;
@@ -128,7 +129,7 @@ export interface ReviewPromptOptions {
   /** The implementer's name, and the branch whose work is reviewed. */
   implementer: string;
   branch: string;
-  /** What its branch is compared with: the branch it left, or, for a branch begun with no commit before it, the empty tree. */
+  /** The id of what its branch is compared with: the commit it started from, or, for a branch begun with no commit before it, the empty tree. */
   base: string;
   /** Its branch began with no commit before it (in a repo with none yet): all of it is the work, compared with `base`. */
   wholeBranch?: boolean;
@@ -142,7 +143,7 @@ export function reviewPrompt({ round, implementer, branch, base, wholeBranch = f
     ? `Its branch began in a repo with no commits, so all of it is new: review every file on it (\`git diff ${base} HEAD\`)`
     : `Review its changes since \`${base}\`, where it started (\`git diff ${base}...HEAD\`)`;
   return [
-    `You are the reviewer for round ${round} of the work of ${implementer}, on branch \`${branch}\`, checked out here.`,
+    `You are the reviewer for round ${round} of the work of ${typedName(implementer)}, on branch \`${branch}\`, checked out here.`,
     `${what}: hunt for bugs, missing tests, style that doesn't match the code around it, and repetition. Read the code around the diff and run the tests if you need to. Do not change any files.`,
     ...(previous === undefined
       ? []

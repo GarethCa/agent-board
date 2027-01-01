@@ -108,6 +108,19 @@ describe('the whiteboard commands', () => {
     expect((await cli(plain.env, 'history', ref)).out).toContain('1 added');
   });
 
+  it('name a whiteboard by its ref in the command that undoes a change, never by its title, which a shell may read as more than a name', async () => {
+    const { start } = await whiteboardDaemon();
+    const ana = await start('Ana', { huddleChat: true });
+    for (const title of ['Plan', 'x$(id>pwn)', 'a `id` "b"']) {
+      const { id } = await ana.make(title);
+      await ana.write(id, [{ op: 'add', kind: 'sticky', data: { text: 'One' } }]);
+      for (const ref of [title, `whiteboard:${short(id)}`]) {
+        const { out } = await cli(ana.env, 'history', ref);
+        expect(out.trimEnd().split('\n').at(-1), ref).toBe(`\`agent-board whiteboard undo whiteboard:${short(id)} <change>\` takes one back, and leaves what was changed since.`);
+      }
+    }
+  });
+
   it('tell a writer what others did, what was kept, and take a change back', async () => {
     const { start } = await whiteboardDaemon();
     const ana = await start('Ana', { huddleChat: true });

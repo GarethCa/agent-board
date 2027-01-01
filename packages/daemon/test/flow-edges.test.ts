@@ -291,8 +291,8 @@ describe('delivering along flow edges', () => {
     await client.call('agent.answer', { sessionId: a.sessionId, text: 'Ship it' });
 
     // A's turn says "Done: Ship it.", which B gets as its next message.
-    const fed = await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`, before);
-    expect(fed.lastMessage).toBe(`Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`);
+    const fed = await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from “Coder” (its final message): Done: Ship it.')}.`, before);
+    expect(fed.lastMessage).toBe(`Done: ${handedOff(a, 'Hand-off from “Coder” (its final message): Done: Ship it.')}.`);
     expect(statesOf(recorder.events, a.sessionId, before).slice(0, 4)).toEqual(['thinking', 'idle', 'handing-off', 'idle']);
     const delivered = await recorder.waitFor(
       (e): e is FlowEdgeUpdatedEvent => e.type === 'flowEdge.updated' && e.edge.id === edge.id && e.edge.lastDelivery !== null,
@@ -322,7 +322,7 @@ describe('delivering along flow edges', () => {
     const sent = await client.call('flowEdge.send', { id: edge.id });
 
     expect(sent.lastDelivery).toMatchObject({ delivered: true, reason: null });
-    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`, before);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from “Coder” (its final message): Done: Ship it.')}.`, before);
     expect(statesOf(recorder.events, a.sessionId, sending)).toEqual(['waiting']);
   });
 
@@ -337,7 +337,7 @@ describe('delivering along flow edges', () => {
     const before = recorder.events.length;
     await client.call('agent.answer', { sessionId: a.sessionId, text: 'Ship it' });
 
-    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`, before);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from “Coder” (its final message): Done: Ship it.')}.`, before);
   });
 
   it("refuses to send before A has finished a turn, and skips a B that's still working, saying why", async () => {
@@ -372,7 +372,7 @@ describe('file payloads', () => {
 
     await client.call('agent.answer', { sessionId: a.sessionId, text: 'Write the plan' });
 
-    const said = `Done: ${handedOff(a, 'Hand-off from Coder (its plan.md): # Plan 1. Add zoneId.')}.`;
+    const said = `Done: ${handedOff(a, 'Hand-off from “Coder” (its plan.md): # Plan 1. Add zoneId.')}.`;
     await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === said, before);
     const delivered = await untilEdge(recorder, edge.id, (e) => e.deliveries === 1);
     expect(delivered.history).toEqual([{ at: expect.any(String), kind: 'delivered', detail: 'plan.md (23 B)' }]);
@@ -391,7 +391,7 @@ describe('file payloads', () => {
     writeFileSync(join(a.worktree, 'handoff.json'), '{ "verdict": "approve",\n  "findings": [] }');
     const sending = recorder.events.length;
     await client.call('flowEdge.send', { id: edge.id });
-    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its handoff.json): {"verdict":"approve","findings":[]}')}.`, sending);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from “Coder” (its handoff.json): {"verdict":"approve","findings":[]}')}.`, sending);
 
     // An auto hand-off of a broken file goes nowhere, and its history says why.
     writeFileSync(join(a.worktree, 'handoff.json'), '{ verdict');
@@ -454,7 +454,7 @@ describe('conditions', () => {
     checks('FAILURE');
     await untilEdge(recorder, edge.id, (e) => e.held?.reason === 'PR #214 checks failing');
     checks('SUCCESS');
-    const said = `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`;
+    const said = `Done: ${handedOff(a, 'Hand-off from “Coder” (its final message): Done: Ship it.')}.`;
     await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === said, before);
     const released = await untilEdge(recorder, edge.id, (e) => e.deliveries === 1);
     expect(released.held).toBeNull();
@@ -493,7 +493,7 @@ describe('conditions', () => {
     const sent = await client.call('flowEdge.send', { id: edge.id });
 
     expect(sent).toMatchObject({ held: null, deliveries: 1, lastDelivery: { delivered: true } });
-    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): Done: Ship it.')}.`);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from “Coder” (its final message): Done: Ship it.')}.`);
   });
 
   it("checks a held hand-off again by itself, releasing it once a custom script passes in A's worktree", async () => {
@@ -728,7 +728,7 @@ describe('pausing, manual edges and queueing', () => {
 
     expect(sent.queued).toEqual({ since: expect.any(String), name: 'final message', copy: true });
     expect(sent.history[0]).toEqual({ at: expect.any(String), kind: 'queued', detail: 'it was still working' });
-    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its final message): All tests pass.')}.`, answered);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from “Coder” (its final message): All tests pass.')}.`, answered);
     const delivered = await untilEdge(recorder, edge.id, (e) => e.deliveries === 1);
     expect(delivered.queued).toBeNull();
   }, 20_000);
@@ -848,7 +848,7 @@ describe('held payloads', () => {
     const before = recorder.events.length;
     writeFileSync(join(a.worktree, 'plan.md'), 'Second plan\n');
     writeFileSync(join(a.worktree, 'ready'), '');
-    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its plan.md): First plan')}.`, before);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from “Coder” (its plan.md): First plan')}.`, before);
     expect((await untilEdge(recorder, edge.id, (e) => e.deliveries === 1)).held).toBeNull();
   });
 
@@ -858,7 +858,7 @@ describe('held payloads', () => {
     const before = recorder.events.length;
     writeFileSync(join(a.worktree, 'plan.md'), 'Second plan\n');
     writeFileSync(join(a.worktree, 'ready'), '');
-    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from Coder (its plan.md): Second plan')}.`, before);
+    await recorder.waitForAgent(b.sessionId, (agent) => agent.lastMessage === `Done: ${handedOff(a, 'Hand-off from “Coder” (its plan.md): Second plan')}.`, before);
     await untilEdge(recorder, edge.id, (e) => e.deliveries === 1);
   });
 

@@ -41,6 +41,7 @@ const job = (id: string, text: string, minute: number, more: Partial<QueueJob> =
   result: null,
   hiddenUntil: null,
   madeBy: { kind: 'user' },
+  textBy: { kind: 'user' },
   changedBy: { kind: 'user' },
   lastChange: 'add',
   createdAt: at(9, minute),

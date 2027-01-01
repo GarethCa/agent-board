@@ -176,6 +176,61 @@ test('what a waiting agent asks never pushes its state off the tile, at the defa
   }
 });
 
+for (const [design, foot] of [['porthole', 'tile-meta'], ['shelf', 'tile-band']] as const) {
+  test(`a long command asked for on a ${design} tile shows in whole lines above its foot, at the default size and each height from the least`, async () => {
+    const { dir, repo, env } = scratch('long-permission');
+    const dataDir = tempDataDir();
+    const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_TILE_DESIGN: design });
+    try {
+      await addRepoZone(window, app, repo);
+      await spawnAgent(window, 'monorepo', LONG_COMMAND);
+      await expect(tile(window)).toHaveAttribute('data-tile-design', design);
+      await expect(tile(window).getByTestId('tile-line')).toContainText('step-1');
+      const found = () =>
+        tile(window).evaluate((element, footId) => {
+          const [line, under] = ['tile-line', footId].map((id) => element.querySelector<HTMLElement>(`[data-testid="${id}"]`)!) as [HTMLElement, HTMLElement];
+          const height = parseFloat(getComputedStyle(line).lineHeight);
+          const lines = line.hasAttribute('data-over') ? Number(line.style.webkitLineClamp) : Math.round(line.scrollHeight / height);
+          // What is painted right under its last line, where its box has room for part of another: none of it.
+          const box = line.getBoundingClientRect();
+          const shows = (at: number) => document.elementsFromPoint(box.x + box.width / 2, box.y + (at * box.height) / line.offsetHeight).includes(line);
+          const spare = line.offsetHeight - lines * height;
+          const past = (what: string, by: number) => (by > 1 ? [`${what} by ${by.toFixed(1)}px`] : []);
+          return [
+            ...(lines >= 1 ? [] : ['no line']),
+            ...past(`line ${lines} is cut`, lines * height - line.clientHeight),
+            ...(shows((lines - 0.5) * height) ? [] : [`line ${lines} is hidden`]),
+            ...(spare > 1 && shows(lines * height + spare / 2) ? [`part of line ${lines + 1} shows`] : []),
+            // Heights on the board, whatever its zoom.
+            ...past('its line runs under its foot', line.offsetTop + line.offsetHeight - under.offsetTop),
+            ...past('its foot runs past the tile', under.offsetTop + under.offsetHeight - element.clientHeight),
+          ];
+        }, foot);
+      await expect.poll(found, { message: 'at the default size' }).toEqual([]);
+      await toLeastSize(window, tile(window));
+      await expect.poll(found, { message: 'at the least size' }).toEqual([]);
+      // Between its least height and its default, the line's box is no whole number of lines.
+      const heightOf = async () => (await sizeOf(window)).height;
+      const least = await heightOf();
+      for (const more of [8, 16, 24]) {
+        await resizeBy(window, tile(window), 0, 8);
+        await expect.poll(heightOf).toBe(least + more);
+        await expect.poll(found, { message: `${more}px above the least height` }).toEqual([]);
+      }
+      // A resize moves in steps of 8px: the heights between them are set on the tile's node itself.
+      for (const more of [4, 12]) {
+        await window.locator('.react-flow__node').filter({ has: tile(window) }).evaluate((node, height) => void ((node as HTMLElement).style.height = `${height}px`), least + more);
+        await expect.poll(() => tile(window).evaluate((element: HTMLElement) => element.offsetHeight)).toBe(least + more);
+        await expect.poll(found, { message: `${more}px above the least height` }).toEqual([]);
+      }
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+}
+
 test('a shell tile resizes, keeps its size across a restart and resets on a double-click', async () => {
   const { dir, env } = scratch('output');
   const appEnv = { ...env, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' };

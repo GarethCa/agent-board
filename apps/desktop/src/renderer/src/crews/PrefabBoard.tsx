@@ -592,7 +592,7 @@ function PrefabBoardShown({ start, desk, onEdited, onLeave, onStart, takesFocus 
         </defs>
       </svg>
       <div className="prefab-board-canvas">
-        <div className="island-top-centre huddle-board-bar prefab-board-bar">
+        <div className="island-top-centre huddle-board-bar prefab-board-bar view-control">
           <Island className="huddle-board-crumb" data-testid="prefab-board-crumb" role="navigation" aria-label="Board level">
             <button type="button" className="huddle-board-crumb-back" data-testid="prefab-board-back" title="Back to the board (Esc)" onClick={leave}>
               <ChevronLeft aria-hidden />
@@ -652,7 +652,7 @@ function PrefabBoardShown({ start, desk, onEdited, onLeave, onStart, takesFocus 
         >
           <BoardBackdrop gap={desk.gap} size={desk.size} />
         </ReactFlow>
-        <div className="prefab-board-foot" ref={foot}>
+        <div className="prefab-board-foot view-control" ref={foot}>
         <Island className="prefab-board-dock" role="toolbar" aria-label="Add">
           <span className="prefab-board-dock-label">Add</span>
           <Menu entries={addMenu} side="top" align="center">

@@ -832,11 +832,11 @@ test("arrange places a zone's items beside their agent, down the side, or under 
       await window.getByRole('button', { name: /^Fit view/ }).click();
       await viewSettled(window);
       await pinRandomText(window);
-      // The note's badge says when it was written.
+      // The note's badge says when it was written: today, or yesterday once a run passes midnight.
       await window.evaluate(() => {
         for (const element of document.querySelectorAll("[data-testid='agent-note']")) {
           const walker = document.createTreeWalker(element, NodeFilter.SHOW_TEXT);
-          while (walker.nextNode()) (walker.currentNode as Text).data = (walker.currentNode as Text).data.replace(/\d\d:\d\d/, '14:31');
+          while (walker.nextNode()) (walker.currentNode as Text).data = (walker.currentNode as Text).data.replace(/(?:Today|Yesterday) \d\d:\d\d/, 'Today 14:31');
         }
       });
       await shootAtRest(window, window.locator('.board'), `${shots[at]}.png`);

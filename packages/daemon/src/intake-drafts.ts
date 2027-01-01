@@ -9,7 +9,7 @@ import { boardCaller, isOwnLiveSession, type BoardCallerSources, type BoardConne
 import type { Clock } from './clock.ts';
 import { walkIntake, type IntakeDecider, type IntakeDeciders, type IntakeWalkEnd } from './intake-engine.ts';
 import { createScriptBudget, createScriptTrial, overwritesYours, scriptOf, stampScripts, type ScriptBudget } from './intake-function.ts';
-import { flowBoardParam, intakeItemInput, parseIntakeGraph, refuseZone, type IntakeRunner, type IntakeStore } from './intake-flows.ts';
+import { flowBoardParam, intakeItemInput, parseIntakeGraph, refuseToken, refuseZone, type IntakeRunner, type IntakeStore } from './intake-flows.ts';
 import { withHuddleLimits } from './intake-limits.ts';
 import { withAgentInstructionCheck } from './intake-nodes.ts';
 import { sameQuestion } from './intake-quick-agent.ts';
@@ -78,10 +78,12 @@ function assumption(raw: unknown, ids: ReadonlySet<string>): Assumption {
   if (fields === undefined || typeof fields.text !== 'string') throw invalidParams('an assumption is a line of text, or an object of text and about');
   const text = fields.text.replace(/\s*[\r\n]+\s*/g, ' ').trim();
   if (text === '') throw invalidParams('an assumption needs some text');
+  refuseToken(text, 'an assumption');
   if (text.length > MAX_ASSUMPTION_LENGTH) throw invalidParams(`an assumption is at most ${MAX_ASSUMPTION_LENGTH} characters`);
   if (HIDDEN.test(text)) throw invalidParams('an assumption has no control characters');
   const about = fields.about;
   if (about === undefined || about === null) return { text, about: null };
+  if (typeof about === 'string') refuseToken(about, 'what an assumption is about');
   if (typeof about !== 'string' || !ids.has(about)) throw invalidParams(`an assumption is about one of the flow's sources or steps, by its id: not ${JSON.stringify(about).slice(0, 60)}`);
   return { text, about };
 }
@@ -111,6 +113,7 @@ function flowName(value: unknown): string {
   if (/[⟨⟩]/.test(value)) throw invalidParams("the flow's name must not hold ⟨ or ⟩: those mark the board's own lines");
   const name = plainLine(value);
   if (name === '' || name.length > MAX_FLOW_NAME) throw invalidParams(`the flow needs a name of 1 to ${MAX_FLOW_NAME} characters`);
+  refuseToken(name, "the flow's name");
   return name;
 }
 
@@ -119,6 +122,7 @@ function whyParam(raw: unknown): string {
   if (typeof raw !== 'string') throw invalidParams('why must be a line of text');
   const why = plainLine(raw);
   if (why.length > MAX_INTAKE_WHY_LENGTH) throw invalidParams(`why is at most ${MAX_INTAKE_WHY_LENGTH} characters`);
+  refuseToken(why, 'why');
   return why;
 }
 
@@ -526,7 +530,8 @@ export function createIntakeDrafts(db: DatabaseSync) {
             mustBeDrafter(flow, caller);
             if (fields.boardId !== undefined || fields.zoneId !== undefined) throw invalidParams(`a change stays on its flow's board: give the flow or the board, not both`);
             if (flow.draft === null && fields.assumptions !== undefined) throw invalidParams(`${flow.name} is live: a proposal carries no assumptions, so say them in why`);
-            const name = fields.name === undefined ? flow.name : flowName(fields.name);
+            // Kept as it was, it is checked too: a proposal holds a copy.
+            const name = flowName(fields.name === undefined ? flow.name : fields.name);
             const graph = parseIntakeGraph(fields.graph);
             return change(flow, name, graph, who, why, draftAssumptions(flow, graph, fields.assumptions), fields.assumptions !== undefined);
           }
@@ -551,7 +556,7 @@ export function createIntakeDrafts(db: DatabaseSync) {
           const flow = store.mustFlow(stringParam(fields, 'flowId'));
           mustBeDrafter(flow, caller);
           const graph = parseIntakeGraph(changeOneNode(flow.graph, { node: fields.node, remove: optionalStringParam(fields, 'remove') }));
-          return change(flow, flow.name, graph, who, whyParam(fields.why), draftAssumptions(flow, graph, undefined), false);
+          return change(flow, flowName(flow.name), graph, who, whyParam(fields.why), draftAssumptions(flow, graph, undefined), false);
         },
         'intake.testFire': async (params) => {
           const fields = paramsObject(params);

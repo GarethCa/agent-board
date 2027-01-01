@@ -54,6 +54,38 @@ describe('the Claude adapter', () => {
     });
   });
 
+  describe('where the images of a message came from', () => {
+    const line = (content: unknown, more: object = {}) => JSON.stringify({ type: 'user', version: '2.1.358', uuid: 'u1', message: { role: 'user', content }, ...more });
+    const message = line([{ type: 'text', text: '[Image #1] look' }, { type: 'image', source: { type: 'base64', media_type: 'image/png', data: '' } }], { imagePasteIds: [1] });
+    const texts = (...all: string[]) => all.map((text) => ({ type: 'text', text }));
+    const meta = (content: unknown, parentUuid = 'u1') => line(content, { uuid: 'u2', parentUuid, isMeta: true });
+    const said = { kind: 'user', text: '[Image #1] look' };
+    const one = '[Image: source: /data/a b/shot [2].png]';
+
+    test('is an entry just after it, a path for each', () => {
+      expect(parse('claude', [message, meta(texts(one, '[Image: source: /data/c.png]'))]).entries).toEqual([said, { kind: 'image-sources', paths: ['/data/a b/shot [2].png', '/data/c.png'] }]);
+      expect(parse('claude', [message, meta(one)]).entries).toEqual([said, { kind: 'image-sources', paths: ['/data/a b/shot [2].png'] }]);
+    });
+
+    test('is the path alone where Claude says the sizes of an image it made smaller', () => {
+      const smaller = '[Image: source: /data/c.png, original 3840x800, displayed at 2576x537. Multiply coordinates by 1.49 to map to original image.]';
+      expect(parse('claude', [message, meta(texts(smaller))]).entries).toEqual([said, { kind: 'image-sources', paths: ['/data/c.png'] }]);
+    });
+
+    test('is not said by a line that is of another message, not just after it, or has anything else in it', () => {
+      const reply = JSON.stringify({ type: 'assistant', version: '2.1.358', uuid: 'a1', message: { role: 'assistant', content: texts('Looking.') } });
+      const sources = (...lines: string[]) => parse('claude', lines).entries.filter(({ kind }) => kind === 'image-sources');
+      expect(sources(message, meta(texts(one), 'another'))).toEqual([]);
+      expect(sources(message, reply, meta(texts(one)))).toEqual([]);
+      expect(sources(meta(texts(one)))).toEqual([]);
+      expect(sources(message, meta(texts(one, 'and more')))).toEqual([]);
+      expect(sources(message, meta([]))).toEqual([]);
+      expect(sources(message, meta('[Image: original 1280x3043, displayed at 1084x2576.]'))).toEqual([]);
+      // The user's own words, not Claude's line.
+      expect(parse('claude', [message, line(one, { uuid: 'u3', parentUuid: 'u1' })]).entries).toEqual([said, { kind: 'user', text: one }]);
+    });
+  });
+
   describe('a command the user sent', () => {
     const line = (content: unknown, more: object = {}) => JSON.stringify({ type: 'user', version: '2.1.347', message: { role: 'user', content }, ...more });
     const skill = (name: string, args?: string) =>
@@ -128,6 +160,12 @@ describe('the Claude adapter', () => {
       { kind: 'turn-ended', ms: 5_120 },
     ]);
     expect(parse('claude', [system('compact_boundary', { isSidechain: true }), system('turn_duration', { isSidechain: true, durationMs: 5 })]).entries).toEqual([]);
+  });
+
+  test("Claude's summary of a compacted conversation is no prompt anyone sent", () => {
+    const user = (content: string, extra: object = {}) => JSON.stringify({ type: 'user', message: { role: 'user', content }, ...extra });
+    expect(promptsIn('claude', user('Please continue the conversation', { isCompactSummary: true }))).toEqual([]);
+    expect(promptsIn('claude', user('continue'))).toEqual(['continue']);
   });
 
   test("a background task's notification is an entry of its own, starting a turn the chat doesn't show the prompt of", () => {
@@ -502,6 +540,8 @@ describe('the Claude adapter', () => {
       { kind: 'tool-call', id: 'toolu_01Bash0000000000000000Q1', name: 'Bash', input: { command: 'pnpm test', description: 'Run the tests' } },
       { kind: 'tool-result', id: 'toolu_01Bash0000000000000000Q1', output: '12 passed', isError: false },
       { kind: 'user', text: 'Also update the changelog.' },
+      { kind: 'user', text: '[Image #1]\n\nMake the header look like this.' },
+      { kind: 'user', text: 'And keep the footer.' },
       { kind: 'notified' },
       { kind: 'assistant', text: 'The tests pass, and the changelog is updated.' },
     ]);
@@ -513,6 +553,7 @@ describe('the Claude adapter', () => {
       queued({ prompt: 'carry on' }),
       queued({ prompt: 'compact it', commandMode: 'bash' }),
       queued({ prompt: ['not', 'text'], commandMode: 'prompt' }),
+      queued({ prompt: [{ type: 'image', source: {} }], commandMode: 'prompt' }),
       queued({ prompt: '<system-reminder>hidden</system-reminder>', commandMode: 'prompt' }),
     ]);
     expect(unsupported).toBeUndefined();
@@ -579,8 +620,8 @@ describe('the Codex adapter', () => {
   test('a message another agent sent says who from', () => {
     const user = (text: string) =>
       JSON.stringify({ type: 'response_item', payload: { type: 'message', role: 'user', content: [{ type: 'input_text', text }], internal_chat_message_metadata_passthrough: { content_item_kinds: ['user.text'] } } });
-    expect(parse('codex', [codex[0]!, user(markSender('hand-off', 'impl', 'agent:ab12cd34', 'Hand-off from impl (its final message): Done.'))]).entries).toEqual([
-      { kind: 'user', text: 'Hand-off from impl (its final message): Done.', from: { ref: 'agent:ab12cd34', name: 'impl', kind: 'hand-off', payload: 'final message' } },
+    expect(parse('codex', [codex[0]!, user(markSender('hand-off', 'impl', 'agent:ab12cd34', 'Hand-off from “impl” (its final message): Done.'))]).entries).toEqual([
+      { kind: 'user', text: 'Hand-off from “impl” (its final message): Done.', from: { ref: 'agent:ab12cd34', name: 'impl', kind: 'hand-off', payload: 'final message' } },
     ]);
   });
 
@@ -638,6 +679,8 @@ describe('the prompts a line of a transcript records its harness taking', () => 
     expect(promptsIn('claude', JSON.stringify({ type: 'user', message: { role: 'user', content: 'Add a test' } }))).toEqual(['Add a test']);
     expect(promptsIn('claude', JSON.stringify({ type: 'user', message: { content: [{ type: 'text', text: 'one' }, { type: 'tool_result', tool_use_id: 't', content: 'out' }] } }))).toEqual(['one']);
     expect(promptsIn('claude', JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt: 'Then lint', commandMode: 'prompt' } }))).toEqual(['Then lint']);
+    const parts = [{ type: 'text', text: '[Image #1] Then lint' }, { type: 'image', source: {} }];
+    expect(promptsIn('claude', JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt: parts, commandMode: 'prompt' } }))).toEqual(['[Image #1] Then lint']);
     expect(promptsIn('claude', JSON.stringify({ type: 'assistant', message: { content: [{ type: 'text', text: 'Done.' }] } }))).toEqual([]);
     expect(promptsIn('claude', JSON.stringify({ type: 'attachment', attachment: { type: 'todo' } }))).toEqual([]);
   });

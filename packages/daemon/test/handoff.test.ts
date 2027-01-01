@@ -161,7 +161,7 @@ describe('handing off explicitly', () => {
     // It writes .agent-board/handover.md, calls the handoff tool (to the reviewer alone), then ends its turn.
     await setup.client.call('agent.answer', { sessionId: a.sessionId, text: 'Hand off to review: The login test is fixed.' });
 
-    await setup.recorder.waitForText(b.sessionId, 'Hand-off from impl (its handover.md): # Handover The login test is fixed.');
+    await setup.recorder.waitForText(b.sessionId, 'Hand-off from “impl” (its handover.md): # Handover The login test is fixed.');
     await setup.recorder.waitForText(a.sessionId, 'review: delivered handover.md');
     const logged = await setup.recorder.waitFor(
       (e: DaemonEvent): e is OrchestratorActivityEvent => e.type === 'orchestrator.activity' && e.entry.action === 'handoff',
@@ -208,7 +208,7 @@ describe('handing off explicitly', () => {
 
     // Handed off between turns: no Stop of its turn follows.
     expect(await connection.call('board.handoff', { token, message: 'first' })).toMatchObject([{ outcome: 'delivered' }]);
-    await setup.recorder.waitForText(b.sessionId, 'Hand-off from impl (its message): first');
+    await setup.recorder.waitForText(b.sessionId, 'Hand-off from “impl” (its message): first');
     await untilAgent(setup.recorder, b.sessionId, (seen) => seen.state === 'waiting' && seen.lastMessage !== null);
 
     // Its next turn ends with a final message, which goes along the edge as ever.
@@ -216,7 +216,7 @@ describe('handing off explicitly', () => {
 
     await untilEdge(setup.recorder, edge.id, (seen) => seen.deliveries === 2);
     expect(await historyOf(setup, edge.id)).toEqual(['delivered', 'delivered']);
-    await setup.recorder.waitForText(b.sessionId, 'Hand-off from impl (its final message): Handover written. STATUS: done');
+    await setup.recorder.waitForText(b.sessionId, 'Hand-off from “impl” (its final message): Handover written. STATUS: done');
   });
 
   it('hands off through `agent-board handoff` in its shell too', async () => {
@@ -227,7 +227,7 @@ describe('handing off explicitly', () => {
 
     await setup.client.call('agent.answer', { sessionId: a.sessionId, text: 'Hand off by CLI: Docs updated.' });
 
-    await setup.recorder.waitForText(b.sessionId, 'Hand-off from impl (its handover.md): # Handover Docs updated.');
+    await setup.recorder.waitForText(b.sessionId, 'Hand-off from “impl” (its handover.md): # Handover Docs updated.');
     await setup.recorder.waitForText(a.sessionId, 'review: delivered handover.md');
   });
 
@@ -244,7 +244,7 @@ describe('handing off explicitly', () => {
     const outcomes = await connection.call('board.handoff', { token, to: c.sessionId, message: 'Docs need a line on login' });
 
     expect(outcomes).toEqual([{ edgeId: toC.id, to: c.sessionId, outcome: 'delivered', name: 'message', reason: null }]);
-    await setup.recorder.waitForText(c.sessionId, 'Hand-off from impl (its message): Docs need a line on login');
+    await setup.recorder.waitForText(c.sessionId, 'Hand-off from “impl” (its message): Docs need a line on login');
     const byId = new Map((await setup.client.call('flowEdge.list')).map((edge) => [edge.id, edge]));
     for (const id of [toB.id, intoA.id, bToC.id]) expect(byId.get(id)!.deliveries).toBe(0);
 
@@ -319,7 +319,7 @@ describe('handing off explicitly', () => {
     const handedFirst = setup.recorder.events.length;
     const [first] = await connection.call('board.handoff', { token, to: b.sessionId, message: 'Please review the login fix' });
     expect(first).toMatchObject({ to: b.sessionId, outcome: 'delivered', name: 'message' });
-    await setup.recorder.waitForText(b.sessionId, 'Hand-off from impl (its message): Please review the login fix');
+    await setup.recorder.waitForText(b.sessionId, 'Hand-off from “impl” (its message): Please review the login fix');
     const edge = (await setup.client.call('flowEdge.list')).find((each) => each.id === first!.edgeId)!;
     expect(edge).toMatchObject({ from: a.sessionId, to: b.sessionId, trigger: 'manual', oneOff: true, madeBy: a.sessionId, deliveries: 1 });
     expect(await setup.client.call('flowEdge.lastPayload', { id: edge.id })).toMatchObject({ text: 'Please review the login fix' });
@@ -331,7 +331,7 @@ describe('handing off explicitly', () => {
     expect(again).toMatchObject({ edgeId: edge.id, outcome: 'delivered' });
     expect(await historyOf(setup, edge.id)).toEqual(['delivered', 'delivered']);
     expect((await setup.client.call('flowEdge.list')).filter((each) => each.from === a.sessionId)).toHaveLength(1);
-    await setup.recorder.waitForText(b.sessionId, 'Hand-off from impl (its message): And the signup test');
+    await setup.recorder.waitForText(b.sessionId, 'Hand-off from “impl” (its message): And the signup test');
     await untilTurnEnds(setup.recorder, b.sessionId, handed);
     await setup.client.call('flowEdge.send', { id: edge.id });
     expect(await historyOf(setup, edge.id)).toEqual(['delivered', 'delivered', 'delivered']);
@@ -373,7 +373,7 @@ describe('handing off explicitly', () => {
     await setup.client.call('flowEdge.delete', { id: drawn.id });
     const [back] = await review.connection.call('board.handoff', { token: review.token, to: impl.agent.sessionId, message: 'Fix the null check' });
     expect(back).toMatchObject({ outcome: 'delivered' });
-    await setup.recorder.waitForText(impl.agent.sessionId, 'Hand-off from review (its message): Fix the null check');
+    await setup.recorder.waitForText(impl.agent.sessionId, 'Hand-off from “review” (its message): Fix the null check');
     await turnEnded(review.agent);
     const [again] = await impl.connection.call('board.handoff', { token: impl.token, to: review.agent.sessionId, message: 'Fixed' });
     expect(again).toMatchObject({ edgeId: there!.edgeId, outcome: 'delivered' });
@@ -442,7 +442,7 @@ describe('handing off explicitly', () => {
     const reached = await receiver(setup, 'reached', 'claude', { by: impl, zoneId: elsewhere.id });
     const [handed] = await connection.call('board.handoff', { token, to: reached.sessionId, message: 'Over to you' });
     expect(handed).toMatchObject({ to: reached.sessionId, outcome: 'delivered' });
-    await setup.recorder.waitForText(reached.sessionId, 'Hand-off from impl (its message): Over to you');
+    await setup.recorder.waitForText(reached.sessionId, 'Hand-off from “impl” (its message): Over to you');
     expect((await setup.client.call('flowEdge.list')).map((edge) => [edge.from, edge.to])).toEqual([
       [a.sessionId, far.sessionId],
       [a.sessionId, reached.sessionId],
@@ -513,7 +513,7 @@ describe('handing off explicitly', () => {
     expect((await setup.client.call('flowEdge.list'))[0]!.held).toMatchObject({ name: 'message', copy: true });
     writeFileSync(join(a.worktree, 'ready'), '');
     await untilEdge(setup.recorder, edge.id, (seen) => seen.deliveries === 1);
-    await setup.recorder.waitForText(b.sessionId, 'Hand-off from impl (its message): Ready for review');
+    await setup.recorder.waitForText(b.sessionId, 'Hand-off from “impl” (its message): Ready for review');
   });
 
   it('answers `checking` for a hand-off whose conditions take a while, and logs how it ended once it has', async () => {
@@ -639,8 +639,8 @@ describe('submitting a hand-off', () => {
 
       // The fake prints `> ` and the prompt only once it is submitted: what is typed at its prompt echoes without.
       await untilTurnEnds(setup.recorder, b.sessionId, since);
-      await setup.recorder.waitForText(b.sessionId, '> ⟨hand-off from impl');
-      expect(setup.recorder.screenText(b.sessionId).split('> ⟨hand-off from impl')).toHaveLength(2);
+      await setup.recorder.waitForText(b.sessionId, '> ⟨hand-off from “impl”');
+      expect(setup.recorder.screenText(b.sessionId).split('> ⟨hand-off from “impl”')).toHaveLength(2);
       expect(await historyOf(setup, edge.id)).toEqual(['delivered']);
     },
   );
@@ -662,7 +662,7 @@ describe('submitting a hand-off', () => {
     await untilTurnEnds(setup.recorder, b.sessionId, since);
     // Whole, and its chat entry says who it is from.
     const [prompt] = (await setup.client.call('agent.transcript', { sessionId: b.sessionId })).entries.filter((entry) => entry.kind === 'user');
-    expect(prompt).toMatchObject({ text: `Hand-off from impl (its handover.md): ${text.replace(/\s+/g, ' ')}`, from: { ref: refOf(a), name: 'impl', kind: 'hand-off', payload: 'handover.md' } });
+    expect(prompt).toMatchObject({ text: `Hand-off from “impl” (its handover.md): ${text.replace(/\s+/g, ' ')}`, from: { ref: refOf(a), name: 'impl', kind: 'hand-off', payload: 'handover.md' } });
   });
 
   it('shows a hand-off still unsent after every Enter on its agent, types nothing more after it, and sends it on Send', async () => {
@@ -696,8 +696,8 @@ describe('submitting a hand-off', () => {
     const sent = await setup.client.call('agent.sendUnsent', { sessionId: b.sessionId });
     expect(sent).toMatchObject({ unsent: null, flag: null });
     await untilTurnEnds(setup.recorder, b.sessionId, stuck.at);
-    await setup.recorder.waitForText(b.sessionId, '> ⟨hand-off from impl');
-    expect(setup.recorder.screenText(b.sessionId).split('> ⟨hand-off from impl')).toHaveLength(2);
+    await setup.recorder.waitForText(b.sessionId, '> ⟨hand-off from “impl”');
+    expect(setup.recorder.screenText(b.sessionId).split('> ⟨hand-off from “impl”')).toHaveLength(2);
     expect(setup.recorder.screenText(b.sessionId)).not.toContain('more');
     await expect(setup.client.call('agent.sendUnsent', { sessionId: b.sessionId })).rejects.toThrow('review has no unsent message at its prompt');
   });
@@ -718,7 +718,7 @@ describe('submitting a hand-off', () => {
     await new Promise((resolve) => setTimeout(resolve, 2_000));
     const updates = setup.recorder.events.filter((e): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === b.sessionId);
     expect(updates.filter((e) => e.agent.unsent !== null)).toEqual([]);
-    expect(setup.recorder.screenText(b.sessionId).split('> ⟨hand-off from impl')).toHaveLength(2);
+    expect(setup.recorder.screenText(b.sessionId).split('> ⟨hand-off from “impl”')).toHaveLength(2);
     expect((await setup.client.call('flowEdge.list')).find((each) => each.id === edge.id)!.history[0]).toMatchObject({
       kind: 'delivered',
       detail: 'handover.md (24 B)',
@@ -809,7 +809,7 @@ describe('an answer sent mid-turn', () => {
     // Its fourth lost Enter was the last: Send's submits it, alone.
     expect((await setup.client.call('agent.sendUnsent', { sessionId: b.sessionId })).unsent).toBeNull();
     await setup.recorder.waitForText(b.sessionId, '> and the tests');
-    expect(setup.recorder.screenText(b.sessionId)).not.toContain('Hand-off from impl');
+    expect(setup.recorder.screenText(b.sessionId)).not.toContain('Hand-off from “impl”');
   });
 });
 
@@ -842,7 +842,7 @@ describe('after a restart', () => {
     await again.call('agent.answer', { sessionId: a.sessionId, text: 'Write it again' });
 
     await untilEdge(after, edge.id, (seen) => seen.deliveries === 1 && !seen.delivering);
-    await after.waitForText(b.sessionId, '> ⟨hand-off from impl');
+    await after.waitForText(b.sessionId, '> ⟨hand-off from “impl”');
     expect(await historyOf({ client: again } as Setup, edge.id)).toEqual(['delivered']);
   });
 });
@@ -1059,6 +1059,6 @@ describe('an answer queued in a turn that does not end on its Stop', () => {
       delivered: false,
       reason: 'a message typed at its prompt was never sent',
     });
-    expect(setup.recorder.screenText(b.sessionId)).not.toContain('Hand-off from impl');
+    expect(setup.recorder.screenText(b.sessionId)).not.toContain('Hand-off from “impl”');
   });
 });

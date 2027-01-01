@@ -1013,6 +1013,15 @@ describe('where a prompt stands, for pressing Enter on what was typed there', ()
     expect(states.isDrafting('a')).toBe(false);
   });
 
+  it("leaves a line the user queued at Claude as it is, whatever they press at a permission prompt", () => {
+    const { states, hook, row: now } = setup(row('a'));
+    hook({ hook_event_name: 'UserPromptSubmit', prompt: 'go' });
+    states.typed('a', 'and then tests\r', now());
+    void hook({ hook_event_name: 'PermissionRequest', tool_name: 'Bash', tool_input: { command: 'rm -rf dist' }, permission_suggestions: [] });
+    for (const key of ['\x1b', '\x03', '3']) states.typed('a', key, now());
+    expect([states.isUserQueued('a'), states.isDrafting('a')]).toEqual([true, false]);
+  });
+
   it('takes it back too when the user typed it key by key, as a terminal sends it', () => {
     const { states, hook, row: now } = setup(row('a'));
     hook({ hook_event_name: 'UserPromptSubmit', prompt: 'go' });

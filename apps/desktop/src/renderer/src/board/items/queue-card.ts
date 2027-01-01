@@ -1,5 +1,6 @@
 // What a queue card shows, worked out from its data and jobs: kept apart from React, so it is tested on its own.
 import { MAX_DRAIN_DROPS, isPutOff, isQueueWork, type Harness, type QueueAudience, type QueueData, type QueueJob, type QueueJobChange } from '@agent-board/daemon/protocol';
+import { goesAlone } from '@agent-board/daemon/queue-lines';
 import { oneLine } from '@agent-board/daemon/text-words';
 import { hasEveryWord, whoText } from './list-card-text';
 
@@ -67,16 +68,23 @@ export function moveTarget(open: readonly QueueJob[], job: QueueJob, by: -1 | 1)
 /** The done jobs, newest first, as the daemon lists them. */
 export const doneJobs = (jobs: readonly QueueJob[]): QueueJob[] => jobs.filter((job) => job.state === 'done');
 
-/** The job an agent's `queue take` takes next: the first waiting job (not info, nor one marked Later) in the queue's order. */
-export function nextJob(jobs: readonly QueueJob[], now = nowText()): QueueJob | undefined {
-  return jobs.find((job) => isWaiting(job, now));
+/** What a waiting job says that the queue's drain leaves for the user. */
+export const HAND_ON_LINE = 'Waits for you: hand it on to run it';
+
+/** Whether `job` waits for the user to hand it on: a command of theirs, in a queue whose drain is on (`drained`), which starts no agent for it. */
+export const waitsForHandOn = (job: QueueJob, drained: boolean, now = nowText()): boolean => drained && isWaiting(job, now) && goesAlone(job);
+
+/** The job taken next: the first waiting job (not info, nor one marked Later) in the queue's order, but for those a drain leaves (`waitsForHandOn`). */
+export function nextJob(jobs: readonly QueueJob[], drained = false, now = nowText()): QueueJob | undefined {
+  return jobs.find((job) => isWaiting(job, now) && !waitsForHandOn(job, drained, now));
 }
 
 /** The waiting jobs dropped back so often that no agent is started on them: they are left for the user. */
 export const leftJobs = (jobs: readonly QueueJob[], now = nowText()): QueueJob[] => jobs.filter((job) => isWaiting(job, now) && job.drops >= MAX_DRAIN_DROPS);
 
-/** Whether a job waits that the queue's drain, or a crew it feeds, takes next. */
-export const hasJobToStart = (jobs: readonly QueueJob[], now = nowText()): boolean => jobs.some((job) => isWaiting(job, now) && job.drops < MAX_DRAIN_DROPS);
+/** Whether a job waits that the queue's drain, or a crew it feeds, takes next. `drainOnly`: no crew does, and a drain leaves some (`waitsForHandOn`). */
+export const hasJobToStart = (jobs: readonly QueueJob[], drainOnly = false, now = nowText()): boolean =>
+  jobs.some((job) => isWaiting(job, now) && job.drops < MAX_DRAIN_DROPS && !waitsForHandOn(job, drainOnly, now));
 
 /** What a crew's queue feeds: the harness of the member its jobs go to. */
 export interface FedCrew {

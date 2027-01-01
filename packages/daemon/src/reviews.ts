@@ -140,8 +140,8 @@ export function createReviewHost(options: ReviewHostOptions): ReviewHost {
 
   /**
    * What the implementer's work is compared with: the commit it started from, or the empty tree for a branch begun in a
-   * repo with no commits (`wholeBranch`). For an agent from before that was kept, its repo's checked-out branch, or else
-   * the commit its repo's checkout is at; never `HEAD`, which in the reviewer's worktree is the work itself.
+   * repo with no commits (`wholeBranch`). For an agent from before that was kept, the commit its repo's checkout is at.
+   * Always by its id: `HEAD` in the reviewer's worktree is the work itself, and a branch's name can hold what a shell runs.
    */
   const baseOf = async (implementer: Agent): Promise<{ base: string; wholeBranch: boolean }> => {
     const { base_commit: kept } = selectBaseCommit.get(implementer.sessionId) as { base_commit: string | null };
@@ -149,10 +149,6 @@ export function createReviewHost(options: ReviewHostOptions): ReviewHost {
       const kind = await runGit(implementer.repoRoot, ['cat-file', '-t', kept]);
       return { base: kept, wholeBranch: kind.ok && kind.stdout === 'tree' };
     }
-    // A checked-out branch with no commit yet names nothing to compare with.
-    const branch = await runGit(implementer.repoRoot, ['branch', '--show-current']);
-    const born = branch.ok && branch.stdout !== '' && (await runGit(implementer.repoRoot, ['rev-parse', '--verify', '--quiet', `refs/heads/${branch.stdout}^{commit}`])).ok;
-    if (born) return { base: branch.stdout, wholeBranch: false };
     const commit = await runGit(implementer.repoRoot, ['rev-parse', '--verify', '--quiet', 'HEAD^{commit}']);
     if (!commit.ok) throw invalidParams(`can't tell what ${implementer.name}'s work started from: ${implementer.repoRoot} has no commits yet`);
     return { base: commit.stdout, wholeBranch: false };

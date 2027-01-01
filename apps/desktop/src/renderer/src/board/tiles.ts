@@ -14,7 +14,7 @@ import { heldByHuddle } from '@agent-board/daemon/huddles';
 import { isItemNode, type ItemNodeType } from './items/items';
 import { expandedRank, type ExpandedTiles } from './expanded';
 import { tileSizeOf, type TileSizes } from './tile-size';
-import { AGENT_TILE_SIZE, CHIP_SIZE, inFreeArea, isFolded, laysOutItsTiles, PERCH_ROOM, rotatedBounds, slotUnplaced, tileSizeKey, zoneGrid, zoneMinSize, type Size } from '@agent-board/daemon/board-layout';
+import { AGENT_TILE_SIZE, CHIP_SIZE, inFreeArea, isFolded, laysOutItsTiles, PERCH_ROOM, rotatedBounds, sizedFootprint, slotUnplaced, tileSizeKey, zoneGrid, zoneMinSize, type Size } from '@agent-board/daemon/board-layout';
 import { zoneTileGrid } from '@agent-board/daemon/zone-top-row';
 import type { BoardToArrange } from '@agent-board/daemon/arrange-board';
 import type { TileData, TileNodeType } from './tile';
@@ -170,9 +170,9 @@ function placedAt<T extends { zoneId: string | null; position: TilePosition | nu
  * one agent (several a second on a busy board) redraws its tile alone, not every tile's buttons. Fields are compared
  * as they are, and an array or plain object in one (a crew member's `from`, an agent's `tabs`) by its own fields.
  */
-function sameData(before: TileData | undefined, next: TileData): TileData {
+function sameData<Data extends object>(before: Data | undefined, next: Data): Data {
   if (before === undefined) return next;
-  const keys = Object.keys(next) as (keyof TileData)[];
+  const keys = Object.keys(next) as (keyof Data)[];
   if (keys.length !== Object.keys(before).length) return next;
   return keys.every((key) => sameField(before[key], next[key])) ? before : next;
 }
@@ -323,31 +323,25 @@ export function withTiles(
     }
   }
   /**
-   * A compact tile's size as drawn: a chip's, else what it is being resized to until it is let go, else what it was last let go at.
+   * A compact tile's size, unfolded: what it is being resized to until it is let go, else what it was last let go at.
    * An expanded tile counts as its compact size here: its zone keeps to that, so it floats over it.
    */
-  const sizeOf = (id: string) => {
-    if (folded.has(id)) return CHIP_SIZE;
+  const tileSize = (id: string) => {
     const before = known.get(id);
     const saved = tileSizeOf(sizes, id);
     return before?.resizing === true && expandedRank(expanded, id) === undefined ? { width: before.width ?? saved.width, height: before.height ?? saved.height } : saved;
   };
+  /** Its size as drawn: a chip's while it is folded. */
+  const sizeOf = (id: string) => (folded.has(id) ? CHIP_SIZE : tileSize(id));
   const rect = (entry: Placed) => ({ ...entry.position!, ...sizeOf(entry.id) });
-  /** What a placed tile takes for a tile with no place: its expanded room if it has one (`room`), else its size as drawn. */
+  /** What a placed tile takes for a tile with no place: its expanded room if it has one (`room`), else its size, a chip its whole tile's, which it unfolds to. */
   const roomOf = (id: string) => {
     const rank = expandedRank(room, id);
-    return rank === undefined ? sizeOf(id) : room[rank]!;
+    return rank === undefined ? tileSize(id) : room[rank]!;
   };
-  const slotRect = (entry: Placed) => ({ ...entry.position!, ...roomOf(entry.id) });
-  /** What a placed tile takes for a new crew member: its room, and the room above it. */
-  const footprintOf = (entry: Placed) => {
-    const size = roomOf(entry.id);
-    return { x: entry.position!.x, y: entry.position!.y - PERCH_ROOM, width: size.width, height: size.height + PERCH_ROOM };
-  };
-  // After a tile with no place is slotted: a dragged chip is already where it is drawn.
-  for (const entry of entries) {
-    if (entry.data.lift !== undefined && !lifted.has(entry.id)) entry.position = { x: entry.position!.x, y: entry.position!.y + entry.data.lift };
-  }
+  /** Its tile's place, as it is saved: a chip held or being resized is where it is drawn, below that. */
+  const placeOf = (entry: Placed) =>
+    entry.position !== undefined && lifted.has(entry.id) ? { x: entry.position.x, y: entry.position.y - (entry.data.lift ?? 0) } : entry.position;
   const zoneRects = [...zones.values()].map(layoutOf);
   // Board items in each zone (an issue card, a sticky), and loose on the board, are in the way too.
   const items = new Map<string | undefined, ZoneLayout[]>();
@@ -357,18 +351,22 @@ export function withTiles(
   // An orchestrator's new agent goes beside it, in its crew, when it starts where its orchestrator is.
   slotUnplaced(entries, {
     zoneOf: (entry) => entry.parentId,
-    placeOf: (entry) => entry.position,
+    placeOf,
     place: (entry, spot) => (entry.position = spot),
     agentOf: (entry) => entry.data.agent?.sessionId,
     orchestratorOf: (entry) => entry.data.from?.sessionId,
-    rect: slotRect,
-    footprint: footprintOf,
+    rect: (entry) => ({ ...placeOf(entry)!, ...roomOf(entry.id) }),
+    footprint: (entry) => sizedFootprint(placeOf(entry)!, roomOf(entry.id)),
     zoneWidth: (zoneId) => layoutOf(zones.get(zoneId)!).width,
     // Under the zone's top row of clocks, queues and to-do lists.
     zoneGrid: (zoneId) => zoneTileGrid({ ...zones.get(zoneId)!.data.zone, ...layoutOf(zones.get(zoneId)!) }, boardItems),
     zones: zoneRects,
     items: (zoneId) => items.get(zoneId) ?? [],
   });
+  // Every tile has its place now, and a chip is drawn below it, in the middle; a held one is already where it is drawn.
+  for (const entry of entries) {
+    if (entry.data.lift !== undefined && !lifted.has(entry.id)) entry.position = { x: entry.position!.x, y: entry.position!.y + entry.data.lift };
+  }
 
   const sized = nodes
     .filter((node) => !isTile(node))

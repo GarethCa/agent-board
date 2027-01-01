@@ -11,6 +11,7 @@ import { invalidParams, outOfScope, paramsObject, stringParam } from './params.t
 import type { AgentNoteAuthor, BoardItem, DaemonMethods, DaemonCall } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
 import { cutText } from './text-words.ts';
+import { typedName } from './typed-name.ts';
 
 type ItemOwnerMethods = Pick<DaemonMethods, 'orchestrator.passItem'>;
 
@@ -91,7 +92,7 @@ export function createItemOwners(options: ItemOwnersOptions): ItemOwners {
             const mayPass = me.agent === null || held !== undefined || access.mayTakeOver(me, holder);
             if (!mayPass) throw outOfScope('that is not yours to pass');
 
-            const giver = me.agent === null ? 'The user' : me.name;
+            const giver = me.agent === null ? 'The user' : typedName(me.name);
             const from = item.data.agent as AgentNoteAuthor | undefined;
             const patch: Record<string, unknown> = { agent: agentNoteAuthor(to) };
             if (from !== undefined) patch.passedFrom = from;

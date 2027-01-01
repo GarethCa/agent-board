@@ -31,6 +31,15 @@ describe('chat items from transcript entries', () => {
     ]);
   });
 
+  test('a message has where its own images came from, which draws nothing itself', () => {
+    const items = chatItems([{ kind: 'user', text: '[Image #1]' }, { kind: 'image-sources', paths: ['/a.png'] }, { kind: 'user', text: 'And?' }, { kind: 'assistant', text: 'A cat.' }]);
+    expect(items).toEqual([
+      { kind: 'user', key: 'user-0', text: '[Image #1]', images: ['/a.png'] },
+      { kind: 'user', key: 'user-2', text: 'And?' },
+      { kind: 'assistant', key: 'assistant-3', text: 'A cat.' },
+    ]);
+  });
+
   test("a subagent's messages sit with the calls around them; a result for no call is dropped", () => {
     const items = chatItems([
       call('s', 'spawn_agent', { task_name: 'ping' }),

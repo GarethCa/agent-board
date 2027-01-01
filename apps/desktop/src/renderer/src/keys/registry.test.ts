@@ -35,7 +35,7 @@ describe('the key registry', () => {
     }
   });
 
-  it('marks only the cheat sheet, boards, master, full screen, document editing, find, interface size, reading rail, arrow-swapping, zone clean-up, board-arranging, pop-up tab row, whiteboard, simulator and way-out keys new so far: the rest were in the app before it', () => {
+  it('marks only the cheat sheet, boards, master, full screen, document editing, find, interface size, reading rail, arrow-swapping, zone clean-up, board-arranging, pop-up tab row, whiteboard, simulator, tile-placing and way-out keys new so far: the rest were in the app before it', () => {
     expect(KEYS.filter((entry) => entry.status === 'new').map((entry) => entry.id)).toEqual([
       'tile.full',
       'tile.phoneHome',
@@ -50,6 +50,8 @@ describe('the key registry', () => {
       'move.hideControls',
       'move.parkThought',
       'move.interfaceSize',
+      'make.moveTile',
+      'make.putDown',
       'make.whiteboard',
       'edit.swapDirection',
       'edit.cleanUpZone',
@@ -280,12 +282,10 @@ describe('the cheat sheet', () => {
     for (const context of ['board', 'tile'] as const) for (const id of NO_KEY) expect(ids(cheatSheet(context, { extended: true })), id).not.toContain(id);
   });
 
-  it("lists the board's ⇧↵ in ⌘K, showing the session picked there, with its keys from the registry", () => {
-    const row = (isMac: boolean, extended = true) => cheatSheet('board', { extended, isMac }).flatMap((section) => section.rows).find((entry) => entry.id === 'dialog.showOnBoard');
-    expect(row(true)?.label).toBe('Show the session’s tile on the board and open nothing, from the switcher on the board');
-    expect(row(true)?.keys).toEqual(['⇧↵']);
-    expect(row(false)?.keys).toEqual(['⇧↵']);
-    expect(row(true, false)?.keys).toEqual(['⇧↵']);
+  it('lists what ⇧↵ and ⌘↵ do in ⌘K, with their keys from the registry', () => {
+    const keysOf = (id: string, isMac: boolean) => cheatSheet('board', { extended: true, isMac }).flatMap((section) => section.rows).find((entry) => entry.id === id)?.keys;
+    expect([keysOf('dialog.otherSide', true), keysOf('dialog.otherSide', false)]).toEqual([['⇧↵'], ['⇧↵']]);
+    expect([keysOf('dialog.besideFromSwitcher', true), keysOf('dialog.besideFromSwitcher', false)]).toEqual([['⌘↵'], ['Ctrl+↵']]);
   });
 
   it('filters by label or key, dropping sections left empty', () => {

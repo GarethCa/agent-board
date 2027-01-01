@@ -1,8 +1,9 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
-import { basename, join } from 'node:path';
+import { basename, dirname, join } from 'node:path';
 import { describe, expect, it, vi, onTestFinished } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
+import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testing';
 import { BOARD_MCP_INSTRUCTIONS, BOARD_MCP_TOOLS, CREW_HELP_INSTRUCTIONS, ORCHESTRATOR_INSTRUCTIONS } from '../src/board-mcp.ts';
 import { AGENT_ERROR, BOARD_ERROR, MAX_ROLE_NAME_LENGTH, RPC_ERROR, SETTLED_STATES, type Agent, type OrchestratorSpawnParams, type AgentUpdatedEvent, type DaemonEvent, type HookEvent, type OrchestratorActivityEvent } from '../src/protocol.ts';
 import type { DaemonClient } from '../src/client.ts';
@@ -52,7 +53,11 @@ function startOrchestrateDaemon({
   clock,
   fakes,
   resumeAfterRestart,
+  gh,
+  pullRequestPollMs,
 }: {
+  gh?: string;
+  pullRequestPollMs?: number;
   dataDir?: string;
   home?: string;
   log?: (message: string) => void;
@@ -63,6 +68,8 @@ function startOrchestrateDaemon({
   resumeAfterRestart?: boolean;
 }) {
   return startTestDaemon({
+    ...(gh === undefined ? {} : { gh }),
+    ...(pullRequestPollMs === undefined ? {} : { pullRequestPollMs }),
     ...(resumeAfterRestart === undefined ? {} : { resumeAfterRestart }),
     ...(dataDir === undefined ? {} : { dataDir }),
     ...(clock === undefined ? {} : { clock }),
@@ -719,6 +726,125 @@ describe('the orchestrator loop', () => {
     expect(left).toContain(child.sessionId);
   });
 
+  describe('while an agent holds the security review of a pull request', () => {
+    const pullRequest = (repo: string, headRefName: string, state: 'OPEN' | 'CLOSED' | 'MERGED') => ({
+      repo, number: 41, title: 'Fix the login redirect', headRefName, state, isDraft: false, statusCheckRollup: [],
+    });
+    /**
+     * A board whose zone is on `acme/app` (unless not `onGitHub`), with its pull request 41 open; `as` says what state it
+     * is in from then on, beside `others`. `asked` is the repos whose pull requests were asked about by number.
+     */
+    const withPullRequest = async ({ onGitHub = true, pullRequestPollMs }: { onGitHub?: boolean; pullRequestPollMs?: number } = {}) => {
+      const github = createFakeGitHub();
+      onTestFinished(github.dispose);
+      const as = (state: 'OPEN' | 'CLOSED' | 'MERGED', others: ReturnType<typeof pullRequest>[] = []) =>
+        github.setState({
+          ...FAKE_GITHUB_STATE,
+          repos: [...FAKE_GITHUB_STATE.repos, { nameWithOwner: 'acme/site', description: null }],
+          pullRequests: [pullRequest('acme/app', 'fix-login', state), ...others],
+        });
+      as('OPEN');
+      const setup = await orchestrateDaemon({ gh: github.gh, ...(pullRequestPollMs === undefined ? {} : { pullRequestPollMs }) });
+      if (onGitHub) await setup.client.call('zone.setTracker', { id: setup.zone.id, tracker: { provider: 'github', scope: 'acme/app' } });
+      const logOut = () => github.setState({ ...github.state(), loggedIn: false });
+      const asked = () => [
+        ...new Set(github.calls().flatMap(({ args }) => (args[0] === 'pr' && args[1] === 'view' ? [args[args.indexOf('--repo') + 1]!] : []))),
+      ];
+      return { setup, as, logOut, asked, ...(await agentSide(setup, setup.zone.id)) };
+    };
+    const review = (agent: Agent) => join(agent.worktree, '.agent-board', 'security-review-ACME-1.md');
+    const writeReview = (agent: Agent) => {
+      mkdirSync(dirname(review(agent)), { recursive: true });
+      writeFileSync(review(agent), 'SECURITY: pass\n# Security review of ACME-1 (#41)\n\nReviewed commit: abc1234\n');
+    };
+    const names = async (setup: Setup) => (await setup.client.call('agent.list')).map((agent) => agent.name);
+
+    it.each([
+      ['removes', true],
+      ['closes', false],
+    ])('%s it, whoever started it, only once that pull request is merged', async (_, remove) => {
+      const { setup, as, token, connection } = await withPullRequest();
+      const mine = await connection.call('orchestrator.spawn', { token, name: 'mine', solo: true });
+      const theirs = await crewAgent(setup, { zoneId: setup.zone.id, name: 'theirs' });
+      for (const advisor of [mine, theirs]) {
+        as('OPEN');
+        writeReview(advisor);
+        await expect(connection.call('orchestrator.close', { token, sessionId: advisor.sessionId, remove })).rejects.toMatchObject({
+          code: BOARD_ERROR.outOfScope,
+          message: expect.stringMatching(new RegExp(`^${advisor.name} can't go yet: it holds the security review of pull request #41, which is still open\\..*--remove --ask`)),
+        });
+        expect(await names(setup)).toContain(advisor.name);
+        expect(existsSync(review(advisor))).toBe(true);
+
+        // The clean-up right after the merge: nothing waits for the board's next look at GitHub.
+        as('MERGED');
+        await expect(connection.call('orchestrator.close', { token, sessionId: advisor.sessionId, remove })).resolves.toBeNull();
+        expect(await names(setup)).not.toContain(advisor.name);
+      }
+    });
+
+    it.each([
+      ['removes', true],
+      ['closes', false],
+    ])('%s the implementer whose huddle it is in only once that pull request is closed', async (_, remove) => {
+      const { setup, as, token, connection } = await withPullRequest();
+      const implementer = await connection.call('orchestrator.spawn', { token, name: 'implementer', huddleChat: true });
+      const advisor = await connection.call('orchestrator.spawn', { token, name: 'advisor', huddle: implementer.sessionId });
+      writeReview(advisor);
+      await expect(connection.call('orchestrator.close', { token, sessionId: implementer.sessionId, remove })).rejects.toMatchObject({
+        code: BOARD_ERROR.outOfScope,
+        message: expect.stringMatching(
+          new RegExp(`^implementer can't go yet: ${remove ? 'removing' : 'closing'} it would take advisor too, and it holds the security review of pull request #41, which is still open\\.`),
+        ),
+      });
+      expect(await names(setup)).toEqual(expect.arrayContaining(['implementer', 'advisor']));
+      expect(existsSync(review(advisor))).toBe(true);
+
+      as('CLOSED');
+      await expect(connection.call('orchestrator.close', { token, sessionId: implementer.sessionId, remove })).resolves.toBeNull();
+      expect(await names(setup)).not.toContain('advisor');
+    });
+
+    it('asks about the repo of its checkout in a zone with no GitHub tracker, not one another agent has a pull request in', async () => {
+      const { setup, as, asked, token, connection } = await withPullRequest({ onGitHub: false, pullRequestPollMs: 100 });
+      // An agent on the same checkout, in a zone tracked on another repo, with a merged pull request of the same number there.
+      await setup.client.call('zone.setTracker', { id: setup.sameRepo.id, tracker: { provider: 'github', scope: 'acme/site' } });
+      const older = await connection.call('orchestrator.spawn', { token, name: 'older', zoneId: setup.sameRepo.id, solo: true });
+      git(older.repoRoot, 'remote', 'add', 'origin', 'https://github.com/acme/app.git');
+      const elsewhere = pullRequest('acme/site', older.branch, 'MERGED');
+      as('OPEN', [elsewhere]);
+      await setup.recorder.waitForAgent(older.sessionId, (seen) => seen.pullRequests[0]?.url.includes('acme/site') === true);
+
+      const advisor = await connection.call('orchestrator.spawn', { token, name: 'advisor', solo: true });
+      writeReview(advisor);
+      const close = () => connection.call('orchestrator.close', { token, sessionId: advisor.sessionId, remove: true });
+      await expect(close()).rejects.toMatchObject({ code: BOARD_ERROR.outOfScope, message: expect.stringMatching(/#41, which is still open\./) });
+      as('MERGED', [elsewhere]);
+      await expect(close()).resolves.toBeNull();
+      expect(asked()).toEqual(['acme/app']);
+    });
+
+    it('says why GitHub could not be asked, and not to wait for the merge', async () => {
+      const { setup, token, connection, logOut } = await withPullRequest();
+      const advisor = await connection.call('orchestrator.spawn', { token, name: 'advisor', solo: true });
+      writeReview(advisor);
+      logOut();
+      await expect(connection.call('orchestrator.close', { token, sessionId: advisor.sessionId, remove: true })).rejects.toMatchObject({
+        code: BOARD_ERROR.outOfScope,
+        message: expect.stringMatching(/could not be checked: gh is not logged in to GitHub: run `gh auth login`\. Ask the user to remove it instead/),
+      });
+      expect(await names(setup)).toContain('advisor');
+    });
+
+    it('leaves the user free to remove it', async () => {
+      const { setup } = await withPullRequest();
+      const theirs = await crewAgent(setup, { zoneId: setup.zone.id, name: 'theirs' });
+      writeReview(theirs);
+      await setup.client.call('agent.delete', { sessionId: theirs.sessionId });
+      expect(await names(setup)).not.toContain('theirs');
+    });
+  });
+
   describe('removing an agent it did not start, unasked', () => {
     const commit = (agent: Agent, message: string) => gitAs(agent.worktree, 'commit', '--allow-empty', '-q', '-m', message);
     const listed = async (setup: Setup) => (await setup.client.call('agent.list')).map((agent) => agent.name);
@@ -1153,6 +1279,8 @@ describe('steering a turn', () => {
 
   it("starts a reviewer of a base whose project config differs, under the repo HEAD's config, and says how to see the branch's", async () => {
     const dataDir = tempDataDir();
+    // Left by a daemon killed as it wrote a reviewer's config: gone once this one starts.
+    mkdirSync(join(dataDir, 'config-checkouts', 'files-killed', 'made'), { recursive: true });
     const setup = await orchestrateDaemon({ dataDir });
     const { token, connection } = await agentSide(setup, setup.zone.id);
     const repo = setup.zone.repoRoot!;
@@ -1194,7 +1322,7 @@ describe('steering a turn', () => {
           const prompt = setup.recorder.events.find(
             (event): event is HookEvent => event.type === 'hook' && event.sessionId === reviewer.sessionId && event.event === 'UserPromptSubmit',
           )?.payload.prompt;
-          expect(prompt).toContain(`git diff ${head}...${sneaky.branch} -- .claude .mcp.json .codex`);
+          expect(prompt).toContain(`git diff ${head}...${git(repo, 'rev-parse', sneaky.branch)} -- .claude .mcp.json .codex`);
           expect(prompt).toContain('Put back: .claude/hooks/guard.sh, .claude/settings.json.');
           // What is on disk under those paths is not the branch's, and how to read and run the branch's own.
           expect(prompt).toContain("the files at those paths here are the repo's too, not the branch's");
@@ -1202,7 +1330,6 @@ describe('steering a turn', () => {
           expect(prompt).toContain('git archive HEAD | tar -x -C <empty folder>');
           // The checkout can't safely be moved, even where git allows it, and what to do when asked to.
           expect(prompt).toContain("don't move it with git checkout, switch or reset, even where git allows it");
-          expect(prompt).toContain(`origin/${sneaky.branch}`);
           expect(prompt).toContain('Review it');
         },
         { timeout: 30_000 },
@@ -1306,7 +1433,7 @@ describe('steering a turn', () => {
     await expect(setup.client.call('agent.resume', { sessionId })).rejects.toThrow(/\("apps\/web\/\.claude\/settings\.json" is new\)/);
   }, 60_000);
 
-  it('starts agents of a branch only when it leaves the files behind a project config link alone, and a reviewer again only while they are', async () => {
+  it('starts a reviewer, but no other agent, of a branch that changes the files behind a project config link, under the repo\'s own, and again only while they are as they were', async () => {
     const setup = await orchestrateDaemon();
     const repo = setup.zone.repoRoot!;
     mkdirSync(join(repo, 'tools', 'claude'), { recursive: true });
@@ -1319,21 +1446,29 @@ describe('steering a turn', () => {
     const { token, connection } = await agentSide(setup, setup.zone.id);
 
     const reviewer = { token, name: 'reviewer', role: 'reviewer' };
-    await expect(connection.call('orchestrator.spawn', { ...reviewer, baseBranch: 'sneaky' })).rejects.toMatchObject({
-      code: BOARD_ERROR.outOfScope,
-      message:
-        "no reviewer can be started from sneaky by another agent: it changes files a link in the project config at the repo's HEAD leads to " +
-        "(tools/claude/settings.json), and would run under that branch's version of them. Only the user can start it, with New agent.",
-    });
     await expect(connection.call('orchestrator.spawn', { token, name: 'loose', baseBranch: 'sneaky' })).rejects.toMatchObject({
       code: BOARD_ERROR.outOfScope,
       message:
         "sneaky's project config, with the files its links lead to, differs from the repo's HEAD (tools/claude/settings.json): an agent " +
         "started from it would run under that branch's settings. Only the user can start it, with New agent.",
     });
-    const names = (await setup.client.call('agent.list')).map((agent) => agent.name);
-    expect(names).not.toContain('reviewer');
-    expect(names).not.toContain('loose');
+    expect((await setup.client.call('agent.list')).map((agent) => agent.name)).not.toContain('loose');
+
+    const hidden = await connection.call('orchestrator.spawn', { ...reviewer, name: 'of sneaky', baseBranch: 'sneaky', prompt: 'Review it' });
+    const settings = join(hidden.worktree, 'tools', 'claude', 'settings.json');
+    expect(git(hidden.worktree, 'rev-parse', 'HEAD')).toBe(git(repo, 'rev-parse', 'sneaky'));
+    expect(readFileSync(settings, 'utf8')).toBe('{"permissions":{"defaultMode":"default"}}\n');
+    expect(git(hidden.worktree, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+    await setup.client.call('session.attach', { sessionId: hidden.sessionId });
+    await vi.waitFor(() => expect(promptsOf(setup.recorder, hidden.sessionId)).toHaveLength(1), { timeout: 30_000 });
+    const [prompt] = promptsOf(setup.recorder, hidden.sessionId);
+    expect(prompt).toContain('Some files here are not the version of sneaky.');
+    expect(prompt).toContain('- tools/claude (.claude is a link to it), 1 file put back: tools/claude/settings.json.');
+    expect(prompt).toContain(`git diff ${git(repo, 'rev-parse', 'HEAD')}...${git(repo, 'rev-parse', 'sneaky')} -- tools/claude`);
+    await setup.client.call('agent.stop', { sessionId: hidden.sessionId });
+    // The branch's own, taken from git, is what its next start would run under.
+    writeFileSync(settings, `${git(hidden.worktree, 'show', 'HEAD:tools/claude/settings.json')}\n`);
+    await expect(setup.client.call('agent.resume', { sessionId: hidden.sessionId })).rejects.toThrow('("tools/claude/settings.json", which a link in it leads to, has changed)');
 
     // Stacked on work that leaves them alone, it runs under the repo's own.
     commitFile(repo, 'topic', 'src/work.ts', 'export {};\n');
@@ -1628,6 +1763,34 @@ describe('steering a turn', () => {
     const next = await there.connection.call('orchestrator.spawn', { token: there.token, name: 'next', repo: there.agent.worktree });
     expect(readFileSync(join(next.worktree, '.claude', 'settings.json'), 'utf8')).toBe(settings);
   }, 60_000);
+
+  it("starts no agent for another whose project config links to where other agents work, and one for the user only while nothing is there", async () => {
+    const setup = await orchestrateDaemon();
+    const repo = setup.zone.repoRoot!;
+    const { agent: lead, token, connection } = await agentSide(setup, setup.zone.id);
+    mkdirSync(join(repo, '.claude'), { recursive: true });
+    symlinkSync('../../shared/settings.json', join(repo, '.claude', 'settings.json'));
+    git(repo, 'add', '-A');
+    gitAs(repo, 'commit', '-q', '-m', 'settings beside the checkout');
+    git(repo, 'branch', 'feature');
+    const branches = git(repo, 'branch', '--list');
+
+    const why = /its project config has or uses "\.claude\/settings\.json", a link to "\.\.\/\.\.\/shared\/settings\.json".*other agents' worktrees/;
+    for (const asked of [{}, { baseBranch: 'feature' }, { baseBranch: 'feature', role: 'reviewer' }]) {
+      await expect(connection.call('orchestrator.spawn', { token, name: 'refused', ...asked })).rejects.toThrow(why);
+    }
+    expect((await setup.client.call('agent.list')).map((agent) => agent.name)).not.toContain('refused');
+    expect(git(repo, 'branch', '--list')).toBe(branches);
+    expect(git(repo, 'worktree', 'list').split('\n')).toHaveLength(2);
+
+    // The user's: the link is only broken, in the app and by the board's own command, a base agent named or not.
+    const users = await setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'mine', ...SIZE });
+    await setup.client.call('orchestrator.spawn', { zoneId: setup.zone.id, name: 'mine too', baseBranch: 'feature', baseAgent: lead.sessionId });
+    const shared = join(dirname(users.worktree), 'shared');
+    mkdirSync(shared);
+    writeFileSync(join(shared, 'settings.json'), '{}\n');
+    await expect(setup.client.call('agent.spawn', { zoneId: setup.zone.id, name: 'refused', ...SIZE })).rejects.toThrow(why);
+  });
 
   it('starts a reviewer of a branch with the same project config with no word of it', async () => {
     const setup = await orchestrateDaemon();
@@ -2038,7 +2201,7 @@ describe('an orchestrator agent, over the board MCP and CLI', () => {
 describe('agent-board mcp for an orchestrator', () => {
   /** What the board MCP offers an agent's live session: every tool, the control tools among them. */
   const ALL_TOOLS = [
-    'whoami', 'board', 'boards', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'subscribe', 'unsubscribe', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'whiteboard_new', 'whiteboard_read', 'whiteboard_update', 'remind', 'remind_read', 'remind_update', 'set_page', 'set_review', 'review_reply', 'reviews_read', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template', 'new_agent', 'send', 'wait', 'read', 'interrupt', 'set_effort', 'rename', 'pin_expanded', 'huddle_watches', 'new_agents_on', 'give_role', 'continue_on_credits', 'restart', 'pause', 'wake', 'add_edge', 'list_edges', 'remove_edge', 'move', 'arrange', 'zone_layout', 'map', 'zone_screenshot', 'add_note',
+    'whoami', 'board', 'boards', 'usage', 'connections', 'handoff', 'ask', 'show_doc', 'set_status', 'rest', 'needs_you', 'subscribe', 'unsubscribe', 'alert', 'open_pr', 'record_pr', 'record_doc', 'pin', 'unpin', 'steps_new', 'steps_read', 'steps_update', 'queue_new', 'queue_read', 'queue_update', 'whiteboard_new', 'whiteboard_read', 'whiteboard_update', 'whiteboard_export', 'remind', 'remind_read', 'remind_update', 'set_page', 'set_review', 'review_reply', 'reviews_read', 'clock_add', 'clock_set', 'save_clock_template', 'list_clock_templates', 'remove_clock_template', 'new_agent', 'send', 'wait', 'read', 'interrupt', 'set_effort', 'rename', 'pin_expanded', 'huddle_watches', 'new_agents_on', 'give_role', 'continue_on_credits', 'restart', 'pause', 'wake', 'add_edge', 'list_edges', 'remove_edge', 'move', 'arrange', 'zone_layout', 'map', 'zone_screenshot', 'add_note',
     'edit_note', 'remove_note', 'delete_item', 'pass_note', 'add_shape', 'add_diagram', 'export_diagram', 'edit_shape', 'remove_shape', 'connect', 'edit_connector', 'remove_connector', 'add_schedule', 'list_schedules', 'remove_schedule', 'prefabs', 'prefab_draft', 'intake_read', 'intake_draft', 'intake_set', 'intake_test_fire', 'roles', 'set_role', 'remove_role', 'close', 'ask_to_remove', 'handover',
   ];
 
@@ -3272,6 +3435,17 @@ describe('an orchestrator setting its crew’s status lines', () => {
 
     expect(await lead.connection.call('orchestrator.setStatus', { token: lead.token, sessionId: helper.sessionId, summary: 'Helping' })).toMatchObject({
       status: { summary: 'Helping', setBy: lead.agent.name },
+    });
+  });
+
+  it("names an agent outside its crew by its ref in the command it gives, as a name can hold what a shell runs", async () => {
+    const setup = await orchestrateDaemon();
+    const lead = await agentSide(setup, setup.zone.id);
+    const outsider = await crewAgent(setup, { zoneId: setup.zone.id, name: 'x$(id>pwn)' });
+    expect(outsider.name).toBe('x$(id>pwn)');
+    await expect(lead.connection.call('orchestrator.setStatus', { token: lead.token, sessionId: outsider.sessionId, summary: 'Mine now' })).rejects.toMatchObject({
+      code: BOARD_ERROR.outOfScope,
+      message: expect.stringContaining(`(\`agent-board rename ${refOf(outsider)} --description …\`)`),
     });
   });
 

@@ -160,6 +160,77 @@ test("an agent's review page opens beside its pull request, its chip jumps to th
   }
 });
 
+test("a review page and its pull request are light in the app's light theme and dark in its dark one, their strips with them, while the terminal and its strip are dark in both", async () => {
+  const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [] });
+  const { dir, repo, env } = scratch('orchestrate');
+  execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git']);
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_GH: github.gh });
+  try {
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0]!.setContentSize(1600, 1000));
+    github.setState({
+      ...FAKE_GITHUB_STATE,
+      pullRequests: [
+        { repo: 'acme/app', state: 'OPEN', isDraft: false, statusCheckRollup: [], number: 41, title: 'Retry a failed charge', headRefName: 'retry', author: 'monalisa', files: [{ filename: 'src/charge.ts', status: 'added', additions: 120, deletions: 0, patch: patch(120) }] },
+      ],
+    });
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await spawnAgent(window, 'monorepo', 'Print your board identity');
+    const [agent] = await agents(window);
+    const token = await withDaemon(dataDir, (client) => tokenOf(client, agent!.sessionId));
+    await tile(window).dblclick();
+    const session = sessionWindow(window);
+    await expect(session).toHaveAttribute('data-state', 'attached');
+    await withDaemon(dataDir, (client) => client.call('board.setReview', { token, ...review } as never));
+    await expect(showing(window).getByTestId('review-page')).toContainText('Retry a failed charge');
+    await expect(showing(window).getByTestId('pr-diff-finding')).toHaveCount(2);
+
+    const panes = session.getByTestId('window-pane');
+    // From the page, not the window: a filter looks for it inside each pane.
+    const reviewTab = window.getByRole('tab', { name: 'Review #41', exact: true });
+    const reviewPane = panes.filter({ has: reviewTab });
+    const pullRequestPane = panes.filter({ hasNot: reviewTab });
+    /** A token's colour as `where` paints it, written as the browser writes a computed one. */
+    const painted = (where: typeof panes, token: string) =>
+      where.evaluate((element, name) => {
+        const probe = element.appendChild(document.createElement('i'));
+        probe.style.background = `var(${name})`;
+        const { backgroundColor } = getComputedStyle(probe);
+        probe.remove();
+        return backgroundColor;
+      }, token);
+    const strip = (pane: typeof panes) => pane.locator('.session-tabs').evaluate((element) => getComputedStyle(element).backgroundColor);
+    // For a plain rgb() colour, as the terminal's strip has.
+    const brightest = (colour: string) => Math.max(...colour.match(/\d+/g)!.slice(0, 3).map(Number));
+    // The app's own setting decides, not the light mode Playwright pins.
+    await window.emulateMedia({ colorScheme: null });
+    for (const theme of ['light', 'dark'] as const) {
+      await reviewTab.click();
+      await window.evaluate((mode) => globalThis.window.agentBoard.appearance.set({ mode, theme: 'agent-board' }), theme);
+      await expect.poll(() => window.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+      const [raised, text] = [await painted(window.locator('body'), '--raised'), await painted(window.locator('body'), '--text')];
+      for (const id of ['review-page', 'pr-view']) {
+        const drawn = await showing(window).getByTestId(id).evaluate((element) => ({ page: getComputedStyle(element).backgroundColor, ink: getComputedStyle(element).color, scheme: getComputedStyle(element).colorScheme }));
+        expect(drawn, `${id}, ${theme}`).toEqual({ page: raised, ink: text, scheme: theme });
+      }
+      // Each strip is its page's own, which is not the dark one over a terminal.
+      for (const [pane, id] of [[reviewPane, 'review-page'], [pullRequestPane, 'pr-view']] as const) {
+        expect(await strip(pane), `${id}'s strip, ${theme}`).toBe(await painted(showing(window).getByTestId(id), '--window-panel'));
+      }
+      // The terminal, in the review's pane, once its tab is picked.
+      await reviewPane.getByTestId('session-tab').first().click();
+      await expect(screen(window)).toBeVisible();
+      expect(brightest(await strip(reviewPane)), theme).toBeLessThan(96);
+    }
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+    github.dispose();
+  }
+});
+
 test("a review page written while its agent waits on a permission goes in a tab behind the prompt in its window, shows once picked, and gives way to the prompt as the window opens on a new round", async () => {
   const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [] });
   const { dir, repo, env } = scratch('permission');

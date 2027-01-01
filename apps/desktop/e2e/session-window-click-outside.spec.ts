@@ -1,5 +1,5 @@
 import { expect, type Page } from '@playwright/test';
-import { launch, liveSessions, minimiseWindow, sessionWindow, SHELL_ENV, shrinkWindow } from './agent-helpers.ts';
+import { launch, liveSessions, minimiseWindow, openNeedsYou, sessionWindow, SHELL_ENV, shrinkWindow, windowKey } from './agent-helpers.ts';
 import { test, placeWithTool, removeDataDir, tempDataDir } from './launch.ts';
 
 const dockItem = (page: Page) => page.getByTestId('dock-item');
@@ -19,6 +19,26 @@ test('a click on the board outside a session window minimises it, selecting what
     const shown = (await sessionWindow(window).getAttribute('data-shell-id'))!;
     await shrinkWindow(window);
     await expect(shellTiles(window)).toHaveCount(2);
+
+    // The board's controls have faded, but for the dock, which leads to the next window; their keys still work.
+    const menu = window.getByTestId('board-menu');
+    await expect(menu).toBeHidden();
+    for (const control of [window.getByRole('toolbar', { name: 'Create' }), window.getByTestId('inbox-count'), window.getByTestId('master-button')]) await expect(control).toBeHidden();
+    await expect(dockItem(window).first()).toBeVisible();
+    await sessionWindow(window).locator('.session-window-head-fill').click();
+    await window.keyboard.press(windowKey('k'));
+    await expect(window.getByRole('combobox')).toBeFocused();
+    await window.keyboard.press('Escape');
+    await expect(window.getByRole('combobox')).toHaveCount(0);
+    await expect(sessionWindow(window)).toBeVisible();
+    // The menu bar's Needs You opens too, though its pill has faded: closed, the focus goes back to the window.
+    await window.getByTestId('session-terminal').click();
+    await openNeedsYou(app);
+    const needsYou = window.getByRole('dialog', { name: 'Needs you' });
+    await expect(needsYou).toBeVisible();
+    await window.keyboard.press('Escape');
+    await expect(needsYou).toHaveCount(0);
+    await expect.poll(() => sessionWindow(window).evaluate((element) => element.contains(document.activeElement))).toBe(true);
 
     // Its ⋯'s menu and a dialog opened from it (Delete asks first while a command runs) are not outside.
     await window.getByTestId('session-terminal').click();
@@ -44,6 +64,7 @@ test('a click on the board outside a session window minimises it, selecting what
     const win = (await sessionWindow(window).boundingBox())!;
     await window.mouse.click(Math.min(board.width - 20, win.x + win.width + 20), 20);
     await expect(sessionWindow(window)).toBeHidden();
+    await expect(menu).toBeVisible();
     await expect(dockItem(window).and(window.locator(`[data-shell-id="${shown}"]`))).toHaveCount(1);
     expect((await liveSessions(window)).length).toBeGreaterThan(0);
 

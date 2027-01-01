@@ -1,7 +1,7 @@
 import { randomUUID } from 'node:crypto';
 import { existsSync, mkdirSync, readFileSync } from 'node:fs';
 import { homedir } from 'node:os';
-import { basename, isAbsolute, join, relative } from 'node:path';
+import { basename, isAbsolute, join } from 'node:path';
 import { shortIssueId, TRACKER_PROVIDERS, type TrackerIssue } from '@agent-board/tracker';
 import type { AgentRecordStore } from './agent-records.ts';
 import { createAgentStarts, type AgentStarts, type NewStart, type StartProgress } from './agent-starts.ts';
@@ -44,12 +44,14 @@ import {
   type SpawnAgentParams,
   type TerminalSize,
 } from './protocol.ts';
-import { issuePrompt, issueThenTask, storedPrompt, typedIssuePrompt } from './issue-prompt.ts';
+import { dataLine } from './intake-text.ts';
+import { issuePrompt, issueThenTask, storedPrompt, typedIssuePrompt, JOB_WORDS, jobTextIn } from './issue-prompt.ts';
+import { configLinkRefusal, foldersOf } from './config-links.ts';
 import { BRANCH_CONFIG, projectConfigPaths } from './project-config.ts';
 import { folderPath, issueZoneOf, type IssueKeyTracker } from './repo-zone.ts';
 import { checkNamedTemplate, fillTemplate, roleChoice, type TemplateValues } from './role-templates.ts';
 import { RpcMethodError } from './rpc.ts';
-import { ownLeadingMark, startsAsCommand } from './sender-marker.ts';
+import { breakDeviceMark, ownLeadingMark, startsAsCommand } from './sender-marker.ts';
 import { sessionEnv, type SessionHost } from './sessions.ts';
 import { shellQuote } from './shell-words.ts';
 import { promptLine } from './terminal-input.ts';
@@ -70,10 +72,11 @@ import {
   isLinkedWorktree,
   localBaseBranch,
   removeWorktree,
+  type LinkedPutBack,
 } from './worktrees.ts';
 import { nameSlug } from './work-units.ts';
 import { groupFolder, inGroupFolder, initProject, resolveZoneFolder, zoneFolder } from './zones.ts';
-import { errorMessage } from './text-words.ts';
+import { cutText, errorMessage, plural } from './text-words.ts';
 
 /** A tracker call that failed because its tracker has no credential yet. */
 const notConnected = (error: unknown): boolean => error instanceof RpcMethodError && error.code === TRACKER_ERROR.notConnected;
@@ -300,27 +303,84 @@ function cutPurpose(text: string): string {
   return `${kept.trimEnd()}…`;
 }
 
+/** Longest path the first message names in full. */
+const MAX_PATH_NAMED = 120;
+
+/** A path in the first message, quoted unless it is plain: a branch chose it, so none may read as words of the message. */
+function pathNamed(path: string): string {
+  if (path.length <= MAX_PATH_NAMED && /^[\p{L}\p{N}_./@+-]+$/u.test(path)) return path;
+  return JSON.stringify(cutText(dataLine(path), MAX_PATH_NAMED));
+}
+
+const pathsNamed = (paths: string[]) =>
+  `${paths.slice(0, 5).map(pathNamed).join(', ')}${paths.length > 5 ? ` and ${paths.length - 5} more` : ''}`;
+
+/** The most link targets the first message names, each on a line of its own. */
+const MAX_TARGETS_NAMED = 10;
+
+/** The deepest folder all of `paths` are in or are, as an argument to git at the checkout's root. */
+function folderOf(paths: string[]): string {
+  const [first = [], ...rest] = paths.map((path) => path.split('/'));
+  let shared = first.length;
+  for (const parts of rest) while (parts.slice(0, shared).join('/') !== first.slice(0, shared).join('/')) shared--;
+  return first.slice(0, shared).join('/') || '.';
+}
+
 /**
- * What the first message of a reviewer working in `folder` says when its checkout has the project config of commit `from` (the repo's HEAD)
- * in place of the branch's: which files, that they are kept out of git, that what is on disk there is not the branch's
- * and how to read and run the branch's own, and that the checkout can't be moved to another commit.
+ * What the first message of a reviewer working in `folder` says when its checkout has files of commit `from` (the repo's
+ * HEAD) in place of those of the commit it reviews, `head`, the paths `paths`: first those `behindLinks` in the project config lead to, which look like
+ * ordinary code, then those of the config itself. For each: which files, that what is on disk there is not the branch's
+ * and how to compare the two. Then those the branch has the same but has git write otherwise, of which a diff of them shows
+ * nothing, how to read and run the branch's own, and that the checkout can't be moved to another commit.
  */
-function projectConfigNote(from: string, branch: string, paths: string[], folder: string): string {
+export function projectConfigNote(
+  from: string,
+  { branch, head }: { branch: string; head: string },
+  { paths, behindLinks = [], writtenOtherwise = [] }: { paths: string[]; behindLinks?: LinkedPutBack[]; writtenOtherwise?: string[] },
+  folder: string,
+): string {
   const configPaths = projectConfigPaths(folder);
-  const listed = paths.length > 5 ? `${paths.slice(0, 5).join(', ')} and ${paths.length - 5} more` : paths.join(', ');
+  const linked = new Set(behindLinks.flatMap(({ files }) => files));
+  const inConfig = paths.filter((path) => !linked.has(path));
+  const isChanged = (path: string) => !writtenOtherwise.includes(path);
+  const changedTargets = behindLinks.filter(({ files }) => files.some(isChanged)).map(({ target }) => target);
+  // By the commit's id: a branch's name can hold what a shell reads as more than a name.
+  const diffOf = (of: string[]) => `git diff ${from}...${head} -- ${of.map(shellQuote).join(' ')}`;
   // Short lines: a harness may take one very long line of a typed message badly.
   return [
-    `This checkout is ${branch}'s code, but its project config (${configPaths.join(', ')}) is the repo's own, as at ${from}:`,
-    `- You run under the repo's settings, not the branch's, and the files at those paths here are the repo's too, not the branch's.`,
-    `  Reading them, or running the branch's tests of them (a hook's, say), shows the repo's code.`,
-    `- Put back: ${listed}. Those files are kept out of git here: don't commit them.`,
-    `- To review what the branch changes there, run: git diff ${from}...${branch} -- ${configPaths.map(shellQuote).join(' ')}`,
+    ...(behindLinks.length === 0
+      ? []
+      : [
+          `Some files here are not the version of ${pathNamed(branch)}. Links in the project config lead to them, so they count as project`,
+          `config, and this checkout has the repo's own version of them, as at ${from}:`,
+          ...behindLinks.slice(0, MAX_TARGETS_NAMED).map(({ link, target, files }) => `- ${pathNamed(target)} (${pathNamed(link)} is a link to it), ${plural(files.length, 'file')} put back: ${pathsNamed(files)}.`),
+          ...(behindLinks.length > MAX_TARGETS_NAMED ? [`- And ${behindLinks.length - MAX_TARGETS_NAMED} more that links lead to: ${plural(linked.size, 'file')} put back in all.`] : []),
+          `- Opening, searching or running those files here shows the repo's version, and so do tests you run here.`,
+          ...(changedTargets.length === 0 ? [] : [`- To review what the branch changes there, run: ${diffOf(changedTargets.length > MAX_TARGETS_NAMED ? [folderOf(changedTargets)] : changedTargets)}`]),
+          `- Say in your review that you read these files with git, as they are not the branch's on disk.`,
+        ]),
+    ...(inConfig.length === 0
+      ? []
+      : [
+          `This checkout is the code of ${pathNamed(branch)}, but its project config (${configPaths.join(', ')}) is the repo's own, as at ${from}:`,
+          `- You run under the repo's settings, not the branch's, and the files at those paths here are the repo's too, not the branch's.`,
+          `  Reading them, or running the branch's tests of them (a hook's, say), shows the repo's code.`,
+          `- Put back: ${pathsNamed(inConfig)}.`,
+          ...(inConfig.some(isChanged) ? [`- To review what the branch changes there, run: ${diffOf(configPaths)}`] : []),
+        ]),
+    ...(writtenOtherwise.length === 0
+      ? []
+      : [
+          `- The branch has the same text in ${pathsNamed(writtenOtherwise)}, but its .gitattributes has git write it otherwise on disk.`,
+          `  To see how, run: ${diffOf(['*.gitattributes'])}`,
+        ]),
     // Its shell starts in the zone's folder, where git would take these paths, and the archive, to be from there.
-    ...(folder === '' ? [] : [`  Run that, and the commands below, at the checkout's root, ${folder.replace(/[^/]+/g, '..')} from here: every path given is from there.`]),
-    `- To read the branch's version of one: git show HEAD:<path>. To run the branch's own, copy its commit out of this checkout`,
-    `  with git archive HEAD | tar -x -C <empty folder>, and run it there (never claude or codex).`,
+    ...(folder === '' ? [] : [`- Run the git commands here at the checkout's root, ${folder.replace(/[^/]+/g, '..')} from here: every path given is from there.`]),
+    `- The files put back are kept out of git here: don't commit them.`,
+    `- To read the branch's version of one: git show HEAD:<path>. To run or test the branch's own, copy its commit out of this`,
+    `  checkout with git archive HEAD | tar -x -C <empty folder>, and run it there (never claude or codex).`,
     `- This checkout stays at its commit: don't move it with git checkout, switch or reset, even where git allows it.`,
-    `  A move can put that commit's config here without a word from git. Asked to check out another commit (origin/${branch}, say),`,
+    `  A move can put that commit's config here without a word from git. Asked to check out another commit (a newer one of the branch, say),`,
     `  read it with git diff, git log and git show instead, or ask for a new reviewer at it.`,
   ].join('\n');
 }
@@ -384,7 +444,7 @@ export function createAgentSpawns(
       issueId,
       issueTitle,
       issueUrl,
-      issueWords: agent.issueWords === true ? 1 : 0,
+      issueWords: agent.issueWords ?? 0,
       x: agent.position?.x ?? null,
       y: agent.position?.y ?? null,
       z: agent.position?.z ?? null,
@@ -444,6 +504,15 @@ export function createAgentSpawns(
     if (options.harnessPaths.path(harness) === undefined && (await options.harnessPaths.refresh(harness)) === undefined) {
       throw invalidParams(options.harnessPaths.notFound(harness));
     }
+  };
+
+  /**
+   * Refuses a start whose project config links to where other agents work (`configLinkRefusal`): the user's only when
+   * something is there now, and any other whether or not. Called as its harness is about to launch.
+   */
+  const checkConfigLinks = (worktree: string, cwd: string, usersStart: boolean) => {
+    const refused = configLinkRefusal({ worktreesDir: options.worktreesDir, worktree, cwd }, !usersStart);
+    if (refused !== undefined) throw invalidParams(`can't start an agent in ${worktree}: ${refused}`, refused);
   };
 
   /** Codex runs its hooks through a launcher: written now, or the start is refused. */
@@ -942,7 +1011,11 @@ export function createAgentSpawns(
     progress: StartProgress,
   ): Promise<Agent> => {
     const { id, shownName, params, boardId, spawnedBy, place, plain, used, zone, harness, model, effort, launchSettings, choice, reviewer, mainCheckout, fromZone, huddle, allowProjectCodexConfig } = start;
-    const { zoneId, prompt = '', name, issueId, cols, rows } = params;
+    const { zoneId, name, issueId, cols, rows } = params;
+    // The daemon's own mark is kept whatever follows it: a start must never read as the user's for what it quotes.
+    const given = (params.prompt ?? '').trim();
+    const own = ownLeadingMark(params, given);
+    const prompt = own + breakDeviceMark(given.slice(own.length));
     const role = choice?.role ?? null;
     // What was made for it so far, undone if it fails to start: its harness, its worktree and branch, then any scratch repo.
     const undo: (() => Promise<void>)[] = [];
@@ -1035,7 +1108,7 @@ export function createAgentSpawns(
           const made = await addDetachedWorktree(repoRoot, worktree, base ?? reviewed, configFrom === undefined ? undefined : { from: configFrom, folder, privateDir: options.configCheckoutsDir }).catch(wrapInvalid);
           brought = broughtReviews(worktree);
           configRecord = made.configRecord ?? BRANCH_CONFIG;
-          if (made.configPutBack.length > 0) configNote = projectConfigNote(configFrom!, reviewed, made.configPutBack, folder);
+          if (made.configPutBack.length > 0) configNote = projectConfigNote(configFrom!, { branch: reviewed, head: made.commit }, { paths: made.configPutBack, behindLinks: made.behindLinks, writtenOtherwise: made.writtenOtherwise }, folder);
           return { branch: '', worktree, baseCommit: made.commit, reviews: { branch: reviewed, head: made.commit }, owns: true };
         }
         const branch =
@@ -1074,8 +1147,10 @@ export function createAgentSpawns(
       }
       progress.step('launch', 'now');
       // The tile shows the issue already: describe the work by the typed task, else the issue's own description.
+      // A queue's job the user didn't write is described by its text: its prompt starts with the board's line.
+      const jobText = jobTextIn(params);
       const description =
-        prompt.trim() || (fromIssue && issueWords(fromIssue.issue)) || task || (reviews === null ? '' : `Reviews ${reviews.branch}`);
+        (jobText && breakDeviceMark(jobText.trim())) || prompt.trim() || (fromIssue && issueWords(fromIssue.issue)) || task || (reviews === null ? '' : `Reviews ${reviews.branch}`);
       // A role's template comes first, filled in for this agent; then the issue, then what was typed.
       const templateZone = zoneId ?? repoZoneFor(null, repoRoot)?.id ?? null;
       const templateBody = choice === null || params.noTemplate === true ? '' : (params.template ?? options.roleTemplates.body(templateZone, repoRoot, choice));
@@ -1096,7 +1171,7 @@ export function createAgentSpawns(
               ? `the crew prefab's ${choice!.name} template`
               : options.roleTemplates.describe(templateZone, repoRoot, choice!);
       }
-      const messageOf = (template: string, task: string | undefined) => mark + [template, configNote, task].filter(Boolean).join('\n\n');
+      const messageOf = (template: string, task: string | undefined) => mark + breakDeviceMark([template, configNote, task].filter(Boolean).join('\n\n'));
       const firstMessage = messageOf(template, task);
       const bypassHookTrust = zoneBypassHookTrust(zoneId, repoRoot);
       const roleName = choice?.name ?? null;
@@ -1108,6 +1183,7 @@ export function createAgentSpawns(
       const readOnly = place?.readOnly === true;
       // Where its tile is now, and what it is called.
       const tile = progress.start;
+      checkConfigLinks(worktree, cwd, used?.usersStart === true);
       const bypassed = launch({
         id,
         harness,
@@ -1144,7 +1220,7 @@ export function createAgentSpawns(
         branch,
         worktree,
         issue: fromIssue?.issue ?? null,
-        issueWords: fromIssue !== undefined && prompt.trim() === '',
+        issueWords: jobText !== undefined ? JOB_WORDS : fromIssue !== undefined && prompt.trim() === '' ? 1 : 0,
         position: tile.position === null ? null : { ...tile.position, z: frontZ(db) },
         baseCommit,
         ownsWorktree: owns,
@@ -1158,7 +1234,7 @@ export function createAgentSpawns(
           // A typed command that was the whole message stays so, as in `storedPrompt`: an issue before it would make it text.
           if (sameIssue(started, row) || (firstMessage === prompt.trim() && startsAsCommand(firstMessage))) return firstMessage;
           const now = values === undefined ? '' : filledWith({ ...values, issue: valuesFor(rowIssue(row)).issue });
-          if (row.issue_words !== 0) return messageOf(now, storedPrompt(row));
+          if (row.issue_words !== 0 && row.issue_words !== JOB_WORDS) return messageOf(now, storedPrompt(row));
           // The issue it has now, then what the user typed: whole, as the row's description of it is cut. `typed` is
           // left out: it names the issue the agent was started on.
           return messageOf(now, issueThenTask(row, prompt.trim().slice(mark.length)));
@@ -1259,9 +1335,11 @@ export function createAgentSpawns(
       const bypassHookTrust = zoneBypassHookTrust(implementer.zone_id, repoRoot, implementer.codex_bypass_hook_trust);
       const role = { role: 'reviewer', role_name: null } as const;
       // The folder of its worktree the implementer works in, a folder zone's.
-      const cwd = join(worktree, relative(implementer.worktree, implementer.cwd));
+      const cwd = join(worktree, foldersOf(implementer.worktree, implementer.cwd)[0] ?? '');
       try {
         mkdirSync(cwd, { recursive: true });
+        // Only the user asks for one (`review.start`): a round the board starts by itself is a crew's or a flow's spawn.
+        checkConfigLinks(worktree, cwd, true);
         launch({
           id,
           harness: implementer.harness,
@@ -1271,7 +1349,7 @@ export function createAgentSpawns(
           zoneId: implementer.zone_id,
           cwd,
           worktree,
-          task: prompt,
+          task: breakDeviceMark(prompt),
           allowProjectCodexConfig: false,
           size: { cols, rows },
           role: launchRole(role),
@@ -1336,6 +1414,7 @@ export function createAgentSpawns(
       let bypassed: boolean;
       try {
         if (harness === 'claude' && transcriptPath !== null) carryClaudeTranscript(transcriptPath, at.cwd);
+        checkConfigLinks(at.worktree, at.cwd, true);
         bypassed = launch({
           id: sessionId,
           harness,
@@ -1645,8 +1724,8 @@ interface NewAgentRow {
   branch: string;
   worktree: string;
   issue?: LinkedIssue | null;
-  /** Its description is the issue's own text, not what was typed for it. */
-  issueWords?: boolean;
+  /** Whose words its description is, as `AgentRow.issue_words`: 0, what was typed for it, unless given. */
+  issueWords?: number;
   position: { x: number; y: number; z: number | null } | null;
   reviewOf?: string;
   baseCommit: string | null;

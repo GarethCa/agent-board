@@ -1,7 +1,7 @@
 import { launch, listFinishedTurns, screen } from '../agent-helpers.ts';
 import { busySpineZone, cleanUpFromMenu } from '../clean-up-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from '../launch.ts';
-import { RENDER_ARGS, RENDER_ENV, VIEWPORT, pinFonts, pinRandomText } from '../render.ts';
+import { RENDER_ARGS, RENDER_ENV, VIEWPORT, pinFonts, pinNow, pinRandomText } from '../render.ts';
 import { scratch } from '../scratch.ts';
 import { needsBaselines, nodesStill, viewSettled, shootAtRest } from './shared.ts';
 
@@ -18,6 +18,8 @@ test('a Spine zone after a tidy: bands, a band tail and the Done line', async ()
     await listFinishedTurns(window);
     await window.setViewportSize(VIEWPORT);
     await pinFonts(window);
+    // The plan's note is from 16 October 2026, and its stamp says the year in any other. More than a week on, or it says the day.
+    await pinNow(window, new Date('2026-10-26T09:00:00.000Z'));
     await pickFolderNext(app, repo);
     await browseForZone(window);
     await busySpineZone(window);

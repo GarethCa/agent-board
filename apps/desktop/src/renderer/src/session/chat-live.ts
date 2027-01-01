@@ -73,7 +73,7 @@ function turnMs(entries: readonly ChatEntry[]): number | undefined {
 
 /** Whether the notification came in the middle of a turn, as Claude takes those: at a step of it, after a call's result. */
 function cameMidTurn(entries: readonly ChatEntry[], index: number): boolean {
-  const before = entries.slice(0, index).findLast((entry) => entry.kind !== 'notified');
+  const before = entries.slice(0, index).findLast((entry) => entry.kind !== 'notified' && entry.kind !== 'image-sources');
   return before?.kind === 'tool-result' || before?.kind === 'user';
 }
 

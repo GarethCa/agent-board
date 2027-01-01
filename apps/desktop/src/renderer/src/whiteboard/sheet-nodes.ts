@@ -10,6 +10,9 @@ export type SheetOnlyNode = Node<{ item: WhiteboardItem; editing?: boolean }, 'p
 export type SheetNode = ItemNodeType | SheetOnlyNode;
 
 export const nodeIdOf = (itemId: string): string => `${ITEM_NODE_PREFIX}${itemId}`;
+export const edgeIdOf = (itemId: string): string => `${CONNECTOR_EDGE_PREFIX}${itemId}`;
+/** Whether what React Flow draws as `drawnId`, a node or an edge, is one of the items `itemIds`. */
+export const isDrawnOf = (drawnId: string, itemIds: readonly string[]): boolean => itemIds.some((id) => drawnId === nodeIdOf(id) || drawnId === edgeIdOf(id));
 
 /** A section sits under everything in it, whenever it was made. */
 const SECTION_Z = 0;

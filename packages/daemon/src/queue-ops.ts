@@ -17,7 +17,7 @@ import {
   isQueueWork,
   QUEUE_LATER,
 } from './protocol.ts';
-import { jobParts, jobsFrom, rowNamed } from './queue-lines.ts';
+import { goesAlone, jobParts, jobsFrom, rowNamed } from './queue-lines.ts';
 
 
 const whoText = (refs: BoardRefs, who: Who) => {
@@ -49,9 +49,10 @@ function cardLine(refs: BoardRefs, item: BoardItem): string {
 
 /**
  * A job as a row: its place, id, kind and state, then its text, link and result. `short`, its headline alone, marked
- * `[more]` when it has a body, and no result: as `queue read` lists a queue.
+ * `[more]` when it has a body, and no result: as `queue read` lists a queue. `drained`, its queue starts agents for its
+ * jobs: one it leaves for the user to hand on says so.
  */
-function jobLine(refs: BoardRefs, job: QueueJob, place: number | null, short = false): string {
+function jobLine(refs: BoardRefs, job: QueueJob, place: number | null, short = false, drained = false): string {
   const lead = place === null ? '  ✓ ' : isQueueWork(job.kind) ? `  ${place}. ` : '  - ';
   const state = !isQueueWork(job.kind)
     ? 'to read, not to take'
@@ -63,7 +64,9 @@ function jobLine(refs: BoardRefs, job: QueueJob, place: number | null, short = f
           ? 'later (no take starts it until moved up)'
           : job.hiddenUntil !== null && isPutOff(job, new Date().toISOString())
             ? `put off until ${job.hiddenUntil.slice(0, 16).replace('T', ' ')}`
-            : 'queued';
+            : drained && goesAlone(job)
+              ? 'queued (waits for the user: handed on, it runs)'
+              : 'queued';
   const drops = job.drops === 0 ? '' : `  dropped ${job.drops === 1 ? 'once' : `${job.drops} times`}`;
   const link = job.link === null ? '' : `\n     -> ${job.link}`;
   const result = job.result === null || short ? '' : `\n     result: ${indent(job.result, '     ')}`;
@@ -84,8 +87,9 @@ function queueText(refs: BoardRefs, item: BoardItem, jobs: QueueJob[], face: Rea
   const open = jobs.filter((job) => job.state !== 'done');
   const done = jobs.filter((job) => job.state === 'done');
   if (jobs.length === 0) return `${head}\n  No jobs yet.`;
+  const drained = (item.data as unknown as QueueData).drain?.on === true;
   let place = 0;
-  const lines = open.length === 0 ? ['  No open jobs.'] : open.map((job) => jobLine(refs, job, isQueueWork(job.kind) ? ++place : 0, true));
+  const lines = open.length === 0 ? ['  No open jobs.'] : open.map((job) => jobLine(refs, job, isQueueWork(job.kind) ? ++place : 0, true, drained));
   if (open.some((job) => jobParts(job.text).body !== '')) lines.push(`  ${readOneHint(ref, face)} shows one whole.`);
   if (done.length > 0) {
     const hint = face === 'mcp' ? `\`queue_read\` with \`done: true\`` : `\`agent-board queue read ${ref} --done\``;
@@ -186,7 +190,7 @@ export async function readQueue(session: BoardSession, ref: string, of?: QueueRe
   const job = jobNamed(view.jobs, of.job, (view.item.data as unknown as QueueData).title);
   const open = view.jobs.filter((each) => each.state !== 'done' && isQueueWork(each.kind));
   const place = job.state === 'done' ? null : isQueueWork(job.kind) ? open.indexOf(job) + 1 : 0;
-  return { text: `From “${(view.item.data as unknown as QueueData).title}” (${refs.of('item', item.id)}):\n${jobLine(refs, job, place)}`, json: { item: view.item, job } };
+  return { text: `From “${(view.item.data as unknown as QueueData).title}” (${refs.of('item', item.id)}):\n${jobLine(refs, job, place, false, (view.item.data as unknown as QueueData).drain?.on === true)}`, json: { item: view.item, job } };
 }
 
 /** The job `said` names, by its #id or the start of it (at least 4 characters), as the daemon reads one. */

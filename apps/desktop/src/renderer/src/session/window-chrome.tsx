@@ -38,7 +38,8 @@ export const MINIMISE_TIP = 'To the dock; it keeps running';
 export const minimiseEntry = (onMinimise: () => void, tip: string): MenuEntry => ({ label: 'Minimise', icon: <ArrowDownToLine />, hint: tip, onSelect: onMinimise });
 
 /**
- * A pointer-down on the board outside the window minimises it, and carries on to do its normal job there. Not
+ * A pointer-down on the board outside the window minimises it, and carries on to do its normal job there. The
+ * board's own controls have faded (board/window-over.ts), so a press where one was is a press on the board under it. Not
  * outside: the window itself, the dock and its list of sessions, the onboarding "Back to setup" pill (that click closes the sign-in window and
  * needs the click to land), and anything portalled out of the board's DOM (menus, dialogs, popovers and toasts opened
  * from the window), which a click on is never inside the board. The listener is on the capture phase and lets the
@@ -62,10 +63,8 @@ export function useMinimiseOnClickOutside(root: RefObject<HTMLElement | null>, o
       if (keptByDraft(element)) {
         event.stopPropagation();
         event.preventDefault();
-        return swallowPress(['mousedown', 'contextmenu', 'click', 'dblclick']);
+        return swallowPress();
       }
-      // A click on the board's own buttons (the zones, the toolbar) only minimises: the click that follows is dropped.
-      if (target instanceof Element && target.closest('.ui-island') !== null) swallowPress(['click']);
       latest.current?.();
     };
     document.addEventListener('pointerdown', onPointerDown, true);
@@ -73,14 +72,15 @@ export function useMinimiseOnClickOutside(root: RefObject<HTMLElement | null>, o
   }, [root, active]);
 }
 
+const PRESS_EVENTS = ['mousedown', 'contextmenu', 'click', 'dblclick'] as const;
+
 /**
- * Drops the mouse events of this press named in `types`, before they reach what was pressed. It ends just after the
- * press is let go or cancelled, with a click or without one (a drag off the button), so a later keyboard click is never
- * dropped.
+ * Drops the mouse events of this press, before they reach what was pressed. It ends just after the press is let go or
+ * cancelled, with a click or without one (a drag), so a later keyboard click is never dropped.
  */
-function swallowPress(types: readonly ('mousedown' | 'contextmenu' | 'click' | 'dblclick')[]) {
+function swallowPress() {
   const stop = () => {
-    for (const type of types) document.removeEventListener(type, swallow, true);
+    for (const type of PRESS_EVENTS) document.removeEventListener(type, swallow, true);
     document.removeEventListener('pointerdown', stop, true);
     document.removeEventListener('pointerup', end, true);
     document.removeEventListener('pointercancel', end, true);
@@ -91,7 +91,7 @@ function swallowPress(types: readonly ('mousedown' | 'contextmenu' | 'click' | '
   };
   // The click follows the pointer-up in the same task: a timer runs after it.
   const end = () => setTimeout(stop);
-  for (const type of types) document.addEventListener(type, swallow, true);
+  for (const type of PRESS_EVENTS) document.addEventListener(type, swallow, true);
   // Added during this pointer-down, so it only hears the next one.
   document.addEventListener('pointerdown', stop, true);
   document.addEventListener('pointerup', end, true);

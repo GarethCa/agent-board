@@ -8,6 +8,15 @@ export interface FreshLinks {
 }
 
 /**
+ * Tells `terminal` the pointer has left it, as it leaves the page: an element taken away from under the pointer hears no
+ * such event. Else it would come back with the link it had, its hint showing and a click opening it, wherever the
+ * pointer is by then.
+ */
+export function leaveLinks(terminal: Pick<Terminal, 'element'>): void {
+  terminal.element?.querySelector('.xterm-screen')?.dispatchEvent(new Event('mouseleave'));
+}
+
+/**
  * Has `terminal` look for links again where the pointer is, once it has drawn something new. Call it once the terminal
  * is open.
  *

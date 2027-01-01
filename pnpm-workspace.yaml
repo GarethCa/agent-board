@@ -11,11 +11,12 @@ overrides:
   "fast-uri@3": ^3.1.9
   "zod@4": ^4.6.6
   "cross-spawn@7": ^7.1.1
-  # tar's symlink-escape and denial of service fixes are in 8 only. app-builder-lib 26 calls just create()
-  # and extract({ file }), which 8 keeps. node-gyp 12 pipes into extract(), which 8 dropped, so
-  # @electron/rebuild gets node-gyp 13, which uses tar 8 itself. electron-builder 27 asks for tar 8.
+  # tar's symlink-escape and denial of service fixes are in 8 only, and its Windows drive root one
+  # (GHSA-q375-c72j-q2hj) from 8.2.1. app-builder-lib 26 calls just create() and extract({ file }), which 8
+  # keeps. node-gyp 12 pipes into extract(), which 8 dropped, so @electron/rebuild gets node-gyp 13, which
+  # uses tar 8 itself. electron-builder 27 asks for tar 8.
   # node-gyp 13 supports only Node ^24.15 or >=26, so pnpm may warn on others; our build doesn't run it.
-  "app-builder-lib>tar": ^8.1.9
+  "app-builder-lib>tar": ^8.2.1
   "@electron/rebuild>node-gyp": ^13.2.0
   # app-builder-lib 26 asks for semver ~7.7.3; the slow range parsing (GHSA-rfgr-cjwv-66j6) is fixed in 7.8.6.
   "app-builder-lib>semver": ^7.8.6

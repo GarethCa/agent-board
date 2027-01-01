@@ -1,13 +1,15 @@
 import { useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { ReactFlowProvider } from '@xyflow/react';
 import type { Agent, WhiteboardView } from '@agent-board/daemon/protocol';
+import { sectionsOf } from '@agent-board/daemon/whiteboard-scope';
 import { NO_CONNECTOR_ACTIONS } from '../board/connectors/actions';
 import type { ItemActions } from '../board/items/items';
 import { SignatureLine } from './Authors';
 import { DrawingSheet } from './DrawingSheet';
 import { shownItems } from './mermaid-shapes';
+import { showSheet } from './export/shown-sheets';
 import { SectionNames } from './SectionTabs';
-import { authorInks, sectionsOf } from './sections';
+import { authorInks } from './sections';
 import { SheetCanvas } from './SheetCanvas';
 import { fittedItems, hasDrawing, sheetEdges, sheetNodes, withFit, type Fitted } from './sheet-nodes';
 import { FIT_SIGNED, LOOKED_AT } from './sheet-view';
@@ -82,6 +84,8 @@ export function WhiteboardSheet(props: WhiteboardSheetProps) {
   );
 }
 
+const NONE: readonly string[] = [];
+
 /** Only looked at, as it is now. */
 function SheetPreview({ view, agents, onOpenAgent, marks = true, blank = 'Open it to draw on it, or ask an agent in this huddle to.', onBlank }: WhiteboardSheetProps & { view: WhiteboardView }) {
   const [fitted, setFitted] = useState<Fitted>(new Map());
@@ -114,6 +118,7 @@ function SheetPreview({ view, agents, onOpenAgent, marks = true, blank = 'Open i
   const isBlank = !hasDrawing(items);
   useEffect(() => onBlank?.(isBlank), [onBlank, isBlank]);
   const sections = useMemo(() => sectionsOf(view.items), [view.items]);
+  useEffect(() => showSheet(view.whiteboard.id, { items: view.items, selected: NONE, drawnOn: false }), [view]);
   return (
     <SheetCanvas
       title={view.whiteboard.title}

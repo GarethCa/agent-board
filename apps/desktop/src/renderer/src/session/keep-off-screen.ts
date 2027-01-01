@@ -1,5 +1,6 @@
 // Whether a page keeps its sessions' terminals and chat views alive while they are off screen: the keep-sessions
 // setting (Settings › Advanced › Terminals), or the benchmarks' and tests' override.
+import { keptTerminals, type KeptEntry, type KeptTerminals } from './kept-terminals';
 import { subscribe, viewSettings, viewSettingsLoaded } from '../board/view-settings';
 
 /**
@@ -8,7 +9,22 @@ import { subscribe, viewSettings, viewSettingsLoaded } from '../board/view-setti
  */
 // Unit tests import this module under node, where there is no `location`.
 const asked = typeof location === 'undefined' ? 0 : Number(new URLSearchParams(location.search).get('terminalCache'));
-export const CACHE_BYTES = asked > 0 ? asked : null;
+const CACHE_BYTES = asked > 0 ? asked : null;
+
+/** What a page's parked terminals may hold: about ten sessions with a full scrollback, at 100 columns. */
+const KEPT_BYTES = CACHE_BYTES ?? 150_000_000;
+
+/**
+ * The most terminals a page keeps off screen: past it, the longest unseen is let go. With six kept, each took about 25 MB
+ * of the window's memory, so about 200 MB for these.
+ */
+export const MOST_KEPT_TERMINALS = 8;
+
+/** A page's store of kept terminals, with the app's limits. */
+export const pageTerminals = <Entry extends KeptEntry>(): KeptTerminals<Entry> => keptTerminals<Entry>({ budget: KEPT_BYTES, most: MOST_KEPT_TERMINALS });
+
+/** The most chat views a page keeps off screen, by the same rule. */
+export const MOST_KEPT_CHATS = 12;
 
 /** Whether a terminal or a chat view built or brought back now is kept: read at the mount, so a change of the setting re-attaches no pane. */
 export function keepingOffScreen(): boolean {

@@ -25,6 +25,9 @@ export const simulatorDrag = (udid: string, sessionId: string): TabDrag => ({ ki
 /** Whether `drag` is a simulator's tab: it goes on the board or to a side of its own window, and joins no other's tabs. */
 export const isSimulatorDrag = (drag: TabDrag | undefined): boolean => drag?.kind === 'surface' && drag.surface.kind === 'simulator';
 
+/** The whiteboard whose tab `drag` is, from a huddle's row of tabs or a side of its body. */
+export const whiteboardOfDrag = (drag: TabDrag): string | undefined => (drag.kind === 'surface' && drag.surface.kind === 'whiteboard' ? drag.surface.id : undefined);
+
 /**
  * The simulator a tab let go on the board puts there, and the agent whose tab it was. Let go over a tile too, as its
  * place is beside its huddle wherever that was; `overWindow`, over the pop-up or a window, the drag is given up.
@@ -106,10 +109,12 @@ export function boardDrop(drag: TabDrag, onto: WindowOwner | undefined, popped: 
 }
 
 /**
- * Whether a tab let go on the board dimmed behind a pop-up becomes a tile there: a shell's and a simulator's do, and any
- * other goes back to the pop-up.
+ * Whether a tab let go on the board dimmed behind a pop-up becomes a tile there: a shell's and a simulator's do, and a
+ * whiteboard's its frame; any other goes back to the pop-up. `boardHidden`: a huddle's own board or a flow board is
+ * what is behind it, which takes no whiteboard.
  */
-export const becomesTile = (drag: TabDrag): boolean => drag.kind !== 'surface' || isSimulatorDrag(drag);
+export const becomesTile = (drag: TabDrag, boardHidden = false): boolean =>
+  drag.kind !== 'surface' || isSimulatorDrag(drag) || (!boardHidden && whiteboardOfDrag(drag) !== undefined);
 
 /**
  * Whether a tab let go on the board goes back where it was: over the board dimmed behind the pop-up it was dragged from

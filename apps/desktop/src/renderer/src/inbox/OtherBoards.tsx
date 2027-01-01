@@ -2,13 +2,12 @@ import { useState } from 'react';
 import { REQUEST_WORDS, type Agent, type Board } from '@agent-board/daemon/protocol';
 import { BellOff, ChevronDown, ChevronRight } from 'lucide-react';
 import type { BoardNeeds } from '../../../shared/needs-you-boards';
+import { needWords } from '../../../shared/needs-you';
 import { BoardDot } from '../chrome/BoardDot';
 import { Badge, Button, Popover } from '../ui';
 
 /** The inbox's heading: Needs you, with the board's name when there are boards to tell it from. */
 export const inboxTitle = (boardName: string | undefined): string => (boardName === undefined ? 'Needs you' : `Needs you · ${boardName}`);
-
-const needWords = (count: number): string => `${count} need${count === 1 ? 's' : ''} you`;
 
 /** A board's count: in the waiting colour, or grey on a muted board, which reaches you no other way. */
 function BoardCount({ board, count }: { board: Board; count: number }) {

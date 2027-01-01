@@ -111,10 +111,10 @@ test('the empty board offers New agent and Zone, and each does what it says', as
     await expect(popover).toBeHidden();
 
     // New agent arms the toolbar's Agent tool, as its own button does.
-    const agentTool = window.getByRole('toolbar', { name: 'Create' }).getByRole('button', { name: 'New agent' });
-    await expect(agentTool).toHaveAttribute('aria-pressed', 'false');
+    const tools = window.getByRole('toolbar', { name: 'Create' });
+    await expect(tools.getByRole('button', { name: 'New agent', exact: true })).toBeVisible();
     await board.getByRole('button', { name: /New agent/ }).click();
-    await expect(agentTool).toHaveAttribute('aria-pressed', 'true');
+    await expect(tools.getByRole('button', { name: 'Cancel new agent' })).toBeVisible();
   } finally {
     await app.close();
     await removeDataDir(dataDir);

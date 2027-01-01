@@ -1,6 +1,7 @@
 import { describe, expect, it } from 'vitest';
 import type { WhiteboardChange, WhiteboardItem, WhiteboardWho } from '@agent-board/daemon/protocol';
-import { authorInks, inkOf, inSection, nextSectionAt, outlineOf, sectionsOf, signaturesOf, steppedSection, stillShown, tabPaint, whenDrawn } from './sections';
+import { inSection, sectionsOf } from '@agent-board/daemon/whiteboard-scope';
+import { authorInks, inkOf, nextSectionAt, outlineOf, signaturesOf, steppedSection, stillShown, tabPaint, whenDrawn } from './sections';
 
 const USER: WhiteboardWho = { kind: 'user' };
 const agent = (sessionId: string, name: string): WhiteboardWho => ({ kind: 'agent', sessionId, name, harness: 'claude', role: null });

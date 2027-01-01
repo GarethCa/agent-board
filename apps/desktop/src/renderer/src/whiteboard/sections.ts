@@ -1,30 +1,11 @@
 // A whiteboard's sections, as its sheet steps through them, and who drew what is on it. No React here, so it is
 // unit-tested.
 import { STICKY_COLORS, colorSlotOf, type ColorSlot, type ConnectorSide, type WhiteboardChange, type WhiteboardConnectorData, type WhiteboardItem, type WhiteboardWho } from '@agent-board/daemon/protocol';
+import { sectionsOf } from '@agent-board/daemon/whiteboard-scope';
 import { slotPaint, stickyPaint } from '../board-colors';
 import { sidePoint } from '../board/connectors/endpoints';
 import { clockTime, noteStamp } from '../board/items/agent-note';
 import { centreOf, contains, type Point, type Rect } from '../geometry';
-
-/** The sections, in the order they were made, whichever is in front; of those made in one change, the furthest back first. */
-export const sectionsOf = (items: readonly WhiteboardItem[]): WhiteboardItem[] =>
-  items.filter((item) => item.kind === 'section').sort((a, b) => a.madeAt.localeCompare(b.madeAt));
-
-/** What a section is called where it is named. */
-export const sectionTitleOf = ({ data }: WhiteboardItem): string => (typeof data.title === 'string' && data.title.trim() !== '' ? data.title : 'Untitled');
-
-/** The ids of the things a connector's `data` joins. */
-export const endsOf = (data: WhiteboardItem['data'] | undefined): string[] => [data?.from, data?.to].flatMap((end) => (end as { id?: string } | undefined)?.id ?? []);
-
-/** What is in `section`, by their middles, a smaller section in it and what is in that too. A line is in with both its ends. */
-export function inSection(section: WhiteboardItem, items: readonly WhiteboardItem[]): WhiteboardItem[] {
-  const boxes = items.filter((item) => {
-    if (item.kind === 'connector' || item.id === section.id || !contains(section, centreOf(item))) return false;
-    return item.kind !== 'section' || item.width * item.height < section.width * section.height;
-  });
-  const ids = new Set(boxes.map((item) => item.id));
-  return items.filter((item) => (item.kind === 'connector' ? endsOf(item.data).every((id) => ids.has(id)) : ids.has(item.id)));
-}
 
 /** The section `step` along from the one shown: from none, the first or the last; undefined past either end. */
 export function steppedSection(sections: readonly WhiteboardItem[], shown: string | undefined, step: 1 | -1): WhiteboardItem | undefined {

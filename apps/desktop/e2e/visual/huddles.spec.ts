@@ -1,6 +1,10 @@
 import { expect, type Page } from '@playwright/test';
+import { rmSync } from 'node:fs';
+import { launch, TURN_MS } from '../agent-helpers.ts';
+import { addRepoZone, huddlesOpenAs, startAgent } from '../huddle-helpers.ts';
 import { test, removeDataDir, tempDataDir } from '../launch.ts';
-import { ignorePointer, pinFonts, settle } from '../render.ts';
+import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinRandomText, settle } from '../render.ts';
+import { scratch } from '../scratch.ts';
 import { SHOT, needsBaselines, THEMES, launchGallery, gallerySection, shootAtRest } from './shared.ts';
 
 test.use({ viewport: null });
@@ -271,3 +275,46 @@ for (const { theme, suffix } of THEMES) {
     }
   });
 }
+
+// In light only, where text meant for the dark window would show: the Board on the app's own ground, the terminal beside it dark.
+test("a huddle's Board in a side beside its chat's terminal, light", async () => {
+  needsBaselines('huddle-board-beside');
+  const { dir, repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_CLICK_OPENS: '', AGENT_BOARD_APPEARANCE: 'light', SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+  try {
+    await window.setViewportSize(VIEWPORT);
+    await window.emulateMedia({ reducedMotion: 'reduce', colorScheme: 'light' });
+    await pinFonts(window);
+    const zone = await addRepoZone(window, repo);
+    await huddlesOpenAs(window, 'Card');
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Watch settings for a zone', huddleChat: true });
+    await startAgent(window, { zoneId: zone.id, prompt: 'Build the watch settings', huddle: chat.sessionId, role: 'implementer' });
+    await window.locator(`[data-huddle][data-session-id="${chat.sessionId}"]`).dblclick({ timeout: 30_000 });
+    const popUp = window.getByTestId('agent-popup');
+    await popUp.getByTestId('agent-popup-tabs').locator('[data-testid="session-tab"][data-tab="board"]').getByRole('tab').click({ button: 'right' });
+    await window.getByRole('menuitem', { name: /^Split right/ }).click();
+    const panes = popUp.getByTestId('window-panes');
+    await expect(panes).toHaveAttribute('data-panes', '2');
+    const board = panes.getByTestId('session-side-view');
+    await expect(board.locator('.react-flow__node-member')).toHaveCount(2);
+    // Both turns over, or the shot is of whatever each agent was at.
+    for (const tile of ['huddle-board-chat', 'huddle-board-helper']) await expect(board.getByTestId(tile)).toContainText('Idle', { timeout: TURN_MS });
+    await expect(board.getByTestId('huddle-board-chat')).toContainText('All tests pass.');
+    await pinRandomText(window);
+    await shootAtRest(window, panes, 'huddle-board-beside.png', { mask: [panes.locator('.xterm'), board.locator('time'), board.locator('.hybrid-tile-when')] });
+
+    // A helper expanded there keeps its terminal dark, whatever the page round it.
+    await board.getByTestId('huddle-board-helper').hover();
+    await board.getByTestId('huddle-board-helper').getByRole('button', { name: 'Expand' }).click();
+    const terminal = board.getByTestId('session-terminal');
+    await expect(terminal).toBeVisible();
+    const colours = (element: Element) => ['--window-bg', '--window-ink'].map((name) => getComputedStyle(element).getPropertyValue(name));
+    expect(await terminal.evaluate(colours)).toEqual(await window.locator('html').evaluate(colours));
+    await window.screenshot({ path: test.info().outputPath('expanded-beside.png') });
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

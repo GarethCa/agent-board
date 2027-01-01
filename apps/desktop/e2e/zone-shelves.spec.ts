@@ -62,10 +62,10 @@ test('a zone on status shelves: a stack per unit of work on its shelf, the lead 
     await page.keyboard.press('Escape');
     await expect(named(page, 'Pick a cache')).toBeHidden();
 
-    // Shown with ⌘K, ⇧↵, an agent folded into a stack is shown fanned out, not at its hidden tile's place.
+    // Shown with ⌘K, ↵, an agent folded into a stack is shown fanned out, not at its hidden tile's place.
     await page.keyboard.press(windowKey('k'));
     await page.getByTestId('spotlight').getByRole('combobox').fill('Clear build output');
-    await page.keyboard.press('Shift+Enter');
+    await page.keyboard.press('Enter');
     await expect(stack(page, 'Clear build output')).toHaveAttribute('aria-expanded', 'true');
     await expect(named(page, 'Clear build output')).toBeInViewport();
     await page.keyboard.press('Escape');

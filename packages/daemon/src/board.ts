@@ -33,7 +33,7 @@ import type { ShellHost } from './shells.ts';
 import { flagLeadOf } from './huddles.ts';
 
 /** The queues' methods, `queues.ts`'s. */
-type WhiteboardBoardMethod = Extract<keyof DaemonMethods, `board.${string}Whiteboard${string}` | 'board.whiteboardHistory'>;
+type WhiteboardBoardMethod = Extract<keyof DaemonMethods, `board.${string}Whiteboard${string}` | 'board.whiteboardHistory' | 'board.whiteboardSource'>;
 type QueueMethod = `board.${'new' | 'list' | 'read' | 'change'}${'Queue' | 'Queues'}` | 'board.queueHistory' | 'board.drainQueue';
 
 /**

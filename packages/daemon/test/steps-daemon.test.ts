@@ -153,7 +153,7 @@ describe('steps cards an agent puts up through the board MCP', () => {
 
     await connection.call('board.updateSteps', { token, id: card.id, change: { action: 'answer', step: 1, answer: { one: 1 } } });
     await connection.call('board.updateSteps', { token, id: card.id, change: { action: 'send' } });
-    await recorder.waitForText(crew.sessionId, '[agent-board] lead answered your steps “Cache plan”');
+    await recorder.waitForText(crew.sessionId, '[agent-board] “lead” answered your steps “Cache plan”');
     await recorder.waitForText(crew.sessionId, 'SQLite');
     // Its flag pointed the lead at the card: answered, it goes.
     expect((await client.call('agent.list')).find((agent) => agent.sessionId === crew.sessionId)!.flag).toBeNull();
@@ -190,7 +190,7 @@ describe('steps cards an agent puts up through the board MCP', () => {
     await asWaiter.connection.call('board.updateSteps', { token: asWaiter.token, id: card.id, change: { action: 'wait', step: 1 } });
     const asMaker = await asAgent(maker.sessionId);
     await asMaker.connection.call('board.updateSteps', { token: asMaker.token, id: card.id, change: { action: 'close' } });
-    await recorder.waitForText(waiter.sessionId, "[agent-board] Release closed “Weekly”");
+    await recorder.waitForText(waiter.sessionId, "[agent-board] “Release” closed “Weekly”");
     await recorder.waitForText(waiter.sessionId, "step 1 (Rotate the key) won't be ticked there now");
   });
 

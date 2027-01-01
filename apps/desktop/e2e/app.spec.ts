@@ -36,7 +36,7 @@ test('the character gallery shows all ten poses, in a bean body for Claude and a
     const window = await app.firstWindow();
     await connectedDaemonPid(window);
     await window.evaluate(() => {
-      location.hash = '#gallery';
+      location.hash = '#gallery-poses';
       location.reload();
     });
     const gallery = window.getByTestId('character-gallery');

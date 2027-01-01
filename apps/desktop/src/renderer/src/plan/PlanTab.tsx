@@ -93,7 +93,7 @@ export function PlanTab({ agent, visible, onFocus, onPaneKey }: PlanTabProps) {
   }, [plans, sessionId]);
   if (plans === undefined || plan === undefined) {
     return (
-      <div className="review-viewer plan-viewer" data-testid="plan-view">
+      <div className="review-viewer plan-viewer" data-page-theme="match" data-testid="plan-view">
         <div className="plan-doc">
           {problem !== undefined ? <ErrorText>{problem}</ErrorText> : <p className="review-meta">{plans === undefined ? 'Reading its plans…' : `${agent.name} hasn’t presented a plan.`}</p>}
         </div>
@@ -105,7 +105,7 @@ export function PlanTab({ agent, visible, onFocus, onPaneKey }: PlanTabProps) {
   const left = !editable && edited(draft) ? draft : undefined;
   const elsewhere = plans.findLast((each) => each.id !== plan.id && edited(draftOf({ kind: 'plan', sessionId, id: each.id })));
   return (
-    <div className="review-viewer plan-viewer" data-testid="plan-view">
+    <div className="review-viewer plan-viewer" data-page-theme="match" data-testid="plan-view">
       <nav className="review-rounds" aria-label="Versions">
         <div className="review-label review-rounds-head">Versions</div>
         {[...plans].reverse().map((each) => {

@@ -1,6 +1,7 @@
 import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
 import { agents, launch, listFinishedTurns, sessionWindow, setClickOpens, SHELL_ENV, spawnAgent, tile, TURN_MS, windowKey, zones, clickPopOut } from './agent-helpers.ts';
+import { viewport } from './board-helpers.ts';
 import { test, addEmptyZone, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { isSettingsWindow } from './settings-helpers.ts';
@@ -69,12 +70,13 @@ async function twoAgents(app: ElectronApplication, window: Page, repo: string): 
   await expect(tile(window)).toHaveCount(2);
 }
 
-// What ↵ does here. On the board, ⇧↵ on a session row shows its tile, and the pill says so; in a window, a session
-// row can open beside the one shown, and the pill says so short.
-const OPENS = '↵ open · ⇧↵ show';
-const SWITCHES = '↵ switch · ⇧↵ beside';
+// What ↵ and ⇧↵ do on a session's row, as the pill says it: ↵ stays on the side ⌘K was pressed on, the board or a view,
+// and ⇧↵ goes to the other. An expanded tile can't switch to another session, so there ↵ opens it.
+const ON_BOARD = '↵ show · ⇧↵ open';
+const IN_WINDOW = '↵ switch · ⇧↵ show';
+const IN_TILE = '↵ open · ⇧↵ show';
 
-test('⌘K, ⇧↵, flies to a tile clear of the Captain’s pane where it covers the board, not under it', async () => {
+test('⌘K, ↵, flies to a tile clear of the Captain’s pane where it covers the board, not under it', async () => {
   const { repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -95,7 +97,7 @@ test('⌘K, ⇧↵, flies to a tile clear of the Captain’s pane where it cover
     await window.keyboard.press(windowKey('k'));
     await window.keyboard.type('databa');
     await expect(spotlight(window).getByTestId('spotlight-row')).toHaveCount(1);
-    await window.keyboard.press('Shift+Enter');
+    await window.keyboard.press('Enter');
     await expect(window.locator('.react-flow__node.selected').getByTestId('agent-tile')).toContainText('Pick a database');
 
     // It lands wholly on the board, left of the pane.
@@ -112,7 +114,7 @@ test('⌘K, ⇧↵, flies to a tile clear of the Captain’s pane where it cover
   }
 });
 
-test('⌘K on the board finds an agent by part of its name: ⇧↵ flies to its tile, leaving it selected, and ↵ opens it; Esc puts the focus back', async () => {
+test('⌘K on the board finds an agent by part of its name: ↵ flies to its tile, leaving it selected, and ⇧↵ or ⌘↵ opens it; Esc puts the focus back', async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -123,12 +125,12 @@ test('⌘K on the board finds an agent by part of its name: ⇧↵ flies to its 
     await window.getByRole('button', { name: 'Zoom Out' }).click();
     await window.mouse.wheel(0, 600);
 
-    // Before anything is typed it lists the sessions and the zone, and says ↵ opens the session here and ⇧↵ shows its tile.
+    // Before anything is typed it lists the sessions and the zone, and says ↵ shows the session's tile and ⇧↵ opens it.
     const fit = window.getByRole('button', { name: 'Fit View' });
     await fit.focus();
     await window.keyboard.press(windowKey('k'));
     await expect(field(window)).toBeFocused();
-    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText(OPENS);
+    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText(ON_BOARD);
     await expect(spotlight(window).getByTestId('spotlight-row')).toHaveCount(3);
     await window.keyboard.press('Escape');
     await expect(spotlight(window)).toHaveCount(0);
@@ -140,7 +142,7 @@ test('⌘K on the board finds an agent by part of its name: ⇧↵ flies to its 
     await expect(rows).toHaveCount(1);
     await expect(rows).toContainText('Pick a database');
     await watch(window);
-    await window.keyboard.press('Shift+Enter');
+    await window.keyboard.press('Enter');
     await expect(spotlight(window)).toHaveCount(0);
     await expect(window.locator('.react-flow__node.selected').getByTestId('agent-tile')).toContainText('Pick a database');
     await expect.poll(async () => (await watched(window)).pulsed.join()).toContain('Pick a database');
@@ -162,16 +164,20 @@ test('⌘K on the board finds an agent by part of its name: ⇧↵ flies to its 
     await window.keyboard.press(windowKey('k'));
     await window.keyboard.type('tidy');
     await watch(window);
-    await window.keyboard.press('Shift+Enter');
+    await window.keyboard.press('Enter');
     await expect.poll(() => offCentre(window, 'Tidy the docs')).toBeLessThan(4);
     await expect.poll(async () => (await watched(window)).pulsed.join()).toContain('Tidy the docs');
     expect(new Set((await watched(window)).views).size).toBe(1);
 
-    // ⌘↵ opens it, as Enter on the selected tile does: its session window.
-    await window.keyboard.press(windowKey('k'));
-    await window.keyboard.type('tidy');
-    await window.keyboard.press(windowKey('Enter'));
-    await expect(sessionWindow(window).getByRole('heading')).toHaveText('Tidy the docs');
+    // ⇧↵ opens it, as Enter on the selected tile does: its session window. So does ⌘↵.
+    for (const key of ['Shift+Enter', 'ControlOrMeta+Enter']) {
+      await window.keyboard.press(windowKey('k'));
+      await window.keyboard.type('tidy');
+      await window.keyboard.press(key);
+      await expect(sessionWindow(window).getByRole('heading')).toHaveText('Tidy the docs');
+      await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
+      await expect(sessionWindow(window)).toHaveCount(0);
+    }
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -179,7 +185,7 @@ test('⌘K on the board finds an agent by part of its name: ⇧↵ flies to its 
   }
 });
 
-test('⌘K finds agents by what was said in their chats: ⇥ steps through an agent’s messages, and ↵ opens its chat at the one shown', async () => {
+test('⌘K finds agents by what was said in their chats: ⇥ steps through an agent’s messages, and ⇧↵ opens its chat at the one shown', async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -217,9 +223,9 @@ test('⌘K finds agents by what was said in their chats: ⇥ steps through an ag
     // The older of the two: what it said before it ran the tests, not the call that ran them.
     await expect(said).toContainText('test suite first');
 
-    // ↵ opens that agent's window on its chat, at the message shown, flashed.
+    // ⇧↵ opens that agent's window on its chat, at the message shown, flashed.
     const name = (await first.locator('.spotlight-name').textContent())!;
-    await window.keyboard.press('Enter');
+    await window.keyboard.press('Shift+Enter');
     await expect(spotlight(window)).toHaveCount(0);
     await expect(sessionWindow(window).getByRole('heading')).toHaveText(name);
     const chat = sessionWindow(window).getByTestId('chat-view');
@@ -234,7 +240,7 @@ test('⌘K finds agents by what was said in their chats: ⇥ steps through an ag
   }
 });
 
-test('⌘K from a session window’s terminal switches the window to the agent picked, focus in its terminal; Esc goes back to the terminal', async () => {
+test('⌘K from a session window’s terminal switches the window to the agent picked, focus in its terminal; ⇧↵ goes to its tile, the window in the dock; Esc goes back to the terminal', async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -249,7 +255,7 @@ test('⌘K from a session window’s terminal switches the window to the agent p
     // The terminal doesn't keep ⌘K: the switcher opens, and Esc gives the terminal its focus back.
     await window.keyboard.press(windowKey('k'));
     await expect(field(window)).toBeFocused();
-    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText(SWITCHES);
+    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText(IN_WINDOW);
     await window.keyboard.press('Escape');
     await expect(spotlight(window)).toHaveCount(0);
     await expect.poll(() => terminalFocusedIn(window, '[data-testid="session-window"]')).toBe(true);
@@ -260,8 +266,32 @@ test('⌘K from a session window’s terminal switches the window to the agent p
     await window.keyboard.press('Enter');
     await expect(sessionWindow(window).getByRole('heading')).toHaveText('Pick a database');
     await expect(sessionWindow(window)).toHaveCount(1);
-    // The window keeps its terminal.
+    // The window keeps its terminal, and the board behind it goes to the agent's tile, which its closing leaves you at.
     await expect.poll(() => terminalFocusedIn(window, '[data-testid="session-window"]')).toBe(true);
+    await expect(window.locator('.react-flow__node.selected').getByTestId('agent-tile')).toContainText('Pick a database');
+    await expect.poll(() => offCentre(window, 'Pick a database')).toBeLessThan(4);
+    await expect(sessionWindow(window)).toHaveCount(1);
+
+    // ⇧↵ goes to the tile of the agent picked, the window out of its way in the dock, and ↵ there brings it back.
+    await window.keyboard.press(windowKey('k'));
+    await window.keyboard.type('tidy');
+    await window.keyboard.press('Shift+Enter');
+    await expect(spotlight(window)).toHaveCount(0);
+    await expect(sessionWindow(window)).toHaveCount(0);
+    await expect(window.locator('.react-flow__node.selected').getByTestId('agent-tile')).toContainText('Tidy the docs');
+    await expect.poll(() => offCentre(window, 'Tidy the docs')).toBeLessThan(4);
+    await expect(window.getByTestId('dock-item')).toHaveCount(1);
+    await window.getByTestId('dock-item').locator('.session-dock-open').click();
+    await expect(sessionWindow(window).getByRole('heading')).toHaveText('Pick a database');
+
+    // The agent the window is on has a tile to go to as well.
+    await window.keyboard.press(windowKey('k'));
+    await window.keyboard.type('databa');
+    await window.keyboard.press('Shift+Enter');
+    await expect(sessionWindow(window)).toHaveCount(0);
+    await expect(window.locator('.react-flow__node.selected').getByTestId('agent-tile')).toContainText('Pick a database');
+    await window.getByTestId('dock-item').locator('.session-dock-open').click();
+    await expect(sessionWindow(window).getByRole('heading')).toHaveText('Pick a database');
 
     // A zone picked leaves the window for the board, the zone in view.
     await window.keyboard.press(windowKey('k'));
@@ -276,7 +306,7 @@ test('⌘K from a session window’s terminal switches the window to the agent p
   }
 });
 
-test('⌘K from an expanded tile’s terminal flies to the agent picked and selects it; the tile stays expanded through Esc and a zone, and maximised, ↵ switches the window', async () => {
+test('⌘K, ⇧↵, from an expanded tile’s terminal flies to the agent picked and selects it; the tile stays expanded through Esc and a zone, and maximised, ↵ switches the window', async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, env);
@@ -293,7 +323,7 @@ test('⌘K from an expanded tile’s terminal flies to the agent picked and sele
     await expect.poll(() => terminalFocusedIn(window, '.expanded-tile')).toBe(true);
 
     await window.keyboard.press(windowKey('k'));
-    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText(/^↵ show/);
+    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText(IN_TILE);
     // Esc closes the switcher only: the tile stays expanded, its terminal focused.
     await window.keyboard.press('Escape');
     await expect(spotlight(window)).toHaveCount(0);
@@ -302,7 +332,7 @@ test('⌘K from an expanded tile’s terminal flies to the agent picked and sele
 
     await window.keyboard.press(windowKey('k'));
     await window.keyboard.type('databa');
-    await window.keyboard.press('Enter');
+    await window.keyboard.press('Shift+Enter');
     await expect(spotlight(window)).toHaveCount(0);
     await expect(window.locator('.react-flow__node.selected').getByTestId('agent-tile')).toContainText('Pick a database');
     await expect(window.locator('.react-flow__node.selected')).toBeFocused();
@@ -324,7 +354,7 @@ test('⌘K from an expanded tile’s terminal flies to the agent picked and sele
     await expanded.getByRole('button', { name: 'Maximise' }).click();
     await expect(sessionWindow(window).getByRole('heading')).toHaveText('Tidy the docs');
     await window.keyboard.press(windowKey('k'));
-    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText(SWITCHES);
+    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText(IN_WINDOW);
     await window.keyboard.type('databa');
     await window.keyboard.press('Enter');
     await expect(sessionWindow(window).getByRole('heading')).toHaveText('Pick a database');
@@ -336,6 +366,19 @@ test('⌘K from an expanded tile’s terminal flies to the agent picked and sele
     await window.keyboard.press('Enter');
     await expect(sessionWindow(window)).toHaveCount(0);
     await expect(expanded).toHaveAttribute('data-session-id', tidy!);
+
+    // ↵ from the tile opens the agent picked, expanded here, and the board goes to it: zoomed out, it comes back to 100%.
+    await window.getByRole('button', { name: 'Zoom out' }).click();
+    await expect.poll(async () => (await viewport(window)).zoom).toBeLessThan(1);
+    await expanded.getByTestId('session-terminal').click();
+    await expect.poll(() => terminalFocusedIn(window, '.expanded-tile')).toBe(true);
+    await window.keyboard.press(windowKey('k'));
+    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText(IN_TILE);
+    await window.keyboard.type('databa');
+    await window.keyboard.press('Enter');
+    const database = listed.find((agent) => agent.name === 'Pick a database')!.sessionId;
+    await expect(window.locator(`.react-flow__node.selected [data-testid="expanded-tile"][data-session-id="${database}"]`)).toBeInViewport();
+    await expect.poll(async () => (await viewport(window)).zoom).toBeGreaterThanOrEqual(1);
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -448,6 +491,16 @@ test('before anything is typed, Needs you sits beside Recent, and ← → cross 
     // Down from the foot of a column goes on to the zones below them.
     await window.keyboard.press('ArrowDown');
     await expect(picked).toHaveAttribute('data-kind', 'zone');
+    await window.keyboard.press('Escape');
+
+    // From a session window the foot has the most keys to name: they keep to one line.
+    await tile(window).filter({ hasText: 'Pick a database' }).dblclick();
+    await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
+    await window.keyboard.press(windowKey('k'));
+    await expect(columns).toBeVisible();
+    const foot = spotlight(window).locator('.spotlight-foot');
+    await expect(foot).toContainText('beside');
+    expect(await foot.locator(':scope > span').evaluateAll((keys) => new Set(keys.map((key) => Math.round(key.getBoundingClientRect().top))).size)).toBe(1);
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -515,7 +568,7 @@ test('⌘K pressed in a web tab’s page opens the switcher, which takes the key
   }
 });
 
-test('a popped-out window has the switcher too: ↵ shows the session picked in it, and a zone on the board; from an expanded tile, a popped-out session comes forward and the tile stays, and popped out of it, ↵ switches that window', async () => {
+test('a popped-out window has the switcher too: ↵ shows the session picked in it, ⇧↵ its tile on the board, and a zone shows there too; from an expanded tile, a popped-out session comes forward and the tile stays, and popped out of it, ↵ switches that window', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, SHELL_ENV);
   await listFinishedTurns(window);
@@ -536,7 +589,7 @@ test('a popped-out window has the switcher too: ↵ shows the session picked in 
     // Opened from its terminal, Esc gives the terminal its focus back.
     await popped.keyboard.press(windowKey('k'));
     await expect(field(popped)).toBeFocused();
-    await expect(spotlight(popped).getByTestId('spotlight-where')).toHaveText(SWITCHES);
+    await expect(spotlight(popped).getByTestId('spotlight-where')).toHaveText(IN_WINDOW);
     await popped.keyboard.press('Escape');
     await expect(spotlight(popped)).toHaveCount(0);
     await expect.poll(() => terminalFocusedIn(popped, '[data-testid="session-window"]')).toBe(true);
@@ -550,6 +603,17 @@ test('a popped-out window has the switcher too: ↵ shows the session picked in 
     await expect(window.getByTestId('dock-item')).toHaveCount(1);
     await expect(window.getByTestId('dock-item')).toHaveAttribute('data-shell-id', bravo);
     await expect(window.getByTestId('dock-item')).toHaveAttribute('data-placement', 'popped');
+    // The board goes to its tile behind this window.
+    await expect(window.locator('.react-flow__node.selected').getByTestId('shell-tile')).toContainText('bravo');
+
+    // ⇧↵ shows the tile on the board, this window staying as it is.
+    await popped.keyboard.press(windowKey('k'));
+    await popped.keyboard.type('alph');
+    await popped.keyboard.press('Shift+Enter');
+    await expect(spotlight(popped)).toHaveCount(0);
+    await expect(window.locator('.react-flow__node.selected').getByTestId('shell-tile')).toContainText('alpha');
+    await expect(poppedWindow.getByRole('heading')).toHaveText('bravo');
+    await expect(sessionWindow(window)).toHaveCount(0);
 
     // A zone picked there is the board's to show: its window brings the whole zone into view.
     const board = (await window.locator('.react-flow').boundingBox())!;
@@ -595,6 +659,35 @@ test('a popped-out window has the switcher too: ↵ shows the session picked in 
     await expect(charlieWindow.getByRole('heading')).toHaveText('alpha');
     await expect(expanded).toHaveCount(1);
     await expect(expanded).toHaveAttribute('data-shell-id', charlie);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test("a pick in a popped-out window opens no closed board window, and the board is at its tile once it is opened", async () => {
+  test.skip(process.platform !== 'darwin', 'only macOS opens the board again with a click on the Dock icon');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, SHELL_ENV);
+  try {
+    await addEmptyZone(window, 'Frontend');
+    const zoneId = (await zones(window))[0]!.id;
+    await shellAt(window, 'alpha', zoneId, { x: 40, y: 60 });
+    await shellAt(window, 'bravo', zoneId, { x: 40, y: 260 });
+    await shellTile(window, 'alpha').dblclick();
+    const [popped] = await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(window))]);
+    const heading = popped.getByTestId('session-window').getByRole('heading');
+    await expect(heading).toHaveText('alpha');
+    await window.close();
+    await popped.keyboard.press(windowKey('k'));
+    await popped.keyboard.type('brav');
+    await popped.keyboard.press('Enter');
+    await expect(heading).toHaveText('bravo');
+    expect(app.windows()).toHaveLength(1);
+
+    const [board] = await Promise.all([app.waitForEvent('window'), app.evaluate(({ app: electronApp }) => void electronApp.emit('activate'))]);
+    await expect(board.locator('.react-flow__node.selected').getByTestId('shell-tile')).toContainText('bravo');
+    await expect(heading).toHaveText('bravo');
   } finally {
     await app.close();
     await removeDataDir(dataDir);

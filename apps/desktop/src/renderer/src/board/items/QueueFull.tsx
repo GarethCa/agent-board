@@ -9,7 +9,7 @@ import { isTyping } from '../../keys/typing';
 import type { NeedsYouEntry } from '../../../../shared/needs-you';
 import { FullScreen, type FullScreenKey } from './FullScreen';
 import { editText, QueueAddBox, queueGlyph, rowChip, saveEdit, type JobActions } from './QueueCard';
-import { handable, isLaterRow, jobLine, isWaiting, nextJob } from './queue-card';
+import { HAND_ON_LINE, handable, isLaterRow, jobLine, isWaiting, nextJob, waitsForHandOn } from './queue-card';
 import { focusLost } from './full-screen';
 import { OneLineEdit } from './OneLineEdit';
 import { itemKind, lookCount, needsLine } from './to-look-at';
@@ -90,7 +90,8 @@ export function QueueFull(props: QueueFullProps) {
     if (filter.group !== null && !groupIds.split(' ').includes(filter.group)) setFilter((was) => ({ ...was, group: null }));
   }, [groupIds, filter.group]);
   const next = nextRow(rows, current?.key);
-  const nextUp = nextJob(jobs);
+  const drained = drain?.on === true;
+  const nextUp = nextJob(jobs, drained);
   // Move to the top puts a waiting row first in its own group, as the list shows it.
   const top = groups.find((group) => group.rows.some((each) => each.key === current?.key))?.rows.find((each) => each.kind === 'job');
   const set = (change: Partial<FullFilter>) => setFilter((was) => ({ ...was, ...change }));
@@ -166,7 +167,7 @@ export function QueueFull(props: QueueFullProps) {
               )}
               <b>{jobLine(each.job)}</b>
             </span>
-            <span className="list-full-item-sub">{rowSub(each.job, now, origins.get(each.job.id)?.name)}</span>
+            <span className="list-full-item-sub">{waitsForHandOn(each.job, drained) ? HAND_ON_LINE : rowSub(each.job, now, origins.get(each.job.id)?.name)}</span>
           </>
         )}
       </button>

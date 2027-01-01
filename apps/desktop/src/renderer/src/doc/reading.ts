@@ -9,7 +9,7 @@ import { DECISION_ID, markForReading, SEVERITIES, type Outline, type OutlineFind
 
 /** A reader's pace, for the time a document takes and the time left in it. */
 const WORDS_PER_MINUTE = 230;
-/** The narrowest reading view that shows its rail unless told: below it the page reads as one column. */
+/** The narrowest reading view with room for its rail: below it the page reads as one column. */
 const RAIL_MIN_WIDTH = 760;
 
 export { DECISION_ID };
@@ -208,8 +208,20 @@ export function spy(marks: readonly Mark[], scrollTop: number, atEnd: boolean, o
   return { current: current.id, section: current.section, passed };
 }
 
-/** Whether the rail shows: as the user set it with ⌘\, else when the view is wide enough. */
-export const railShown = (width: number, override: boolean | undefined): boolean => override ?? width >= RAIL_MIN_WIDTH;
+/** Whether a document's contents show: `kept`, the setting, for a view with room for them; `opened`, for this view while it is too narrow. */
+export interface RailChoice {
+  kept: boolean;
+  opened: boolean;
+}
+
+/** Whether the rail shows in a view this wide: in a wide one unless hidden, in a narrow one only once opened there. */
+export const railShown = (width: number, { kept, opened }: RailChoice): boolean => (width >= RAIL_MIN_WIDTH ? kept : opened);
+
+/** Whether the view has the rail's button: with room for the rail, or to close one opened without it. */
+export const railOffered = (width: number, opened: boolean): boolean => width >= RAIL_MIN_WIDTH || opened;
+
+/** The choice once the rail's button or ⌘\ is pressed: kept for every document in a wide view, and for this view alone in a narrow one. */
+export const railToggled = (width: number, { kept, opened }: RailChoice): RailChoice => (width >= RAIL_MIN_WIDTH ? { kept: !kept, opened } : { kept, opened: !opened });
 
 /** Where a reader left a document: kept in the renderer, by its path. */
 export interface Place {

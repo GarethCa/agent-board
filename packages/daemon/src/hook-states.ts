@@ -122,13 +122,15 @@ interface TypedAt {
   queued: boolean;
 }
 
-/** Keys the user pressed in an agent's terminal, `midTurn` or not, and whether a prompt no hook told of took them. */
+/** Keys the user pressed in an agent's terminal, `midTurn` or not, and whether a prompt took them. */
 interface Keys {
   data: string;
   cols: number | undefined;
   at: number;
   midTurn: boolean;
   byPrompt: boolean;
+  /** Whether they said no to that prompt, ending the turn: undefined until the look at the screen says. */
+  endedTurn: boolean | undefined;
 }
 
 /** Keys pressed one after another, what was at the prompt before them, and how many looks at the screen are still out. */
@@ -139,11 +141,11 @@ interface LastKeys {
 }
 
 /** What is at the agent's own prompt after `keys`. */
-function typedAfter({ draft, queued }: TypedAt, { data, cols, at, midTurn, byPrompt }: Keys): TypedAt {
+function typedAfter({ draft, queued }: TypedAt, { data, cols, at, midTurn, byPrompt, endedTurn }: Keys): TypedAt {
   // Mid-turn the user types a draft too, key by key, before the Enter that queues it.
-  const queues = midTurn && submitsDraft(draft, data, cols);
-  // Escape puts a queued line back at the prompt, from a prompt over it too: that one's Escape interrupts the turn.
-  if ((queued || queues) && pressesEscape(data)) return { draft: { length: undefined, at }, queued: false };
+  const queues = midTurn && !byPrompt && submitsDraft(draft, data, cols);
+  // Escape puts a queued line back at the prompt, and so does any no to a prompt over it that ends the turn.
+  if ((queued || queues) && (endedTurn ?? pressesEscape(data))) return { draft: { length: undefined, at }, queued: false };
   if (byPrompt) return { draft, queued };
   const next = draftAfter(draft, data, cols);
   return { draft: next && { ...next, at }, queued: queued || queues };
@@ -412,18 +414,20 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
 
     /**
      * The screen is being read as the user's latest keys (`typed`) go in. Call what it gives back once it is, with
-     * whether a prompt no hook told of took them: they are then left out of what is at the agent's own prompt.
+     * whether a prompt no hook told of took them: they are then left out of what is at the agent's own prompt. With
+     * `endedTurn`, they said no to it, and a line queued in the turn is back at the agent's prompt.
      */
-    lookedAtKeys(sessionId: string): (byPrompt: boolean) => void {
+    lookedAtKeys(sessionId: string): (byPrompt: boolean, endedTurn?: boolean) => void {
       const last = lastKeys.get(sessionId);
       const keys = last?.keys.at(-1);
       if (last === undefined || keys === undefined) return () => {};
       last.looks += 1;
-      return (byPrompt) => {
+      return (byPrompt, endedTurn = false) => {
         last.looks -= 1;
         // What was at the prompt has gone since, with a prompt taken up or the session.
         if (!byPrompt || lastKeys.get(sessionId) !== last) return;
         keys.byPrompt = true;
+        keys.endedTurn = endedTurn;
         setTypedAt(sessionId, last.keys.reduce(typedAfter, last.before));
       };
     },
@@ -663,9 +667,11 @@ export function createHookStates<Row extends HookStateRow>(options: HookStateOpt
      * `cols`, its terminal's width, says how long a line fits on one row of its prompt, all of which Ctrl-U clears.
      */
     typed(sessionId: string, data: string, row?: Row, cols?: number) {
-      if (row !== undefined && overPrompt(row)) return void lastKeys.delete(sessionId);
+      const byPrompt = row !== undefined && overPrompt(row);
+      // A no to Codex's prompt can put a queued line back, as the look at its screen says (`lookedAtKeys`).
+      if (byPrompt && row.harness !== 'codex') return void lastKeys.delete(sessionId);
       const before: TypedAt = { draft: drafts.get(sessionId), queued: queuedByUser.has(sessionId) };
-      const keys: Keys = { data, cols, at: clock.now(), midTurn: row !== undefined && promptUnderDraft(row) === 'working', byPrompt: false };
+      const keys: Keys = { data, cols, at: clock.now(), midTurn: row !== undefined && promptUnderDraft(row) === 'working', byPrompt, endedTurn: undefined };
       const last = lastKeys.get(sessionId);
       if (last !== undefined && last.looks > 0) last.keys.push(keys);
       else lastKeys.set(sessionId, { before, keys: [keys], looks: 0 });

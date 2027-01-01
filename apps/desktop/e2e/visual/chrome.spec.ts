@@ -1034,7 +1034,8 @@ test('the compact window setting: Off by default, then a custom window with its 
     await settle(settings);
     // The hints above wrap to fractional line heights, so where a field lands in the page (and so how its text is snapped to pixels) depends
     // on layout and scroll that differ from run to run: the label drifts a row, the box is one pixel taller. Lift the field out of the flow
-    // to a whole pixel, as wide as it was and on the colour it sat on, and shoot it there.
+    // to a whole pixel, as wide as it was, a whole number of pixels tall (or the page under it shows in the last row) and on the colour it
+    // sat on, and shoot it there.
     const wholePixelShot = async (field: Locator, name: string) => {
       await field.scrollIntoViewIfNeeded();
       const lift = await field.evaluate((element) => {
@@ -1044,7 +1045,7 @@ test('the compact window setting: Off by default, then a custom window with its 
           behind = getComputedStyle(node).backgroundColor === 'rgba(0, 0, 0, 0)' ? 'transparent' : getComputedStyle(node).backgroundColor;
         }
         const before = element.getAttribute('style');
-        element.setAttribute('style', `${before ?? ''};position:fixed;top:40px;left:40px;width:${box.width}px;margin:0;z-index:9999;background:${behind}`);
+        element.setAttribute('style', `${before ?? ''};position:fixed;top:40px;left:40px;width:${box.width}px;height:${Math.ceil(box.height)}px;margin:0;z-index:9999;background:${behind}`);
         return before;
       });
       await expect.soft(field).toHaveScreenshot(name, SHOT);

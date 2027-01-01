@@ -50,12 +50,15 @@ async function edit(window: Page, agent: Agent): Promise<void> {
   await source(window).fill(MINE);
 }
 
-/** Opens the agent's document from ⌘K, wherever the window is. */
-async function jumpTo(window: Page, agent: Agent): Promise<void> {
+/** Opens the agent from ⌘K: in a session window with ↵, which switches it; on the board with ⇧↵, as ↵ there shows its tile. */
+async function jumpTo(window: Page, agent: Agent, key: 'Enter' | 'Shift+Enter' = 'Enter'): Promise<void> {
   await window.keyboard.press(windowKey('k'));
   const switcher = window.getByRole('dialog', { name: 'Jump to a session, zone or setting' });
   await switcher.getByRole('combobox').fill(agent.name);
-  await switcher.locator('[data-testid="spotlight-row"]').filter({ hasText: agent.name }).first().click();
+  const row = switcher.getByTestId('spotlight-row').first();
+  await expect(row).toContainText(agent.name);
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+  await window.keyboard.press(key);
 }
 const shows = (window: Page, agent: Agent) => expect(sessionWindow(window)).toHaveAttribute('data-session-id', agent.sessionId);
 
@@ -105,7 +108,7 @@ test('a document’s unsaved draft is back after the dock, ⌘K, ‹ ›, the Wi
         await jumpTo(window, other);
         await shows(window, other);
         await minimiseWindow(window);
-        await jumpTo(window, writer);
+        await jumpTo(window, writer, 'Shift+Enter');
         await back('⌘K');
       }
       await expect.poll(() => pick(other.name)).toBe(true);

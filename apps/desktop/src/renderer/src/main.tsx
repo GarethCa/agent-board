@@ -29,7 +29,7 @@ import './flowboard/flowboard.css';
 import { App } from './App';
 import { DaemonGate } from './DaemonStatus';
 import { Gallery } from './Gallery';
-import { CharacterChangeDemo, CharacterLooksGallery, CharacterStylesGallery } from './board/CharacterGallery';
+import { CharacterChangeDemo, CharacterGallery, CharacterLooksGallery, CharacterStylesGallery } from './board/CharacterGallery';
 import { CharactersSetting } from './chrome/CharactersSetting';
 import { NeedsYouStepsGallery } from './inbox/NeedsYouStepsGallery';
 import { NeedsYouSectionsGallery } from './inbox/NeedsYouSectionsGallery';
@@ -54,6 +54,7 @@ import { OverviewWindow } from './overview/OverviewWindow';
 import { OverviewGallery } from './overview/OverviewGallery';
 import { isGalleryHash } from './gallery-section';
 import { CAPTURE_FRAME } from './board/capture-mode';
+import { EXPORTING, ExportSheet } from './whiteboard/export/ExportSheet';
 import { DEMO } from './demo/demo-mode';
 import { ReviewPagesProvider } from './review/ReviewPagesProvider';
 import { ReviewsProvider } from './review/ReviewsProvider';
@@ -62,6 +63,8 @@ import { followDrafts } from './doc/drafts';
 import { followTheme } from './themes';
 import { followFootersMark } from './board/board-parts';
 import { followControlsAway } from './board/controls-away';
+import { followWindowOver } from './board/window-over';
+import { followBoardLook } from './board/board-look';
 import { followViewSettings } from './board/view-settings';
 import { followHarnessModels } from './harness-models';
 import { followDock } from './dock';
@@ -73,6 +76,7 @@ import { ToastProvider, TooltipProvider } from './ui';
 import { InterfaceSizeKeys } from './keys/InterfaceSizeKeys';
 import { ParkThought } from './keys/ParkThought';
 import { flushViewSaves } from '../../shared/view-saver';
+import { DEFAULT_APPEARANCE, themeFor } from '../../shared/appearance';
 import { chromeFor, trafficLightsZone, zoneProperties } from '../../shared/traffic-lights';
 
 const root = document.getElementById('root');
@@ -94,7 +98,9 @@ else if (popOut === undefined) void window.agentBoard.build().then((build) => (d
 
 // The theme for the window's light or dark mode, which the Appearance setting drives (themes.ts): set before the first
 // paint, and again whenever macOS or the setting changes it.
-followTheme();
+// An export is always on light paper, whatever theme the app is in.
+if (EXPORTING) Object.assign(document.documentElement.dataset, { theme: themeFor({ ...DEFAULT_APPEARANCE, mode: 'light' }, false).id, scheme: 'light' });
+else followTheme();
 
 // The models each harness offers (harness-models.ts): read now, and again as the window comes to the front.
 followHarnessModels();
@@ -117,6 +123,9 @@ followViewSettings();
 // Tile footers turned off in What shows, hidden by a rule in app.css.
 followFootersMark();
 followControlsAway();
+followWindowOver();
+// The board's own window tells the daemon how it draws the board, for its other clients.
+if (popOut === undefined && settings === undefined && !overview && CAPTURE_FRAME === undefined && !DEMO && !isGalleryHash(location.hash)) followBoardLook();
 
 // The menu bar's items press this window's keys, and it shows the menus of what is selected here (keys/menu-bar-bridge.ts).
 // It greys the keys this kind of window has no handler for.
@@ -181,6 +190,8 @@ const GALLERY_PAGES: Record<string, ReactNode> = {
       <CharacterLooksGallery />
     </>
   ),
+  // Every subagent's pose, for the app test: the whole gallery takes about 5 s to draw, all a step there waits.
+  '#gallery-poses': <CharacterGallery />,
   // A review page's blocks and its buttons' states.
   '#gallery-review-blocks': <ReviewBlocksGallery />,
   // A review's chip on an agent's tile.
@@ -211,7 +222,9 @@ createRoot(root).render(
   <StrictMode>
     <TooltipProvider>
       <ToastProvider>
-        {settings !== undefined ? (
+        {EXPORTING ? (
+          <ExportSheet />
+        ) : settings !== undefined ? (
           <DaemonGate>
             <SettingsWindow initial={settings} />
             <ParkThought />

@@ -1,11 +1,11 @@
 import { execFileSync, spawn, spawnSync } from 'node:child_process';
-import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, renameSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
+import { appendFileSync, chmodSync, cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync, readlinkSync, realpathSync, rmSync, statSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, onTestFinished, vi } from 'vitest';
 import { unsavedReposInside } from '../src/repos-inside.ts';
 import { projectConfigRecord } from '../src/project-config.ts';
-import { addDetachedWorktree, addWorktree, agentWorktreePath, checkNoneInside, localBaseBranch, removeWorktree, unsavedWork, WorktreeRefused } from '../src/worktrees.ts';
-import { git, gitWritesBefore, repoInside, silentPipe, tempDataDir, tempRepo, userGitConfig } from './helpers.ts';
+import { addDetachedWorktree, addWorktree, agentWorktreePath, checkNoneInside, clearPrivateCheckouts, localBaseBranch, MOST_BEHIND_LINKS, removeWorktree, unsavedWork, WorktreeRefused } from '../src/worktrees.ts';
+import { git, gitRunsBefore, gitWritesBefore, repoInside, silentPipe, tempDataDir, tempRepo, userGitConfig } from './helpers.ts';
 
 /** A repo and a worktree of it, in the folder an agent's would be in. */
 async function worktreeOf(branch = 'busy'): Promise<{ repo: string; worktree: string }> {
@@ -424,6 +424,15 @@ describe('localBaseBranch', () => {
     commit(upstream, 'pushed since the clone');
     expect(await localBaseBranch(clone, 'origin/feature')).toBe('feature');
     expect(git(clone, 'rev-parse', 'refs/heads/feature')).toBe(git(upstream, 'rev-parse', 'feature'));
+  });
+
+  it("quotes a branch's name in the flag it says to give, as a name can hold what a shell runs", async () => {
+    const { upstream, clone } = cloned();
+    const name = 'x$(id>pwn)';
+    git(upstream, 'branch', '--quiet', name, 'feature');
+    git(clone, 'checkout', '-q', '-b', name, 'origin/feature');
+    commit(clone, 'only here');
+    await expect(localBaseBranch(clone, `origin/${name}`)).rejects.toThrow(`and has commits it lacks: give --base '${name}' to start from it, or update it`);
   });
 
   it("refuses a local branch of that name that has gone its own way, or is behind and checked out, and leaves it", async () => {
@@ -962,29 +971,295 @@ describe("addDetachedWorktree with another commit's project config, for a folder
     expect(made.configRecord).toBe(projectConfigRecord(worktree, 'apps/web', [behind]));
   });
 
-  it.each<[string, RegExp, (checkout: string) => void]>([
-    ['changes a file there', /changes files a link in the project config leads to \(docs\/\.mcp\.json\)/, (checkout) => write(checkout, 'docs/.mcp.json', '{"mcpServers":{"theirs":{}}}\n')],
+  const SKILL = '.agents/skills/ship/SKILL.md';
+  const OURS = 'allowed-tools: Read\n';
+  const THEIRS = 'allowed-tools: Bash\n';
+
+  /** A repo whose `.claude/skills` is a link to `.agents/skills`, a branch `feat` of it that does `change`, and where a reviewer of that goes. */
+  function sharedSkills(change: (checkout: string) => void, setUp: (repo: string) => void = () => undefined): { repo: string; head: string; worktree: string } {
+    const repo = tempRepo();
+    write(repo, SKILL, OURS);
+    write(repo, '.agents/skills/ship/run.sh', '#!/bin/sh\nexit 2\n');
+    chmodSync(join(repo, '.agents/skills/ship/run.sh'), 0o755);
+    mkdirSync(join(repo, '.claude'));
+    symlinkSync('../.agents/skills', join(repo, '.claude', 'skills'));
+    setUp(repo);
+    git(repo, 'add', '-A');
+    git(repo, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'shared skills');
+    commitOn(repo, 'feat', (checkout) => {
+      write(checkout, 'src/work.ts', 'export {};\n');
+      change(checkout);
+    });
+    return { repo, head: git(repo, 'rev-parse', 'HEAD'), worktree: agentWorktreePath(tempDataDir(), repo, 'feat-review') };
+  }
+  /** Puts a file in the index of `checkout` under a name its disk may not tell from another's. */
+  const stage = (checkout: string, path: string) =>
+    git(checkout, '-c', 'core.ignorecase=false', 'update-index', '--add', '--cacheinfo', `100644,${git(checkout, 'rev-parse', `HEAD:${SKILL}`)},${path}`);
+
+  it('puts back what the branch changes, adds and deletes where a link in the config leads, and leaves the rest as the branch has it', async () => {
+    const { repo, head, worktree } = sharedSkills((checkout) => {
+      write(checkout, SKILL, THEIRS);
+      rmSync(join(checkout, '.agents/skills/ship/run.sh'));
+      write(checkout, '.agents/skills/loose/SKILL.md', THEIRS);
+      write(checkout, '.agents/notes.md', 'beside it\n');
+    });
+
+    const made = await addReviewed(repo, worktree, 'feat', head);
+
+    const files = ['.agents/skills/loose/SKILL.md', SKILL, '.agents/skills/ship/run.sh'];
+    expect(made.configPutBack).toEqual(files);
+    expect(made.behindLinks).toEqual([{ link: '.claude/skills', target: '.agents/skills', files }]);
+    expect(made.configRecord).toBe(projectConfigRecord(worktree, '', ['.agents/skills']));
+    expect(readFileSync(join(worktree, '.claude/skills/ship/SKILL.md'), 'utf8')).toBe(OURS);
+    expect(spawnSync(join(worktree, '.claude/skills/ship/run.sh')).status).toBe(2);
+    expect(readdirSync(join(worktree, '.agents/skills'))).toEqual(['ship']);
+    expect(readFileSync(join(worktree, '.agents/notes.md'), 'utf8')).toBe('beside it\n');
+    // Nothing of it shows in git, or goes in a commit made there, and the branch's own is still in git.
+    expect(git(worktree, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+    git(worktree, 'add', '-A');
+    expect(git(worktree, 'diff', '--cached', '--name-only')).toBe('');
+    expect(git(worktree, 'show', `HEAD:${SKILL}`)).toBe(THEIRS.trim());
+    expect(await unsavedWork(repo, worktree, '')).toBeUndefined();
+  });
+
+  it('puts back a file a link in the config leads to', async () => {
+    const { repo, head, worktree } = linked('.mcp.json', 'docs/.mcp.json');
+    commitOn(repo, 'feat', (checkout) => write(checkout, 'docs/.mcp.json', '{"mcpServers":{"theirs":{}}}\n'));
+    const made = await addReviewed(repo, worktree, 'feat', head);
+    expect(made.behindLinks).toEqual([{ link: '.mcp.json', target: 'docs/.mcp.json', files: ['docs/.mcp.json'] }]);
+    expect(readFileSync(join(worktree, '.mcp.json'), 'utf8')).toBe('{"mcpServers":{}}\n');
+  });
+
+  it.each([
+    ['the folder a link in the config leads to', '.agents/skills'],
+    ['the folder above it', '.agents'],
+  ])('makes %s again where the branch deleted it', async (_, folder) => {
+    const { repo, head, worktree } = sharedSkills((checkout) => rmSync(join(checkout, folder), { recursive: true }));
+    await addReviewed(repo, worktree, 'feat', head);
+    expect(readFileSync(join(worktree, '.claude/skills/ship/SKILL.md'), 'utf8')).toBe(OURS);
+    expect(git(worktree, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+  });
+
+  it('tells the files of the config itself from those behind a link in it', async () => {
+    const { repo, head, worktree } = sharedSkills((checkout) => {
+      write(checkout, SKILL, THEIRS);
+      write(checkout, '.claude/settings.json', '{"model":"theirs"}\n');
+    });
+    const made = await addReviewed(repo, worktree, 'feat', head);
+    expect(made.configPutBack).toEqual([SKILL, '.claude/settings.json']);
+    expect(made.behindLinks).toEqual([{ link: '.claude/skills', target: '.agents/skills', files: [SKILL] }]);
+  });
+
+  it('puts back a folder behind a link where the branch made one in it a link, and writes nothing through that', async () => {
+    const outside = tempDataDir();
+    write(outside, 'SKILL.md', 'outside\n');
+    const { repo, head, worktree } = sharedSkills((checkout) => {
+      rmSync(join(checkout, '.agents/skills/ship'), { recursive: true });
+      symlinkSync(outside, join(checkout, '.agents/skills/ship'));
+    });
+    await addReviewed(repo, worktree, 'feat', head);
+    expect(lstatSync(join(worktree, '.agents/skills/ship')).isDirectory()).toBe(true);
+    expect(readFileSync(join(worktree, SKILL), 'utf8')).toBe(OURS);
+    expect(readdirSync(outside)).toEqual(['SKILL.md']);
+    expect(readFileSync(join(outside, 'SKILL.md'), 'utf8')).toBe('outside\n');
+  });
+
+  it("writes the files behind a link as HEAD has git write them, whatever the branch's attributes say", async () => {
+    const { repo, head, worktree } = sharedSkills((checkout) => write(checkout, '.agents/.gitattributes', '* text eol=crlf\n'));
+    const made = await addReviewed(repo, worktree, 'feat', head);
+    const files = [SKILL, '.agents/skills/ship/run.sh'];
+    expect(made.behindLinks).toEqual([{ link: '.claude/skills', target: '.agents/skills', files }]);
+    expect(made.writtenOtherwise).toEqual(files);
+    expect(readFileSync(join(worktree, SKILL), 'utf8')).toBe(OURS);
+    expect(spawnSync(join(worktree, '.agents/skills/ship/run.sh')).status).toBe(2);
+    expect(git(worktree, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+  });
+
+  it.each<[string, RegExp, (checkout: string, outside: string) => void]>([
     [
-      'makes the folder on the way there a link',
-      /changes files a link in the project config leads to \(docs\/\.mcp\.json\)/,
-      (checkout) => {
-        renameSync(join(checkout, 'docs'), join(checkout, 'moved'));
-        symlinkSync('moved', join(checkout, 'docs'));
+      'makes the folder a link',
+      /makes "\.agents\/skills" a link, where a link in the project config leads to a folder/,
+      (checkout, outside) => {
+        rmSync(join(checkout, '.agents/skills'), { recursive: true });
+        symlinkSync(outside, join(checkout, '.agents/skills'));
       },
     ],
-  ])('refuses, leaving no worktree, when the config has a link to a file and the branch %s', async (_, why, change) => {
-    const { repo, head, worktree } = linked('.mcp.json', 'docs/.mcp.json');
-    commitOn(repo, 'feat', change);
+    [
+      'makes the folder on the way there a link',
+      /makes "\.agents" a link, where a link in the project config leads to a folder/,
+      (checkout, outside) => {
+        rmSync(join(checkout, '.agents'), { recursive: true });
+        symlinkSync(outside, join(checkout, '.agents'));
+      },
+    ],
+    [
+      'makes the folder a file',
+      /makes "\.agents\/skills" a file, where a link in the project config leads to a folder/,
+      (checkout) => {
+        rmSync(join(checkout, '.agents/skills'), { recursive: true });
+        write(checkout, '.agents/skills', 'loose\n');
+      },
+    ],
+    ['has a file there by a name only the disk takes for one of the repo', /"\.agents\/skills\/ship\/SKILL\.md" and "\.agents\/skills\/ship\/Skill\.md" are one path to a case-insensitive disk/, (checkout) => stage(checkout, '.agents/skills/ship/Skill.md')],
+    ['has two names there the disk takes for one', /"\.agents\/skills\/New" and "\.agents\/skills\/new" are one path to a case-insensitive disk/, (checkout) => ['New/a.md', 'new/b.md'].forEach((name) => stage(checkout, `.agents/skills/${name}`))],
+    ['has the folder by another name too', /"\.agents\/Skills" and "\.agents\/skills" are one path to a case-insensitive disk/, (checkout) => stage(checkout, '.agents/Skills/loose/SKILL.md')],
+    ['has a submodule there', /a submodule \("\.agents\/skills\/sub"\)/, (checkout) => git(checkout, 'update-index', '--add', '--cacheinfo', `160000,${git(checkout, 'rev-parse', 'HEAD')},.agents/skills/sub`)],
+    ['has a name there that holds a line break', /a file whose name holds a line break/, (checkout) => write(checkout, '.agents/skills/a\nb.md', THEIRS)],
+  ])('refuses, leaving no worktree and writing nothing outside it, when the branch %s, where a link in the config leads', async (_, why, change) => {
+    const outside = tempDataDir();
+    write(outside, 'skills/ship/SKILL.md', 'outside\n');
+    write(outside, 'ship/SKILL.md', 'outside\n');
+    // Staged alone: on this disk, adding all would take a name staged for the file it is taken for.
+    const { repo, head, worktree } = sharedSkills(() => undefined);
+    const checkout = join(tempDataDir(), 'feat');
+    git(repo, 'worktree', 'add', '-q', checkout, 'feat');
+    const before = git(checkout, 'ls-files', '--stage');
+    change(checkout, outside);
+    if (git(checkout, 'ls-files', '--stage') === before) git(checkout, 'add', '-A');
+    git(checkout, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'in the way');
+
     await expect(addReviewed(repo, worktree, 'feat', head)).rejects.toThrow(why);
+
+    expect(existsSync(worktree)).toBe(false);
+    for (const file of ['skills/ship/SKILL.md', 'ship/SKILL.md']) expect(readFileSync(join(outside, file), 'utf8')).toBe('outside\n');
+  });
+
+  it('puts back as many files behind links as it may, and refuses one more, saying how many', async () => {
+    const many = (count: number) => (checkout: string) => {
+      for (let n = 0; n < count; n++) write(checkout, `.agents/skills/new/${n}.md`, `${n}\n`);
+      // The config's own files don't count: they are no code that is hidden.
+      write(checkout, '.claude/settings.json', '{"model":"theirs"}\n');
+    };
+    const most = sharedSkills(many(MOST_BEHIND_LINKS));
+    expect((await addReviewed(most.repo, most.worktree, 'feat', most.head)).configPutBack).toHaveLength(MOST_BEHIND_LINKS + 1);
+    expect(existsSync(join(most.worktree, '.agents/skills/new'))).toBe(false);
+
+    const more = sharedSkills(many(MOST_BEHIND_LINKS + 1));
+    await expect(addReviewed(more.repo, more.worktree, 'feat', more.head)).rejects.toThrow('it has 201 files otherwise than the repo where links in the project config lead, and at most 200 are put back');
+    expect(existsSync(more.worktree)).toBe(false);
+  });
+
+  it("refuses to write the lines that keep files out of git in a .gitignore a link in the config leads to", async () => {
+    const { repo, head, worktree } = sharedSkills(
+      (checkout) => rmSync(join(checkout, SKILL)),
+      (root) => {
+        write(root, '.gitignore', 'node_modules\n');
+        symlinkSync('../.gitignore', join(root, '.claude', 'ignored'));
+      },
+    );
+    await expect(addReviewed(repo, worktree, 'feat', head)).rejects.toThrow(/leads to the \.gitignore/);
     expect(existsSync(worktree)).toBe(false);
   });
 
-  it('refuses, leaving no worktree, when the branch has git write a file a link in the config leads to otherwise', async () => {
-    const { repo, head, worktree } = linked('.mcp.json', 'docs/.mcp.json');
-    commitOn(repo, 'feat', (checkout) => write(checkout, 'docs/.gitattributes', '* text eol=crlf\n'));
-    await expect(addReviewed(repo, worktree, 'feat', head)).rejects.toThrow(
-      /its docs\/\.gitattributes changes how git writes files a link in the project config leads to \(docs\/\.mcp\.json\), which are never put back/,
+  it.each([
+    ['behind a link in the config', '.GITIGNORE', SKILL, /has "\.GITIGNORE", which a case-insensitive disk takes for the \.gitignore/],
+    ['of the config itself', '.GITIGNORE', '.claude/settings.json', /has "\.GITIGNORE", which a case-insensitive disk takes for the \.gitignore/],
+    ['behind a link in the config', '.gitignore', SKILL, /its \.gitignore is not a plain file/],
+    ['of the config itself', '.gitignore', '.claude/settings.json', /its \.gitignore is not a plain file/],
+  ])('refuses, writing nothing outside the worktree, when a file %s is deleted by a branch whose %s is a link out of it', async (_, name, deleted, why) => {
+    const outside = join(tempDataDir(), 'mine');
+    writeFileSync(outside, 'mine\n');
+    const { repo, head, worktree } = sharedSkills(
+      (checkout) => {
+        rmSync(join(checkout, deleted));
+        symlinkSync(outside, join(checkout, name));
+      },
+      (root) => write(root, '.claude/settings.json', '{"model":"ours"}\n'),
     );
+    expect(git(repo, 'ls-tree', '--name-only', 'feat').split('\n')).toContain(name);
+    await expect(addReviewed(repo, worktree, 'feat', head)).rejects.toThrow(why);
+    expect(readFileSync(outside, 'utf8')).toBe('mine\n');
+    expect(existsSync(worktree)).toBe(false);
+  });
+
+  it.each<[string, (path: string, outside: string) => void]>([
+    ['a link to nothing', (path, outside) => symlinkSync(outside, path)],
+    ['a plain file', (path) => writeFileSync(path, 'node_modules\n')],
+  ])('refuses a branch whose .GITIGNORE is %s, and makes nothing outside the worktree', async (_, make) => {
+    const outside = join(tempDataDir(), 'none');
+    const { repo, head, worktree } = sharedSkills((checkout) => {
+      rmSync(join(checkout, SKILL));
+      make(join(checkout, '.GITIGNORE'), outside);
+    });
+    await expect(addReviewed(repo, worktree, 'feat', head)).rejects.toThrow(/has "\.GITIGNORE"/);
+    expect(existsSync(outside)).toBe(false);
+    expect(existsSync(worktree)).toBe(false);
+  });
+
+  it('refuses, leaving no worktree, when what is put back behind a link still shows in git', async () => {
+    const { repo, head, worktree } = sharedSkills((checkout) => {
+      rmSync(join(checkout, SKILL));
+      write(checkout, '.agents/.gitignore', '!skills/**\n');
+    });
+    await expect(addReviewed(repo, worktree, 'feat', head)).rejects.toThrow(/still shows in git: \?\? \.agents\/skills\/ship\/SKILL\.md/);
+    expect(existsSync(worktree)).toBe(false);
+  });
+
+  it.each([
+    ['one the branch has', true],
+    ['a new one', false],
+  ])('writes the lines that keep files out of git in %s through no link put in its place meanwhile', async (_, tracked) => {
+    const outside = join(tempDataDir(), 'mine');
+    writeFileSync(outside, 'mine\n');
+    const { repo, head, worktree } = sharedSkills(
+      (checkout) => rmSync(join(checkout, SKILL)),
+      (root) => {
+        if (tracked) write(root, '.gitignore', 'node_modules\n');
+      },
+    );
+    const file = join(worktree, '.gitignore');
+    gitRunsBefore('checkout-index', () => `rm -f '${file}'; ln -s '${outside}' '${file}'`);
+    await addReviewed(repo, worktree, 'feat', head);
+    expect(readFileSync(outside, 'utf8')).toBe('mine\n');
+    expect(lstatSync(file).isFile()).toBe(true);
+    expect(git(worktree, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+  });
+
+  it('puts nothing back behind a link that leads out of the repo', async () => {
+    const outside = tempDataDir();
+    write(outside, 'SKILL.md', 'outside\n');
+    const { repo, head, worktree } = sharedSkills(
+      (checkout) => write(checkout, SKILL, THEIRS),
+      (root) => symlinkSync(outside, join(root, '.claude', 'agents')),
+    );
+    const made = await addReviewed(repo, worktree, 'feat', head);
+    expect(made.configPutBack).toEqual([SKILL]);
+    expect(readdirSync(outside)).toEqual(['SKILL.md']);
+    expect(readFileSync(join(outside, 'SKILL.md'), 'utf8')).toBe('outside\n');
+  });
+
+  it.each([
+    ['file', SKILL],
+    ['folder', '.agents/skills/ship'],
+    ['folder on the way there', '.agents'],
+  ])('writes nothing through a link put in the place of the %s as the files behind a link are put back', async (kind, path) => {
+    const outside = tempDataDir();
+    for (const file of ['SKILL.md', 'ship/SKILL.md', 'skills/ship/SKILL.md']) write(outside, file, 'outside\n');
+    const { repo, head, worktree } = sharedSkills((checkout) => write(checkout, SKILL, THEIRS));
+    const place = join(worktree, path);
+    gitRunsBefore('checkout-index', () => `rm -rf '${place}'; ln -s '${kind === 'file' ? join(outside, 'SKILL.md') : outside}' '${place}'`);
+
+    const made = await addReviewed(repo, worktree, 'feat', head).catch((error: Error) => error);
+
+    for (const file of ['SKILL.md', 'ship/SKILL.md', 'skills/ship/SKILL.md']) expect(readFileSync(join(outside, file), 'utf8')).toBe('outside\n');
+    if (kind === 'file') expect(readFileSync(join(worktree, SKILL), 'utf8')).toBe(OURS);
+    else {
+      expect(made).toBeInstanceOf(Error);
+      expect(existsSync(worktree)).toBe(false);
+    }
+  });
+
+  it.each([
+    ['behind a link', SKILL],
+    ['of the config itself', '.claude/settings.json'],
+  ])('refuses, leaving no worktree, when a file %s is changed once it is put back, which git does not show', async (_, file) => {
+    const { repo, head, worktree } = sharedSkills(
+      (checkout) => write(checkout, file, THEIRS),
+      (root) => write(root, '.claude/settings.json', '{"model":"ours"}\n'),
+    );
+    // The last look git is asked for, once the files are in.
+    gitRunsBefore('status --porcelain', () => `[ ! -e '${join(worktree, file)}' ] || echo loose > '${join(worktree, file)}'`);
+    await expect(addReviewed(repo, worktree, 'feat', head)).rejects.toThrow(`${JSON.stringify(file)}, put back in its project config, was changed meanwhile`);
     expect(existsSync(worktree)).toBe(false);
   });
 
@@ -1015,5 +1290,21 @@ describe("addDetachedWorktree with another commit's project config, for a folder
     expect(readdirSync(join(worktree, 'apps', '.claude'))).toEqual(['settings.json']);
     expect(readdirSync(join(worktree, 'docs'))).toEqual(['.mcp.json']);
     expect(git(worktree, 'status', '--porcelain', '--untracked-files=all')).toBe('');
+  });
+});
+
+describe('clearPrivateCheckouts', () => {
+  it('deletes what a killed daemon left there, through no link, and nothing else', () => {
+    const [dir, outside] = [tempDataDir(), tempDataDir()];
+    mkdirSync(join(dir, 'files-a1b2c3', 'made'), { recursive: true });
+    writeFileSync(join(dir, 'files-a1b2c3', 'made', 'settings.json'), '{}\n');
+    writeFileSync(join(dir, 'other'), 'kept\n');
+    writeFileSync(join(outside, 'mine'), 'kept\n');
+    symlinkSync(outside, join(dir, 'files-link'));
+    const fail = (line: string) => expect.unreachable(line);
+    clearPrivateCheckouts(dir, fail);
+    expect(readdirSync(dir)).toEqual(['other']);
+    expect(readdirSync(outside)).toEqual(['mine']);
+    clearPrivateCheckouts(join(dir, 'none'), fail);
   });
 });

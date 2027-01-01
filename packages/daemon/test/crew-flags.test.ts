@@ -210,7 +210,7 @@ describe('crew flags', () => {
     const b = board(state);
     b.flag('crew-1', 'PR #12 is ready for review');
     await tellNow(b);
-    expect(b.told).toEqual([expect.stringMatching(/crew crew-1 \(agent:crew-1\) needs you: PR #12 is ready for review/)]);
+    expect(b.told).toEqual([expect.stringMatching(/“crew crew-1” \(agent:crew-1\) needs you: PR #12 is ready for review/)]);
   });
 
   it('gather a burst of flags into one message', async () => {
@@ -298,7 +298,7 @@ describe('crew flags', () => {
       const b = board('idle');
       b.finish('crew-1', 'PR #12 opened, ready for review');
       await tellNow(b);
-      expect(b.told).toEqual([expect.stringMatching(/crew crew-1 \(agent:crew-1\) finished: PR #12 opened, ready for review/)]);
+      expect(b.told).toEqual([expect.stringMatching(/“crew crew-1” \(agent:crew-1\) finished: PR #12 opened, ready for review/)]);
     });
 
     it('is told once, and again only after a new prompt and a new finish', async () => {
@@ -461,7 +461,7 @@ describe('crew flags', () => {
       const b = board('idle');
       b.endTurn('crew-1', `All set.\nSTATUS: ${state} | PR #12 is open`);
       await tellNow(b);
-      expect(b.told).toEqual([expect.stringContaining(`crew crew-1 (agent:crew-1) ${says}`)]);
+      expect(b.told).toEqual([expect.stringContaining(`“crew crew-1” (agent:crew-1) ${says}`)]);
       expect(b.told[0]).toContain("STATUS line");
     });
 
@@ -537,7 +537,7 @@ describe('crew flags', () => {
       b.endTurn('crew-1', 'Still waiting on the build.', { state: 'hibernated' });
       b.clock.advance(1);
       await tellNow(b);
-      expect(b.told).toEqual([expect.stringContaining('crew crew-1 (agent:crew-1) idle 20 min, last said: Still waiting on the build.')]);
+      expect(b.told).toEqual([expect.stringContaining('“crew crew-1” (agent:crew-1) idle 20 min, last said: Still waiting on the build.')]);
 
       b.clock.advance(3 * QUIET_CREW_MS);
       await tellNow(b);
@@ -651,8 +651,8 @@ describe('an orchestrator subscribed to its crew', () => {
     b.flag('crew-1', 'which port?');
     b.finish('crew-2', 'PR #7 is open');
     expect(store.given).toEqual([
-      { to: LEAD, kind: 'crew-stuck', line: 'crew crew-1 (agent:crew-1) needs you: which port?' },
-      { to: LEAD, kind: 'crew-done', line: 'crew crew-2 (agent:crew-2) finished: PR #7 is open' },
+      { to: LEAD, kind: 'crew-stuck', line: '“crew crew-1” (agent:crew-1) needs you: which port?' },
+      { to: LEAD, kind: 'crew-done', line: '“crew crew-2” (agent:crew-2) finished: PR #7 is open' },
     ]);
     b.lead('idle');
     await tellNow(b);

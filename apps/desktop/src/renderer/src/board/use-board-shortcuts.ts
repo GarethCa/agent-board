@@ -1,4 +1,4 @@
-import { useEffect, type Dispatch, type RefObject, type SetStateAction } from 'react';
+import { useEffect, useRef, type Dispatch, type RefObject, type SetStateAction } from 'react';
 import type { BoardItemKind } from '@agent-board/daemon/protocol';
 import type { PointerMode } from '../chrome/toolbar-parts';
 import { inOverlay } from '../keys';
@@ -19,6 +19,10 @@ interface BoardShortcutsOptions {
   /** The tool armed for the next click or drag, which Escape puts down. */
   tool: ArmedTool | undefined;
   setTool: Dispatch<SetStateAction<ArmedTool | undefined>>;
+  /** A tool's key was pressed: arms it, or puts it down if it is the one armed. */
+  toolKey(tool: ArmedTool): void;
+  /** Puts the armed tool down, adding nothing. */
+  cancelTool(): void;
   pickMode(mode: PointerMode): void;
   createItem(kind: BoardItemKind, centre: { x: number; y: number }): string;
   /** Where the pointer is on the screen, while it is over the board. */
@@ -52,6 +56,8 @@ export function useBoardShortcuts({
   loaded,
   tool,
   setTool,
+  toolKey,
+  cancelTool,
   pickMode,
   createItem,
   pointer,
@@ -73,6 +79,11 @@ export function useBoardShortcuts({
   // N adds a note at the pointer (K a steps card, Q a queue; I a simulator, or flies to it), or in the middle of the board when the pointer is off it. T, S, Z, A and ` arm the
   // text, shape, zone, agent and shell tools; Escape puts the armed one down. V selects and moves, B box-selects, H pans.
   // / puts any tool down and opens the shape palette at the pointer. ? opens the cheat sheet. ⇧L arranges the board.
+  // Read at each press, as it is new at each render.
+  const latestToolKey = useRef(toolKey);
+  useEffect(() => {
+    latestToolKey.current = toolKey;
+  });
   useEffect(() => {
     if (!loaded) return;
     const onKeyDown = (event: KeyboardEvent) => {
@@ -89,7 +100,7 @@ export function useBoardShortcuts({
         const kind = shortcut.kind === 'note' ? 'sticky' : shortcut.kind;
         createItem(kind, pointer.current === undefined ? boardCentre() : screenToFlowPosition(pointer.current));
       }
-      else if (shortcut.kind === 'tool') setTool((current) => (current === shortcut.tool ? undefined : shortcut.tool));
+      else if (shortcut.kind === 'tool') latestToolKey.current(shortcut.tool);
       else if (shortcut.kind === 'connections') cycleConnections();
       else if (shortcut.kind === 'cheatSheet') openCheatSheet();
       else if (shortcut.kind === 'arrangeBoard') arrangeBoard();
@@ -108,7 +119,7 @@ export function useBoardShortcuts({
   // nothing) focused, not a menu or dialog (which close on their own Escape) nor the tile ⌘K gave the focus, collapses
   // the expanded tile in front.
   const boardEscape = (event: EscPress) => loaded && boardKey(event as KeyboardEvent)?.kind === 'escape';
-  useEscStep('tool', (event) => boardEscape(event) && tool !== undefined, () => setTool(undefined));
+  useEscStep('tool', (event) => boardEscape(event) && tool !== undefined, cancelTool);
   useEscStep(
     'frontTile',
     (event) => boardEscape(event) && escapeCollapsesFront(document.activeElement, pickedTile()),

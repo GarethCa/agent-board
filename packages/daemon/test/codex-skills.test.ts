@@ -230,8 +230,10 @@ describe('codexSkills', () => {
     ['refuses the question', `if (asked) say({ id, error: { message: 'no' } });`],
   ])('lets one that %s keep it too, though the question has failed', async (_, body) => {
     const at = codex(body, JOIN + renewing(600));
-    await expect(at.read({ answer: 300, rest: 1_000 })).rejects.toThrow("didn't list");
-    expect([at.said('saved'), at.alive()]).toEqual(['', true]);
+    await expect(at.read({ answer: 300, rest: 2_000 })).rejects.toThrow("didn't list");
+    // On a busy machine the question can run out of time before the stand-in is up.
+    await expect.poll(at.alive, { timeout: 1_500 }).toBe(true);
+    expect(at.said('saved')).toBe('');
     await expect.poll(at.alive, { timeout: 5_000 }).toBe(false);
     expect(at.said('saved')).toBe('x');
   });

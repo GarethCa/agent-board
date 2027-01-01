@@ -258,7 +258,7 @@ test("⇧↵ on another agent in ⌘K, in an agent's expanded tile, saves no sid
     await window.keyboard.press(windowKey('k'));
     await window.keyboard.type('Fern');
     await expect(window.getByTestId('spotlight-row').filter({ hasText: 'Fern' }).first()).toHaveAttribute('aria-selected', 'true');
-    await window.keyboard.press('Enter');
+    await window.keyboard.press('Shift+Enter');
     await expect(popUp(window)).toHaveAttribute('data-session-id', fern.sessionId);
     await expect(sides(window, 1)).toHaveCount(1);
     await expect(popUp(window)).not.toHaveAttribute('data-split', 'true');
@@ -307,8 +307,8 @@ test("an agent's chat goes beside its terminal by its word in the header, stays 
     await expect(popUp(window).locator('.session-terminal-view:visible')).toHaveCount(1);
     await expect(popUp(window).locator('.session-chat-view:visible')).toHaveCount(1);
     // The strip over the chat is the chat's, the terminal's the window's dark one.
-    await expect(panes.locator('.window-pane[data-chat-theme="match"]')).toHaveCount(1);
-    await expect(panes.locator('.window-pane[data-chat-theme="match"]').getByTestId('session-tab')).toHaveText(['Chat']);
+    await expect(panes.locator('.window-pane[data-page-theme="match"]')).toHaveCount(1);
+    await expect(panes.locator('.window-pane[data-page-theme="match"]').getByTestId('session-tab')).toHaveText(['Chat']);
     // Both are shown, so there is nothing to switch; the half dropped has the keyboard.
     await expect(view).toHaveCount(0);
     await expect(popUp(window).locator('[data-testid="session-tab-view"][data-focused="true"] .session-chat-view:visible')).toHaveCount(1);

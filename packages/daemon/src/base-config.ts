@@ -3,7 +3,7 @@ import { runGit } from './git.ts';
 import { invalidParams, outOfScope } from './params.ts';
 import { projectConfigPaths } from './project-config.ts';
 import { RpcMethodError } from './rpc.ts';
-import { checkedBranchName, configLinkTargets, configSpellingRefusal, filesWrittenOtherwise, linkTargetChanges, localBaseBranch } from './worktrees.ts';
+import { checkedBranchName, configLinkTargets, configSpellingRefusal, filesWrittenOtherwise, linkTargetChanges, localBaseBranch, putBackRefusal } from './worktrees.ts';
 import { errorMessage } from './text-words.ts';
 
 /** The commit a start's project config is compared with: `rev` as git reads it in `dir`, and what a refusal calls it. */
@@ -29,8 +29,8 @@ export interface ConfigHead {
  * (`configSpellingRefusal`). A worker's is refused, too, when its `.gitattributes` have git write any of the config
  * otherwise (`filesWrittenOtherwise`), the same as it is there. Where the repo's own config has a link out of it, git compares the link and not what it leads
  * to: the files behind it are compared too, and a base is refused while one leads where that can't be told for certain
- * (`configLinkTargets`). That goes for a reviewer too, as those files aren't put back: it is refused a base that changes
- * them, or how git writes them.
+ * (`configLinkTargets`). For a reviewer those files are put back with the config, so it is refused only a base whose
+ * version of them can't be, or has too many to hide, or whose `.gitignore` can't keep what is put back out of git (`putBackRefusal`).
  *
  * With `against`, it is that commit the config is compared with (`rev` as git reads it in `dir`, called `name` in a
  * refusal), not `repoRoot`'s HEAD: in a linked worktree, that is what the agent working there committed. `base` may be `HEAD`, for what is checked out in
@@ -76,43 +76,33 @@ export async function checkBaseConfig(
     if (!putBack && (await treeOf(commit, env)) === (await treeOf(head))) return;
     const behind = await configLinkTargets(repoRoot, head, folder, env);
     if ('refused' in behind) throw badLink(behind.refused);
-    const changed = await linkTargetChanges(repoRoot, head, commit, behind.targets, putBack ? [] : projectConfigPaths(folder), env);
+    if (putBack) {
+      const cannot = await putBackRefusal(repoRoot, head, commit, folder, behind.targets, env);
+      if (cannot === undefined) return;
+      throw outOfScope(`no reviewer can be started from ${name} by another agent: ${cannot}. Only the user can start it, with New agent.`, cannot);
+    }
+    const changed = await linkTargetChanges(repoRoot, head, commit, behind.targets, projectConfigPaths(folder), env);
     if ('refused' in changed) throw unchecked(changed.refused);
     const config = `${name}'s project config${behind.targets.length === 0 ? '' : ', with the files its links lead to,'}`;
     if (changed.files.length > 0) {
       const files = changed.files.join(', ');
-      if (putBack) {
-        throw outOfScope(
-          `no reviewer can be started from ${name} by another agent: it changes files a link in the project config at ${theHead} leads to ` +
-            `(${files}), and would run under that branch's version of them. Only the user can start it, with New agent.`,
-          `not as at ${theHead}: ${files}`,
-        );
-      }
       throw outOfScope(
         `${config} differs from ${theHead} (${files}): an agent ` +
           "started from it would run under that branch's settings. Only the user can start it, with New agent.",
         `not as at ${theHead}: ${files}`,
       );
     }
-    const written = await filesWrittenOtherwise(repoRoot, head, commit, putBack ? behind.targets : [...projectConfigPaths(folder), ...behind.targets], env);
+    const written = await filesWrittenOtherwise(repoRoot, head, commit, [...projectConfigPaths(folder), ...behind.targets], env);
     if ('refused' in written) throw unchecked(written.refused);
     if (written.files.length > 0) {
       const by = written.by.join(', ');
       const few = written.files.slice(0, 3).join(', ');
       const files = written.files.length > 3 ? `${few} and ${written.files.length - 3} more` : few;
-      const reason = `its ${by} ${written.unsure ? 'may change' : 'changes'} how git writes ${files}`;
-      if (putBack) {
-        throw outOfScope(
-          `no reviewer can be started from ${name} by another agent: its ${by} ${written.unsure ? "may change, as git before 2.40 can't tell," : 'changes'} how git writes ` +
-            `files a link in the project config at ${theHead} leads to (${files}), and it would run under them. Only the user can start it, with New agent.`,
-          reason,
-        );
-      }
       const [is, would, cause] = written.unsure ? ['may be', 'might', `${by}, which git before 2.40 can't read there`] : ['is', 'would', by];
       throw outOfScope(
         `${config} ${is} written to disk otherwise than at ${theHead} (${files}), by its ${cause}: an agent ` +
           `started from it ${would} not run under the settings the repo has. Only the user can start it, with New agent.`,
-        reason,
+        `its ${by} ${written.unsure ? 'may change' : 'changes'} how git writes ${files}`,
       );
     }
   };

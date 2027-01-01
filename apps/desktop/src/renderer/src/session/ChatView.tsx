@@ -178,7 +178,7 @@ export function ChatView({ agent, widthPlace, active, onShowTerminal, runs, onOp
       children.disconnect();
     };
   }, [log, place]);
-  // A message ⌘K found, asked for with ⌘↵: shown in the middle and flashed, and the chat stops following its end. Looked
+  // A message ⌘K found, opened there: shown in the middle and flashed, and the chat stops following its end. Looked
   // for again as the transcript is read, until it is found or the ask goes stale.
   const jump = useChatJump(active ? sessionId : undefined);
   useEffect(() => {

@@ -221,6 +221,11 @@ kbd {
   background: color-mix(in srgb, var(--zone-color) var(--zone-drop-mix), transparent);
 }
 
+/* A new agent's or shell's tile would land in it: a whole edge, as the tile's own is. */
+.board[data-placing] .zone[data-drop-target] {
+  border-style: solid;
+}
+
 /*
  * The room a zone's tab may take along its top: its chips fold into ⋯ to fit it. Presses fall through it.
  * It ends further in on the right than it starts on the left, clear of the zone's top-right corner and its resize handle.
@@ -2546,7 +2551,8 @@ kbd {
 }
 
 /* Tile B (Classic): what it is for, one line under its name, then what is true now, two lines at most. At the least
-   size, with the old parts switched back on, the line gives way before the branch row and footer do. */
+   size, with the old parts switched back on, the line gives way before the branch row and footer do: whole, as
+   `useTileRoom` takes it away once it would be cut. */
 .hybrid-tile-about {
   flex: 0 1 auto;
   min-width: 0;
@@ -4826,6 +4832,7 @@ kbd {
   align-items: flex-start;
   gap: var(--space-3);
   min-width: 0;
+  min-height: 0;
 }
 
 .porthole-port {
@@ -4944,12 +4951,15 @@ kbd {
 }
 
 /* A glance tile's line: the whole of it in a fixed box, its text a step smaller as it gets longer (use-shrinking-line.ts
-   sets the size of each step). Past the smallest it is clamped, with its full text in its tooltip. */
+   sets the size of each step). Past the smallest it is clamped, with its full text in its tooltip. A tile near its least
+   height has less room than the box: it shrinks to it, and holds the whole lines that fit. */
 .glance-line {
   display: block;
-  flex: none;
+  flex: 0 1 auto;
   height: var(--glance-line-box);
+  max-height: 100%;
   min-width: 0;
+  min-height: 0;
   overflow: clip;
   overflow-clip-margin: var(--space-0-5);
   color: var(--text-soft);
@@ -6842,8 +6852,8 @@ kbd {
   min-width: 0;
   min-height: 0;
   overflow: auto;
-  background: var(--window-bg);
-  color: var(--window-ink);
+  background: var(--raised);
+  color: var(--text);
 }
 
 .session-window-strip {
@@ -7184,16 +7194,16 @@ kbd {
   background: var(--window-chrome);
 }
 
-/* Over a chat that is light, or matches the app, the strip is the chat's: its page behind the open tab, a tint behind the rest. */
-.window-pane:is([data-chat-theme='light'], [data-chat-theme='match']) > .session-tabs {
+/* Over a chat that is light, or a chat or document that matches the app, the strip is its own: its page behind the open tab, a tint behind the rest. */
+.window-pane:is([data-page-theme='light'], [data-page-theme='match']) > .session-tabs {
   background: var(--window-panel);
 }
 
-.window-pane:is([data-chat-theme='light'], [data-chat-theme='match']) .session-tab:hover {
+.window-pane:is([data-page-theme='light'], [data-page-theme='match']) .session-tab:hover {
   background: var(--hover);
 }
 
-.window-pane:is([data-chat-theme='light'], [data-chat-theme='match']) .session-tab[data-active] {
+.window-pane:is([data-page-theme='light'], [data-page-theme='match']) .session-tab[data-active] {
   background: var(--window-bg);
 }
 
@@ -7392,8 +7402,8 @@ kbd {
 }
 
 /* A light chat, or one matching the app, paints its own page: the window behind it is dark. */
-.session-chat-view[data-chat-theme='light'],
-.session-chat-view[data-chat-theme='match'] {
+.session-chat-view[data-page-theme='light'],
+.session-chat-view[data-page-theme='match'] {
   background: var(--window-bg);
   color: var(--window-ink);
 }
@@ -7479,9 +7489,14 @@ kbd {
   white-space: normal;
 }
 
-.chat-press-from {
+.chat-press-from,
+.chat-user-device {
   font-size: var(--font-size-xs);
   opacity: 0.72;
+}
+
+.chat-user-device {
+  display: block;
 }
 
 /* A message another agent sent: its character, which says who, beside a bubble tinted in the theme's colour for one. */
@@ -10511,6 +10526,14 @@ kbd {
   color: var(--text-soft);
 }
 
+/* Under a command the queue's drain leaves for the user. */
+.queue-row-hand-on {
+  grid-column: 2 / -1;
+  margin-top: calc(-1 * var(--space-1));
+  color: var(--text-soft);
+  font-size: var(--font-size-xs);
+}
+
 /* On the open card a row marked Later keeps its corner, with Move up after it. */
 .queue-row-end {
   display: inline-flex;
@@ -11519,21 +11542,51 @@ kbd {
   pointer-events: none;
 }
 
-/* The Agent and Shell tools' ghost tile: where the new tile lands */
+/* The Agent and Shell tools' tile: where the new one lands, and what putting it down there does */
 .board-tool-ghost {
   position: fixed;
   z-index: var(--layer-tool);
   display: flex;
+  flex-direction: column;
   align-items: center;
   justify-content: center;
+  gap: var(--space-0-5);
   box-sizing: border-box;
-  border: var(--zone-outline-dash) dashed var(--tool-armed-edge);
-  border-radius: var(--radius-lg);
-  background: var(--selection);
-  color: var(--muted);
-  font-size: var(--font-size-sm);
+  border: var(--zone-outline-dash) solid var(--focus);
+  border-radius: var(--radius-xl);
+  background: var(--raised);
+  box-shadow: var(--shadow-island);
+  color: var(--text);
+  font-size: var(--font-size-md);
   font-weight: var(--weight-semibold);
+  white-space: nowrap;
   pointer-events: none;
+}
+
+.board-tool-ghost-label {
+  max-width: 100%;
+  overflow: hidden;
+}
+
+.board-tool-ghost-words {
+  color: var(--accent-ink);
+  font-size: var(--font-size-sm);
+}
+
+/* Zoomed out, the tile is too small for its words: they go under it, or over it at the window's foot. */
+.board-tool-ghost:not([data-words='inside']) .board-tool-ghost-words {
+  position: absolute;
+  top: calc(100% + var(--space-1-5));
+  padding: var(--space-0-5) var(--space-1-5);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--raised);
+  box-shadow: var(--shadow-island);
+}
+
+.board-tool-ghost[data-words='over'] .board-tool-ghost-words {
+  top: auto;
+  bottom: calc(100% + var(--space-1-5));
 }
 
 /* The harness, model, reasoning and role chips, in Ask Claude's footer: onto a second line rather than cut short
@@ -11728,7 +11781,7 @@ kbd {
 }
 
 /* Over the chat, it is on the chat's own page, in the colours the user picked for it. */
-.agent-exit-banner[data-chat-theme] {
+.agent-exit-banner[data-page-theme] {
   background: var(--window-bg);
   color: var(--window-ink);
 }
@@ -14073,6 +14126,16 @@ kbd {
   font-size: var(--font-size-xs);
 }
 
+.review-none {
+  display: flex;
+  flex: 1;
+  flex-direction: column;
+  justify-content: center;
+  min-height: 0;
+  color: var(--text);
+  background: var(--raised);
+}
+
 .review-viewer {
   display: flex;
   flex: 1;
@@ -14168,7 +14231,12 @@ kbd {
 
 .activity-line[data-outcome='refused'] {
   border-color: var(--danger-edge);
-  background: var(--danger-soft);
+  /* Lighter than the app's own red ground, and its muted words stronger, so they read in the dimmest packs. */
+  background: color-mix(in srgb, var(--danger) 5%, var(--raised));
+}
+
+.activity-line[data-outcome='refused'] :is(time, .activity-line-detail) {
+  color: var(--text-soft);
 }
 
 .activity-line-reason {
@@ -14637,13 +14705,15 @@ kbd {
   grid-column: 1 / -1;
 }
 
-/* A PR tab: a pull request drawn by the app from GitHub, in the dark window column beside a terminal. */
+/* A PR tab: a pull request drawn by the app from GitHub, in the app's theme, beside a terminal or a review. */
 .pr-view {
   display: flex;
   flex: 1;
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* Its own ink, not the window's pale one, which it would inherit. */
+  color: var(--text);
   background: var(--raised);
   font-size: var(--font-size-sm-plus);
   line-height: var(--leading-body);
@@ -14710,7 +14780,7 @@ kbd {
 .pr-state {
   padding: var(--space-0-5) var(--space-2);
   border-radius: var(--radius-pill);
-  background: var(--tag);
+  background: var(--hover);
   color: var(--text-soft);
   font-size: var(--font-size-xs);
   font-weight: var(--weight-bold);
@@ -14884,11 +14954,16 @@ kbd {
 }
 
 .pr-diff tr[data-kind='addition'] {
-  background: var(--window-diff-added);
+  background: var(--diff-added-row);
 }
 
 .pr-diff tr[data-kind='deletion'] {
-  background: var(--danger-soft);
+  background: var(--diff-removed-row);
+}
+
+/* On a tint, a line's number is in the text's ink: the muted one is too faint there. */
+.pr-diff tr:is([data-kind='addition'], [data-kind='deletion'], [data-jumped]) .pr-diff-number {
+  color: var(--text-soft);
 }
 
 .pr-diff tr[data-kind='hunk'],
@@ -14911,7 +14986,11 @@ kbd {
 }
 
 .pr-diff tr[data-jumped] {
-  background: color-mix(in srgb, var(--accent) 22%, transparent);
+  /* A line along its top and its bottom, inside the row: an outline would be cut by the file's edge, or cover a finding's mark. */
+  background:
+    linear-gradient(var(--accent-ink), var(--accent-ink)) top / 100% 2px no-repeat,
+    linear-gradient(var(--accent-ink), var(--accent-ink)) bottom / 100% 2px no-repeat,
+    var(--diff-jumped-row);
 }
 
 .pr-diff-finding {
@@ -14971,7 +15050,7 @@ kbd {
 }
 
 /*
- * The merge gate. A Gate tab in the dark window column, like a PR tab:
+ * The merge gate. A Gate tab in the app's theme, like a PR tab:
  * its headline and command, its steps as a table, and the picked step's log under it. A run on an older commit, or with
  * uncommitted changes, is greyed. Run gate or the gate's badge and Merge in the window's header.
  */
@@ -14998,7 +15077,7 @@ kbd {
 }
 
 .gate-headline[data-tone='passed'] {
-  color: var(--window-live);
+  color: var(--window-added);
 }
 
 .gate-headline[data-tone='failed'] {
@@ -15075,11 +15154,15 @@ kbd {
 }
 
 .gate-steps tbody tr:hover {
-  background: var(--surface);
+  background: var(--panel);
 }
 
 .gate-steps tbody tr[aria-selected='true'] {
-  background: var(--window-raised);
+  background: color-mix(in srgb, var(--accent) 5%, var(--raised));
+}
+
+.gate-steps tbody tr[aria-selected='true'] td:first-child {
+  box-shadow: var(--gate-picked-mark);
 }
 
 .gate-steps tbody tr:focus-visible {
@@ -15100,7 +15183,7 @@ kbd {
 }
 
 tr[data-status='passed'] .gate-step-result {
-  color: var(--window-live);
+  color: var(--window-added);
 }
 
 tr[data-status='failed'] .gate-step-result {
@@ -15249,6 +15332,7 @@ tr[data-status='running'] .gate-step-icon {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  color: var(--text);
   background: var(--raised);
 }
 
@@ -15414,7 +15498,7 @@ tr[data-status='running'] .gate-step-icon {
   }
 }
 
-/* A chat message ⌘K found, flashed as ⌘↵ shows it. */
+/* A chat message ⌘K found, flashed as its chat opens at it. */
 @media (prefers-reduced-motion: no-preference) {
   .chat-view [data-chat-jumped] {
     animation: chat-jumped var(--motion-chat-jump) var(--ease-out);
@@ -16022,6 +16106,8 @@ tr[data-status='running'] .gate-step-icon {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
+  /* Its own ink, as `.review-viewer` has: the window round it is dark, whatever this page is. */
+  color: var(--text);
   background: var(--raised);
   font-size: var(--font-size-sm-plus);
   line-height: var(--leading-body);
@@ -16073,7 +16159,7 @@ tr[data-status='running'] .gate-step-icon {
 }
 
 /* The width control is a quiet one beside Read / Edit: an outlined track, its choice a tint, not a raised white key.
-   Both from the text's own colour, so they suit the pane whatever its theme (the reading pane stays dark in light). */
+   Both from the text's own colour, so they suit the pane whatever its theme. */
 .read-width .ui-segmented {
   border: 1px solid color-mix(in srgb, currentcolor 22%, transparent);
   background: transparent;
@@ -17048,10 +17134,10 @@ button.agent-shelves-row:hover {
   padding: 0 var(--space-2);
 }
 .review-block-code-line[data-sign='added'] {
-  background: var(--success-soft);
+  background: var(--diff-added-row);
 }
 .review-block-code-line[data-sign='removed'] {
-  background: var(--state-failed-soft);
+  background: var(--diff-removed-row);
 }
 .review-block-code-number {
   display: inline-block;
@@ -17064,6 +17150,9 @@ button.agent-shelves-row:hover {
   width: 3ch;
   color: var(--muted);
   text-align: center;
+}
+.review-block-code-line:is([data-sign='added'], [data-sign='removed']) :is(.review-block-code-number, .review-block-code-sign) {
+  color: var(--text-soft);
 }
 /* Copying the lines copies the code alone, not the gutter or the words a screen reader hears for a sign. */
 .review-block-code-number,
@@ -18887,7 +18976,8 @@ button.steps-link-open:focus-visible {
   flex-direction: column;
   min-width: 0;
   min-height: 0;
-  background: var(--window-chrome);
+  color: var(--text);
+  background: var(--raised);
 }
 
 /* Beside the chat: a line over it says whether it has the keyboard, there in either case so the phone doesn't move. */
@@ -20954,10 +21044,12 @@ button.tile-folded-row:is(:hover, :focus-visible) {
 
 ::highlight(find) {
   background-color: var(--find-match);
+  text-decoration: underline 2px var(--accent);
 }
 
 ::highlight(find-active) {
   background-color: var(--find-match-active);
+  color: var(--on-accent);
 }
 
 /* A to-do list (TodoCard.tsx): a checklist card under a teal head, or folded to a pill of what is left. Teal is the
@@ -22031,10 +22123,14 @@ button.tile-folded-row:is(:hover, :focus-visible) {
 .todo-tab {
   display: flex;
   box-sizing: border-box;
+  /* The whole pane, not as wide as its list: the dark window would show beside it. */
+  flex: 1;
   flex-direction: column;
+  min-width: 0;
   height: 100%;
   padding: var(--space-5) var(--space-4) var(--space-4);
   overflow-y: auto;
+  color: var(--text);
   background: var(--surface);
 }
 

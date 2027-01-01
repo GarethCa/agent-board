@@ -17,9 +17,9 @@ const rejects = () => Promise.reject(new Error('not here'));
 /**
  * An orchestrator host over agents kept in a map, so a test says exactly which updates arrive and when: what a wait
  * makes of them can't depend on how fast a fake harness runs. `stubs` stand in for the agents' own calls, and `deleteAgent`
- * for the daemon's.
+ * and `securityReviewHeld` for the daemon's.
  */
-function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}, deleteAgent: HostOptions['deleteAgent'] = async () => {}) {
+function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}, deleteAgent: HostOptions['deleteAgent'] = async () => {}, securityReviewHeld: HostOptions['securityReviewHeld'] = async () => undefined) {
   const db = new DatabaseSync(':memory:');
   migrate(db);
   /** Agents that went waiting from idle, their turn ended: at their prompt. */
@@ -112,6 +112,7 @@ function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}
     closeAgent: async () => null,
     unsavedWork: async () => undefined,
     inReview: () => false,
+    securityReviewHeld,
     removeAsks: { ask: rejects },
     broadcast: () => {},
     log: () => {},
@@ -143,6 +144,28 @@ function host(agents = new Map<string, Agent>(), stubs: Partial<HostAgents> = {}
     );
   return { orchestrators, handlers, update, remove, read, agents, heard };
 }
+
+describe('a close that waits on GitHub for a security review', () => {
+  it.each([
+    ['close', false],
+    ['remove', true],
+  ])('%s: looks after that at who goes along, so an agent that joined meanwhile is not taken unasked', async (_, remove) => {
+    const agents = new Map<string, Agent>();
+    const deleted: string[] = [];
+    const { handlers, update } = host(
+      agents,
+      {},
+      async (sessionId) => void deleted.push(sessionId),
+      async () => {
+        update('running', { huddle: 'worker', spawnedBy: null }, 'late');
+        return undefined;
+      },
+    );
+    update('idle', { huddleChat: true });
+    await expect(handlers['orchestrator.close']({ token: 'me-token', sessionId: 'worker', remove }, {})).rejects.toThrow(/helper you did not start \(late\)/);
+    expect(deleted).toEqual([]);
+  });
+});
 
 describe('refused calls in the log', () => {
   it('keeps at most 20 a minute from one tile, so a looping agent can not grow the log without bound', async () => {

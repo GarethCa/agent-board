@@ -422,6 +422,14 @@ export function gitHubRepoOf(url: string): string | undefined {
   return match?.[1]?.toLowerCase();
 }
 
+/** The GitHub repos the folder's remotes are, as `gitHubRepoOf` reads them, each once; none when git can't say. */
+export async function remoteReposOf(dir: string): Promise<string[]> {
+  const remotes = await runGit(dir, ['remote']);
+  if (!remotes.ok) return [];
+  const urls = await Promise.all(remotes.stdout.split('\n').filter(Boolean).map((remote) => runGit(dir, ['remote', 'get-url', remote])));
+  return [...new Set(urls.flatMap((url) => (url.ok ? (gitHubRepoOf(url.stdout) ?? []) : [])))];
+}
+
 /** The GitHub repo the folder's `origin` is, as `gitHubRepoOf` reads it; undefined for a folder with no such remote. */
 export async function originRepoOf(dir: string, timeoutMs?: number): Promise<string | undefined> {
   const origin = await runGit(dir, ['remote', 'get-url', 'origin'], timeoutMs);

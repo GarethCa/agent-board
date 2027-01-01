@@ -1,11 +1,18 @@
-// Main's own check of a drawn picture. The page that drew it ran a source any agent may have written, so what it says is
-// a clean picture is read here with a real parser, and refused if it holds anything a picture may not (shared/picture-parts.ts).
+// Main's own check of a drawn picture: Mermaid's, and a whiteboard's to export (export-files.ts). The page that drew it
+// ran or showed what any agent may have written, so what it says is a clean picture is read here with a real parser, and
+// refused if it holds anything a picture may not (shared/picture-parts.ts).
 import sax, { type QualifiedTag } from 'sax';
 import { isPictureAttribute, isPictureElement, NOT_XML } from '../shared/picture-parts';
 import { isQuietCss } from '../shared/quiet-css';
+import { pictureLinks } from './picture-links';
 
 /** The most of a picture, in characters, as given and as written again. */
 const MAX_LENGTH = 4_000_000;
+/**
+ * How many times its most characters what its sheets paint with may come to, for every shape: a gradient is quick to
+ * paint. How long a shadow or a blur takes isn't told by its characters, and no limit here is for that. What links add to what is written may come to its most characters once.
+ */
+const MAX_SHEET_TIMES = 10;
 /** The most of each in a picture, an element counted again each time a `<use>` draws it. The parser slows with depth, with namespaces and with attributes on one element, and main waits for it. */
 const MAX_DEPTH = 500;
 const MAX_ELEMENTS = 200_000;
@@ -38,21 +45,33 @@ function attributesWritten(part: string): number {
   return bare.slice(0, end).split('=').length - 1;
 }
 
+export interface PictureRules {
+  /** The most of it, in characters, as given: `MAX_LENGTH`. */
+  maxLength?: number;
+  /** The most of it as written again, with what its images became: `maxLength`. */
+  maxWritten?: number;
+  /** The address an image is given in place of its own, or undefined for one it may not have. Without it, no image has an address outside the picture. */
+  image?(href: string): string | undefined;
+}
+
 /** `svg` written again from what the parser read in it. Throws at the first thing a picture may not have. */
-function rewritten(svg: string): string {
-  if (svg.length > MAX_LENGTH) refuse('too long');
+function rewritten(svg: string, { maxLength = MAX_LENGTH, maxWritten = maxLength, image }: PictureRules = {}): string {
+  if (svg.length > maxLength) refuse('too long');
   if (!svg.startsWith('<svg')) refuse('not a picture');
   if (NOT_XML.test(svg) || NOT_AN_ENTITY.test(svg)) refuse('not XML');
   const parts = svg.split('<').slice(1);
   const written: string[] = [];
-  const open: { tag: QualifiedTag; namespaces: number; at: number; hasUse: boolean }[] = [];
-  const links: string[] = [];
-  /** How many elements are in the part with each id, itself with them, and which of those parts have a `<use>`. */
-  const sizes = new Map<string, number>();
-  const withUse = new Set<string>();
+  const open: { tag: QualifiedTag; namespaces: number; at: number; from: number }[] = [];
+  const links = pictureLinks(refuse);
   let elements = 0;
   let attributes = 0;
   let inThisTag = 0;
+  let length = 0;
+  const write = (...pieces: string[]) => {
+    for (const piece of pieces) length += piece.length;
+    if (length > maxWritten) refuse('too long, as written again');
+    written.push(...pieces);
+  };
 
   const parser = sax.parser(true, ((options) => options)({ xmlns: true, strictEntities: true, position: false }));
   // Its own error quotes the picture, which is not for the log.
@@ -65,34 +84,35 @@ function rewritten(svg: string): string {
     if (parent?.tag.local === 'style') refuse('an element in a sheet');
     if (!NAME.test(tag.name) || !isPictureElement({ localName: tag.local, namespaceURI: tag.uri })) refuse('an element');
     const names = new Set<string>();
-    written.push('<', tag.name);
-    for (const { name, prefix, local, uri, value } of Object.values(tag.attributes)) {
-      if (!NAME.test(name) || !isPictureAttribute({ localName: local, namespaceURI: uri || null, value })) refuse('an attribute');
+    const start = ['<', tag.name];
+    for (const { name, prefix, local, uri, value: given } of Object.values(tag.attributes)) {
+      const isImage = image !== undefined && tag.local === 'image' && local === 'href' && uri === '';
+      const value = isImage ? (image(given) ?? refuse('an image from elsewhere')) : given;
+      if (!isImage && (!NAME.test(name) || !isPictureAttribute({ localName: local, namespaceURI: uri || null, value }))) refuse('an attribute');
       if (prefix === 'xmlns') namespaces += 1;
-      if (tag.local === 'use' && local === 'href') links.push(value.slice(1));
       names.add(`${uri} ${local}`);
-      written.push(' ', name, '="', inValue(value), '"');
+      start.push(' ', name, '="', inValue(value), '"');
     }
     // The parser leaves out an attribute given twice without a word.
     if (names.size !== inThisTag) refuse('an attribute given twice');
-    written.push(tag.isSelfClosing ? '/>' : '>');
+    const from = length;
+    write(...start, tag.isSelfClosing ? '/>' : '>');
     elements += 1;
-    if (open.push({ tag, namespaces, at: elements, hasUse: tag.local === 'use' }) > MAX_DEPTH || namespaces > MAX_NAMESPACES) refuse('too deep');
+    links.opened(tag);
+    if (open.push({ tag, namespaces, at: elements, from }) > MAX_DEPTH || namespaces > MAX_NAMESPACES) refuse('too deep');
   };
   parser.onclosetag = (name) => {
     const closed = open.pop();
     if (closed === undefined) return;
-    if (!closed.tag.isSelfClosing) written.push('</', name, '>');
-    const parent = open.at(-1);
-    if (closed.hasUse && parent !== undefined) parent.hasUse = true;
-    const id = closed.tag.attributes['id']?.value;
-    if (id === undefined) return;
-    sizes.set(id, Math.max(sizes.get(id) ?? 0, elements - closed.at + 1));
-    if (closed.hasUse) withUse.add(id);
+    if (!closed.tag.isSelfClosing) write('</', name, '>');
+    links.closed({ elements: elements - closed.at + 1, characters: length - closed.from });
   };
   parser.ontext = (text) => {
-    if (open.at(-1)?.tag.local === 'style' && !isQuietCss(text)) refuse('a sheet that loads');
-    written.push(inText(text));
+    if (open.at(-1)?.tag.local === 'style') {
+      if (!isQuietCss(text)) refuse('a sheet that loads');
+      links.sheet(text);
+    }
+    write(inText(text));
   };
 
   for (const part of parts) {
@@ -102,12 +122,9 @@ function rewritten(svg: string): string {
     parser.write(`<${part}`);
   }
   parser.close();
-  // One `<use>` of another could stand for ten, and each of those for ten more.
-  if (links.some((id) => withUse.has(id))) refuse('a <use> of a <use>');
-  if (links.reduce((sum, id) => sum + (sizes.get(id) ?? 0), elements) > MAX_ELEMENTS) refuse('too many, as drawn');
-  const again = written.join('');
-  if (again.length > MAX_LENGTH) refuse('too long, as written again');
-  return again;
+  const drawn = links.total(elements);
+  if (drawn.elements > MAX_ELEMENTS || drawn.added > maxLength || drawn.inSheets > MAX_SHEET_TIMES * maxLength) refuse('too many, as drawn');
+  return written.join('');
 }
 
 /**
@@ -117,9 +134,10 @@ function rewritten(svg: string): string {
 export function checkedPicture(
   svg: string,
   refused: (why: string) => void = (why) => console.warn(`agent-board: refused a drawn Mermaid picture: ${why}`),
+  rules?: PictureRules,
 ): string | undefined {
   try {
-    return rewritten(svg);
+    return rewritten(svg, rules);
   } catch (error) {
     refused(error instanceof Refused ? error.message : 'it could not be read');
     return undefined;

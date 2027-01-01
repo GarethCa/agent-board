@@ -15,6 +15,7 @@ import { WhiteboardFrame } from '../board/items/WhiteboardNode';
 import { PortholeTile } from '../board/PortholeTile';
 import { galleryAgent } from '../board/TileGallery';
 import { PopoverPreview } from '../ui/Popover';
+import { ExportButton } from './export/ExportMenu';
 import { shownItems } from './mermaid-shapes';
 import { AskBox } from './SheetStarts';
 import { LeftBehindChoice } from './WhiteboardMoves';
@@ -216,6 +217,9 @@ export function WhiteboardGallery() {
           <PopoverPreview aria-label="Ask an agent to draw, refused">
             <AskBox offered={[CHAT]} to={CHAT} onTo={nothing} text="How an order moves from cart to paid" onText={nothing} busy={false} error="Checkout has ended." onSend={nothing} />
           </PopoverPreview>
+        </div>
+        <div className="whiteboard-gallery-chips" data-testid="whiteboard-export">
+          <ExportButton id={DRAWN.id} named />
         </div>
         <div style={{ width: NARROW.width }} data-testid="whiteboard-left-behind">
           <LeftBehindChoice list={[DRAWN]} drop={false} onDrop={nothing} />

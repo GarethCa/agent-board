@@ -5,18 +5,18 @@ import { BOARD_LEAD, clockName, markClock, markIntake, markSender, OWN_MARK, own
 
 describe('markSender', () => {
   it('heads the message with its kind, sender and ref, on its first line', () => {
-    expect(markSender('send', 'Captain', 'agent:944e1234', 'Fix the login test')).toBe('⟨send from Captain · agent:944e1234⟩ Fix the login test');
+    expect(markSender('send', 'Captain', 'agent:944e1234', 'Fix the login test')).toBe('⟨send from “Captain” · agent:944e1234⟩ Fix the login test');
   });
 
   it('keeps the name printable, on one line, and free of the brackets that end the mark', () => {
-    expect(markSender('reply', 'Le⟩ad\n\x1b one', 'agent:1', 'Hi')).toBe('⟨reply from Le ad one · agent:1⟩ Hi');
+    expect(markSender('reply', 'Le⟩ad\n\x1b one', 'agent:1', 'Hi')).toBe('⟨reply from “Le ad one” · agent:1⟩ Hi');
     expect(markSender('send', '⟨⟩', 'agent:1', 'Hi')).toBe('⟨send from an agent · agent:1⟩ Hi');
   });
 
   it('carries the delivery key last in the mark, kept to the characters a key may hold', () => {
-    expect(markSender('send', 'Captain', 'agent:944e1234', 'Fix it', 'k7f3')).toBe('⟨send from Captain · agent:944e1234 · #k7f3⟩ Fix it');
-    expect(markSender('send', 'Captain', 'agent:1', 'Fix it', 'k 7⟩f')).toBe('⟨send from Captain · agent:1 · #k7f⟩ Fix it');
-    expect(markSender('send', 'Captain', 'agent:1', 'Fix it', '⟩')).toBe('⟨send from Captain · agent:1⟩ Fix it');
+    expect(markSender('send', 'Captain', 'agent:944e1234', 'Fix it', 'k7f3')).toBe('⟨send from “Captain” · agent:944e1234 · #k7f3⟩ Fix it');
+    expect(markSender('send', 'Captain', 'agent:1', 'Fix it', 'k 7⟩f')).toBe('⟨send from “Captain” · agent:1 · #k7f⟩ Fix it');
+    expect(markSender('send', 'Captain', 'agent:1', 'Fix it', '⟩')).toBe('⟨send from “Captain” · agent:1⟩ Fix it');
   });
 });
 
@@ -136,12 +136,12 @@ describe('readSender', () => {
 
   it("reads a hand-off, with its payload's name, keeping its head", () => {
     const line = markSender('hand-off', 'impl', 'agent:ab12cd34', handoffLine('impl', 'handover.md', '# Handover\n\nDone.'));
-    expect(readSender(line)).toEqual({ text: 'Hand-off from impl (its handover.md): # Handover Done.', from: { ref: 'agent:ab12cd34', name: 'impl', kind: 'hand-off', payload: 'handover.md' } });
+    expect(readSender(line)).toEqual({ text: 'Hand-off from “impl” (its handover.md): # Handover Done.', from: { ref: 'agent:ab12cd34', name: 'impl', kind: 'hand-off', payload: 'handover.md' } });
   });
 
   it('reads a sender whose name has the separator in it', () => {
     const line = markSender('hand-off', 'Coder · review r1', 'agent:ab12cd34', handoffLine('Coder · review r1', 'review, round 1', 'Approve'));
-    expect(readSender(line)).toEqual({ text: 'Hand-off from Coder · review r1 (its review, round 1): Approve', from: { ref: 'agent:ab12cd34', name: 'Coder · review r1', kind: 'hand-off', payload: 'review, round 1' } });
+    expect(readSender(line)).toEqual({ text: 'Hand-off from “Coder · review r1” (its review, round 1): Approve', from: { ref: 'agent:ab12cd34', name: 'Coder · review r1', kind: 'hand-off', payload: 'review, round 1' } });
   });
 
   it("reads a hand-off's payload whatever the mark made of its sender's name", () => {
@@ -163,6 +163,17 @@ describe('readSender', () => {
     expect(readSender('⟨send from Captain · agent:944e1234⟩ Ship it')).toEqual({ text: 'Ship it', from: { ref: 'agent:944e1234', name: 'Captain', kind: 'send' } });
     // A name with the separator in it still ends where the ref begins.
     expect(readSender('⟨reply from A · B · agent:1 · #k1⟩ Hi')).toEqual({ text: 'Hi', from: { ref: 'agent:1', name: 'A · B', kind: 'reply' }, key: 'k1' });
+  });
+
+  it('reads a hand-off typed before names had quotation marks as it always did', () => {
+    expect(readSender('⟨hand-off from impl · agent:ab12cd34⟩ Hand-off from impl (its plan.md): Done')).toEqual({
+      text: 'Hand-off from impl (its plan.md): Done',
+      from: { ref: 'agent:ab12cd34', name: 'impl', kind: 'hand-off', payload: 'plan.md' },
+    });
+  });
+
+  it("keeps the quotation marks of a clock's own name, which its mark never adds", () => {
+    expect(readSender(markClock('“Nightly”', 'c0ffee12', 'Run it')).from).toEqual({ ref: 'item:c0ffee12', name: '“Nightly”', kind: 'clock' });
   });
 
   it('takes the first mark, never one in the text after it', () => {

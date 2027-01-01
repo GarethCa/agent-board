@@ -7,6 +7,7 @@ import { Chip, IconButton, Kbd } from '../../ui';
 import { askStart, type StartKind } from '../../whiteboard/sheet-starts';
 import { SheetStarts } from '../../whiteboard/SheetStarts';
 import { WhiteboardSheet } from '../../whiteboard/WhiteboardSheet';
+import { ExportButton } from '../../whiteboard/export/ExportMenu';
 import { HuddleTabMenu } from '../../whiteboard/WhiteboardMoves';
 import { huddleOf } from '../../whiteboard/whiteboard-moves';
 import { WhiteboardStoreContext, WritingDot } from '../../whiteboard/whiteboards';
@@ -136,6 +137,7 @@ export const WhiteboardNode = memo(function WhiteboardNode({ id: nodeId, data, s
       {selected && !dragging && (
         <NodeToolbar isVisible position={Position.Top} className="sticky-toolbar">
           <HuddleTabMenu id={id} agents={agents} />
+          <ExportButton id={id} />
           <IconButton
             icon={<SquareMinus />}
             size="sm"

@@ -1,6 +1,7 @@
 // Resuming an external session in agent-board: it is adopted as an agent under the same session id, its tile
 // taking the external tile's place, so it gets a terminal, live state and flow edges like any agent.
 import { statSync } from 'node:fs';
+import { realpath } from 'node:fs/promises';
 import { isAbsolute } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import type { AdoptSpec, AgentHost } from './agents.ts';
@@ -74,7 +75,9 @@ async function plan(session: ResumableSession): Promise<ExternalResumePlan> {
 }
 
 /** A folder of the user's, as an in-place agent works in it: its worktree, repo and branch, or none outside git. */
-async function inPlace(cwd: string): Promise<AdoptSpec['place']> {
+async function inPlace(given: string): Promise<AdoptSpec['place']> {
+  // A `..` after a link leads to one folder for the system and another for a shell's `cd`: kept as the one it really is.
+  const cwd = given.split('/').includes('..') ? await realpath(given) : given;
   const place = await sessionPlace(cwd);
   return {
     kind: 'in-place',

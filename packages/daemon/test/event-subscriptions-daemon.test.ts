@@ -245,7 +245,7 @@ describe('an agent subscribed to board events', () => {
     await new Promise((resolve) => setTimeout(resolve, 1500));
     const told = b.told(lead.sessionId, 'finished review');
     expect(told).toHaveLength(1);
-    expect(told[0]).toMatch(new RegExp(`critic .*finished review round 1 of ${worker.branch}: approve`));
+    expect(told[0]).toMatch(new RegExp(`“critic” .*finished review round 1 of ${worker.branch}: approve`));
   }, 40_000);
 
   it("is told once as a pull request of an agent in its zone is approved and green", async () => {

@@ -26,6 +26,14 @@ describe('an agent message split into what it says and what the receiver is told
     });
   });
 
+  test("the sender's name in the aside is as the app writes names, without the quotation marks it was typed in", () => {
+    const from: MessageSender = { ref: 'agent:1', name: 'impl', kind: 'hand-off', payload: 'plan.md' };
+    expect(agentMessageParts('Hand-off from “impl” (its plan.md): Step “one”', from)).toEqual({ body: 'Step “one”', aside: 'Hand-off from impl (its plan.md)' });
+    // A name that holds what ends a head doesn't end it.
+    expect(agentMessageParts('Hand-off from “impl (its plan.md): Done” (its notes.md): Hi', from)).toEqual({ body: 'Hi', aside: 'Hand-off from impl (its plan.md): Done (its notes.md)' });
+    expect(agentMessageParts('Done.\n\n[agent-board] From “impl” (agent:1234abcd).', captain)).toEqual({ body: 'Done.', aside: '[agent-board] From impl (agent:1234abcd).' });
+  });
+
   test('a message with nothing to tuck away has no aside', () => {
     expect(agentMessageParts('Just this', captain)).toEqual({ body: 'Just this' });
   });

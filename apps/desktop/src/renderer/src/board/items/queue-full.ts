@@ -266,6 +266,7 @@ function whatHappened({ action, value }: Pick<HistoryVersion<QueueJob>, 'action'
   if (action === 'done') return 'finished it';
   if (action === 'restore') return 'put it back';
   if (action === 'remove') return 'removed it';
+  if (action === 'unsent') return 'wasn’t sent it: no longer its job';
   if (value !== null && before !== null && value.text !== before.text) return 'changed the text';
   if (value !== null && before !== null && value.link !== before.link) return 'changed the link';
   if (value !== null && before !== null && value.hiddenUntil !== before.hiddenUntil) return value.hiddenUntil === null ? 'moved it up from Later' : 'marked it Later';

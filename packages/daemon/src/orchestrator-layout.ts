@@ -392,6 +392,8 @@ export interface Board {
   items: BoardItem[];
   /** Resized tiles' sizes, by `tileSizeKey`: an expanded tile's expanded size. */
   sizes: Record<string, Size>;
+  /** The closed agents folded to chips (their size in `sizes`), by `tileSizeKey`: each one's whole tile's size, which it unfolds to. */
+  whole: Record<string, Size>;
   /**
    * The tiles that take an expanded tile's room (`expandedRoomFrom`), by `tileSizeKey`: each one's size compact, which
    * the board pushes its neighbours aside from while it is open.
@@ -443,6 +445,8 @@ interface Placed {
   zoneId: string | null;
   /** Its place and size, relative to its zone (a board position when loose), as the board draws it, unrotated. */
   rect: Rect;
+  /** For a chip, its whole tile, which a new tile keeps clear of, as it may be unfolded; without, `rect`. */
+  whole?: Rect;
   /** An item's angle, clockwise about its centre (`BoardItem.rotation`); 0 for a tile. */
   rotation: number;
   /** Whether that place is its own, saved: false for a tile the board slots each time it draws. */
@@ -498,7 +502,7 @@ function drawnOf(board: Board): { placed: Placed[]; deleted: Placed[] } {
     saved: true,
     name: itemName(item),
   }));
-  type Slotted = Omit<Placed, 'rect' | 'rotation' | 'saved'> & { at: Point | undefined; size: Size; from: string | undefined };
+  type Slotted = Omit<Placed, 'rect' | 'whole' | 'rotation' | 'saved'> & { at: Point | undefined; size: Size; whole: Size | undefined; from: string | undefined };
   const tile = (kind: 'agent' | 'shell' | 'external', id: string, subject: Pick<Agent, 'zoneId' | 'position' | 'name'>, from?: string | null): Slotted => ({
     key: tileSizeKey(kind, id),
     kind,
@@ -506,6 +510,7 @@ function drawnOf(board: Board): { placed: Placed[]; deleted: Placed[] } {
     zoneId: subject.zoneId,
     at: subject.position === null ? undefined : { x: subject.position.x, y: subject.position.y },
     size: board.sizes[tileSizeKey(kind, id)] ?? AGENT_TILE_SIZE,
+    whole: board.whole[tileSizeKey(kind, id)],
     name: subject.name,
     from: from ?? undefined,
   });
@@ -526,8 +531,8 @@ function drawnOf(board: Board): { placed: Placed[]; deleted: Placed[] } {
     place: (each, spot) => (each.at = spot),
     agentOf: (each) => (each.kind === 'agent' ? each.id : undefined),
     orchestratorOf: (each) => each.from,
-    rect: (each) => ({ ...each.at!, ...each.size }),
-    footprint: (each) => sizedFootprint(each.at!, each.size),
+    rect: (each) => ({ ...each.at!, ...(each.whole ?? each.size) }),
+    footprint: (each) => sizedFootprint(each.at!, each.whole ?? each.size),
     zoneWidth: (zoneId) => zones.get(zoneId)!.width,
     // Under the zone's top row of clocks, queues and to-do lists, as the board slots them.
     zoneGrid: (zoneId) => zoneTileGrid(zones.get(zoneId)!, board.items),
@@ -537,7 +542,17 @@ function drawnOf(board: Board): { placed: Placed[]; deleted: Placed[] } {
   // The board draws its tiles as if the deleted ones weren't there; one of those that comes back is slotted round them.
   slotUnplaced(tiles, slotting);
   slotUnplaced([...tiles, ...deleted], slotting);
-  const placed = ({ key, kind, id, zoneId, name, at, size }: Slotted): Placed => ({ key, kind, id, zoneId, name, rect: { ...at!, ...size }, rotation: 0, saved: saved.has(key) });
+  const placed = ({ key, kind, id, zoneId, name, at, size, whole }: Slotted): Placed => ({
+    key,
+    kind,
+    id,
+    zoneId,
+    name,
+    rect: { ...at!, ...size },
+    ...(whole === undefined ? {} : { whole: { ...at!, ...whole } }),
+    rotation: 0,
+    saved: saved.has(key),
+  });
   return { placed: [...tiles.map(placed), ...items], deleted: deleted.map(placed) };
 }
 
@@ -738,8 +753,9 @@ export async function readLayoutBoard(call: DaemonCall, deleted: () => DeletedSe
   const everyAgent = [...agents, ...gone.agents];
   const resized = typeof sizes === 'object' && sizes !== null ? (sizes as Record<string, Size>) : {};
   const open = new Set(unfoldedFrom(unfolded));
-  // A closed agent the user hasn't unfolded is a chip on the board, so it takes a chip's room.
-  const chips = Object.fromEntries(everyAgent.filter((agent) => isFolded(agent, open)).map((agent) => [tileSizeKey('agent', agent.sessionId), CHIP_SIZE]));
+  // A closed agent the user hasn't unfolded is a chip on the board, so it takes a chip's room, but for a new tile's spot.
+  const folded = everyAgent.filter((agent) => isFolded(agent, open)).map((agent) => tileSizeKey('agent', agent.sessionId));
+  const chips = Object.fromEntries(folded.map((key) => [key, CHIP_SIZE]));
   const pinned = everyAgent.filter((agent) => agent.pinnedExpanded).map((agent) => tileSizeKey('agent', agent.sessionId));
   const opened = expandedRoomFrom({ expanded, hidden, sizes: expandedSizes, pinned });
   return {
@@ -751,6 +767,7 @@ export async function readLayoutBoard(call: DaemonCall, deleted: () => DeletedSe
     // A tile expanded in place takes its expanded size, so the rest are laid out clear of it: one its session window
     // has, or pinned expanded, too, as it opens again at that size.
     sizes: { ...resized, ...chips, ...opened },
+    whole: Object.fromEntries(folded.map((key) => [key, opened[key] ?? resized[key] ?? AGENT_TILE_SIZE])),
     compact: Object.fromEntries(Object.keys(opened).map((key) => [key, chips[key] ?? resized[key] ?? AGENT_TILE_SIZE])),
     open: new Set(Object.keys(expandedSizesFrom(expanded))),
     deleted: { agents: gone.agents, shells: gone.shells.filter((shell) => shell.owner === null) },
@@ -786,6 +803,8 @@ function drawnAs(measures: Pick<LayoutMeasures, 'drawn'>, placed: Placed, at?: r
 export function spotFor(board: Board, zone: Zone | undefined, size: Size, place: LayoutPlace, exclude: string | null, isNote: boolean, measures: Pick<LayoutMeasures, 'drawn'>): Point {
   const here = [...placedOf(board).filter((each) => each.key !== exclude && each.zoneId === (zone?.id ?? null)), ...deletedPlaces(board, zone?.id ?? null)];
   const blocking = here.map(takenBy);
+  // A new tile keeps clear of what a chip unfolds to, as the board slots one; a note closes up to the chip.
+  const roomOf = (each: Placed): Rect => (isNote ? each.rect : (each.whole ?? each.rect));
   if (zone === undefined) blocking.push(...zoneRooms(board));
   const region =
     zone === undefined
@@ -813,11 +832,10 @@ export function spotFor(board: Board, zone: Zone | undefined, size: Size, place:
     }
     wanted = { x: clamp(place.at.x, -BOARD_EXTENT, BOARD_EXTENT), y: clamp(place.at.y, -BOARD_EXTENT, BOARD_EXTENT) };
   } else if (zone === undefined) {
-    return freeZoneSpot({ x: 0, y: 0 }, size, [...zoneRooms(board), ...here.map((each) => each.rect)]);
+    return freeZoneSpot({ x: 0, y: 0 }, size, [...zoneRooms(board), ...here.map(roomOf)]);
   } else {
-    const taken = here.map((each) => each.rect);
-    if (isNote) return freeItemSpot(zone.width, size, taken);
-    const tiles = here.filter((each) => each.kind !== 'item').map((each) => each.rect);
+    if (isNote) return freeItemSpot(zone.width, size, here.map(roomOf));
+    const tiles = here.filter((each) => each.kind !== 'item').map(roomOf);
     // A turned item by the upright box round it, as the board slots round it.
     const items = here.filter((each) => each.kind === 'item').map(takenBy);
     return freeTileSlot(zone.width, tiles, size, zoneTileGrid(zone, board.items), items);
@@ -962,6 +980,24 @@ function spaced(spot: Point, side: TileSide, extra: number): Point {
   }
 }
 
+/**
+ * Ends the overlaps of the tiles `freed` (by key) that the app saves with its view, as its own moves end them: the pairs
+ * they are let overlap in, and their put-down marks. An open board is told, so it drops them from its own copy by the
+ * same rule and never saves them back.
+ */
+export async function freeOverlaps(call: DaemonCall, broadcast: (event: DaemonEvent) => void, freed: readonly string[]): Promise<void> {
+  const gone = new Set(freed);
+  for (const [key, ends] of [
+    [OVERLAPS_VIEW_KEY, 'either'],
+    [PUT_DOWN_VIEW_KEY, 'first'],
+  ] as const) {
+    const saved = await call('view.get', { key });
+    const kept = Array.isArray(saved) ? withoutFreed(saved, gone, ends) : undefined;
+    if (kept !== undefined) await call('view.set', { key, value: kept });
+  }
+  broadcast({ type: 'overlaps.freed', ids: [...freed] });
+}
+
 export function layoutHandlers<Context extends BoardConnection>({
   db,
   access,
@@ -1006,25 +1042,6 @@ export function layoutHandlers<Context extends BoardConnection>({
     (statement.get(id) as { made_by: string | null } | undefined)?.made_by ?? null;
 
   const readBoard = () => readLayoutBoard(call, deleted);
-
-  /**
-   * Ends the overlaps of the tiles `freed` (by key) that the app saves with its view, as its own arrange ends them: the
-   * pairs they are let overlap in, and their put-down marks. An open board is told, so it drops them from its own copy
-   * by the same rule and never saves them back.
-   */
-  const freeOverlaps = async (freed: readonly string[]) => {
-    if (freed.length === 0) return;
-    const gone = new Set(freed);
-    for (const [key, ends] of [
-      [OVERLAPS_VIEW_KEY, 'either'],
-      [PUT_DOWN_VIEW_KEY, 'first'],
-    ] as const) {
-      const saved = await call('view.get', { key });
-      const kept = Array.isArray(saved) ? withoutFreed(saved, gone, ends) : undefined;
-      if (kept !== undefined) await call('view.set', { key, value: kept });
-    }
-    broadcast({ type: 'overlaps.freed', ids: [...freed] });
-  };
 
   /** The zone `zoneId` names, where any orchestrator may put things (null: loose on the board). */
   const checkDestination = (_me: Orchestrator, board: Board, zoneId: string | null): Zone | undefined => {
@@ -1136,13 +1153,18 @@ export function layoutHandlers<Context extends BoardConnection>({
     }
   };
 
-  /** Moves the tile or item to `zoneId` at `spot`, as the board's drag does; an item, onto the huddle's own board `huddle` names (null, the main board). */
-  const moveTo = async (placed: Pick<Placed, 'kind' | 'id'>, zoneId: string | null, spot: Point, huddle: string | null = null) => {
+  /**
+   * Moves the tile or item to `zoneId` at `spot`, as the board's drag does; an item, onto the huddle's own board `huddle`
+   * names (null, the main board). A tile that goes elsewhere is no longer where the user put it: its overlaps and its
+   * put-down mark end (`freeOverlaps`).
+   */
+  const moveTo = async (placed: Pick<Placed, 'key' | 'kind' | 'id' | 'zoneId' | 'rect'>, zoneId: string | null, spot: Point, huddle: string | null = null) => {
     const move = { zoneId, x: spot.x, y: spot.y };
     if (placed.kind === 'agent') await call('agent.move', { sessionId: placed.id, ...move });
     else if (placed.kind === 'shell') await call('shell.move', { shellId: placed.id, ...move });
     else if (placed.kind === 'external') await call('external.move', { id: placed.id, ...move });
-    else await call('item.update', { id: placed.id, ...move, huddle });
+    else return void (await call('item.update', { id: placed.id, ...move, huddle }));
+    if (placed.zoneId !== zoneId || placed.rect.x !== spot.x || placed.rect.y !== spot.y) await freeOverlaps(call, broadcast, [placed.key]);
   };
 
   /** Every item, on the main board and every huddle's own board: what an item's id is looked for in. */
@@ -2412,7 +2434,9 @@ export function layoutHandlers<Context extends BoardConnection>({
         const zone = checkDestination(me, level, zoneId);
         const where = boardName(board, huddle, zone);
         entry.detail = `into ${where}`;
-        const size: Size = { width: placed.rect.width, height: placed.rect.height };
+        // Put in the first free spot, a chip needs its whole tile's room there, which it unfolds to.
+        const { width, height } = place.at === undefined && place.near === undefined ? (placed.whole ?? placed.rect) : placed.rect;
+        const size: Size = { width, height };
         const isNote = target.kind === 'item';
         const spot = spotFor(level, zone, size, place, tileKey(target), isNote, measures);
         const rect = isNote ? { ...spot, ...size } : sizedFootprint(spot, size);
@@ -2493,7 +2517,6 @@ export function layoutHandlers<Context extends BoardConnection>({
             await moveTo(tile, null, at);
             moved.push({ target: { kind: tile.kind as 'agent' | 'shell', id: tile.id }, zoneId: null, huddle: null, ...at });
           }
-          await freeOverlaps(arranged.freed);
           entry.detail = `${plural(zones.length, 'zone')} and ${plural(moved.length, 'loose tile')}`;
           return { zones: zones.map(({ zone, at }) => ({ zoneId: zone.id, ...at })), moved };
         };

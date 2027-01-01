@@ -80,7 +80,7 @@ test('pasting a Mermaid class diagram draws its classes and relations laid out, 
   }
 });
 
-test('every kind of diagram is drawn but the one with HTML labels, and main’s own reading of each picture changes nothing in it', async () => {
+test('every kind of diagram is drawn, light and dark, but the one with HTML labels, and main’s own reading of each picture changes nothing in it', async () => {
   const dataDir = tempDataDir();
   const app = await launchApp(dataDir);
   try {
@@ -88,8 +88,9 @@ test('every kind of diagram is drawn but the one with HTML labels, and main’s 
     await connectedDaemonPid(window);
     const shown = await window.evaluate(async (kinds) => {
       const wrong: Record<string, string> = {};
-      for (const [kind, source] of Object.entries(kinds)) {
-        const drawing = await globalThis.window.agentBoard.mermaid.draw(source, 'light', 'every kind');
+      const looks = ['light', 'dark'] as const;
+      for (const [kind, source, look] of Object.entries(kinds).flatMap(([kind, source]) => looks.map((look) => [`${kind}, ${look}`, source, look] as const))) {
+        const drawing = await globalThis.window.agentBoard.mermaid.draw(source, look, 'every kind');
         if (!('url' in drawing)) wrong[kind] = JSON.stringify(drawing);
         else {
           const image = new Image();
@@ -100,8 +101,8 @@ test('every kind of diagram is drawn but the one with HTML labels, and main’s 
       return wrong;
     }, MERMAID_KINDS);
     // Mermaid writes this kind's labels as HTML, whatever its settings.
-    const { eventmodeling, ...others } = shown;
-    expect(eventmodeling).toContain('labels written as HTML');
+    const { 'eventmodeling, light': light, 'eventmodeling, dark': dark, ...others } = shown;
+    for (const why of [light, dark]) expect(why).toContain('labels written as HTML');
     expect(others).toEqual({});
 
     // What the page hands over, before main reads it: from a page of the test's own, in the session main made for its.
@@ -110,18 +111,19 @@ test('every kind of diagram is drawn but the one with HTML labels, and main’s 
       try {
         await view.webContents.loadURL('agent-board-mermaid://page/mermaid.html');
         const pictures: Record<string, string> = {};
-        for (const [kind, source] of Object.entries(kinds)) pictures[kind] = (await view.webContents.executeJavaScript(`drawMermaid(${JSON.stringify(source)}, 'light')`)).svg;
+        for (const [kind, source] of Object.entries(kinds))
+          for (const look of ['light', 'dark']) pictures[`${kind}, ${look}`] = (await view.webContents.executeJavaScript(`drawMermaid(${JSON.stringify(source)}, '${look}')`)).svg;
         return pictures;
       } finally {
         view.webContents.close();
       }
     }, MERMAID_KINDS);
-    const pairs = Object.entries(handed).filter(([kind]) => kind !== 'eventmodeling').map(([kind, svg]) => [kind, svg, checkedPicture(svg) ?? ''] as const);
+    const pairs = Object.entries(handed).filter(([kind]) => !kind.startsWith('eventmodeling,')).map(([kind, svg]) => [kind, svg, checkedPicture(svg) ?? ''] as const);
     const changed = await window.evaluate((pairs) => {
       const read = (svg: string) => new DOMParser().parseFromString(svg, 'image/svg+xml');
       return pairs.filter(([, before, after]) => !read(before).isEqualNode(read(after))).map(([kind]) => kind);
     }, pairs);
-    expect(pairs).toHaveLength(Object.keys(MERMAID_KINDS).length - 1);
+    expect(pairs).toHaveLength(2 * (Object.keys(MERMAID_KINDS).length - 1));
     expect(changed).toEqual([]);
   } finally {
     await app.close();

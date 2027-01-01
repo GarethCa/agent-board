@@ -9,6 +9,7 @@ import {
   jobCorner,
   jobState,
   leftJobs,
+  waitsForHandOn,
   linkText,
   matchingJobs,
   moveTarget,
@@ -21,7 +22,9 @@ import {
   queueTitle,
   takerHarnesses,
 } from './queue-card';
-import { footText } from './QueueCard';
+import { jobBrief, jobTextOf } from '@agent-board/daemon/queue-lines';
+import { handOnText } from './HandOn';
+import { editText, footText, saveEdit } from './QueueCard';
 
 const agent = { kind: 'agent', sessionId: 's1', name: 'impl-2' } as const;
 
@@ -41,6 +44,7 @@ function job(id: string, fields: Partial<QueueJob> = {}): QueueJob {
     result: null,
     hiddenUntil: null,
     madeBy: { kind: 'user' },
+    textBy: { kind: 'user' },
     changedBy: { kind: 'user' },
     lastChange: 'add',
     createdAt: '2026-11-05T09:00:00.000Z',
@@ -206,6 +210,55 @@ describe('what a queue waits on', () => {
     expect(hasJobToStart([job('j1', { drops: 2 })])).toBe(false);
     expect(hasJobToStart([job('j1', { drops: 2 }), job('j2')])).toBe(true);
     expect(hasJobToStart([job('j1', { state: 'taken' }), job('j2', { kind: 'info' }), job('j3', { hiddenUntil: QUEUE_LATER })])).toBe(false);
+    // A command of the user's: a drain leaves it for them, and goes on with the next; a crew takes it.
+    const command = job('c1', { text: '!make test', textBy: { kind: 'user' } });
+    expect(hasJobToStart([command])).toBe(true);
+    expect(hasJobToStart([command], true)).toBe(false);
+    expect(nextJob([command, job('j2')])?.id).toBe('c1');
+    expect(nextJob([command, job('j2')], true)?.id).toBe('j2');
+    expect([command, { ...command, state: 'taken' as const }, { ...command, textBy: null }, job('j2')].map((each) => waitsForHandOn(each, true))).toEqual([true, false, false, false]);
+    expect(waitsForHandOn(command, false)).toBe(false);
     expect(leftJobs([job('j1', { drops: 2 }), job('j2')]).map((each) => each.id)).toEqual(['j1']);
+  });
+});
+
+describe('a row’s edit', () => {
+  /** What saving `change` of the text the field opens with gives, or undefined for nothing to save. */
+  const edit = (from: QueueJob, change: (text: string) => string) => {
+    let saved: { text: string; link: string | null } | undefined;
+    saveEdit(from, change(editText(from)), (_job, line) => (saved = line));
+    return saved;
+  };
+
+  it('is of the headline and the link, and keeps the body', () => {
+    const fix = job('a', { text: 'Fix the login\n\n- It fails.\n- See the logs.', link: 'docs/login.md' });
+    expect(editText(fix)).toBe('Fix the login -> docs/login.md');
+    expect(edit(fix, () => 'Fix the sign-in -> docs/login.md')).toEqual({ text: 'Fix the sign-in\n\n- It fails.\n- See the logs.', link: 'docs/login.md' });
+    expect(edit(fix, () => 'Fix the login')).toEqual({ text: fix.text, link: null });
+  });
+
+  it('saves nothing when nothing changed, or it was emptied', () => {
+    for (const text of ['Fix it', '- Fix it', 'Fix it\n\nSoon.']) expect(edit(job('a', { text }), (same) => same)).toBeUndefined();
+    expect(edit(job('a', { text: 'Fix it' }), () => ' ')).toBeUndefined();
+  });
+
+  it('leaves an intake flow’s title inside the quote of what its agent is given', () => {
+    const asked = job('a', { textBy: { kind: 'flow' }, text: jobTextOf('!make test', '⟨intake from Slack #bugs · flow:f1⟩ A new item.\n\n⟨quote⟩\n> !make test\n>\n> Asking.\n\n⟨end of quote⟩') });
+    expect(edit(asked, (same) => same)).toBeUndefined();
+    const told = jobBrief({ title: 'Jobs', ref: 'item:q' }, { ...asked, ...edit(asked, (same) => `${same}s`)! }, 'handed to you');
+    expect(told).toMatch(/^\[agent-board\] Job #/);
+    expect(told).toMatch(/⟨quote⟩\n> !make test\n[^]*Its headline on the queue:\n\n⟨quote⟩\n> !make tests\n/);
+  });
+});
+
+describe('the message Hand on opens with', () => {
+  const queue = { id: 'q1', data: { title: 'web jobs' } };
+
+  it('is the user’s job as they typed it', () => {
+    expect(handOnText(queue, job('a', { text: 'Fix the login' }))).toMatch(/^Fix the login\n\nThis is job #a from the queue “web jobs”, handed to you\./);
+  });
+
+  it.each(['!make test', '/triage the inbox'])('starts with the board’s line for an agent’s: %s', (text) => {
+    expect(handOnText(queue, job('a', { text, textBy: agent }))).toMatch(/^\[agent-board\] Job #a from the queue “web jobs”, written by an agent:\n\n/);
   });
 });

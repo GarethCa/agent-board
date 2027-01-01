@@ -36,6 +36,7 @@ function job(id: string, text: string, more: Partial<QueueJob> = {}): QueueJob {
     result: null,
     hiddenUntil: null,
     madeBy: lead,
+    textBy: more.madeBy ?? lead,
     changedBy: more.madeBy ?? lead,
     lastChange: 'add',
     createdAt: at(9),
@@ -71,6 +72,9 @@ const NOW = new Date(2026, 10, 5, 15, 0);
 
 /** A work queue no one takes from yet. */
 const WAITING: QueueJob[] = [job('w1', 'Empty-cart state'), job('w2', 'Cart drawer keyboard trap', { madeBy: you })];
+
+/** A queue that starts agents for its jobs, with a command of the user's, left for them to hand on. */
+const COMMAND: QueueJob[] = [job('c1', '!pnpm run deploy:staging', { madeBy: you }), job('c2', 'Empty-cart state')];
 
 /** An agent waiting on the user, in the user's queue's zone; one idle; one at work holding a job. */
 const ASKING: Agent = { ...galleryAgent('waiting'), sessionId: 'gallery-asking', name: 'impl-3', zoneId: 'api', ask: { question: 'Keep the old cursor param?', options: [], askedAt: at(11, 2) } } as unknown as Agent;
@@ -173,6 +177,9 @@ export function QueueHandOnGallery() {
         <div style={card} data-testid="queue-gallery-idle">
           <QueueCardView title="web jobs" scope="Zone · web" zoneName="web" audience="agents" jobs={WAITING} onAdd={noop} onOpen={noop} onDrain={noop} />
         </div>
+        <div style={card} data-testid="queue-gallery-command">
+          <QueueCardView title="web jobs" scope="Zone · web" zoneName="web" audience="agents" jobs={COMMAND} drain={{ on: true, most: 2 }} onAdd={noop} onOpen={noop} onDrain={noop} />
+        </div>
         {/* Room above the tile for what stands on it, as the board gives it. */}
         <div className="listcard-gallery-tile" data-testid="queue-gallery-ticket">
           <div style={AGENT_TILE_SIZE}>
@@ -195,7 +202,7 @@ export function QueueHandOnGallery() {
       </div>
       <div className="listcard-gallery-row">
         <div data-testid="queue-gallery-hand">
-          <HandOnView job={WAITING[0]!} agents={[IDLE, WORKER]} chosen={IDLE.sessionId} text={jobBrief({ title: 'web jobs', ref: 'item:4f1c2a9e' }, WAITING[0]!.id, WAITING[0]!.text, null, 'handed to you')} onChoose={noop} onText={noop} onSend={noop} onCancel={noop} inline />
+          <HandOnView job={WAITING[0]!} agents={[IDLE, WORKER]} chosen={IDLE.sessionId} text={jobBrief({ title: 'web jobs', ref: 'item:4f1c2a9e' }, WAITING[0]!, 'handed to you')} onChoose={noop} onText={noop} onSend={noop} onCancel={noop} inline />
         </div>
         <div data-testid="queue-gallery-drain">
           <DrainSheetView title="web jobs" zoneName="web" drain={NEW_DRAIN} onChange={noop} onStart={noop} onStop={noop} onCancel={noop} inline />

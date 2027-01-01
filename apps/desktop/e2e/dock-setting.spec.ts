@@ -4,7 +4,7 @@ import { openSettings } from './settings-helpers.ts';
 import { newShell, removeDataDir, tempDataDir, test } from './launch.ts';
 
 // Settings › Board › What shows › Dock: Show everything (the default), Only what I pin, or Off. Whatever the dock leaves out is
-// still found in ⌘K's Windows group.
+// still found in ⌘K, as any session is.
 
 const dockItems = (page: Page) => page.getByTestId('dock-item');
 const spotlight = (page: Page) => page.getByRole('dialog', { name: 'Jump to a session, zone or setting' });
@@ -20,12 +20,16 @@ async function minimisedShell(page: Page): Promise<string> {
   return id;
 }
 
-/** The rows of ⌘K's Windows group, with the window's name and where it is. */
-async function windowRows(page: Page) {
+/** Opens ⌘K, which lists no Windows group, and opens the shell `id` from its one row. */
+async function openFromSwitcher(page: Page, id: string) {
   await page.keyboard.press(SPOTLIGHT_KEY);
   await expect(spotlight(page)).toBeVisible();
-  await expect(spotlight(page).locator('.spotlight-group').first()).toHaveText('Windows');
-  return spotlight(page).getByTestId('spotlight-row').filter({ hasText: 'Minimised' });
+  await expect(spotlight(page).locator('.spotlight-group').filter({ hasText: 'Windows' })).toHaveCount(0);
+  const row = spotlight(page).locator(`[data-testid="spotlight-row"][id$="-shell:${id}"]`);
+  await expect(row).toHaveCount(1);
+  await row.hover();
+  await expect(row).toHaveAttribute('aria-selected', 'true');
+  await page.keyboard.press('Shift+Enter');
 }
 
 test('Show everything keeps every minimised window in the dock, with no pin to be seen, and ⌘K adds no Windows group', async () => {
@@ -48,7 +52,7 @@ test('Show everything keeps every minimised window in the dock, with no pin to b
   }
 });
 
-test('Off hides the dock; a minimised window is found in ⌘K and restored from it', async () => {
+test('Off hides the dock; a minimised window is found in ⌘K and restored from it with ⇧↵', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, SHELL_ENV, [], { dock: 'off' });
   try {
@@ -56,17 +60,14 @@ test('Off hides the dock; a minimised window is found in ⌘K and restored from 
     await newShell(window);
     await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
     await sessionWindow(window).getByRole('button', { name: 'More', exact: true }).click();
-    await expect(window.getByRole('menuitem', { name: /^Minimise/ })).toContainText('Find it in ⌘K or Window › Minimised');
+    await expect(window.getByRole('menuitem', { name: /^Minimise/ })).toContainText('Find it with ⇧↵ in ⌘K, or in Window › Minimised');
     await window.keyboard.press('Escape');
     const id = (await sessionWindow(window).getAttribute('data-shell-id'))!;
     await minimiseWindow(window);
     await expect(sessionWindow(window)).toBeHidden();
-    await expect(window.getByText('Minimised: ⌘K or Window › Minimised brings it back')).toBeVisible();
+    await expect(window.getByText('Minimised: ⇧↵ on it in ⌘K, or Window › Minimised, brings it back')).toBeVisible();
     await expect(window.getByTestId('session-dock')).toHaveCount(0);
-    const rows = await windowRows(window);
-    await expect(rows).toHaveCount(1);
-    await expect(rows.first()).toContainText('Minimised');
-    await window.keyboard.press('Enter');
+    await openFromSwitcher(window, id);
     await expect(sessionWindow(window)).toHaveAttribute('data-shell-id', id);
     // No pin to offer where there is no dock.
     await expect(window.getByRole('button', { name: 'Pin to the dock' })).toHaveCount(0);
@@ -76,12 +77,19 @@ test('Off hides the dock; a minimised window is found in ⌘K and restored from 
   }
 });
 
-test('Only what I pin keeps pinned windows in the dock and lists the others in ⌘K', async () => {
+test('Only what I pin keeps pinned windows in the dock and leaves the others to ⌘K', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, SHELL_ENV, [], { dock: 'pinned' });
   try {
-    // Not pinned: minimised, it is not in the dock.
-    const plain = await minimisedShell(window);
+    // Not pinned: ⇧↵ in ⌘K to its tile minimises it, it is not in the dock, and a toast says how to bring it back.
+    await newShell(window);
+    await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
+    const plain = (await sessionWindow(window).getAttribute('data-shell-id'))!;
+    await window.keyboard.press(SPOTLIGHT_KEY);
+    await expect(spotlight(window).getByTestId('spotlight-row').first()).toHaveAttribute('aria-selected', 'true');
+    await window.keyboard.press('Shift+Enter');
+    await expect(sessionWindow(window)).toBeHidden();
+    await expect(window.getByText('Minimised: ⇧↵ on it in ⌘K, or Window › Minimised, brings it back')).toBeVisible();
     await expect(dockItems(window)).toHaveCount(0);
 
     // Pinned from its window's header, it stays in the dock once minimised.
@@ -94,10 +102,8 @@ test('Only what I pin keeps pinned windows in the dock and lists the others in �
     await expect(dockItems(window)).toHaveCount(1);
     await expect(dockItems(window)).toHaveAttribute('data-shell-id', kept);
 
-    // The unpinned one is in ⌘K's Windows group; the pinned one, in the dock, is not.
-    const rows = await windowRows(window);
-    await expect(rows).toHaveCount(1);
-    await window.keyboard.press('Enter');
+    // The unpinned one is in ⌘K, as any session is, and comes back from there.
+    await openFromSwitcher(window, plain);
     await expect(sessionWindow(window)).toHaveAttribute('data-shell-id', plain);
     await minimiseWindow(window);
 

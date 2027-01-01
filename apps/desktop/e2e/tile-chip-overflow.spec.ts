@@ -1,11 +1,12 @@
 // Badges and chips never run past their container: a tile's footer, the model and role badges among them, which fold into
 // a "+N" past its one line.
-import { expect, type Locator } from '@playwright/test';
+import { expect, type Locator, type Page } from '@playwright/test';
 import { createFakeGitHub, FAKE_GITHUB_STATE, type FakeGitHubPullRequest } from '@agent-board/tracker/testing';
 import { execFileSync } from 'node:child_process';
 import { rmSync } from 'node:fs';
-import { agents, LONG_MODEL, launch, narrowBy, startBadgedAgent, sessionWindow, startCrowdedAgent, tile, TURN_MS } from './agent-helpers.ts';
+import { agents, LONG_MODEL, launch, listFinishedTurns, narrowBy, startBadgedAgent, sessionWindow, startCrowdedAgent, tile, TURN_MS } from './agent-helpers.ts';
 import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
+import { pinFonts } from './render.ts';
 import { scratch } from './scratch.ts';
 import { showTileParts } from './settings-helpers.ts';
 
@@ -85,6 +86,72 @@ test('a crowded tile’s footer, narrowed, stays on one line, folds the rest int
     rmSync(dir, { recursive: true, force: true });
   }
 });
+
+/** Opens a board with a crowded agent's tile that needs you, in the pictures' wide font, for `check`. Its turn is over, so its footer holds Open too: three rows at its narrowest. */
+async function withCrowdedTile(parts: Parameters<typeof showTileParts>[1], check: (window: Page) => Promise<void>): Promise<void> {
+  const { dir, repo, env } = scratch('waiting');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, env);
+  await listFinishedTurns(window);
+  try {
+    await showTileParts(window, parts);
+    await pinFonts(window);
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    await startCrowdedAgent(window);
+    await expect(tile(window)).toHaveAttribute('data-tile-state', 'needs-you', { timeout: TURN_MS });
+    await check(window);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+}
+
+/** Whether the line under the tile's name shows whole, is gone, or by how much it is cut. */
+const lineShows = (window: Page) =>
+  tile(window)
+    .getByTestId('tile-about')
+    .evaluate((element: HTMLElement) => {
+      if (element.offsetParent === null) return 'gone';
+      // Under its letters it has a little space, which can go with none of them cut.
+      const cut = parseFloat(getComputedStyle(element).lineHeight) - element.clientHeight;
+      return cut < 3 ? 'whole' : `cut by ${cut.toFixed(1)}px`;
+    });
+
+/** The tile's footer is in its place, with the tile's own space under it, and holds all that shows in it. */
+async function expectFooterInPlace(window: Page): Promise<void> {
+  const footer = tile(window).locator('.hybrid-tile-footer');
+  const low = () =>
+    tile(window).evaluate((element: HTMLElement) => {
+      const foot = element.querySelector<HTMLElement>(':scope > .hybrid-tile-footer')!;
+      return foot.offsetTop + foot.offsetHeight - (element.clientHeight - parseFloat(getComputedStyle(element).paddingBottom));
+    });
+  await expect.poll(low, { message: 'px the footer is pushed down' }).toBeLessThanOrEqual(1);
+  await expectChildrenWithin(footer, tile(window));
+}
+
+test('the line under a crowded tile’s name shows whole or not at all, however narrow the tile, its footer stays inside it, and the name is never cut for them', () =>
+  withCrowdedTile(['chips'], async (window) => {
+    await expect.poll(() => lineShows(window), { message: 'at its own width' }).toBe('whole');
+    for (let step = 1; step <= 4; step++) {
+      await narrowBy(window, tile(window), -60);
+      await expect.poll(() => lineShows(window), { message: `narrowed ${step} times` }).toMatch(/^(whole|gone)$/);
+      await expect(tile(window), 'the name keeps its second line').not.toHaveAttribute('data-short-name');
+      await expectFooterInPlace(window);
+    }
+  }));
+
+test('a crowded tile with its branch’s row, at the least size, keeps its footer inside it and its name whole: that row gives way after the line under the name', () =>
+  withCrowdedTile(['chips', 'branchAlways'], async (window) => {
+    await narrowBy(window, tile(window), -240, -120);
+    const node = window.locator('.react-flow__node').filter({ has: tile(window) });
+    await expect.poll(() => node.evaluate((element: HTMLElement) => [element.offsetWidth, element.offsetHeight])).toEqual([200, 120]);
+    await expectFooterInPlace(window);
+    await expect(tile(window), 'the name keeps its second line').not.toHaveAttribute('data-short-name');
+    await expect.poll(() => lineShows(window)).toBe('gone');
+    await expect(tile(window).locator('.hybrid-tile-branch')).toBeHidden();
+  }));
 
 test('a PR chip arriving in a crowded tile’s footer moves nothing: the name, branch and description keep their boxes, and the lower ranked badges fold into +N', async () => {
   test.setTimeout(120_000);

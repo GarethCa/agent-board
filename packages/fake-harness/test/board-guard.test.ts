@@ -2,7 +2,7 @@ import { spawnSync } from 'node:child_process';
 import { readFileSync } from 'node:fs';
 import { fileURLToPath } from 'node:url';
 import { describe, expect, it } from 'vitest';
-import { BOARD_SESSION_VARS, fakeHarnessEnv, RUN_KNOBS, scrubBoardEnv } from '../src/index.ts';
+import { BOARD_SESSION_VARS, fakeHarnessEnv, RUN_KNOBS, scrubBoardEnv, scrubPlaywrightEnv } from '../src/index.ts';
 
 /** What a board hands an agent it starts, as an agent's own test run would inherit it. */
 const boardSessionEnv = {
@@ -73,6 +73,14 @@ describe('board guard', () => {
   it('keeps a forced Vitest worker count through the scrub in scripts/check-local.sh, so a gate can set it', () => {
     const env = { AGENT_BOARD_VITEST_WORKERS: '1', AGENT_BOARD_SOCKET: '/live/board.sock' };
     expect(afterScrub('"${AGENT_BOARD_VITEST_WORKERS:-unset} ${AGENT_BOARD_SOCKET:-unset}"', env)).toBe('1 unset');
+  });
+
+  it("drops a visual pictures folder left in the shell, so a gate compares with the baselines, and keeps it in Playwright's own setup", () => {
+    const env = { AGENT_BOARD_VISUAL_PICTURES: '/pictures', AGENT_BOARD_SOCKET: '/live/board.sock' };
+    expect(afterScrub('"${AGENT_BOARD_VISUAL_PICTURES:-unset}"', env)).toBe('unset');
+    expect(scrubBoardEnv({ ...env })).toEqual({});
+    expect(scrubPlaywrightEnv({ ...env })).toEqual({ AGENT_BOARD_VISUAL_PICTURES: '/pictures' });
+    expect(scrubPlaywrightEnv({ AGENT_BOARD_SOCKET: '/live/board.sock' })).toEqual({});
   });
 
   it("drops agent-board's own FORCE_HYPERLINK with its marker in scripts/check-local.sh, and keeps a user's", () => {

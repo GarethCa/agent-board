@@ -99,6 +99,10 @@ export function withItem<N extends Node>(nodes: N[], item: BoardItem): N[] {
   return (known as unknown as ItemNodeType).data.item.z === item.z ? updated : inZOrder(updated);
 }
 
+/** `nodes` with the item's node `id` drawn at the place it is saved at, which may have changed as it was dragged. */
+export const backInPlace = <N extends Node>(nodes: N[], id: string): N[] =>
+  nodes.map((node) => (node.id === id && isItemNode(node) ? { ...node, position: { x: node.data.item.x, y: node.data.item.y } } : node));
+
 /**
  * `nodes` with the items sorted by `z` among the places items take, everything else where it was. Every item's place
  * comes after every zone's (new zones go first, items last), so a zone still comes before the items in it.

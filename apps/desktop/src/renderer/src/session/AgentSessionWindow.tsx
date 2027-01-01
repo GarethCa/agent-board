@@ -4,6 +4,7 @@ import { AgentView } from '../board/agent-view/AgentView';
 import { frostedClasses } from '../board/paused';
 import { useBoardCommands } from '../board/commands';
 import { tileNodeId } from '../board/tiles';
+import { useOverBoard } from '../board/window-over';
 import { leaveToTile, useLeaveKeys } from '../keys/escape-hatch';
 import { useExtendedShortcuts } from '../keys/extended-shortcuts';
 import { useNeedsYouShows } from '../needs-you-setting';
@@ -43,6 +44,7 @@ export function AgentSessionWindow(props: AgentSessionWindowProps) {
 
 function AgentSessionWindowShown({ agent, agents, popped, onClose, onMinimise, minimiseTip = MINIMISE_TIP, pin, notice, nav, frame }: AgentSessionWindowProps) {
   const root = useRef<HTMLDivElement>(null);
+  useOverBoard(root, 'window');
   const [attach, setAttach] = useState<AttachState>('attaching');
   const shows = useNeedsYouShows();
   // The header takes the focus (⌘J's way out) only with the extended keys on; off, a click on it leaves the focus as before.

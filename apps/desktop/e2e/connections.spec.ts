@@ -109,7 +109,7 @@ test('connections are hidden, hand-offs only or shown from the board menu or ⇧
     await window.evaluate((sessionId) => globalThis.window.agentBoard.agents.answer(sessionId, 'Ship it'), id('Write the code'));
     await expect
       .poll(async () => (await agents(window)).find((agent) => agent.sessionId === id('Review the code'))?.lastMessage)
-      .toBe(`Done: ⟨hand-off from Write the code · agent:${id('Write the code').slice(0, 8)}⟩ Hand-off from Write the code (its final message): Done: Ship it..`);
+      .toBe(`Done: ⟨hand-off from “Write the code” · agent:${id('Write the code').slice(0, 8)}⟩ Hand-off from “Write the code” (its final message): Done: Ship it..`);
     await expect(edges).toHaveCount(0);
 
     // ⇧E cycles: None, All, Hand-offs only, None; a plain E does nothing.

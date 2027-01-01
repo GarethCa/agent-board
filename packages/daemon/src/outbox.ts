@@ -32,6 +32,7 @@ interface OutboxRecord {
   what: string | null;
   wakes: number;
   wakes_ended: number;
+  withdrawn: number;
   state: 'pending' | 'typed' | 'delivered';
   transcript_path: string | null;
   transcript_at: number | null;
@@ -49,6 +50,7 @@ const kept = (row: OutboxRecord): KeptWaiting => ({
   ...(row.what === null ? {} : { what: row.what }),
   ...(row.wakes === 1 ? { wakes: true as const } : {}),
   ...(row.wakes_ended === 1 ? { wakesEnded: true as const } : {}),
+  ...(row.withdrawn === 1 ? { withdrawn: true as const } : {}),
   since: Date.parse(row.at),
   ...(row.state === 'typed' ? { typed: row.transcript_path === null || row.transcript_at === null ? null : { path: row.transcript_path, at: row.transcript_at } } : {}),
 });
@@ -64,8 +66,9 @@ export function createOutbox(db: DatabaseSync, now: () => Date = () => new Date(
   );
   const byKey = db.prepare('SELECT * FROM outbox WHERE key = ?');
   const markTyped = db.prepare("UPDATE outbox SET state = 'typed', transcript_path = ?, transcript_at = ?, typed_at = ? WHERE id = ? AND state != 'delivered'");
-  const markDelivered = db.prepare("UPDATE outbox SET state = 'delivered', delivered_at = ? WHERE id = ?");
+  const markDelivered = db.prepare("UPDATE outbox SET state = 'delivered', delivered_at = ?, unsent = ? WHERE id = ?");
   const markPending = db.prepare("UPDATE outbox SET state = 'pending', transcript_path = NULL, transcript_at = NULL, typed_at = NULL WHERE id = ? AND state = 'typed'");
+  const markWithdrawn = db.prepare('UPDATE outbox SET withdrawn = 1 WHERE id = ?');
   const remove = db.prepare('DELETE FROM outbox WHERE id = ?');
   const setText = db.prepare("UPDATE outbox SET text = ? WHERE id = ? AND state = 'pending'");
   const waiting = db.prepare("SELECT * FROM outbox WHERE state != 'delivered' ORDER BY id");
@@ -90,8 +93,9 @@ export function createOutbox(db: DatabaseSync, now: () => Date = () => new Date(
       }
     },
     typed: (id, mark) => void markTyped.run(mark?.path ?? null, mark?.at ?? null, now().toISOString(), id),
-    delivered: (id) => void markDelivered.run(now().toISOString(), id),
+    delivered: (id, sent = true) => void markDelivered.run(now().toISOString(), sent ? 0 : 1, id),
     untyped: (id) => void markPending.run(id),
+    withdrawn: (id) => void markWithdrawn.run(id),
     retext: (id, text) => Number(setText.run(text, id).changes) > 0,
     remove: (id) => void remove.run(id),
     all: () => (waiting.all() as unknown as OutboxRecord[]).map(kept),

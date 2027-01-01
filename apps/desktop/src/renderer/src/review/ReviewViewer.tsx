@@ -48,7 +48,7 @@ export function ReviewViewer({ implementer, rounds, onDismissed }: ReviewViewerP
   const round = rounds.find((known) => known.id === pickedId) ?? latest;
   const cap = useAction();
   return (
-    <div className="review-viewer" data-testid="review-viewer">
+    <div className="review-viewer" data-page-theme="match" data-testid="review-viewer">
       <nav className="review-rounds" aria-label="Rounds">
         <div className="review-label review-rounds-head">
           Rounds ·

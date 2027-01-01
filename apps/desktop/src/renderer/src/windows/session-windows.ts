@@ -78,11 +78,6 @@ export function inDock(entry: SessionWindowEntry, dock: DockMode): boolean {
   return entry.placement !== 'shown' && (dock === 'all' || (dock === 'pinned' && entry.pinned === true));
 }
 
-/** The windows the dock leaves out under the Dock setting and ⌘K's Windows group lists in their place (none with Show everything). */
-export function outOfDock(windows: SessionWindows, dock: DockMode): SessionWindows {
-  return dock === 'all' ? [] : windows.filter((entry) => !inDock(entry, dock));
-}
-
 /** The windows minimised to the dock, which the Window menu lists whatever the dock shows. */
 export function minimisedWindows(windows: SessionWindows): SessionWindows {
   return windows.filter((entry) => entry.placement === 'docked');

@@ -13,7 +13,7 @@ import { FlowLinksContext, flowWords, useFlowOrigin } from '../../flowboard/flow
 import { trailOf } from '../../flowboard/FlowLinkChips';
 import { useScrollFade } from '../../ui/scroll-fade';
 import { OneLineEdit } from './OneLineEdit';
-import { countsText, DONE_SHOWN, doneJobs, handable, isLaterRow, isWaiting, jobCorner, jobLine, jobState, leftJobs, matchingJobs, moveTarget, nextJob, openInCardOrder } from './queue-card';
+import { countsText, DONE_SHOWN, doneJobs, HAND_ON_LINE, handable, isLaterRow, isWaiting, jobCorner, jobLine, jobState, leftJobs, matchingJobs, moveTarget, nextJob, openInCardOrder, waitsForHandOn } from './queue-card';
 
 /** A job or note to add: its text, and its link when the line ends ` -> link`. */
 /** What the add box adds: the queue's own kind (a task, or backlog on the user's queue), or a note, read, never taken. */
@@ -72,8 +72,8 @@ export function rowChip(job: QueueJob, next: QueueJob | undefined, audience: Que
   return jobState(job, next);
 }
 
-/** One row: its chip, its text on one line, and its corner (its taker, its link, who queued it), with `end` after it. */
-function JobRow({ job, next, audience, end }: { job: QueueJob; next: QueueJob | undefined; audience: QueueAudience; end?: ReactNode }) {
+/** One row: its chip, its text on one line, and its corner (its taker, its link, who queued it), with `end` after it; under it, that it waits for the user, in a `drained` queue. */
+function JobRow({ job, next, audience, drained, end }: { job: QueueJob; next: QueueJob | undefined; audience: QueueAudience; drained: boolean; end?: ReactNode }) {
   const state = rowChip(job, next, audience);
   const origin = useFlowOrigin(job.id);
   const corner = jobCorner(job, origin?.name);
@@ -105,6 +105,7 @@ function JobRow({ job, next, audience, end }: { job: QueueJob; next: QueueJob | 
           {end}
         </span>
       )}
+      {waitsForHandOn(job, drained) && <span className="queue-row-hand-on">{HAND_ON_LINE}</span>}
     </>
   );
 }
@@ -251,7 +252,8 @@ interface QueueCardViewProps {
 export function QueueCardView(props: QueueCardViewProps) {
   const { title, scope, zoneColor, zoneName, audience, jobs, count, loaded = true, onAdd, onOpen, onFull = onOpen, onAudience, fresh, focusAdd, needs = [], onOpenAgent, onStart, dragFrom, drain, paused, onDrain, onMoveUp, children } = props;
   const open = openInCardOrder(jobs);
-  const next = nextJob(jobs);
+  const drained = drain?.on === true;
+  const next = nextJob(jobs, drained);
   const fade = useScrollFade<HTMLUListElement>({ whole: true });
   const looking = audience === 'user' && open.length + needs.length > 0;
   return (
@@ -283,6 +285,7 @@ export function QueueCardView(props: QueueCardViewProps) {
                   job={job}
                   next={next}
                   audience={audience}
+                  drained={drained}
                   end={
                     onMoveUp === undefined ? undefined : (
                       <button type="button" className="queue-move-up nodrag" aria-label={`Move ${jobLine(job)} up from Later`} title="Move up from Later: back in line, in its place" onClick={() => onMoveUp(job)}>
@@ -294,7 +297,7 @@ export function QueueCardView(props: QueueCardViewProps) {
               </li>
             ) : (
               <li key={job.id} className="listcard-row nodrag" data-fresh={job.id === fresh || undefined} {...dragProps(dragFrom, job, audience)}>
-                <JobRow job={job} next={next} audience={audience} />
+                <JobRow job={job} next={next} audience={audience} drained={drained} />
               </li>
             ),
           )}
@@ -369,6 +372,8 @@ export interface JobActions {
 }
 
 interface QueuePeekProps extends JobActions {
+  /** Its drain is on: it starts agents for its jobs, but for a command of the user's. */
+  drained?: boolean;
   title: string;
   scope: string;
   zoneColor?: string;
@@ -384,13 +389,20 @@ interface QueuePeekProps extends JobActions {
   dragFrom?: DragFrom;
 }
 
-/** A row's text as it is edited: its link after ` -> `, as it is typed. */
-export const editText = (job: QueueJob) => (job.link === null ? job.text : `${job.text} -> ${job.link}`);
+/** A row's text as it is edited: its headline, then its link after ` -> `, as it is typed. */
+export const editText = ({ text, link }: Pick<QueueJob, 'text' | 'link'>) => {
+  const headline = text.split('\n', 1)[0]!;
+  return link === null ? headline : `${headline} -> ${link}`;
+};
 
-/** Saves a row's `text` as it was edited, unless it says nothing or nothing new. */
+/** Saves a row's headline and link as `text` has them, unless it says nothing or nothing new. The body, which the field doesn't show, stays. */
 export function saveEdit(job: QueueJob, text = '', onEdit: JobActions['onEdit']): void {
+  if (text === editText(job)) return;
   const line = jobsFrom(text)[0];
-  if (line !== undefined && (line.text !== job.text || line.link !== job.link)) onEdit(job, line);
+  if (line === undefined) return;
+  const at = job.text.indexOf('\n');
+  const edited = { text: at < 0 ? line.text : line.text + job.text.slice(at), link: line.link };
+  if (edited.text !== job.text || edited.link !== job.link) onEdit(job, edited);
 }
 
 /**
@@ -400,7 +412,7 @@ export function saveEdit(job: QueueJob, text = '', onEdit: JobActions['onEdit'])
  * ⌫ removes it.
  */
 export function QueuePeek(props: QueuePeekProps) {
-  const { title, scope, zoneColor, audience, jobs, onAdd, onEdit, onMove, onDone, onDrop, onRemove, onGone, search: initial = '', focusAdd = false, autoFocus = true, needs = [], onOpenAgent, onStart, onHand, dragFrom, onLater } = props;
+  const { title, scope, zoneColor, audience, jobs, onAdd, onEdit, onMove, onDone, onDrop, onRemove, onGone, search: initial = '', focusAdd = false, autoFocus = true, needs = [], onOpenAgent, onStart, onHand, dragFrom, onLater, drained = false } = props;
   const [search, setSearch] = useState(initial);
   const [editing, setEditing] = useState<{ job: QueueJob; text: string }>();
   const searchField = useRef<HTMLInputElement>(null);
@@ -412,7 +424,7 @@ export function QueuePeek(props: QueuePeekProps) {
   const open = jobs.filter((job) => job.state !== 'done' && !isLaterRow(job));
   const later = jobs.filter((job) => job.state !== 'done' && isLaterRow(job));
   const done = doneJobs(jobs).slice(0, DONE_SHOWN);
-  const next = nextJob(jobs);
+  const next = nextJob(jobs, drained);
   const shown = [...matchingJobs(open, search), ...matchingJobs(later, search), ...matchingJobs(done, search)];
   const save = (job: QueueJob) => {
     saveEdit(job, editing?.text, onEdit);
@@ -536,7 +548,7 @@ export function QueuePeek(props: QueuePeekProps) {
               </>
             ) : (
               <button type="button" className="listcard-peek-entry" data-row={job.id} aria-label={`Edit ${jobLine(job)}`} onClick={() => startEditing(job)}>
-                <JobRow job={job} next={next} audience={audience} />
+                <JobRow job={job} next={next} audience={audience} drained={drained} />
               </button>
             )}
             {actions(job)}

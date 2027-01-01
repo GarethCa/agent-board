@@ -1,6 +1,7 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import { SquareArrowDownLeft, SquareArrowOutUpRight, Trash2, X } from 'lucide-react';
 import { BackToTileButton } from '../board/BackToTile';
+import { useOverBoard } from '../board/window-over';
 import { pressed } from '../keys/registry';
 import { Button, type MenuEntry } from '../ui';
 import { useBoardCommands } from '../board/commands';
@@ -85,6 +86,7 @@ function SessionWindowShown({ content, title, placement, onClose, onDelete, onMi
   const [attach, setAttach] = useState<AttachState>('attaching');
   // Its details strip opens collapsed to its rail in each window.
   const root = useRef<HTMLDivElement>(null);
+  useOverBoard(root, placement === 'board' ? 'window' : undefined);
   const [detailsCollapsed, setDetailsCollapsed] = useSidebarCollapsed(false, root);
   const name = shell?.name ?? title;
   const home = useHomeDir();

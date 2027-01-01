@@ -4,7 +4,7 @@ import { join } from 'node:path';
 import { fileURLToPath } from 'node:url';
 import { createServer } from 'node:net';
 import type { AddressInfo } from 'node:net';
-import { launch, sessionWindow, SHELL_ENV, tabNamed } from './agent-helpers.ts';
+import { launch, linkHintIn, sessionWindow, SHELL_ENV, tabNamed } from './agent-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test, newShellInZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { openSettings, settingsSection } from './settings-helpers.ts';
@@ -606,7 +606,7 @@ test("an https address in a shell's output, wrapped over rows, opens in the OS b
     const onLocal = { x: localBox.x + 30, y: localBox.y + localBox.height / 2 };
     // The hover says the address is found and offers a web tab only: no browser for it.
     await window.mouse.move(onLocal.x, onLocal.y);
-    await expect(terminal).toHaveAttribute('title', /to open in a web tab$/);
+    await expect.poll(() => linkHintIn(terminal)).toMatch(/to open in a web tab$/);
     await click(onLocal, command, 'Shift');
     await expect(tabs(window)).toHaveCount(1);
     expect(await opened(app)).toEqual([url]);
@@ -658,7 +658,7 @@ test("OSC 8 hyperlinks as Claude Code writes them open whole in the OS browser o
 
     // The second row holds no address of its own: the link there is the sequence's, and the hover says where it goes (the parsed address).
     await hover(second);
-    await expect(terminal).toHaveAttribute('title', new RegExp(`^${wrapped.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} — .*for the browser`));
+    await expect.poll(() => linkHintIn(terminal)).toMatch(new RegExp(`^${wrapped.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')} — .*for the browser`));
     await clickIn(second);
     await expect.poll(() => opened(app)).toEqual([wrapped]);
     // On the first row the sequence's address wins over the text's own, which is cut short.
@@ -668,7 +668,7 @@ test("OSC 8 hyperlinks as Claude Code writes them open whole in the OS browser o
     // A labelled link to an address the terminal may not open shows its target and says it can't be opened, and opens
     // nothing: the click after it, which does open, finds the browser asked for that alone.
     await hover(refused);
-    await expect(terminal).toHaveAttribute('title', "http://example.com/docs — can't be opened from here: only https, or http on this machine");
+    await expect.poll(() => linkHintIn(terminal)).toBe("http://example.com/docs — can't be opened from here: only https, or http on this machine");
     await clickIn(refused);
     await clickIn(dotted);
     await expect.poll(() => opened(app)).toEqual([wrapped, wrapped, 'https://example.com/a.']);
@@ -971,7 +971,7 @@ test('a plain click on a claude.ai link opens the OS browser once, though it tre
     const other = await at(6);
 
     await window.mouse.move(claude.x, claude.y);
-    await expect(terminal).toHaveAttribute('title', /^https:\/\/claude\.ai\/public\/artifacts\/1 — click to open in the browser, .+ for a web tab$/);
+    await expect.poll(() => linkHintIn(terminal)).toMatch(/^https:\/\/claude\.ai\/public\/artifacts\/1 — click to open in the browser, .+ for a web tab$/);
     await window.mouse.dblclick(claude.x, claude.y);
     await expect.poll(() => opened(app)).toEqual([...before, 'https://claude.ai/public/artifacts/1']);
 

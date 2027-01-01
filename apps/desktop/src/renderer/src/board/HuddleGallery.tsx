@@ -396,7 +396,7 @@ export function HuddleSimulatorGallery() {
         <div className="gallery-simulator-panes">
           {split && (
             <div className="session-own-view">
-              <div className="session-chat-view gallery-simulator-chat" data-chat-theme="match">
+              <div className="session-chat-view gallery-simulator-chat" data-page-theme="match">
                 Its chat
               </div>
               <Composer agent={ROW.chat} chatTheme="match" onShowTerminal={undefined} />

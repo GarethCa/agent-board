@@ -351,6 +351,8 @@ describe('the board MCP tools and the agent-board CLI', () => {
     { tool: 'whiteboard_read', command: 'whiteboard', positional: ['whiteboard', 'history'], options: ['all', 'item', 'from', 'before'] },
     // The CLI takes the steps from a --file too.
     { tool: 'whiteboard_update', command: 'whiteboard', positional: ['whiteboard', 'ops', 'undo', 'place'], options: ['seen'] },
+    // The tool gives a picture; only the command writes a file.
+    { tool: 'whiteboard_export', command: 'whiteboard', positional: ['whiteboard'], options: ['section'] },
     { tool: 'remind', command: 'remind', positional: ['text'], options: [] },
     { tool: 'remind_read', command: 'remind', options: ['mine'] },
     { tool: 'remind_update', command: 'remind', positional: ['action', 'line'], options: [] },

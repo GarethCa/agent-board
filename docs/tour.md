@@ -43,7 +43,7 @@ Agents put what they need on the board, next to their own tile, so you do not ha
 - **Pause** an idle agent from its tile's ⋯ menu (under Run) to free what it holds; it wakes with **Wake**, a message or a hand-off, carrying on its conversation.
 - When Claude says its rate limit is hit, the tile's ⋯ menu and its rate-limit pill offer **Continue on credits**, which carries on the turn on your usage credits. Nothing continues unless you press it.
 - **Tidy** lays a zone out in lanes, a lead first and each implementer beside its reviewer, prints a zone map for the agent, and can keep doing it by itself. Elbow and curved arrows route round the tiles between their ends, and shapes grow to fit their text.
-- A new agent's tile is on the board the moment you start it, showing the steps of its start. The **View** popover in the zoom bar, an eye, chooses how much of the board shows (**Everything**, **Calm**, **Hidden** or your own mix) and which connections (all, hand-offs or none). **Hidden**, or ⌘. (Ctrl+Shift+. on Windows and Linux), leaves only the board and one button that brings the rest back. **Settings › Board › What shows** has a switch for each part, and a right-click on a part hides it, with an Undo. Turn the **Captain** off there or in the View popover and its button and panel go, while it keeps running as an ordinary agent on the board.
+- A new agent's tile is on the board the moment you start it, showing the steps of its start. The **View** popover in the zoom bar, an eye, chooses how much of the board shows (**Everything**, **Calm**, **Hidden** or your own mix) and which connections (all, hand-offs or none). **Hidden**, or ⌘. (Ctrl+Shift+. on Windows and Linux), leaves only the board and one button that brings the rest back. While a session's window is open over the board, the controls step back by themselves. **Settings › Board › What shows** has a switch for each part, and a right-click on a part hides it, with an Undo. Turn the **Captain** off there or in the View popover and its button and panel go, while it keeps running as an ordinary agent on the board.
 
 <p align="center">
   <picture>
@@ -87,6 +87,8 @@ The answer comes back as a note tethered to the selection. A suggested edit is d
 
 Double-click a tile to open it over the board, or choose a window, a full window or in place under **Settings › Board › Double-clicking a tile opens**. You get the live terminal, with the controls, issue, last message, worktree, pull request and subagents beside it. Switch it to [Chat](#chat-view) to read the conversation and answer in a message box. Step through a zone's sessions with ‹ › or ⌘[ and ⌘], drag its edges to resize it (it remembers the size), minimise to a dock, pop out into a window of its own, or expand the tile in place on the board instead, where you can still pan, zoom, drag and resize it. Each tile's ⋯ menu offers the other way to open it.
 
+**Jump to anything with ⌘K** (Ctrl+Shift+K on Linux): type part of an agent's name, a shell, a zone, a pull request or a setting. ↵ stays where you are: on the board it goes to the tile, and in a chat or terminal it switches to that agent. ⇧↵ goes to the other side: from the board to the chat or terminal, and from there to the tile on the board. Whatever you open, the board moves to that agent's tile behind it. In a session window, or one popped out, ⌘↵ (Ctrl+↵) opens it beside what you have open.
+
 <p align="center">
   <img src="assets/screenshots/session-window.png" alt="The session window: the agent's details and last message on the left, and its live terminal on the right, showing its edit as a diff and its tests passing" width="760">
 </p>
@@ -103,7 +105,7 @@ A window is laid out in **panes**, and each pane has its own tab strip: the agen
   <img src="assets/screenshots/session-panes.png" alt="An agent's session window with two panes: the left pane's strip reads claude and PR #41 above the agent's terminal, and the right pane's strip reads sh above a shell in the agent's worktree" width="760">
 </p>
 
-Tabs move too. Drag a tab, or a split pane, onto another agent's window to move it there, or out onto the board to make it a tile of its own; drag a shell tile onto an agent to bring it in as a tab. From an open pop-up, only a shell's or a simulator's tab lands on the dimmed board; any other goes back. They drag between pop-outs too, or out onto the desktop to pop one out. A shell keeps its process when it moves, and a web tab keeps its page. ⌘Z undoes the move.
+Tabs move too. Drag a tab, or a split pane, onto another agent's window to move it there, or out onto the board to make it a tile of its own; drag a shell tile onto an agent to bring it in as a tab. From an open pop-up, only a shell's, a simulator's or a whiteboard's tab lands on the dimmed board; any other goes back. They drag between pop-outs too, or out onto the desktop to pop one out. A shell keeps its process when it moves, and a web tab keeps its page. ⌘Z undoes the move.
 
 An agent that has ended drops its pane into a shell in its worktree, with a **Restart** button that brings the agent back.
 
@@ -239,7 +241,7 @@ Every new agent starts as a **huddle**: the agent, a chat with it and the helper
 
 ## Queues and to-dos
 
-A **queue** holds jobs in order, and the agents in its zone take them one at a time, or **Start agents** on them yourself. A job whose agent stops midway goes back to the front. A **to-do list** is for you: agents add what only you can do, such as approving a pull request, and nothing on it is done for you.
+A **queue** holds jobs in order, and the agents in its zone take them one at a time, or **Start agents** on them yourself. A queue that starts agents leaves your `!` commands for you to **Hand on**. A job whose agent stops midway goes back to the front. A **to-do list** is for you: agents add what only you can do, such as approving a pull request, and nothing on it is done for you.
 
 <p align="center">
   <img src="assets/screenshots/queues-todos.png" alt="A billing-api zone with three agents, a Billing backlog queue of five jobs, a To do list with two lines ticked, and a note" width="880">
@@ -247,7 +249,9 @@ A **queue** holds jobs in order, and the agents in its zone take them one at a t
 
 ## Whiteboards
 
-A **whiteboard** is a sheet you and agents draw on together: a tab in a huddle, an object on the board, or both. It holds shapes, sticky notes, text, images, connectors, pen strokes, and Mermaid, Markdown and code blocks. Its sections step through like slides. Every item says who made it, and any change can be undone without losing anyone else's.
+A **whiteboard** is a sheet you and agents draw on together: a tab in a huddle, an object on the board, or both. It holds shapes, sticky notes, text, images, connectors, pen strokes, and Mermaid, Markdown and code blocks. Its sections step through like slides. Drag its tab onto the board to put it there too, or drop its frame on a huddle's tile to make it a tab of that huddle; ⌘Z undoes either. Every item says who made it, and any change can be undone without losing anyone else's.
+
+**Export** a whiteboard from its ⋯ menu, its pop-up, or a right-click on what you have picked: all of it, one section or the selection, as a PNG, SVG or PDF, or copied as an image. A PDF has a page for each section, and a last one for anything outside them. Mermaid and Markdown blocks can be saved as their source. Agents can export one too, to a file in their own worktree, and look at one as you see it.
 
 <p align="center">
   <img src="assets/screenshots/whiteboard.png" alt="A whiteboard titled Discount codes at checkout: a flow from the cart through a code check to tax, a database, sticky notes, a code block and the agent's chip" width="880">

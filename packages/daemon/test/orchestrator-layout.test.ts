@@ -6,7 +6,7 @@ import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testin
 import { agentNoteSize } from '../src/agent-notes.ts';
 import { BOARD_ARRANGE_GAP } from '../src/arrange-board.ts';
 import { CLUSTER_LABEL_SIZE } from '../src/board-arrange.ts';
-import { AGENT_TILE_SIZE, clearOf, freeTileSlot, zoneGrid, overlaps as rectsOverlap, CREW_GAP, GRID_COLUMN as COLUMN, GRID_ORIGIN as FIRST, gridPoint, OVERLAPS_VIEW_KEY, PERCH_ROOM, PUT_DOWN_VIEW_KEY, RAIL_GAP, ROW_STEP, sizedFootprint, SPACING_GAPS, TILE_GAP, tileSizeKey, tileSlot, ZONE_PADDING, type Rect } from '../src/board-layout.ts';
+import { AGENT_TILE_SIZE, besideSpot, clearOf, freeTileSlot, zoneGrid, overlaps as rectsOverlap, CREW_GAP, GRID_COLUMN as COLUMN, freeZoneSpot, GRID_ORIGIN as FIRST, gridPoint, isClosed, isFolded, TILE_SIZES_VIEW_KEY, CHIP_SIZE, OVERLAPS_VIEW_KEY, PERCH_ROOM, PUT_DOWN_VIEW_KEY, RAIL_GAP, ROW_STEP, sizedFootprint, SPACING_GAPS, TILE_GAP, tileSizeKey, tileSlot, ZONE_PADDING, type Rect, type Size } from '../src/board-layout.ts';
 import type { DaemonClient } from '../src/client.ts';
 import { readLayoutBoard, spotBesideAgent, spotFor } from '../src/orchestrator-layout.ts';
 import type { DaemonCall } from '../src/protocol.ts';
@@ -16,6 +16,7 @@ import { RULE_SETTLE_MS } from '../src/zone-rules.ts';
 import { lintLine, spareSlots } from '../src/zone-map.ts';
 import { tilesTop, TOP_ROW_MOST_WIDTH, topRow, topRowGap } from '../src/zone-top-row.ts';
 import { AGENT_NOTE_SIZE, BOARD_ERROR, CREW_CARD_SIZE, FOLDED_ZONE_SIZE, measuredText, RPC_ERROR, STICKY_SIZE, type Agent, type AgentUpdatedEvent, type ArrangeLayout, type BoardItem, type DaemonEvent, type DaemonMethod, type ExpandedBox, type MeasuredBox, type OverlapsFreedEvent, type RemoveAsk, type Zone } from '../src/protocol.ts';
+import { agentFixture } from './agent-fixture.ts';
 import { connectTestClient, git, recordEvents, startTestDaemon, TEST_CLI_LAUNCHER, tempDataDir, tempRepo } from './helpers.ts';
 
 /** The gap between a Normal zone's top-row items. */
@@ -81,6 +82,14 @@ async function lead(setup: Setup, zoneId: string, name = 'lead', role?: Agent['r
 
 const userAgent = (client: DaemonClient, zoneId: string, name: string) => client.call('agent.spawn', { zoneId, name, ...SIZE });
 
+/** Ends `agent`, and the shell it drops into, so that the board folds it to its chip. */
+async function foldToChip({ client, recorder }: Setup, { sessionId }: Agent) {
+  await client.call('agent.stop', { sessionId });
+  const { shellSessionId } = await recorder.waitForAgent(sessionId, (each) => each.shellSessionId !== null);
+  await client.call('session.kill', { sessionId: shellSessionId! });
+  expect(isFolded(await recorder.waitForAgent(sessionId, isClosed), new Set())).toBe(true);
+}
+
 /** Every tile and item in `zoneId` as the daemon has them now, by name (a note by its text). */
 async function rectsIn(client: DaemonClient, zoneId: string): Promise<Map<string, Rect>> {
   const [agents, items] = await Promise.all([client.call('agent.list'), client.call('item.list')]);
@@ -116,10 +125,36 @@ async function mcpFor(setup: Setup, token: string) {
   return mcp;
 }
 
+/** Saves the tiles of `agents` as the app does once the user dropped each, by hand, onto an expanded tile and beside it. */
+async function dropByHand({ client }: Setup, agents: readonly Agent[]) {
+  await client.call('view.set', { key: OVERLAPS_VIEW_KEY, value: agents.map(({ sessionId }) => [`agent:${sessionId}`, 'agent:open']) });
+  await client.call('view.set', { key: PUT_DOWN_VIEW_KEY, value: agents.map(({ sessionId }) => [`agent:${sessionId}`, ['agent:open']]) });
+}
+
+/** The tiles still saved as let overlap an expanded tile, and those still saved as put down beside one. */
+async function stillDropped({ client }: Setup) {
+  const tiles = async (key: string) => ((await client.call('view.get', { key })) as [string, unknown][]).map(([tile]) => tile);
+  return { overlaps: await tiles(OVERLAPS_VIEW_KEY), putDown: await tiles(PUT_DOWN_VIEW_KEY) };
+}
+
 /** The daemon's methods, as the layout code calls them. */
 const daemonCall = (client: DaemonClient) => ((method: DaemonMethod, params: unknown) => client.call(method, params as never)) as DaemonCall;
 
 describe('orchestrator.move', () => {
+  it('puts a closed agent folded to its chip, given no place, where its whole tile is clear', async () => {
+    const setup = await layoutDaemon();
+    const me = await lead(setup, setup.zone.id);
+    const closed = await userAgent(setup.client, setup.zone.id, 'closed');
+    // The first slot has room above it for the chip, and not for its tile.
+    const mine = { x: FIRST.x, y: FIRST.y + 60 };
+    await setup.client.call('agent.move', { sessionId: me.agent.sessionId, zoneId: setup.zone.id, ...mine });
+    await setup.client.call('agent.move', { sessionId: closed.sessionId, zoneId: setup.zone.id, x: FIRST.x, y: 1400 });
+    await foldToChip(setup, closed);
+    const moved = await me.connection.call('orchestrator.move', { token: me.token, target: { kind: 'agent', id: closed.sessionId }, zoneId: setup.zone.id });
+    expect(rectsOverlap({ x: moved.x, y: moved.y, ...AGENT_TILE_SIZE }, { ...mine, ...AGENT_TILE_SIZE })).toBe(false);
+    expect(moved).toMatchObject(freeTileSlot(setup.zone.width, [{ ...mine, ...AGENT_TILE_SIZE }], AGENT_TILE_SIZE, zoneGrid('normal')));
+  });
+
   it('never moves a tile pinned expanded, by name, by arranging its zone or the board; the rest go round it', async () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.other.id);
@@ -269,6 +304,33 @@ describe('orchestrator.move', () => {
     expectNoOverlap(rects);
   });
 
+  it('ends the overlaps and put-down marks of the tile it moves and of those it moves aside, and keeps the rest', async () => {
+    const setup = await layoutDaemon();
+    const me = await lead(setup, setup.zone.id);
+    const [a, b] = [await me.connection.call('orchestrator.spawn', { token: me.token, name: 'a' }), await me.connection.call('orchestrator.spawn', { token: me.token, name: 'b' })];
+    const place = (agent: Agent, column: number, row: number) => setup.client.call('agent.move', { sessionId: agent.sessionId, zoneId: setup.zone.id, ...gridPoint(column, row) });
+    await place(me.agent, 0, 0);
+    await place(a, 1, 1);
+    await place(b, 0, 2);
+    await dropByHand(setup, [me.agent, a, b]);
+    const moveB = () => me.connection.call('orchestrator.move', { token: me.token, target: { kind: 'agent', id: b.sessionId }, at: gridPoint(1, 1) });
+    const before = setup.recorder.events.length;
+
+    await moveB();
+
+    expect((await rectsIn(setup.client, setup.zone.id)).get('a')).not.toMatchObject(gridPoint(1, 1));
+    const kept = `agent:${me.agent.sessionId}`;
+    expect(await stillDropped(setup)).toEqual({ overlaps: [kept], putDown: [kept] });
+    // An open board hears of each, so it never saves them back.
+    const told = () => setup.recorder.events.slice(before).flatMap((event) => (event.type === 'overlaps.freed' ? event.ids : []));
+    await vi.waitFor(() => expect(told().toSorted()).toEqual([`agent:${a.sessionId}`, `agent:${b.sessionId}`].toSorted()));
+
+    // Moved to where it is already, it is still where the user put it.
+    await dropByHand(setup, [b]);
+    await moveB();
+    expect(await stillDropped(setup)).toEqual({ overlaps: [`agent:${b.sessionId}`], putDown: [`agent:${b.sessionId}`] });
+  });
+
   it('lands in the row of a lane laid out in px off the grid rows, when that is nearer the wish than a grid row', async () => {
     const setup = await layoutDaemon();
     const me = await lead(setup, setup.zone.id);
@@ -399,6 +461,15 @@ describe('orchestrator.arrange', () => {
     const note = await setup.client.call('item.create', { kind: 'sticky', zoneId: setup.zone.id, x: 300, y: 250, ...STICKY_SIZE, data: { text: 'user note', color: '#fff3a3' } });
     return { me, impl, review, third, note };
   }
+
+  it('ends the overlaps and put-down marks of the tiles it moves', async () => {
+    const setup = await layoutDaemon();
+    const { me, impl, review, third } = await messyCrew(setup);
+    await dropByHand(setup, [impl, review, third]);
+    const { moved } = await me.connection.call('orchestrator.arrange', { token: me.token });
+    expect(moved.map(({ target }) => target.id)).toEqual(expect.arrayContaining([impl.sessionId, review.sessionId, third.sessionId]));
+    expect(await stillDropped(setup)).toEqual({ overlaps: [], putDown: [] });
+  });
 
   it('lays its crew out a row each, the reviewer a rail apart from its implementer, clear of the notes, and logs it', async () => {
     const setup = await layoutDaemon();
@@ -2722,6 +2793,35 @@ describe('orchestrator.arrangeBoard', () => {
 });
 
 describe('spotFor', () => {
+  // The board picks the same spots (tiles.test.ts).
+  describe('beside a closed agent folded to its chip', () => {
+    const at = { x: 40, y: 40 };
+    /** Loose on the board: `lead`, a chip, and `helper`, which it started and which has no place yet; `lead`'s tile resized to `size`. */
+    const boardOf = (agents: Agent[], size?: Size) => {
+      const lists: Partial<Record<DaemonMethod, unknown>> = { 'agent.list': agents, 'zone.list': [], 'shell.list': [], 'external.list': [], 'item.list': [] };
+      const views: Record<string, unknown> = size === undefined ? {} : { [TILE_SIZES_VIEW_KEY]: { [tileSizeKey('agent', 'lead')]: size } };
+      return readLayoutBoard(((method: DaemonMethod, params?: { key: string }) => Promise.resolve(method === 'view.get' ? (views[params!.key] ?? null) : lists[method])) as DaemonCall);
+    };
+    const closed = agentFixture({ sessionId: 'lead', zoneId: null, position: { ...at, z: null }, state: 'done', endedAt: '2026-10-10T11:00:00.000Z' });
+    const helper = agentFixture({ sessionId: 'helper', zoneId: null, spawnedBy: 'lead' });
+    const drawn = () => undefined;
+    const larger = { width: 400, height: 300 };
+
+    it.each([['its usual size', undefined], ['a larger one', larger]] as const)('puts a new agent loose on the board clear of its whole tile, of %s', async (_, size) => {
+      const spot = spotFor(await boardOf([closed], size), undefined, AGENT_TILE_SIZE, {}, null, false, { drawn });
+      expect(spot).toEqual(freeZoneSpot({ x: 0, y: 0 }, AGENT_TILE_SIZE, [{ ...at, ...(size ?? AGENT_TILE_SIZE) }]));
+      expect(spot).not.toEqual(freeZoneSpot({ x: 0, y: 0 }, AGENT_TILE_SIZE, [{ ...at, ...CHIP_SIZE }]));
+    });
+
+    it.each([['its usual size', undefined], ['a larger one', larger]] as const)('slots its helper with no place level with its whole tile, right of it, of %s', async (_, size) => {
+      const board = await boardOf([closed, helper], size);
+      const slot = { x: at.x + (size ?? AGENT_TILE_SIZE).width + CREW_GAP, y: at.y };
+      // What goes near the helper goes right of where it is slotted.
+      const near = spotFor(board, undefined, AGENT_TILE_SIZE, { near: { kind: 'agent', id: 'helper' }, side: 'right' }, null, false, { drawn });
+      expect(near).toEqual(besideSpot({ ...slot, ...AGENT_TILE_SIZE }, 'right', AGENT_TILE_SIZE));
+    });
+  });
+
   it('puts something loose on the board clear of the zones, as an agent’s new note or tile is', async () => {
     const setup = await layoutDaemon();
     const board = await readLayoutBoard(daemonCall(setup.client));
@@ -2759,6 +2859,21 @@ describe('spotFor', () => {
       const setup = await layoutDaemon();
       await note(setup, { x: first.x, y: first.y + AGENT_TILE_SIZE.height + gap - 1 });
       expect(await spotIn(setup)).toEqual(second);
+    });
+
+    // The board does too, so both pick the same spot (tiles.test.ts).
+    it.each(Object.entries(ways))('%s: keeps clear of the whole tile of a closed agent folded to its chip', async (_way, spotIn) => {
+      const setup = await layoutDaemon();
+      const closed = await userAgent(setup.client, setup.zone.id, 'closed');
+      // Its chip ends before the second slot, and its tile reaches into it.
+      const at = { x: first.x + 20, y: first.y };
+      await setup.client.call('agent.move', { sessionId: closed.sessionId, zoneId: setup.zone.id, ...at });
+      await foldToChip(setup, closed);
+      const tile = { ...at, ...AGENT_TILE_SIZE };
+
+      const spot = await spotIn(setup);
+      expect(rectsOverlap({ ...spot, ...AGENT_TILE_SIZE }, tile)).toBe(false);
+      expect(spot).toEqual(freeTileSlot(setup.zone.width, [tile], AGENT_TILE_SIZE, grid));
     });
 
     it.each(Object.entries(ways))('%s: skips a slot a turned note reaches into, by its upright bounds', async (_way, spotIn) => {

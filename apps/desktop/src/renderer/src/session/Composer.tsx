@@ -151,7 +151,7 @@ export function Composer({ agent, placeholder, focusRequest, chatTheme, look, co
   return (
     <form
       className="composer"
-      data-chat-theme={chatTheme}
+      data-page-theme={chatTheme}
       data-chat-look={look}
       onDragEnter={onDrag}
       onDragOver={onDrag}

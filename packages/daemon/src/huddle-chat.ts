@@ -9,6 +9,7 @@ import type { RpcHandlers } from './rpc.ts';
 import { BOARD_LEAD } from './sender-marker.ts';
 import { promptLine } from './terminal-input.ts';
 import { cutText } from './text-words.ts';
+import { typedName } from './typed-name.ts';
 import { builderOf } from './huddles.ts';
 
 /** What the chat's message of its new part says it is. */
@@ -62,13 +63,13 @@ const kindOf = (chat: Agent): HuddleChatKind => chat.chatKind ?? 'implementer';
 const atHandOff = (agent: Agent): boolean => agent.endedAt !== null || !isMidTurn(agent);
 
 // Each led as the board's own notice, so the chat shows it as the board's, not the user's.
-const toLeadText = (builder: Agent) =>
-  `${BOARD_LEAD}You are now this huddle's lead, no longer its implementer. ${builder.name} builds it, on your branch in your worktree: ` +
+export const toLeadText = (builder: Agent) =>
+  `${BOARD_LEAD}You are now this huddle's lead, no longer its implementer. ${typedName(builder.name)} builds it, on your branch in your worktree: ` +
   'send it the work with agent-board send, and leave the files to it. You go on talking to the user.';
 
-const toImplementerText = (builder: Agent | undefined) =>
+export const toImplementerText = (builder: Agent | undefined) =>
   `${BOARD_LEAD}You are now this huddle's implementer: you build it yourself, on your branch in your worktree.` +
-  (builder === undefined ? '' : ` ${builder.name} handed off and has closed: read its last work in the worktree.`);
+  (builder === undefined ? '' : ` ${typedName(builder.name)} handed off and has closed: read its last work in the worktree.`);
 
 export function createHuddleChatHost({ db, agents, harnessModels, log }: HuddleChatHostOptions): HuddleChatHost {
   const setKind = db.prepare('UPDATE agents SET huddle_lead = ?, chat_switch = NULL WHERE session_id = ?');

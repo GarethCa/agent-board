@@ -2,7 +2,7 @@ import { execFileSync } from 'node:child_process';
 import { chmodSync, existsSync, mkdirSync, renameSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
 import { dirname, join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
-import { projectConfigRecord, projectConfigRefusal } from '../src/project-config.ts';
+import { configContentAt, projectConfigRecord, projectConfigRefusal, recordedOtherwise } from '../src/project-config.ts';
 import { addDetachedWorktree, agentWorktreePath } from '../src/worktrees.ts';
 import { git, tempDataDir, tempRepo } from './helpers.ts';
 
@@ -30,7 +30,27 @@ const refusalAfter = (change: (root: string) => void): string | undefined => {
   return projectConfigRefusal(root, record);
 };
 
+describe('recordedOtherwise', () => {
+  it('finds what a record has otherwise than is wanted, or has where nothing is, and misses none of the harness\'s worktrees', () => {
+    const root = checkout();
+    const [settings, guard] = ['.claude/settings.json', '.claude/guard'];
+    write(root, '.claude/worktrees/one/notes.md', 'kept\n');
+    const record = projectConfigRecord(root);
+    const is = new Map<string, string | undefined>([settings, guard, '.claude/worktrees/one/notes.md'].map((path) => [path, configContentAt(root, path)]));
+    expect(recordedOtherwise(record, is)).toBeUndefined();
+    expect(recordedOtherwise(record, new Map([['.mcp.json', undefined]]))).toBeUndefined();
+    expect(recordedOtherwise(record, new Map([[settings, undefined]]))).toBe(settings);
+    expect(recordedOtherwise(record, new Map([['.codex/gone.toml', configContentAt(root, settings)]]))).toBe('.codex/gone.toml');
+    write(root, settings, 'loose\n');
+    expect(recordedOtherwise(projectConfigRecord(root), is)).toBe(settings);
+  });
+});
+
 describe('projectConfigRefusal', () => {
+  it.each(['', 'not JSON', 'null', '{}', '7', '["one"]'])('refuses a start whose record is no record (%j), rather than fail', (record) => {
+    expect(projectConfigRefusal(checkout(), record)).toBe("what was kept of the project config in its checkout can't be read: start a new reviewer instead");
+  });
+
   it('finds nothing in a checkout whose project config is as it was, whatever else changed', () => {
     expect(
       refusalAfter((root) => {

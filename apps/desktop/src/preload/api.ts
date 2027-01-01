@@ -207,6 +207,7 @@ import type { DockMode } from '../shared/dock';
 import type { InterfaceSize } from '../shared/interface-size';
 import type { MenuBarCommand, MenuBarState } from '../shared/menu-bar';
 import type { MermaidDrawing, MermaidLook } from '../shared/mermaid';
+import type { DrawnSheet, ExportAsk, Exported, SheetToDraw, SourceAsk } from '../shared/whiteboard-export';
 
 /** The app lost its connection to the daemon for this attachment; the session itself may still be running. */
 export interface SessionDetachedEvent {
@@ -681,6 +682,25 @@ export interface MermaidApi {
   draw(source: string, look: MermaidLook, by: string, again?: boolean): Promise<MermaidDrawing>;
   /** The block `by` shows nothing any more. */
   withdraw(by: string): Promise<void>;
+}
+
+/** The channels of a whiteboard's exports: the first two for the user's menus, the rest for the hidden window that draws one. */
+export const WHITEBOARD_EXPORT_IPC = {
+  save: 'whiteboard-export:save',
+  source: 'whiteboard-export:source',
+  task: 'whiteboard-export:task',
+  drawn: 'whiteboard-export:drawn',
+} as const;
+
+export interface WhiteboardExportApi {
+  /** Exports a drawing of a whiteboard, asking the user where unless it is copied. Rejects with what went wrong. */
+  save(ask: ExportAsk): Promise<Exported>;
+  /** Saves the source of its blocks, asking the user where. */
+  source(ask: SourceAsk): Promise<Exported>;
+  /** For the hidden window: the sheet it is to draw. */
+  task(): Promise<SheetToDraw>;
+  /** For the hidden window: what it drew. */
+  drawn(sheet: DrawnSheet): Promise<void>;
 }
 
 /** The whiteboard IPC channels between the preload and main. */
@@ -1867,7 +1887,7 @@ export const WINDOW_IPC = {
   switchPopOut: 'window:switchPopOut',
   /** main → renderer: `(from: WindowTarget, to: WindowTarget)` when a popped-out window switched sessions. */
   switched: 'window:switched',
-  /** From a popped-out window: asks the board's window to do something, bringing it forward (or opening it). */
+  /** From a popped-out window: asks the board's window to do something, bringing it forward (or opening it), but for a `follow`. */
   boardRequest: 'window:boardRequest',
   /** main → the board: a `BoardRequest` waits; take it with `takeBoardRequest`. */
   boardRequested: 'window:boardRequested',
@@ -1882,7 +1902,7 @@ export const WINDOW_IPC = {
 
 /**
  * What a popped-out window asks the board's window to do, from its ⌘K switcher: bring a zone into view, open New agent
- * with a name, or show a session's window there (from a tab window, which has no session of its own to switch); from its
+ * with a name, show a session's tile, or its window there (from a tab window, which has no session of its own to switch); from its
  * agent's menu, what asks first or opens a dialog there; or, from Settings, open a prefab on its own board.
  */
 export type BoardRequest =
@@ -1899,6 +1919,13 @@ export type BoardRequest =
   /** A draft an agent made, by its id, opened on its prefab's board, from Settings › Crew library › Drafts. */
   | { kind: 'prefabDraft'; id: string }
   | { kind: 'open'; target: WindowTarget }
+  /** An agent's or a shell's tile, on whichever board it is: the view over the board gets out of its way. */
+  | { kind: 'tile'; target: WindowTarget }
+  /**
+   * The tile of a session picked in ⌘K to be viewed in a popped-out window: the board goes to it behind that window. Its
+   * own window neither comes forward nor opens for it; closed, it goes there once it is opened.
+   */
+  | { kind: 'follow'; target: WindowTarget }
   /** A row of an agent's menu in its popped-out window that the board does: one that asks first, or opens a dialog. */
   | { kind: 'agent'; sessionId: string; action: BoardAgentAction };
 
@@ -2020,7 +2047,7 @@ export interface WindowsApi {
   switchPopOut(target: WindowTarget): Promise<PopOutSwitch>;
   /** Calls `listener` when a popped-out window switched sessions. Returns the unsubscribe function. */
   onSwitched(listener: (from: WindowTarget, to: WindowTarget) => void): () => void;
-  /** From a popped-out window: asks the board's window to do `request`, bringing it forward. */
+  /** From a popped-out window: asks the board's window to do `request`, bringing it forward, but for a `follow`. */
   requestBoard(request: BoardRequest): Promise<void>;
   /** In the board: calls `listener` with each request a popped-out window made of it. Returns the unsubscribe function. */
   onBoardRequested(listener: (request: BoardRequest) => void): () => void;
@@ -2064,8 +2091,8 @@ export interface ViewApi {
   /** Calls `listener` when a key is saved, from any window, with the value saved. Returns the unsubscribe function. */
   onChanged(listener: (key: string, value: unknown) => void): () => void;
   /**
-   * Calls `listener` with the tiles (node ids) an agent's arrange moved, whose overlaps and put-down marks it ended in
-   * the saved view: the window drops them from its own copy too. Returns the unsubscribe function.
+   * Calls `listener` with the tiles (node ids) an agent moved or arranged, whose overlaps and put-down marks that ended
+   * in the saved view: the window drops them from its own copy too. Returns the unsubscribe function.
    */
   onFreed(listener: (ids: string[]) => void): () => void;
   /**
@@ -2202,6 +2229,7 @@ export interface AgentBoardApi {
   notices: NoticesApi;
   whiteboards: WhiteboardsApi;
   mermaid: MermaidApi;
+  whiteboardExport: WhiteboardExportApi;
   intake: IntakeApi;
   simulators: SimulatorsApi;
   reviews: ReviewsApi;
@@ -2327,6 +2355,9 @@ export const CAPTURE_READS: ReadonlySet<string> = new Set([
   DOCK_IPC.get,
   INTERFACE_SIZE_IPC.get,
 ]);
+
+/** The calls the hidden window that draws an export may make: a capture window's, its diagrams, and the sheet it is handed. */
+export const EXPORT_READS: ReadonlySet<string> = new Set([...CAPTURE_READS, MERMAID_IPC.draw, MERMAID_IPC.withdraw, WHITEBOARD_EXPORT_IPC.task, WHITEBOARD_EXPORT_IPC.drawn]);
 
 export interface CaptureApi {
   /** Whether this window is a capture window. */

@@ -397,7 +397,7 @@ test('an agent is found by name from ⌘K, and its tile’s More menu works from
     await addZone(app, window, repo);
     await spawnAgent(window, 'monorepo', 'Pick a database');
 
-    // ⌘K finds the agent by name, with its state; ⇧↵ shows its tile.
+    // ⌘K finds the agent by name, with its state; ↵ shows its tile.
     const switcher = window.getByRole('dialog', { name: 'Jump to a session, zone or setting' });
     await window.keyboard.press(windowKey('k'));
     await window.keyboard.type('database');
@@ -405,7 +405,7 @@ test('an agent is found by name from ⌘K, and its tile’s More menu works from
     await expect(found).toHaveCount(1);
     await expect(found).toContainText('Pick a database');
     await expect(found).toContainText(/thinking|waiting|running|idle|asks you/);
-    await window.keyboard.press('Shift+Enter');
+    await window.keyboard.press('Enter');
     await expect(switcher).toHaveCount(0);
     await expect(window.locator('.react-flow__node.selected').getByTestId('agent-tile')).toHaveCount(1);
 

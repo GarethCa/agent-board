@@ -46,10 +46,7 @@ async function expectKeysReachEveryRow(page: Page, menu: Locator): Promise<void>
     // The list marks where it fades a frame after it scrolls.
     if (!at.clear) await expect.poll(async () => (await page.evaluate(focusedRow)).clear, `${at.name}: whole, and clear of the fade`).toBe(true);
     reached.push(at.name);
-    // The menu moves the focus a moment after the key.
-    const from = await page.evaluateHandle(() => document.activeElement);
     await page.keyboard.press('ArrowDown');
-    await page.waitForFunction((row) => document.activeElement !== row, from);
   }
   expect(reached).toEqual(wanted);
 }

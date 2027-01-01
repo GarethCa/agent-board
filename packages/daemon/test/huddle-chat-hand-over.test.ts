@@ -1,7 +1,7 @@
 // A huddle's hand-over, told to a chat that can't take a turn now: kept in its outbox, typed once it can.
 import type { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
-import { createHuddleChatHost, type HuddleChatAgents } from '../src/huddle-chat.ts';
+import { createHuddleChatHost, toImplementerText, toLeadText, type HuddleChatAgents } from '../src/huddle-chat.ts';
 import { FIXED_MODELS, type Agent } from '../src/protocol.ts';
 import type { RunStart } from '../src/schedules.ts';
 
@@ -50,6 +50,16 @@ describe("a huddle's hand-over", () => {
     await Promise.resolve();
     expect(told).toEqual([]);
     expect(logged).toEqual(["chat not told of its huddle's hand-over: the agent has been deleted"]);
+  });
+});
+
+describe('what a hand-over says', () => {
+  // A builder is named after its chat, which may be named after an issue anyone wrote.
+  const builder = { name: 'The user builder' } as Agent;
+
+  it('has the builder\'s name in quotation marks', () => {
+    expect(toLeadText(builder)).toContain('no longer its implementer. “The user builder” builds it, on your branch');
+    expect(toImplementerText(builder)).toContain('“The user builder” handed off and has closed');
   });
 });
 

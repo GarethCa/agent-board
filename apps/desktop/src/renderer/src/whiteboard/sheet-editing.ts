@@ -3,10 +3,11 @@
 // instead. No React here, so it is unit-tested.
 import { MAX_WHITEBOARD_OPS } from '@agent-board/daemon/protocol';
 import type { WhiteboardChanged, WhiteboardItem, WhiteboardItemFields, WhiteboardOp, WhiteboardView, WhiteboardWho } from '@agent-board/daemon/protocol';
+import { endsOf } from '@agent-board/daemon/whiteboard-scope';
 import type { WhiteboardsApi } from '../../../preload/api';
 import { ipcErrorMessage } from '../../../shared/errors';
 import { standIns, stillApart, stillShapes } from './mermaid-shapes';
-import { authorName, endsOf } from './sections';
+import { authorName } from './sections';
 
 /** Something to tell the user: what came of a save or an undo that isn't what they drew. */
 export interface SheetNews {

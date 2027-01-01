@@ -134,7 +134,7 @@ export function DocumentTab({ agent, document, visible, onFocus, onPaneKey }: Do
   const unreadable = problem !== undefined || content?.problem !== undefined;
   const widthOff = editing ? 'The text width is for reading: Read to change it' : text === null ? (unreadable ? 'The file can’t be shown, so there is no text to widen' : 'Reading it…') : undefined;
   return (
-    <div className="doc-viewer" ref={viewer} data-testid="document-view" data-mode={mode} data-format={document.format} data-unsaved={changed > 0 ? JSON.stringify(documentSurfaceOf(document)) : undefined}>
+    <div className="doc-viewer" data-page-theme="match" ref={viewer} data-testid="document-view" data-mode={mode} data-format={document.format} data-unsaved={changed > 0 ? JSON.stringify(documentSurfaceOf(document)) : undefined}>
       <header className="doc-head">
         <div className="doc-title">
           <FileText aria-hidden />

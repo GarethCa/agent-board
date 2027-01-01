@@ -1,4 +1,5 @@
 import { markSender } from './sender-marker.ts';
+import { typedName } from './typed-name.ts';
 
 /** Control characters, C0 and C1, but for the tab and line breaks, which become spaces. */
 // eslint-disable-next-line no-control-regex -- matching control characters is the point
@@ -14,7 +15,7 @@ const plain = (text: string) => text.replace(CONTROLS, '').replace(/\s+/g, ' ').
  * ^U). One line, as a typed prompt must be.
  */
 export function handoffLine(from: string, name: string, text: string): string {
-  return `Hand-off from ${plain(from)} (its ${plain(name)}): ${plain(text)}`;
+  return `Hand-off from ${typedName(from)} (its ${plain(name)}): ${plain(text)}`;
 }
 
 /**

@@ -61,12 +61,12 @@ const settled = async (page: Page) => {
   await untilStill(async () => JSON.stringify([await places(page), await drawnTiles(page)]));
 };
 
-/** Shows a tile on the board with ⌘K, ⇧↵, opening nothing. */
+/** Shows a tile on the board with ⌘K, ↵, opening nothing. */
 async function jumpTo(page: Page, text: string): Promise<void> {
   await page.keyboard.press(windowKey('k'));
   await expect(spotlight(page)).toBeVisible();
   await page.keyboard.type(text);
-  await page.keyboard.press('Shift+Enter');
+  await page.keyboard.press('Enter');
   await expect(spotlight(page)).toHaveCount(0);
 }
 

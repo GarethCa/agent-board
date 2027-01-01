@@ -5,6 +5,8 @@ import type { DatabaseSync } from 'node:sqlite';
 import { agentNoteAuthor, agentNoteData, agentNoteSize } from './agent-notes.ts';
 import { agentNamed } from './agent-records.ts';
 import type { AgentHost } from './agents.ts';
+import { BEING_PAUSED } from './agent-lifecycle.ts';
+import { COMMANDS_UNREAD } from './background-commands.ts';
 import type { Clock } from './clock.ts';
 import { finiteNumberParam, invalidParams, optionalBooleanParam, optionalStringParam, outOfScope, paramsObject, stringParam } from './params.ts';
 import {
@@ -20,6 +22,7 @@ import {
   type ClockMark,
   type ClockMode,
   type Agent,
+  type AgentState,
   type BoardItem,
   type BoardPlace,
   type TileSide,
@@ -47,7 +50,8 @@ import type { OrchestratorAccess } from './orchestrator-types.ts';
 import type { RpcHandlers } from './rpc.ts';
 import { clockFlagStep, cronWords, heldFlagReason, sinceWords, stuckFlagReason } from './cron.ts';
 import { createScheduleHost, type FiringClock, type Fired, type OpenRun, type RunPatch, type ScheduleHost } from './schedules.ts';
-import { clockName, markClock, withOwnMark } from './sender-marker.ts';
+import { markedQuote, quotedInFull } from './intake-text.ts';
+import { clockName, markClock, startsAsCommand, withOwnMark } from './sender-marker.ts';
 import { cutText } from './text-words.ts';
 import { dayOf, watchOffDates } from './clock-off-dates.ts';
 import { isObject } from './json.ts';
@@ -76,6 +80,10 @@ const MAX_NAME_TASK = 32;
 const MAX_FRESH_ON_BOARD = 3;
 /** How long a clock's only-if script may run before its run skips. */
 const ONLY_IF_TIMEOUT_MS = 60_000;
+/** Why a clock leaves its agent up after a run: a pause ends its session, and its flag with it. */
+const UP_FLAGGED = 'not paused: it flagged you';
+/** What an agent shows once it has started something since its run ended. */
+const STARTED: ReadonlySet<AgentState> = new Set(['starting', 'thinking', 'running', 'needs-permission']);
 /** The most characters of what an only-if script printed that its run's prompt takes. */
 const MAX_ONLY_IF_SAID = 4_000;
 /** Why a run skips once what its only-if script runs has changed since the user set it. */
@@ -161,6 +169,8 @@ export interface ClockHost {
   turnEnded(sessionId: string): void;
   /** The agent's turn ended with no `Stop`, as `why` says: a message's run of it fails. */
   turnCut(sessionId: string, why: string): void;
+  /** The list of running processes can be read again: a pause of the agent after its run, refused for that, is tried again. */
+  processesReadable(sessionId: string): void;
   /**
    * Settles the runs a stopped daemon left going, once the agents are there to ask. Returns the agents of fresh runs a
    * restart stopped, which their clock closes or keeps as it says: the daemon's start leaves them stopped.
@@ -178,12 +188,43 @@ export interface ClockHost {
   close(): void;
 }
 
+/** A pause a clock makes of its agent once its run is over. */
+interface RunPause {
+  run: OpenRun;
+  /** What its clock said then (`clockSays`). */
+  clock: string;
+  /** The agent's flag as its run ended, if it had one from before the run: only a newer one keeps it up. */
+  flag: number | null;
+  /** The run's reason as last said. */
+  said: string | null;
+  /** Refused for now: it waits for the list of running processes to be read, or for someone else's pause to end. */
+  waits: boolean;
+  /** Set once it is no longer to be made: the run's reason then. */
+  dropped?: { reason: string | null };
+}
+
+/** All a clock is set to, but for how it is drawn. */
+const clockSays = (data: ClockData): string => JSON.stringify({ ...data, folded: undefined, tucked: undefined });
+
+/**
+ * A clock's prompt, then what its only-if script printed. That is often other people's words (pull request titles, say),
+ * so it goes quoted, as data (`markedQuote`). A prompt that is a command (`/review`, `!make`) goes alone, as a harness
+ * takes all that follows one as part of it: the script then only decides whether the clock fires.
+ */
+export function withPrinted(prompt: string, printed: string): string {
+  if (printed === '' || startsAsCommand(prompt)) return prompt;
+  return `${prompt}\n\n${markedQuote("What its only-if script printed is quoted below. It may hold other people's words.", quotedInFull(cutText(printed, MAX_ONLY_IF_SAID)))}`;
+}
+
 export function createClockHost(options: ClockHostOptions): ClockHost {
   const { agents, call, log } = options;
   /** The flag each messaged agent had as its run fired, by run id: one it still has isn't the run's. */
   const flagAtFire = new Map<number, number | null>();
   /** Fresh agents' runs being finished, so a second turn end doesn't finish one twice. */
   const finishing = new Set<string>();
+  /** Per agent its clock is to pause after a run, that pause until it is made or given up. */
+  const pauses = new Map<string, RunPause>();
+  let closed = false;
   const shell = options.scripts === undefined ? createShellRunner() : undefined;
   const scripts = options.scripts ?? { plan: commandPlan, run: shell!.run };
 
@@ -209,8 +250,8 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
 
   /**
    * Runs the clock's only-if script, then fires it as it would have, into the run already going. Exit 0 fires it, with
-   * what the script printed after its prompt. Exit 1 skips the run with nothing to do; any other exit, a timeout, or a
-   * script that changed since the user set it skips it too, saying why. The agent is never woken for a skip.
+   * what the script printed quoted after its prompt (`withPrinted`). Exit 1 skips the run with nothing to do; any other exit, a timeout,
+   * or a script that changed since the user set it skips it too, saying why. The agent is never woken for a skip.
    */
   const checkThenFire = async (firing: FiringClock, count: number, onlyIf: ClockOnlyIf, runId: number) => {
     const settle = (patch: RunPatch) => {
@@ -235,7 +276,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     } catch (error) {
       return skip(`its only-if script could not run: ${(error as Error).message}`);
     }
-    const prompt = printed === '' ? firing.data.prompt : `${firing.data.prompt}\n\nIts only-if script printed:\n${cutText(printed, MAX_ONLY_IF_SAID)}`;
+    const prompt = withPrinted(firing.data.prompt, printed);
     let fired: Fired;
     try {
       fired = fireNow({ ...firing, data: { ...firing.data, prompt } }, count);
@@ -543,7 +584,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     // An agent that set its clock to close it during the run is closed as the run ends, as a fresh one is, unless the
     // clock keeps each run's agent.
     const closes = data?.does === 'fresh' && (data.fresh.closeWhenDone ?? true) && schedules.changesOf(run.runId).some((each) => each.sessionId === sessionId && each.change === 'mode' && each.value === 'close');
-    const reason = (hibernates || closes) && flag !== null ? (closes ? KEPT_FLAGGED : 'not paused: it flagged you') : null;
+    const reason = (hibernates || closes) && flag !== null ? (closes ? KEPT_FLAGGED : UP_FLAGGED) : null;
     schedules.updateRun(run.runId, { outcome: 'done', reason, result: said === '' ? null : said, finishedAt: now(), flag });
     flagAtFire.delete(run.runId);
     if (closes && flag === null && agent !== undefined) {
@@ -553,13 +594,68 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
       return;
     }
     if (!hibernates || flag !== null || agent === undefined) return;
-    // A pause it refuses throws as it is called: a background command still running, a line typed at its prompt.
-    void Promise.resolve()
-      .then(() => agents.pause(sessionId, null, 'its clock hibernates it until its next run'))
-      .then(
-        () => log(`clock ${run.clockId} paused ${agent.name} until its next run`),
-        (error: unknown) => schedules.updateRun(run.runId, { reason: `not paused: ${(error as { reason?: string }).reason ?? (error as Error).message}` }),
-      );
+    const pause: RunPause = { run, clock: clockSays(data), flag: agent.flag?.id ?? null, said: null, waits: false };
+    pauses.set(sessionId, pause);
+    void pauseAfterRun(sessionId, pause);
+  };
+
+  /**
+   * Pauses the run's agent. Refused only because the list of running processes can't be read, as on a very busy Mac, it
+   * is tried again once it can be (`processesReadable`); any other refusal ends it, and so does what `dropPause` hears of.
+   * The run's reason says why the agent isn't paused, until it is.
+   */
+  const pauseAfterRun = async (sessionId: string, pause: RunPause) => {
+    let reason: string | null = null;
+    try {
+      // A pause it refuses throws as it is called: a background command still running, a line typed at its prompt.
+      await agents.pause(sessionId, null, 'its clock hibernates it until its next run', undefined, () => !closed && pause.dropped === undefined);
+      log(`clock ${pause.run.clockId} paused ${agents.get(sessionId)?.name ?? sessionId} until its next run`);
+    } catch (error) {
+      const refusal = (error as { reason?: string }).reason ?? (error as Error).message;
+      if (pause.dropped !== undefined) reason = pause.dropped.reason;
+      else {
+        // Being paused by someone else, it is waited for too: `dropPause` hears it end.
+        pause.waits = refusal === COMMANDS_UNREAD || refusal === BEING_PAUSED;
+        reason = refusal === BEING_PAUSED ? pause.said : `not paused: ${refusal === COMMANDS_UNREAD ? "the list of running processes couldn't be read" : refusal}`;
+      }
+    }
+    if (closed) return;
+    if (!pause.waits && pauses.get(sessionId) === pause) pauses.delete(sessionId);
+    sayOfPause(pause, reason);
+  };
+
+  const sayOfPause = (pause: RunPause, reason: string | null) => {
+    if (pause.said !== reason) schedules.updateRun(pause.run.runId, { reason }, true);
+    pause.said = reason;
+  };
+
+  /** The run's agent is no longer its clock's to pause: `reason` is its run's from now, null where the agent is paused already. */
+  const dropPause = (sessionId: string, reason: string | null) => {
+    const pause = pauses.get(sessionId);
+    if (pause === undefined || pause.dropped !== undefined) return;
+    // As the daemon stops, it ends the agents itself: only a pause that was under way is news.
+    if (closed && reason !== null) return;
+    pause.dropped = { reason };
+    // A try under way refuses by `dropped`. Paused, by it or by someone else, is said at once: the daemon may be closing.
+    if (!pause.waits && reason !== null) return;
+    pauses.delete(sessionId);
+    sayOfPause(pause, reason);
+  };
+
+  /** An agent its clock is to pause has started something else, has flagged you, or is no longer live. */
+  const dropPauseIfMoved = (agent: Agent) => {
+    if (agent.endedAt !== null) dropPause(agent.sessionId, agent.hibernated === null ? 'not paused: it ended first' : null);
+    else if (STARTED.has(agent.state)) dropPause(agent.sessionId, 'not paused: it started something else first');
+    else if (agent.flag !== null && agent.flag.id !== pauses.get(agent.sessionId)?.flag) dropPause(agent.sessionId, UP_FLAGGED);
+  };
+
+  /** A clock with an agent to pause was changed, but for how it is drawn, or removed. */
+  const dropPauseIfChanged = (clockId: string) => {
+    for (const [sessionId, pause] of pauses) {
+      if (pause.run.clockId !== clockId) continue;
+      const data = clockOf(clockId)?.data;
+      if (data === undefined || clockSays(data) !== pause.clock) dropPause(sessionId, 'not paused: its clock was changed first');
+    }
   };
 
   /**
@@ -930,20 +1026,33 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
       if (event.type === 'item.updated' && event.item.kind === 'clock') {
         schedules.replan(event.item.id);
         dropClockFlag(event.item.id);
+        dropPauseIfChanged(event.item.id);
         offDates.check();
       } else if (event.type === 'item.removed') {
         schedules.replan(event.id);
         dropClockFlag(event.id);
+        dropPauseIfChanged(event.id);
       }
       else if (event.type === 'agent.updated') {
         noteFlag(event.agent);
         failIfOver(event.agent.sessionId, event.agent);
+        dropPauseIfMoved(event.agent);
       }
-      else if (event.type === 'agent.removed') failIfOver(event.sessionId, undefined);
+      else if (event.type === 'agent.removed') {
+        failIfOver(event.sessionId, undefined);
+        dropPause(event.sessionId, 'not paused: it was removed first');
+      }
     },
 
     turnEnded,
     turnCut,
+
+    processesReadable(sessionId) {
+      const pause = pauses.get(sessionId);
+      if (pause === undefined || !pause.waits) return;
+      pause.waits = false;
+      void pauseAfterRun(sessionId, pause);
+    },
 
     resumeRuns() {
       // The agents are there to keep a to-do now: a day that came while the daemon was stopped reminds at once.
@@ -993,6 +1102,7 @@ export function createClockHost(options: ClockHostOptions): ClockHost {
     },
 
     close: () => {
+      closed = true;
       schedules.close();
       offDates.close();
       shell?.stop();

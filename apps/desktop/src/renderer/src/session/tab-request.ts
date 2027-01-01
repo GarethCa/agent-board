@@ -2,7 +2,7 @@ import { useEffect, useRef, useSyncExternalStore } from 'react';
 import { surfaceKey, type Surface } from '@agent-board/daemon/window-layout';
 
 /**
- * A tab a window is asked to show: `beside` in a pane of its own right of the focused one (⇧↵ in ⌘K), or of
+ * A tab a window is asked to show: `beside` in a pane of its own right of the focused one (⌘↵ in ⌘K), or of
  * `besideOf` once that is shown; else where it is or in the focused pane. `unasked` is one the app opens by itself, a
  * review as it is written, which gives way to a tab the user asked for; `besideUnasked` says the same of `besideOf`.
  */

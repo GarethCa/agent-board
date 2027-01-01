@@ -12,7 +12,7 @@ import { whyNoAgents } from './zone-contexts';
 export const quickStart = (zoneId: string, position: { x: number; y: number }) => ({ zoneId, position, prompt: '', huddleChat: true as const, ...NEW_AGENT_SIZE });
 
 /** The grid a dropped tile's corner snaps to, px. */
-const DROP_GRID = 20;
+export const DROP_GRID = 20;
 
 /**
  * Where a new session tile dropped with its centre at board point `at` goes: in the zone it is over (relative to it)

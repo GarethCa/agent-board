@@ -26,8 +26,16 @@ way to an agent is delivered exactly once, unless its receiver is removed for go
     is running in the agent's shell;
   - an agent's first prompt whose typing failed.
 - **Nothing is handed back while it can still be delivered.** A message that can't be typed now is tried again two
-  seconds later, then after twice as long each time, up to a minute, and never given up on. Once the oldest has waited
+  seconds later, then after twice as long each time, up to 30 seconds, and never given up on. Once the oldest has waited
   two minutes, its tile says for how long and why it was not typed when last tried.
+- **Messages are typed in the order they were sent.** A message to a paused agent wakes it at once, but the oldest
+  message waiting for that agent is typed first, and the rest follow, a turn each.
+  - The order holds after a wake refused for now, a session that ended before it was up, and a restart.
+  - An agent that can't be woken, or typed at, holds up all of them: they wait in order, and its tile says why. No
+    message is passed over, as no failure depends on what a message says: it is typed once the session is up.
+  - Three things don't keep this order: a clock's run that wakes a paused agent goes first; so does what the user types
+    from the agent's own window while it is at its prompt or at work; and a message typed into a turn whose session ends
+    before taking it up goes back to the end of the line.
 - **A restart delivers once.** As it starts, the daemon reads each agent's transcript (Claude's transcript, Codex's
   rollout) for every message it was typing as it stopped. It types again only one the transcript never shows taken up,
   and one whose transcript can't be read, so nothing is lost.

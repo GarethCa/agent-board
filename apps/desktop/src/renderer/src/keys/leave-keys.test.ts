@@ -152,14 +152,6 @@ describe('a click on the board outside a session window', () => {
     expect(minimise).toHaveBeenCalledOnce();
   });
 
-  it('minimises it from one of the board’s own buttons, which is not pressed', () => {
-    const button = outside('.ui-island');
-    expect(['pointerdown', 'mousedown', 'pointerup', 'click'].map((type) => send(type, button))).toEqual([false, false, false, true]);
-    expect(minimise).toHaveBeenCalledOnce();
-    vi.runAllTimers();
-    expect(send('click', button)).toBe(false);
-  });
-
   it('keeps it open with an unsaved draft, the focus in the draft and nothing on the board pressed', () => {
     edit();
     const tile = outside();

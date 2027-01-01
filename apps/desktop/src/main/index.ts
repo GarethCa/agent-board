@@ -29,6 +29,7 @@ import { registerConnectorIpc } from './connectors';
 import { registerFlowEdgeIpc } from './flow-edges';
 import { registerNoticeIpc } from './notices';
 import { registerWhiteboardIpc } from './whiteboards';
+import { registerWhiteboardExport } from './whiteboard-export';
 import { registerMermaidIpc } from './mermaid';
 import { createMermaidDrawer } from './mermaid-drawer';
 import { openMermaidPage } from './mermaid-page';
@@ -406,6 +407,15 @@ registerCaptures({
   daemon,
   served: () => view.remeasure(),
   openBoard: (frame) => openWindow({ [CAPTURE_QUERY]: JSON.stringify(frame), onboarding: 'off' }, { ...captureSize(frame), hidden: true }),
+});
+// A whiteboard's exports, each drawn in a hidden window.
+registerWhiteboardExport({
+  daemon,
+  dataDir,
+  rendererFolder: dirname(rendererPath()),
+  devServer: rendererDevServer(),
+  mermaid: mermaidDrawer.picture,
+  openHidden: (query) => openWindow(query, { hidden: true }),
 });
 if (demo) registerDemoCapture(liveBoard);
 registerTabDragIpc({ board: liveBoard, openBoard: () => openBoard(), poppedOwner: poppedWindows.poppedOwner });

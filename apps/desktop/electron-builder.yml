@@ -38,6 +38,8 @@ mac:
 electronFuses:
   runAsNode: true
   enableCookieEncryption: true
+  # The others stay at Electron's defaults. Turning NODE_OPTIONS off also drops NODE_EXTRA_CA_CERTS, which agents get from
+  # the daemon; Playwright starts the packaged app with `--inspect=0`; and the asar ones need an asar (`asar: false` above).
   # Changing a fuse breaks the build's ad hoc signature, which Apple silicon needs to launch it at all. The local
   # signing step comes after the fuses are set, so it signs the fused binary.
   resetAdHocDarwinSignature: true

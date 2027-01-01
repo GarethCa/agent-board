@@ -1,13 +1,14 @@
 // Agent worktrees (ADR-0007): one git worktree and branch per agent, outside the repo.
 import { createHash, randomBytes } from 'node:crypto';
-import { copyFileSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
+import { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from 'node:fs';
 import { mkdir } from 'node:fs/promises';
 import { basename, dirname, isAbsolute, join, relative, resolve, sep } from 'node:path';
 import { tmpdir } from 'node:os';
 import { checkCheckoutConfig, checkRepoConfig, filesAt, gitSaid, NOT_UTF8, orphanWorktreeRefusal, runGit, saysNoMatch, withRepoFiltersOff } from './git.ts';
+import { filesToBring } from './folder-bring.ts';
 import { deleteFolder } from './folder-delete.ts';
 import { folderIdAt } from './folder-walk.ts';
-import { diskFold, PROJECT_CONFIG_PATHS, projectConfigPaths, projectConfigRecord } from './project-config.ts';
+import { configContentAt, diskFold, PROJECT_CONFIG_PATHS, projectConfigPaths, projectConfigRecord, recordedOtherwise } from './project-config.ts';
 import { hasRepoInside, MAX_GIT_OUTPUT, STOP_AT_REPOS, UNSAVED_TIMEOUT_MS, unsavedReposInside, type UnsavedRepo } from './repos-inside.ts';
 import { checkRefLinks } from './ref-links.ts';
 import { shellQuote } from './shell-words.ts';
@@ -159,7 +160,7 @@ export async function localBaseBranch(repoRoot: string, base: string, check?: (r
       if (!behind || checkedOut) {
         throw new Error(
           `${branch} here is not ${remote}/${branch}` + (behind ? ', and is checked out, so it is not moved' : ', and has commits it lacks') +
-            `: give --base ${branch} to start from it, or update it`,
+            `: give --base ${shellQuote(branch)} to start from it, or update it`,
         );
       }
       await checkAt(tracking);
@@ -315,16 +316,17 @@ interface ConfigFrom {
  *
  * With `config`, its project config is that of the commit it names (`putBackProjectConfig`), whatever the branch's is: the
  * agent there runs under the settings that commit has. Resolves, too, to the paths put back (none when the branch's config
- * is that commit's already), and to what its project config then is on disk (`projectConfigRecord`), for
- * the agent's later starts to be checked against, with the files its links lead to. Refused, leaving no worktree, when they
- * can't all be put back, or the branch changes what such a link leads to.
+ * is that commit's already), with those of them that links in that config lead to told apart (`behindLinks`, when there
+ * are any), and those the branch has the same but has git write otherwise (`writtenOtherwise`, the same way), and to what its project config then is on disk (`projectConfigRecord`), for the agent's later starts to be
+ * checked against, with the files its links lead to. Refused, leaving no worktree, when they can't all be put back, or one
+ * put back is no longer as it was written.
  */
 export async function addDetachedWorktree(
   repoRoot: string,
   path: string,
   branch: string | { commit: string },
   config?: ConfigFrom,
-): Promise<{ commit: string; configPutBack: string[]; configRecord?: string }> {
+): Promise<{ commit: string; configPutBack: string[]; behindLinks?: LinkedPutBack[]; writtenOtherwise?: string[]; configRecord?: string }> {
   let commit: string;
   if (typeof branch === 'object') {
     commit = branch.commit;
@@ -334,6 +336,8 @@ export async function addDetachedWorktree(
     commit = found.stdout;
   }
   let configPutBack: string[] = [];
+  let behindLinks: LinkedPutBack[] = [];
+  let writtenOtherwise: string[] = [];
   let configRecord: string | undefined;
   const putBack: CheckoutStep | undefined =
     config === undefined
@@ -345,8 +349,13 @@ export async function addDetachedWorktree(
             const put = await putBackProjectConfig(worktree, from, folder, privateDir, env);
             if ('refused' in put) return put.refused;
             configPutBack = put.paths;
+            behindLinks = put.behindLinks;
+            writtenOtherwise = put.writtenOtherwise;
             try {
               configRecord = projectConfigRecord(worktree, folder, put.targets);
+              // Git shows nothing of these, as they are kept out of it: only the disk tells that one changed since.
+              const changed = recordedOtherwise(configRecord, put.wrote);
+              if (changed !== undefined) return `${JSON.stringify(changed)}, put back in its project config, was changed meanwhile`;
             } catch (error) {
               return `could not read its project config: ${(error as Error).message}`;
             }
@@ -354,7 +363,22 @@ export async function addDetachedWorktree(
           },
         };
   await addCheckedWorktree(repoRoot, path, ['--detach', path, commit], undefined, putBack);
-  return { commit, configPutBack, ...(configRecord === undefined ? {} : { configRecord }) };
+  return { commit, configPutBack, ...(behindLinks.length === 0 ? {} : { behindLinks }), ...(writtenOtherwise.length === 0 ? {} : { writtenOtherwise }), ...(configRecord === undefined ? {} : { configRecord }) };
+}
+
+/** Two of `paths`, or of the folders they are in, that a case-insensitive disk takes for one, as a refusal names them; undefined when there are none. */
+function takenForOne(paths: Iterable<string>): string | undefined {
+  const spellings = new Map<string, Set<string>>();
+  for (const path of paths) {
+    const parts = path.split('/');
+    for (let end = 1; end <= parts.length; end++) {
+      const prefix = parts.slice(0, end).join('/');
+      const key = diskFold(prefix);
+      spellings.set(key, (spellings.get(key) ?? new Set()).add(prefix));
+    }
+  }
+  for (const names of spellings.values()) if (names.size > 1) return [...names].map((name) => JSON.stringify(name)).join(' and ');
+  return undefined;
 }
 
 /**
@@ -369,7 +393,7 @@ export async function addDetachedWorktree(
 export async function configSpellingRefusal(dir: string, trees: string[], folder: string, env: Record<string, string> = {}): Promise<string | undefined> {
   const literal = { ...env, GIT_LITERAL_PATHSPECS: '1' };
   const exact = new Set(PROJECT_CONFIG_PATHS);
-  const spellings = new Map<string, Set<string>>();
+  const inConfig: string[] = [];
   for (const tree of trees) {
     const parts = folder === '' ? [] : folder.split('/');
     for (let level: string | undefined = ''; level !== undefined; ) {
@@ -391,19 +415,10 @@ export async function configSpellingRefusal(dir: string, trees: string[], folder
     }
     const config = await runGit(dir, ['ls-tree', '-r', '-z', '--name-only', '--end-of-options', tree, '--', ...projectConfigPaths(folder)], undefined, literal);
     if (!config.ok) return `could not list the project config of ${tree}: ${config.stderr}`;
-    for (const path of config.stdout.split('\0').filter((each) => each !== '')) {
-      const parts = path.split('/');
-      for (let end = 1; end <= parts.length; end++) {
-        const prefix = parts.slice(0, end).join('/');
-        const key = diskFold(prefix);
-        spellings.set(key, (spellings.get(key) ?? new Set()).add(prefix));
-      }
-    }
+    inConfig.push(...config.stdout.split('\0').filter((each) => each !== ''));
   }
-  for (const names of spellings.values()) {
-    if (names.size > 1) return `the project config has ${[...names].map((name) => JSON.stringify(name)).join(' and ')}, one path to a case-insensitive disk`;
-  }
-  return undefined;
+  const two = takenForOne(inConfig);
+  return two === undefined ? undefined : `the project config has ${two}, one path to a case-insensitive disk`;
 }
 
 /** Git's modes of what a tree holds that isn't a file. */
@@ -489,11 +504,12 @@ const linkNamed = ({ path, text }: ConfigLink) => `the project config has ${JSON
  * base that has the same at each is as `tree` is. Refuses a link whose end git's names don't give for certain: one to
  * or through another link, or to a folder with one in it; `..` after a name; the whole repo, a submodule or nothing; and
  * a path git and the disk can read as two. A link out of the repo is left out: git has nothing of what it leads to.
+ * Answers each target once, with the (first) link to it by its path.
  */
-export async function configLinkTargets(dir: string, tree: string, folder: string, env: Record<string, string> = {}): Promise<{ refused: string } | { targets: string[] }> {
+export async function configLinkTargets(dir: string, tree: string, folder: string, env: Record<string, string> = {}): Promise<{ refused: string } | { targets: string[]; linkTo: Map<string, string> }> {
   const found = await linksOutOfConfig(dir, tree, folder, env);
   if ('refused' in found) return found;
-  const targets = new Set<string>();
+  const linkTo = new Map<string, string>();
   for (const link of found.links) {
     if (!link.exact) return { refused: `the project config has ${JSON.stringify(link.path)}, a link whose text can't be read exactly` };
     const refused = (why: string) => ({ refused: `${linkNamed(link)}, ${why}` });
@@ -515,9 +531,9 @@ export async function configLinkTargets(dir: string, tree: string, folder: strin
       if (mode === SUBMODULE_MODE) return refused(`which leads into a submodule (${JSON.stringify(name)})`);
     }
     if (entry.name !== target) return refused('which leads to nothing in the repo');
-    targets.add(target);
+    if (!linkTo.has(target)) linkTo.set(target, link.path);
   }
-  return { targets: [...targets] };
+  return { targets: [...linkTo.keys()], linkTo };
 }
 
 /**
@@ -530,7 +546,7 @@ export async function linkTargetChanges(
   from: string,
   to: string,
   targets: string[],
-  alongside: string[] = [],
+  alongside: string[],
   env: Record<string, string> = {},
 ): Promise<{ refused: string } | { files: string[] }> {
   for (const target of targets) {
@@ -538,8 +554,6 @@ export async function linkTargetChanges(
     if ('refused' in met) return met;
   }
   const paths = [...alongside, ...targets];
-  // Given no path, git would compare them all.
-  if (paths.length === 0) return { files: [] };
   // Each path as itself, never as pathspec magic (`:(exclude)…`): a link's text can name anything.
   const diff = await runGit(dir, ['diff', '--name-only', '--no-renames', '--ignore-submodules=none', '--end-of-options', from, to, '--', ...paths], undefined, { ...env, GIT_LITERAL_PATHSPECS: '1' });
   if (!diff.ok) return { refused: `could not compare it with ${from}: ${diff.stderr.trim()}` };
@@ -661,6 +675,109 @@ export async function filesWrittenOtherwise(
   return { files: files.filter((name) => unclear.some((folder) => name.startsWith(folder)) || before!.as.get(name) !== after!.as.get(name)), by, unsure: false };
 }
 
+/** What a tree has under `mode`, in a refusal's words. */
+function kindOf(mode: string): string {
+  if (mode === FOLDER_MODE) return 'a folder';
+  if (mode === LINK_MODE) return 'a link';
+  return mode === SUBMODULE_MODE ? 'a submodule' : 'a file';
+}
+
+/**
+ * The most files put back where the links in a project config lead: they look like ordinary code, and a reviewer sees the
+ * repo's of them and not the branch's. Of six public repos whose `.claude/skills` is such a link, the folders it leads to
+ * hold 55 to 301 files, and none of the last 128 commits there changed more than 56 (all but two, 15 or fewer): a branch
+ * past this one replaces most of a big folder, and hides too much from its reviewer.
+ */
+export const MOST_BEHIND_LINKS = 200;
+
+/**
+ * The files where the links in the project config of commit `from` lead (its `targets`, `configLinkTargets`) that a
+ * checkout of commit `to` has otherwise than `from`, or has git write otherwise (`filesWrittenOtherwise`): those to put
+ * back there for a reviewer, but for what is project config itself for an agent working in `folder`. Or why they can't be
+ * put back: `to` has something else than `from` at a target or on the way to one, such as a link, which a file put back
+ * could be written through; a submodule there; two names there, in one of them or across them, that the disk takes for
+ * one; a name git's ignore patterns can't hold; too many of them (`MOST_BEHIND_LINKS`); or what git can't answer.
+ */
+async function filesBehindLinks(
+  dir: string,
+  from: string,
+  to: string,
+  folder: string,
+  targets: string[],
+  env: Record<string, string> = {},
+): Promise<{ refused: string } | { files: string[] }> {
+  // Given no path, git would list them all.
+  if (targets.length === 0) return { files: [] };
+  for (const target of targets) {
+    const ours = await treeEntryAt(dir, from, target, env);
+    if ('refused' in ours) return ours;
+    const theirs = await treeEntryAt(dir, to, target, env);
+    if ('refused' in theirs) return { refused: `where a link in the project config leads, ${theirs.refused}` };
+    // Gone there, it is made again, in folders that are its own.
+    if (theirs.entry === undefined) continue;
+    const { name, mode } = theirs.entry;
+    const kind = kindOf(name === target ? ours.entry!.mode : FOLDER_MODE);
+    if (kindOf(mode) !== kind) return { refused: `it makes ${JSON.stringify(name)} ${kindOf(mode)}, where a link in the project config leads to ${kind}` };
+  }
+  const [ours, theirs] = await Promise.all([from, to].map((tree) => listTree(dir, tree, env, true, targets)));
+  if ('refused' in ours!) return ours;
+  if ('refused' in theirs!) return theirs;
+  const configPaths = projectConfigPaths(folder);
+  const isConfig = (path: string) => configPaths.some((each) => path === each || path.startsWith(`${each}/`));
+  const [before, after] = [ours!, theirs!].map(({ entries }) => new Map(entries.filter(({ name }) => !isConfig(name)).map((entry) => [entry.name, entry])));
+  const names = [...new Set([...before!.keys(), ...after!.keys()])];
+  const changed = names.filter((name) => before!.get(name)?.id !== after!.get(name)?.id || before!.get(name)?.mode !== after!.get(name)?.mode);
+  const written = await filesWrittenOtherwise(dir, from, to, targets, env);
+  if ('refused' in written) return written;
+  const files = [...new Set([...changed, ...written.files.filter((file) => !isConfig(file))])].sort();
+  if (files.length === 0) return { files };
+  const submodule = changed.find((name) => after!.get(name)?.mode === SUBMODULE_MODE);
+  if (submodule !== undefined) return { refused: `it has a submodule (${JSON.stringify(submodule)}) where a link in the project config leads, which is never put back` };
+  const two = takenForOne(names);
+  if (two !== undefined) return { refused: `where a link in the project config leads, ${two} are one path to a case-insensitive disk` };
+  const unclear = files.find((file) => /[\n\r]/.test(file) || file.includes(NOT_UTF8));
+  if (unclear !== undefined) return { refused: `where a link in the project config leads, it has a file whose name holds a line break or isn't UTF-8 (${JSON.stringify(unclear)})` };
+  if (files.length > MOST_BEHIND_LINKS) {
+    return { refused: `it has ${files.length} files otherwise than the repo where links in the project config lead, and at most ${MOST_BEHIND_LINKS} are put back, as its reviewer sees the repo's version of them` };
+  }
+  return { files };
+}
+
+/**
+ * Whether commit `to` has a root `.gitignore` for the lines that keep files put back out of git; or why it can't have them:
+ * it isn't a plain file, or is spelled as only the disk would match it, and they would be written somewhere else; or it is
+ * one of `targets`, where a link in the project config leads, which is to be as the repo has it.
+ */
+async function ignoreFileIn(dir: string, to: string, targets: string[], env: Record<string, string>): Promise<{ refused: string } | { there: boolean }> {
+  const isIgnore = (name: string) => diskFold(name) === '.gitignore';
+  if (targets.some(isIgnore)) return { refused: 'a link in the project config leads to the .gitignore that would keep what is put back out of git' };
+  const root = await listTree(dir, to, env);
+  if ('refused' in root) return root;
+  const found = root.entries.filter(({ name }) => isIgnore(name));
+  const misspelled = found.find(({ name }) => name !== '.gitignore');
+  if (misspelled !== undefined) return { refused: `it has ${JSON.stringify(misspelled.name)}, which a case-insensitive disk takes for the .gitignore that would keep what is put back out of git` };
+  if (found.some(({ mode }) => !mode.startsWith('100'))) return { refused: 'its .gitignore is not a plain file, so the project config put back could not be kept out of git' };
+  return { there: found.length > 0 };
+}
+
+/**
+ * Why a reviewer's checkout of commit `to` can't be given the project config of commit `from`, whose links lead to
+ * `targets`, as far as can be told before there is one: what those lead to can't be put back (`filesBehindLinks`), or `to`
+ * lacks a file to put back and its `.gitignore` can't keep that out of git (`ignoreFileIn`). Undefined when it can.
+ */
+export async function putBackRefusal(dir: string, from: string, to: string, folder: string, targets: string[], env: Record<string, string> = {}): Promise<string | undefined> {
+  const behind = await filesBehindLinks(dir, from, to, folder, targets, env);
+  if ('refused' in behind) return behind.refused;
+  const paths = [...projectConfigPaths(folder), ...targets];
+  const [ours, theirs] = await Promise.all([from, to].map((tree) => listTree(dir, tree, env, true, paths)));
+  if ('refused' in ours!) return ours.refused;
+  if ('refused' in theirs!) return theirs.refused;
+  const has = new Set(theirs!.entries.map(({ name }) => name));
+  if (ours!.entries.every(({ name }) => has.has(name))) return undefined;
+  const ignore = await ignoreFileIn(dir, to, targets, env);
+  return 'refused' in ignore ? ignore.refused : undefined;
+}
+
 /** Where the link at `path` to `target` goes, read as text: the folder its leading `..`s end at, and the steps from there. Nothing when that is out of the repo. */
 function linkSteps(path: string, target: string): { from: string[]; steps: string[] } | undefined {
   if (isAbsolute(target)) return undefined;
@@ -698,43 +815,90 @@ interface CheckoutStep {
   run(worktree: string, env: Record<string, string>): Promise<string | undefined>;
 }
 
+/** The text of the file at `path`. Throws for a link, which is not followed, and for anything else that is no file. */
+function readPlainFile(path: string): string {
+  const file = openSync(path, constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+  try {
+    if (!fstatSync(file).isFile()) throw new Error(`${path} is not a file`);
+    return readFileSync(file, 'utf8');
+  } finally {
+    closeSync(file);
+  }
+}
+
 /**
- * Writes the files at `paths` in commit `from` over those in `worktree`, with the bytes a checkout of `from` gives them:
- * by its own `.gitattributes`, never the ones in `worktree`. Git checks them out into an empty folder in `privateDir`
+ * Deletes the files `gone` in `worktree`, and writes what commit `from` has at `paths` there, over what is in its place,
+ * with the bytes a checkout of `from` gives it, and the root `.gitignore` with the text `ignore`, if any: by its own `.gitattributes`, never the ones in `worktree`. Git checks it out into an empty folder in `privateDir`
  * while the index of `worktree`, freshly checked out, holds `from`, the only place it then finds attributes. Where it is
  * told to read them from a commit instead (`attr.tree`, `GIT_ATTR_SOURCE`), it is told `from`. Never in the
  * temporary folder: every sandboxed agent can write there, so one could swap a file, or put a link in the way, before it
- * is copied. The files must be there already, as files; links are left alone. Answers why it couldn't, or nothing: the
- * index is HEAD's again only then.
+ * is copied. All in the worktree is done through no link either (`filesToBring`), whatever is put in a folder's place there
+ * meanwhile. Answers what it wrote, each path with what is there now (`configContentAt`), or why it couldn't: the index
+ * is HEAD's again only when it could.
  */
-async function writeAsIn(worktree: string, from: string, paths: string[], privateDir: string, env: Record<string, string>): Promise<string | undefined> {
+async function writeAsIn(worktree: string, from: string, { paths, gone, ignore }: { paths: string[]; gone: string[]; ignore?: string }, privateDir: string, env: Record<string, string>): Promise<{ failed: string } | { wrote: Map<string, string> }> {
+  const id = folderIdAt(worktree);
+  if (id === undefined) return { failed: `${worktree} is not a folder` };
   const listed = await listTree(worktree, from, env, true, paths);
-  if ('refused' in listed) return listed.refused;
-  const files = listed.entries.filter(({ mode }) => mode !== LINK_MODE).map(({ name }) => name);
-  if (files.length === 0) return undefined;
-  let checkout: string | undefined;
+  if ('refused' in listed) return { failed: listed.refused };
+  const files = listed.entries.map(({ name }) => name);
+  let lists: string | undefined;
   try {
     mkdirSync(privateDir, { recursive: true, mode: 0o700 });
-    checkout = mkdtempSync(join(privateDir, 'files-'));
-    // Merged in, not read anew: git keeps what it knows of each file that is the same, so the next status needn't read them all.
-    const hold = (commit: string) => runGit(worktree, ['read-tree', '-m', '-i', commit], undefined, env);
-    const read = await hold(from);
-    if (!read.ok) return read.stderr;
-    const wrote = await runGit(worktree, [filesAt(checkout), 'checkout-index', '-z', '--stdin'], undefined, { ...env, GIT_ATTR_SOURCE: from }, { input: files.map((file) => `${file}\0`).join('') });
-    if (!wrote.ok) return wrote.stderr;
-    const back = await hold('HEAD');
-    if (!back.ok) return back.stderr;
-    for (const file of files) copyFileSync(join(checkout, file), join(worktree, file));
-    return undefined;
+    lists = mkdtempSync(join(privateDir, PRIVATE_CHECKOUT_PREFIX));
+    const made = join(lists, 'made');
+    mkdirSync(made);
+    if (files.length > 0) {
+      // Merged in, not read anew: git keeps what it knows of each file that is the same, so the next status needn't read them all.
+      const hold = (commit: string) => runGit(worktree, ['read-tree', '-m', '-i', commit], undefined, env);
+      const read = await hold(from);
+      if (!read.ok) return { failed: read.stderr };
+      const checkedOut = await runGit(worktree, [filesAt(made), 'checkout-index', '-z', '--stdin'], undefined, { ...env, GIT_ATTR_SOURCE: from }, { input: files.map((file) => `${file}\0`).join('') });
+      if (!checkedOut.ok) return { failed: checkedOut.stderr };
+      const back = await hold('HEAD');
+      if (!back.ok) return { failed: back.stderr };
+    }
+    if (ignore !== undefined) writeFileSync(join(made, '.gitignore'), ignore, { flag: 'wx' });
+    const bring = filesToBring(worktree, id, { made, gone, lists });
+    await bring.look();
+    const left = await bring.put();
+    if (left !== '') return { failed: left };
+    return { wrote: new Map(files.map((file) => [file, configContentAt(made, file)])) };
   } catch (error) {
-    return (error as Error).message;
+    return { failed: (error as Error).message };
   } finally {
-    if (checkout !== undefined) rmSync(checkout, { recursive: true, force: true });
+    if (lists !== undefined) rmSync(lists, { recursive: true, force: true });
+  }
+}
+
+/** What the folders `writeAsIn` checks files out in are called, before a part of their own. */
+const PRIVATE_CHECKOUT_PREFIX = 'files-';
+
+/**
+ * Deletes what a daemon killed as it put a reviewer's project config back left in `privateDir`, where `writeAsIn` checks it
+ * out: copies of the repo's config. Only while no daemon but this one uses the folder, and before it starts an agent. One
+ * that can't be deleted is logged and left.
+ */
+export function clearPrivateCheckouts(privateDir: string, log: (message: string) => void): void {
+  try {
+    if (lstatSync(privateDir, { throwIfNoEntry: false })?.isDirectory() !== true) return;
+    for (const name of readdirSync(privateDir)) {
+      if (name.startsWith(PRIVATE_CHECKOUT_PREFIX)) rmSync(join(privateDir, name), { recursive: true, force: true });
+    }
+  } catch (error) {
+    log(`could not clear ${privateDir}: ${(error as Error).message}`);
   }
 }
 
 /** The first line of a root `.gitignore` written to keep the project config put back out of `git status`. */
 const PUT_BACK_IGNORE_HEADER = "# The repo HEAD's project config, put back in this checkout: not the branch's.";
+
+/** Files put back where a link in the project config leads: that link and what it leads to, all by their paths in the repo. */
+export interface LinkedPutBack {
+  link: string;
+  target: string;
+  files: string[];
+}
 
 /**
  * Puts `from`'s project config, for an agent working in `folder` (`projectConfigPaths`), into the freshly checked-out
@@ -744,9 +908,10 @@ const PUT_BACK_IGNORE_HEADER = "# The repo HEAD's project config, put back in th
  * finds nothing unsaved: a file its HEAD has is marked skip-worktree; one only `from` has is ignored, by a line in a
  * root `.gitignore` (the one its HEAD has, marked skip-worktree too, else a new one that ignores itself). Refuses a
  * submodule in either's config, a path git's ignore patterns can't hold, config the disk reads by a name git doesn't
- * check (`configSpellingRefusal`), and anything git can't answer. The files a link in `from`'s config leads to are never
- * put back: it refuses a link it can't follow (`configLinkTargets`), and a HEAD that has any of them otherwise than
- * `from`, or has git write them otherwise. Answers the paths put back, and where those links lead.
+ * check (`configSpellingRefusal`), and anything git can't answer. What the links in `from`'s config lead to is put back
+ * as the config itself is: it refuses a link it can't follow (`configLinkTargets`), and files there that can't be put back,
+ * or are too many (`filesBehindLinks`). Answers the paths put back, those of them behind a link, those
+ * HEAD has the same but has git write otherwise, where the links lead, and what is now to be at each path put back, with nothing for one deleted.
  */
 async function putBackProjectConfig(
   worktree: string,
@@ -754,7 +919,7 @@ async function putBackProjectConfig(
   folder: string,
   privateDir: string,
   env: Record<string, string>,
-): Promise<{ refused: string } | { paths: string[]; targets: string[] }> {
+): Promise<{ refused: string } | { paths: string[]; behindLinks: LinkedPutBack[]; writtenOtherwise: string[]; targets: string[]; wrote: Map<string, string | undefined> }> {
   if (!/^[0-9a-f]{40,64}$/.test(from)) return { refused: `${from} is not a commit id` };
   // Every path below reaches git as itself, never as pathspec magic (`:(exclude)…`).
   const literal = { ...env, GIT_LITERAL_PATHSPECS: '1' };
@@ -763,65 +928,52 @@ async function putBackProjectConfig(
   if (misspelled !== undefined) return { refused: misspelled };
   const linked = await configLinkTargets(worktree, from, folder, env);
   if ('refused' in linked) return linked;
-  const { targets } = linked;
-  const changed = await linkTargetChanges(worktree, from, 'HEAD', targets, [], env);
-  if ('refused' in changed) return { refused: `the files a link in the project config leads to can't be checked: ${changed.refused}` };
-  if (changed.files.length > 0) return { refused: `it changes files a link in the project config leads to (${changed.files.join(', ')}), which are never put back` };
-  const otherwise = await filesWrittenOtherwise(worktree, from, 'HEAD', targets, env);
-  if ('refused' in otherwise) return otherwise;
-  if (otherwise.files.length > 0) {
-    const how = `its ${otherwise.by.join(', ')} ${otherwise.unsure ? 'may change' : 'changes'} how git writes`;
-    return { refused: `${how} files a link in the project config leads to (${otherwise.files.join(', ')}), which are never put back` };
-  }
-  const configPaths = projectConfigPaths(folder);
-  const diff = await git(['diff', '--raw', '-z', '--no-renames', '--end-of-options', from, 'HEAD', '--', ...configPaths]);
+  const { targets, linkTo } = linked;
+  const behind = await filesBehindLinks(worktree, from, 'HEAD', folder, targets, env);
+  if ('refused' in behind) return behind;
+  const configPaths = [...projectConfigPaths(folder), ...targets];
+  const diff = await git(['diff', '--raw', '-z', '--no-renames', '--ignore-submodules=none', '--end-of-options', from, 'HEAD', '--', ...configPaths]);
   if (!diff.ok) return { refused: `could not compare its project config with ${from}: ${diff.stderr}` };
   // Each record is `:<old mode> <new mode> <old id> <new id> <status>`, then its path.
   const fields = diff.stdout.split('\0');
-  const entries: { inHead: boolean; submodule: boolean; path: string }[] = [];
+  const entries: { inFrom: boolean; inHead: boolean; submodule: boolean; path: string }[] = [];
   for (let i = 0; i + 1 < fields.length; i += 2) {
     const [fromMode, headMode] = fields[i]!.slice(1).split(' ');
-    entries.push({ inHead: headMode !== '000000', submodule: fromMode === '160000' || headMode === '160000', path: fields[i + 1]! });
+    entries.push({ inFrom: fromMode !== '000000', inHead: headMode !== '000000', submodule: fromMode === '160000' || headMode === '160000', path: fields[i + 1]! });
   }
   if (entries.some((entry) => entry.submodule)) return { refused: 'its project config holds a submodule, which is never put back' };
   if (entries.some((entry) => /[\n\r]/.test(entry.path))) return { refused: 'its project config has a file whose name holds a line break' };
   const differing = entries.map((entry) => entry.path);
   // The same in both, but written otherwise here, by the attributes HEAD has: a hook script given CRLF endings doesn't run.
-  const written = await filesWrittenOtherwise(worktree, from, 'HEAD', configPaths, env);
-  if ('refused' in written) return written;
+  const otherwise = await filesWrittenOtherwise(worktree, from, 'HEAD', configPaths, env);
+  if ('refused' in otherwise) return otherwise;
   // One a sparse checkout leaves out isn't on disk at all.
-  const rewritten = written.files.filter(
+  const rewritten = otherwise.files.filter(
     (file) => !differing.some((path) => file === path || file.startsWith(`${path}/`)) && lstatSync(join(worktree, file), { throwIfNoEntry: false }) !== undefined,
   );
   const paths = [...differing, ...rewritten].sort();
-  if (paths.length === 0) return { paths, targets };
+  if (paths.length === 0) return { paths, behindLinks: [], writtenOtherwise: [], targets, wrote: new Map() };
   // Where one side has a folder and the other a file or a link, git takes that path with all under it, and no path under it.
   const tops = paths.filter((path) => !paths.some((above) => path.startsWith(`${above}/`)));
-  const restored = await git([filesAt(worktree), 'restore', `--source=${from}`, '--worktree', '--', ...tops]);
-  if (!restored.ok) return { refused: `could not put back its project config: ${restored.stderr}` };
-  // That wrote them by the attributes on disk, the branch's.
-  const failed = await writeAsIn(worktree, from, tops, privateDir, env);
-  if (failed !== undefined) return { refused: `could not put back its project config: ${failed}` };
-  const tracked = [...entries.filter((entry) => entry.inHead).map((entry) => entry.path), ...rewritten];
+  const gone = entries.filter((entry) => !entry.inFrom).map((entry) => entry.path);
+  const hidden = [...entries.filter((entry) => entry.inHead).map((entry) => entry.path), ...rewritten];
   const untracked = entries.filter((entry) => !entry.inHead).map((entry) => entry.path);
-  const hidden = [...tracked];
+  let ignore: string | undefined;
   if (untracked.length > 0) {
+    const ignoreFile = await ignoreFileIn(worktree, 'HEAD', targets, env);
+    if ('refused' in ignoreFile) return ignoreFile;
     // Anchored to the root, with every character a pattern could read as more than itself escaped.
     const lines = untracked.map((path) => `/${path.replace(/[^A-Za-z0-9/._-]/gu, (char) => `\\${char}`)}`);
-    const listed = await git(['ls-files', '--stage', '-z', '--', '.gitignore']);
-    if (!listed.ok) return { refused: `could not read its .gitignore: ${listed.stderr}` };
-    const entry = listed.stdout.split('\0').filter((line) => line !== '');
-    const ignoreFile = join(worktree, '.gitignore');
-    if (entry.length === 0) {
-      writeFileSync(ignoreFile, [PUT_BACK_IGNORE_HEADER, '/.gitignore', ...lines, ''].join('\n'));
-    } else if (entry.length === 1 && /^100(644|755) [0-9a-f]+ 0\t\.gitignore$/.test(entry[0]!)) {
-      const kept = readFileSync(ignoreFile, 'utf8');
-      writeFileSync(ignoreFile, `${kept}${kept === '' || kept.endsWith('\n') ? '' : '\n'}${[PUT_BACK_IGNORE_HEADER, ...lines, ''].join('\n')}`);
-      hidden.push('.gitignore');
+    if (!ignoreFile.there) {
+      ignore = [PUT_BACK_IGNORE_HEADER, '/.gitignore', ...lines, ''].join('\n');
     } else {
-      return { refused: 'its .gitignore is not a plain file, so the project config put back could not be kept out of git' };
+      const kept = readPlainFile(join(worktree, '.gitignore'));
+      ignore = `${kept}${kept === '' || kept.endsWith('\n') ? '' : '\n'}${[PUT_BACK_IGNORE_HEADER, ...lines, ''].join('\n')}`;
+      hidden.push('.gitignore');
     }
   }
+  const written = await writeAsIn(worktree, from, { paths: tops, gone, ignore }, privateDir, env);
+  if ('failed' in written) return { refused: `could not put back its project config: ${written.failed}` };
   if (hidden.length > 0) {
     const marked = await git(['update-index', '--skip-worktree', '--', ...hidden]);
     if (!marked.ok) return { refused: `could not keep its project config out of git: ${marked.stderr}` };
@@ -832,7 +984,11 @@ async function putBackProjectConfig(
   if (!status.ok || status.stdout !== '') {
     return { refused: `its project config, put back, still shows in git: ${status.ok ? status.stdout.split('\0').filter(Boolean).join(', ') : status.stderr}` };
   }
-  return { paths, targets };
+  const hiddenBehind = new Set(behind.files);
+  const behindLinks = targets
+    .map((target) => ({ link: linkTo.get(target)!, target, files: paths.filter((path) => hiddenBehind.has(path) && (path === target || path.startsWith(`${target}/`))) }))
+    .filter(({ files }) => files.length > 0);
+  return { paths, behindLinks, writtenOtherwise: rewritten, targets, wrote: new Map([...paths.map((path) => [path, undefined] as const), ...written.wrote]) };
 }
 
 /** `path`, or the first of `path-2`, `path-3`… that nothing is at yet. */

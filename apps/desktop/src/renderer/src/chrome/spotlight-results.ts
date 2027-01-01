@@ -2,7 +2,6 @@
 // grouping and the ranking are unit-tested.
 import { ago, plural } from '@agent-board/daemon/text-words';
 import { needsYouNow, permissionPrompt, planPending, pullRequestKey, pullRequestOfUrl, questionPrompt, REQUEST_WORDS, type Agent, type Board, type BoardItem, type ChatSearchHit, type ChatSearchResult, type LibraryPrefab, type NeedsYouShows, type OpenPullRequest, type PullRequestRef, type Shell, type Zone } from '@agent-board/daemon/protocol';
-import type { Placement, SessionWindows } from '../windows/session-windows';
 import { extendedShortcuts } from '../keys/extended-shortcuts';
 import { binding, isActive, keyText, type KeyedId } from '../keys/registry';
 import { sessionBoard } from '../../../shared/session-board';
@@ -87,8 +86,6 @@ export interface SpotlightRow {
    * to step through. `snippet` is the first.
    */
   hits?: readonly SpotlightSnippet[];
-  /** Set on a row of the Windows group: where its session window is (its sub line says so too). */
-  window?: Placement;
   /** Set on a row of another board than the one shown: picking it switches to that board first. */
   board?: SpotlightBoard;
 }
@@ -181,10 +178,6 @@ export interface SpotlightSources {
   board?: string;
   /** What the needs-you inbox lists: the agents in it lead, as there. */
   shows: NeedsYouShows;
-  /** The board's session windows the dock leaves out, listed first; none if unset. */
-  windows?: SessionWindows;
-  /** The id of the session or shell the view in focus shows, if any: its window is listed last, as picking it only closes. */
-  current?: string;
   /** Whether a new agent can start from here, so the crews to start are found; not if unset. */
   canStartAgent?: boolean;
   /** The crew prefabs to find, yours first. */
@@ -201,8 +194,6 @@ export interface SpotlightSources {
   pastedPullRequest?: PullRequestRef & { title: string; author: string };
   /** What each reviewer reviews, by its session, which its row says; none if unset. */
   reviewed?: ReadonlyMap<string, ReviewedPullRequest>;
-  /** Whether the Windows group is listed, with the windows the dock leaves out; not if unset. */
-  windowsListed?: boolean;
   /** The rows picked in ⌘K before, by their key: they rise above others matched as well (`LIFT`). None if unset. */
   picks?: ReadonlyMap<string, SpotlightPick>;
   /** The time now, in milliseconds since the epoch, which a pick's age is counted to; the clock's if unset. */
@@ -246,9 +237,6 @@ export const SETTINGS_LIMIT = 5;
 /** The heading the settings found are listed under. */
 export const SETTINGS_GROUP = 'Settings';
 
-/** The heading the session windows that are open or minimised are listed under, above every other group. */
-const WINDOWS_GROUP = 'Windows';
-
 /** The heading the crew prefabs found are listed under, below the actions: picking one opens its prompt box. */
 export const CREWS_GROUP = 'Crews';
 
@@ -278,9 +266,8 @@ const ACTIONS: readonly { action: SpotlightAction; name: string; sub: string; al
  * sections and controls that match best. A `zone:`, `pr:` or `issue:` prefix gives one list, narrowed to it and
  * ranked on the rest of the query; a lone colon, or a colon and the start of a prefix, gives the Filters group.
  *
- * With `windowsListed` a Windows group leads, with the session windows that are open, then minimised, then out in their
- * own window (the view's own last), before typing and for those whose name matches once something is typed, and a
- * session with a window is listed there only. Once something is typed an Actions group comes above Settings.
+ * A session with a window, open or minimised, is listed as any other. Once something is typed an Actions group comes
+ * above Settings.
  *
  * With the boards (`boards`, and `board`, the one shown), the sessions, zones and items found come from every board:
  * the board shown's first, each part ranked as above, and another board's rows carry its chip (`SpotlightRow.board`).
@@ -289,7 +276,7 @@ const ACTIONS: readonly { action: SpotlightAction; name: string; sub: string; al
  * sessions, and New board… is among the actions; `b:` lists only the boards, the one shown too.
  */
 export function spotlightGroups(query: string, sources: SpotlightSources): SpotlightGroup[] {
-  const { agents, shells, shows, windows = [], current, canStartAgent = false, prefabs = [], drafts = [], windowsListed = false, extended = extendedShortcuts(), huddleItems = [], openPullRequests = [], pastedPullRequest, reviewed, boards = [], board, picks, now = Date.now(), chats } = sources;
+  const { agents, shells, shows, canStartAgent = false, prefabs = [], drafts = [], extended = extendedShortcuts(), huddleItems = [], openPullRequests = [], pastedPullRequest, reviewed, boards = [], board, picks, now = Date.now(), chats } = sources;
   const rise: Rise = (key, needs = false) => liftOf(picks?.get(key), now, needs);
   const zones = board === undefined ? sources.zones : sources.zones.filter((zone) => zone.boardId === board);
   const allZones = sources.zones;
@@ -309,40 +296,20 @@ export function spotlightGroups(query: string, sources: SpotlightSources): Spotl
   // A shell that is a tab is its owner's window's, not a tile of its own.
   const tiles = shells.filter((shell) => shell.owner === null);
   const wanted = query.trim();
-  // With the Windows group a session with a window on the board is listed once, under Windows, whatever it asks.
-  const listed = windowsListed ? windowSessions(windows) : new Set<string>();
-  const windowRows = (match: (name: string) => readonly number[] | undefined): { id: string; row: SpotlightRow }[] => {
-    if (!windowsListed) return [];
-    const found: { score: number; id: string; row: SpotlightRow }[] = [];
-    for (const entry of windows) {
-      const agent = entry.kind === 'session' ? agents.find((each) => each.sessionId === entry.id) : undefined;
-      const shell = entry.kind === 'shell' ? tiles.find((each) => each.id === entry.id) : undefined;
-      const base = agent !== undefined ? agentRow(agent, placeOf, [], shows, reviewed) : shell !== undefined ? shellRow(shell, zoneName, []) : undefined;
-      if (base === undefined) continue;
-      const marks = match(base.name);
-      if (marks === undefined) continue;
-      // The session the view shows already goes last: ↵ on it only closes, so the others are the ones to reach.
-      const score = PLACEMENT_ORDER.indexOf(entry.placement) + (entry.id === current ? PLACEMENT_ORDER.length : 0);
-      found.push({ score, id: entry.id, row: chipped({ ...base, key: `window:${entry.id}`, sub: joined(PLACEMENT_LABELS[entry.placement], base.sub), marks, window: entry.placement }) });
-    }
-    // Open before minimised before out in an OS window; the order they were opened within each.
-    return found.sort((a, b) => a.score - b.score);
-  };
   if (wanted === '') {
     // Every board's that is not muted, as a muted board raises no alert (the dock leaves them out too); the board
     // shown's whatever it is. The board menu's Boards section still lists a muted board, greyed.
     const needing = agents.filter((agent) => {
-      if (!needsYouNow(agent, shows) || listed.has(agent.sessionId)) return false;
+      if (!needsYouNow(agent, shows)) return false;
       const home = homeOf({ kind: 'agent', agent });
       return home === board || home === undefined || !muted.has(home);
     });
     const rest = [
-      ...agents.filter((agent) => !needsYouNow(agent, shows) && !listed.has(agent.sessionId)).map((agent) => ({ at: agent.finishedAt ?? agent.createdAt, row: agentRow(agent, placeOf, [], shows, reviewed) })),
-      ...tiles.filter((shell) => !listed.has(shell.id)).map((shell) => ({ at: shell.createdAt, row: shellRow(shell, zoneName, []) })),
+      ...agents.filter((agent) => !needsYouNow(agent, shows)).map((agent) => ({ at: agent.finishedAt ?? agent.createdAt, row: agentRow(agent, placeOf, [], shows, reviewed) })),
+      ...tiles.map((shell) => ({ at: shell.createdAt, row: shellRow(shell, zoneName, []) })),
     ].filter(({ row }) => here(row));
     const recent = rest.sort((a, b) => b.at.localeCompare(a.at)).slice(0, RECENT_LIMIT);
     const groups: SpotlightGroup[] = [
-      { label: WINDOWS_GROUP, rows: windowRows(() => []).map(({ row }) => row) },
       // A narrow column beside Recent: what it asks, without its zone.
       { label: NEEDS_YOU_GROUP, rows: homeFirst(needing.map((agent) => ({ ...agentRow(agent, placeOf, [], shows, reviewed), sub: askOf(agent) }))) },
       { label: RECENT_GROUP, rows: recent.map(({ row }) => row) },
@@ -368,11 +335,6 @@ export function spotlightGroups(query: string, sources: SpotlightSources): Spotl
   if (filters.length === 1 && filters[0]!.prefix === 'pr:' && openPullRequests.length > 0) return pullRequestGroups(filters[0]!.value, rest, onBoard, agents, openPullRequests);
   if (filters.length > 0) return [{ rows: onBoard }];
 
-  // The windows that match lead, in their own group, whatever else matches better: they are what is on screen. A
-  // session whose window matched is listed there only; one that matched by its branch or issue, or only by a typo,
-  // stays in the list, ranked with the rest, as a near miss is no reason to lead.
-  const matchedWindows = windowRows((name) => rowMatch(wanted, name, [], false)?.marks);
-  const inWindows = new Set(matchedWindows.map(({ id }) => id));
   const ranked: { score: number; row: SpotlightRow }[] = [];
   const consider = (name: string, fields: readonly Field[], row: (marks: readonly number[]) => SpotlightRow, needs = false) => {
     const best = rowMatch(wanted, name, fields);
@@ -381,11 +343,9 @@ export function spotlightGroups(query: string, sources: SpotlightSources): Spotl
     ranked.push({ score: best.score * rise(base.key, needs), row: best.snippet === undefined ? base : { ...base, snippet: best.snippet } });
   };
   for (const agent of agents) {
-    if (inWindows.has(agent.sessionId)) continue;
     consider(agent.name, agentFields(agent, zoneName), (marks) => agentRow(agent, placeOf, marks, shows, reviewed), needsYouNow(agent, shows));
   }
   for (const shell of tiles) {
-    if (inWindows.has(shell.id)) continue;
     consider(shell.name, [{ text: zoneName(shell.zoneId), weight: FIELD_WEIGHTS.zone, label: 'zone' }], (marks) => shellRow(shell, zoneName, marks));
   }
   for (const zone of allZones) consider(zone.name, [], (marks) => zoneRow(zone, agents, tiles, marks));
@@ -409,10 +369,9 @@ export function spotlightGroups(query: string, sources: SpotlightSources): Spotl
   }
   ranked.sort((a, b) => b.score - a.score || a.row.name.localeCompare(b.row.name));
   // What was said ranks below every match of a name or a field: a word an agent once used is the weakest reason to list it.
-  const listedAgents = new Set([...inWindows, ...ranked.flatMap(({ row }) => (row.subject.kind === 'agent' ? [row.subject.agent.sessionId] : []))]);
+  const listedAgents = new Set(ranked.flatMap(({ row }) => (row.subject.kind === 'agent' ? [row.subject.agent.sessionId] : [])));
   const said = chatRows(chats, agents, listedAgents, now, (agent) => agentRow(agent, placeOf, [], shows, reviewed));
   const groups: SpotlightGroup[] = [
-    { label: matchedWindows.length > 0 ? WINDOWS_GROUP : undefined, rows: matchedWindows.map(({ row }) => row) },
     { label: BOARDS_GROUP, rows: boardRows(wanted, { boards, board, agents, zones: allZones, shows, withShown: false }) },
     { rows: [...homeFirst(ranked.map(({ row }) => row)), ...homeFirst(said)] },
     { label: ACTIONS_GROUP, rows: actionRows(wanted, rise, { extended, canMakeBoard: boards.length > 0, shown: boards.find((each) => each.id === board) }) },
@@ -613,15 +572,6 @@ function settingRows(wanted: string, rise: Rise): SpotlightRow[] {
   found.sort((a, b) => b.score - a.score || a.row.name.localeCompare(b.row.name));
   return found.slice(0, SETTINGS_LIMIT).map(({ row }) => row);
 }
-
-/** Where a window is, in the order the Windows group lists them: on the board, minimised, then out in its own window. */
-const PLACEMENT_ORDER: readonly Placement[] = ['shown', 'docked', 'popped'];
-
-/** What a window row's sub line starts with: where its window is. */
-const PLACEMENT_LABELS: Record<Placement, string> = { shown: 'Open', docked: 'Minimised', popped: 'In its own window' };
-
-/** The ids of the sessions and shells that have a window on the board or out. */
-const windowSessions = (windows: SessionWindows): ReadonlySet<string> => new Set(windows.filter((entry) => entry.kind !== 'tabs').map((entry) => entry.id));
 
 /**
  * A field other than the name to match: its text, how much a match in it counts, whether only a whole run of letters

@@ -19,8 +19,9 @@ const SLOW = { timeout: 15_000 };
 /**
  * A daemon whose board has a huddle with a pull request, and its first reviewer. The user starts both in the zone's repo;
  * with `inLinkedWorktree`, an agent starts both, in a linked worktree of that repo it made by hand (`byAgent`).
+ * They take keys as they come: a round's message is about as long as a terminal's 1 KiB line, and one past it never arrives.
  */
-async function setUp({ pullRequestPollMs = 100, idleNotifyMs = 200, inLinkedWorktree = false } = {}) {
+async function setUp({ pullRequestPollMs = 100, idleNotifyMs = 200, inLinkedWorktree = false, chatName = 'chat' } = {}) {
   const github = createFakeGitHub();
   onTestFinished(github.dispose);
   const dataDir = tempDataDir();
@@ -28,7 +29,7 @@ async function setUp({ pullRequestPollMs = 100, idleNotifyMs = 200, inLinkedWork
   const options = {
     dataDir,
     worktreesDir,
-    agentEnv: fakeHarnessEnv({ scenario: inLinkedWorktree ? 'orchestrate' : 'output', home: tempDataDir(), idleNotifyMs }),
+    agentEnv: fakeHarnessEnv({ scenario: inLinkedWorktree ? 'orchestrate' : 'output', home: tempDataDir(), idleNotifyMs, rawInput: true }),
     gh: github.gh,
     pullRequestPollMs,
   };
@@ -41,7 +42,7 @@ async function setUp({ pullRequestPollMs = 100, idleNotifyMs = 200, inLinkedWork
   const byAgent = inLinkedWorktree ? await agentInLinkedWorktree() : undefined;
   const start = (params: OrchestratorSpawnParams): Promise<Agent> =>
     byAgent === undefined ? client.call('agent.spawn', { zoneId: zone.id, ...params, repo: undefined, ...SIZE }) : byAgent.starts(params);
-  const chat = await start({ name: 'chat', huddleChat: true });
+  const chat = await start({ name: chatName, huddleChat: true });
   const reviewer = await start({ name: 'critic', role: 'reviewer', baseBranch: chat.branch, huddle: chat.sessionId });
 
   async function agentInLinkedWorktree() {
@@ -326,6 +327,21 @@ describe('the next review round', () => {
 
     await endsTurn(reviewer, `VERDICT: approve\nReviewed commit: ${head}\n`);
     await expect.poll(kept, SLOW).toMatchObject([{ round: 1, verdict: 'changes-requested' }, { round: 2, head, status: 'kept', verdict: 'approve' }]);
+  });
+
+  it("gives the reviewer the whole of a message longer than a terminal's 1 KiB line", async () => {
+    const { client, recorder, reviewer, pushesAndReports, kept } = await changesRequested({ chatName: 'a chat with a name so long that its rounds are over the line' });
+    // At its prompt, its own first turn over: the message is typed at once, and the round is under way once it is taken up.
+    await expect.poll(async () => (await client.call('agent.list')).find((agent) => agent.sessionId === reviewer.sessionId)?.state, SLOW).toBe('waiting');
+    const head = await pushesAndReports('unlock.ts');
+    const told = await recorder.waitFor(
+      (event): event is DaemonEvent & { type: 'hook' } => event.type === 'hook' && event.sessionId === reviewer.sessionId && String(event.payload.prompt).includes(head),
+    );
+    const prompt = String(told.payload.prompt);
+    expect(Buffer.byteLength(prompt)).toBeGreaterThan(1024);
+    expect(prompt).toMatch(/^⟨hand-off from “a chat with a name/);
+    expect(prompt.endsWith(`and its second Reviewed commit: ${head}.`)).toBe(true);
+    await expect.poll(kept, SLOW).toMatchObject([{ round: 1 }, { round: 2, head, reviewer: { sessionId: reviewer.sessionId } }]);
   });
 
   it('starts none when the branch is pushed after an approval', async () => {

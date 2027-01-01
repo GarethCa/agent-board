@@ -333,57 +333,6 @@ describe('spotlightGroups and settings', () => {
   });
 });
 
-describe('spotlightGroups and windows', () => {
-  const docs = agent('Docs', { sessionId: 's-docs', branch: 'margins-docs' });
-  const api = agent('API', { sessionId: 's-api' });
-  const other = agent('Other', { sessionId: 's-other' });
-  const windows = [
-    { kind: 'session' as const, id: 's-api', title: 'API', placement: 'docked' as const },
-    { kind: 'session' as const, id: 's-docs', title: 'Docs', placement: 'shown' as const },
-  ];
-  const sources = { agents: [docs, api, other], shells: [], zones, shows: 'turns' as const, windows, windowsListed: true };
-
-  it('lists open windows before minimised ones, first, and not again below', () => {
-    const groups = spotlightGroups('', sources);
-    expect(groups.map((group) => group.label)).toEqual(['Windows', 'Recent', 'Zones']);
-    expect(names(groups[0]!.rows)).toEqual(['Docs', 'API']);
-    expect(groups[0]!.rows.map((row) => row.window)).toEqual(['shown', 'docked']);
-    expect(groups[0]!.rows.map((row) => row.sub.split(' · ')[0])).toEqual(['Open', 'Minimised']);
-    expect(names(groups[1]!.rows)).toEqual(['Other']);
-  });
-
-  it('puts a matching window above the other matches, and keeps one that matched only by its branch below', () => {
-    const [windowsGroup, ...rest] = spotlightGroups('doc', sources);
-    expect(windowsGroup!.label).toBe('Windows');
-    expect(names(windowsGroup!.rows)).toEqual(['Docs']);
-    expect(rest.flatMap((group) => group.rows).some((row) => row.key === 'agent:s-docs')).toBe(false);
-    const byBranch = spotlightGroups('margins', sources);
-    expect(byBranch.some((group) => group.label === 'Windows')).toBe(false);
-    expect(names(byBranch[0]!.rows)).toEqual(['Docs']);
-  });
-
-  it('finds a window by each word of its name, in any order; one found only by a typo stays in the list below', () => {
-    const titled = [{ kind: 'session' as const, id: 's-rev', title: 'ENG-1265 review', placement: 'docked' as const }];
-    const groups = (query: string) => spotlightGroups(query, { ...sources, agents: [agent('ENG-1265 review', { sessionId: 's-rev' }), agent('Reveiw notes')], windows: titled });
-    const found = (query: string) => groups(query).find((group) => group.label === 'Windows')?.rows ?? [];
-    expect(found('rvw 1265').map((row) => row.marks)).toEqual([[4, 5, 6, 7, 9, 11, 14]]);
-    expect(found('reveiw')).toEqual([]);
-    // Settings about reviews are found too, in their own group.
-    expect(names(groups('reveiw').filter((group) => group.label !== 'Settings').flatMap((group) => group.rows))).toEqual(['Reveiw notes', 'ENG-1265 review']);
-  });
-
-  it('lists the window of the session the view shows last, so ↵ lands on another', () => {
-    const [group] = spotlightGroups('', { ...sources, current: 's-docs' });
-    expect(names(group!.rows)).toEqual(['API', 'Docs']);
-  });
-
-  it('lists no windows where the dock holds them', () => {
-    const groups = spotlightGroups('', { ...sources, windowsListed: false });
-    expect(groups.some((group) => group.label === 'Windows')).toBe(false);
-    expect(names(groups.flatMap((group) => group.rows))).toEqual(expect.arrayContaining(['Docs', 'API']));
-  });
-});
-
 describe('the Crews group', () => {
   const sources = { agents: [], shells: [], zones: [], shows: 'turns' as const, canStartAgent: true, prefabs: [{ name: 'Implementer + reviewer', purpose: 'Build and review' }, { name: 'Spike + reviewer', purpose: 'Try an idea' }] };
   const crews = (query: string, more: object = {}) => spotlightGroups(query, { ...sources, ...more }).find((group) => group.label === CREWS_GROUP)?.rows.map((row) => row.subject);
@@ -640,34 +589,6 @@ describe('fuzzyMatch', () => {
 
   it('misses letters out of order', () => {
     expect(fuzzyMatch('ver', 'Review')).toBeUndefined();
-  });
-});
-
-describe('spotlightGroups and the Dock setting', () => {
-  const docs = agent('Docs', { sessionId: 's-docs' });
-  const api = agent('API', { sessionId: 's-api' });
-  const windows = [
-    { kind: 'session' as const, id: 's-api', title: 'API', placement: 'docked' as const },
-    { kind: 'session' as const, id: 's-docs', title: 'Docs', placement: 'docked' as const, pinned: true },
-  ];
-  const sources = { agents: [docs, api], shells: [], zones, shows: 'turns' as const };
-
-  it('lists the windows given in a Windows group once the dock leaves them out, minimised first in its sub line', () => {
-    const groups = spotlightGroups('', { ...sources, windows: [windows[0]!], windowsListed: true });
-    expect(groups.map((group) => group.label)).toEqual(['Windows', 'Recent', 'Zones']);
-    expect(names(groups[0]!.rows)).toEqual(['API']);
-    expect(groups[0]!.rows[0]!.sub.split(' · ')[0]).toBe('Minimised');
-    expect(names(groups[1]!.rows)).toEqual(['Docs']);
-  });
-
-  it('finds a window the dock leaves out by typing its name', () => {
-    const [group] = spotlightGroups('api', { ...sources, windows, windowsListed: true });
-    expect(group!.label).toBe('Windows');
-    expect(group!.rows[0]!.window).toBe('docked');
-  });
-
-  it('adds no Windows group while the dock shows everything', () => {
-    expect(spotlightGroups('', { ...sources, windows }).some((group) => group.label === 'Windows')).toBe(false);
   });
 });
 

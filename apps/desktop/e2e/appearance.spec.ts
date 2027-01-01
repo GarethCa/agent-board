@@ -107,6 +107,52 @@ test('picks Dark, Light or System in Settings, the window follows at once, and t
   }
 });
 
+test('after Restart daemon the board, a session window over it, a popped-out window and Settings keep the theme and the dock picked since they opened', async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launchUnpinned(dataDir, SHELL_ENV);
+  try {
+    await newShell(window);
+    await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
+    const [popped] = await Promise.all([app.waitForEvent('window'), clickPopOut(sessionWindow(window))]);
+    await popped.emulateMedia({ colorScheme: null });
+    await newShell(window);
+    await expect(sessionWindow(window)).toBeVisible();
+    const settings = await openAppearance(window);
+    const pages = [window, popped, settings];
+    for (const page of pages) await expect.poll(() => theme(page)).toBe('light');
+    await settings.getByRole('group', { name: 'Mode' }).getByRole('button', { name: 'Dark' }).click();
+    await window.evaluate(() => globalThis.window.agentBoard.dock.set('pinned'));
+    const keepsThePicks = async (page: Page) => {
+      const root = page.locator('html');
+      await expect(root).toHaveAttribute('data-theme', 'dark');
+      await expect(root).toHaveAttribute('data-scheme', 'dark');
+      await expect(root).toHaveAttribute('data-dock', 'pinned');
+    };
+    for (const page of pages) {
+      await keepsThePicks(page);
+      // Its address has them too, so that its first frame when loaded again is right, before main answers.
+      await expect.poll(() => new URL(page.url()).searchParams.get('appearance')).toContain('"mode":"dark"');
+      expect(new URL(page.url()).searchParams.get('dock')).toBe('pinned');
+      await page.evaluate(() => Object.assign(globalThis, { openedBefore: true }));
+    }
+
+    await openSettings(window, 'advanced.service');
+    const service = settingsSection(settings, 'Background service');
+    await service.getByRole('button', { name: 'Restart' }).click();
+    await service.getByRole('button', { name: 'Restart anyway' }).click();
+
+    for (const page of pages) {
+      // Loaded again: the mark went with the page it was made on.
+      await page.waitForFunction(() => !('openedBefore' in globalThis));
+      await keepsThePicks(page);
+    }
+    await expect(sessionWindow(window)).toBeVisible();
+    expect(await desk(window)).toBe('rgb(27, 26, 25)');
+  } finally {
+    await app.close();
+  }
+});
+
 test('picks a theme family in the Theme popover, by search and by keys, and the mode picks its light or dark theme', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launchUnpinned(dataDir);

@@ -1,11 +1,13 @@
-import { ChevronDown, ListTodo, Smartphone, PenLine, Plus, Presentation, Shapes, SquareCheckBig, SquareDashedMousePointer, SquareTerminal, StickyNote, Ticket, Type } from 'lucide-react';
+import { ChevronDown, ListTodo, Smartphone, PenLine, Plus, Presentation, Shapes, SquareCheckBig, SquareDashedMousePointer, SquareTerminal, StickyNote, Ticket, Type, X } from 'lucide-react';
 import { useLayoutEffect, useRef, useState, type PointerEvent, type ReactNode, type RefObject } from 'react';
 import { createPortal } from 'react-dom';
 import { usePart } from '../board/board-parts';
 import { DRAW_FOLD } from './chrome-folds';
 import { ShapeTool, useShapePicker } from './ShapeTool';
 import { PointerTools, type PointerMode } from './toolbar-parts';
-import { GHOST_LABELS, TOOL_DRAG_MIN, ToolGhost, type ArmedTool } from '../board/ToolOverlay';
+import { landingWords, type PlacedTool } from '../board/placing';
+import { GHOST_LABELS, TOOL_DRAG_MIN, ToolGhost, useLitZone, type ArmedTool, type TilePlacing } from '../board/ToolOverlay';
+import { useEscStep } from '../keys/esc-ladder';
 import { keyText } from '../keys/registry';
 import { AnchoredPopover, Button, Island, IslandSeparator, Kbd, Menu, ToolButton, type MenuEntry } from '../ui';
 
@@ -14,7 +16,8 @@ export interface CreateToolbarProps {
   onMode(mode: PointerMode): void;
   /** The tool armed for the next click or drag, if any. */
   tool: ArmedTool | undefined;
-  onTool(tool: ArmedTool | undefined): void;
+  /** `byKeys`: armed from the keyboard, so the Agent or Shell tool's tile shows at once, for the arrows to move. */
+  onTool(tool: ArmedTool | undefined, byKeys?: boolean): void;
   onSticky(): void;
   /** Puts a new steps card in the middle of the board, ready to type its steps into. */
   onSteps(): void;
@@ -24,19 +27,19 @@ export interface CreateToolbarProps {
   onTodo(): void;
   /** Puts a simulator tile showing the booted device (or the first) in the middle of the board, or flies to the one already showing it. */
   onSimulator(): void;
-  /** The size on screen of the ghost tile the Agent and Shell tools carry, at the board's zoom. */
+  /** The size on screen of the tile dragged off the Agent or Shell button, at the board's zoom. */
   ghostSize: { width: number; height: number };
+  /** What putting that tile down does where it is, and the zone it lights. */
+  placing: TilePlacing;
   /** The Agent or Shell tool dragged straight off the toolbar and let go at `at`, on the screen. */
-  onDropTool(tool: DraggedTool, at: { x: number; y: number }): void;
+  onDropTool(tool: PlacedTool, at: { x: number; y: number }): void;
 }
-
-/** The tools that can be dragged off the toolbar onto the board. */
-export type DraggedTool = 'agent' | 'shell';
 
 /**
  * The creation toolbar, the top-centre island (chrome C, WbTools): how a drag acts, then what to put on the board, then
  * the sessions to start. The Zone tool (Z) drags out where a new zone goes, then asks what it is for (P1). The
- * Agent (A) and Shell (`) tools carry a ghost tile to where the new session goes, in a zone or loose.
+ * Agent (A) and Shell (`) tools carry a tile to where the new session goes, in a zone or loose, and their
+ * button cancels it meanwhile.
  *
  * Where the top row is too narrow for the toolbar to clear the islands either side, its drawing tools (Sticky
  * note, Text, Shape, Zone and More to add) fold into the Draw menu, so each is still a click or a Tab away. Both are
@@ -46,30 +49,30 @@ export type DraggedTool = 'agent' | 'shell';
  * Drawing tools turned off (Settings › Board › What shows) leave New agent and Shell. Their keys still arm them, and
  * S opens the shape picker under New agent.
  */
-export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, onQueue, onTodo, onSimulator, ghostSize, onDropTool }: CreateToolbarProps) {
+export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, onQueue, onTodo, onSimulator, ghostSize, placing, onDropTool }: CreateToolbarProps) {
   const tools = usePart('tools');
   const drag = useToolDrag(onDropTool);
   // Where the top row is too narrow, the drawing tools fold into the Draw menu (chrome-folds.ts, chrome.css).
   const island = useRef<HTMLDivElement>(null);
   const folded = useBoardFold(island, DRAW_FOLD);
   // A click arms the tool, for a click on the board; a drag off the button puts the tile where it is let go.
-  const toggle = (armed: ArmedTool) => drag.consumeClick() || onTool(tool === armed ? undefined : armed);
+  const toggle = (armed: ArmedTool, byKeys = false) => (!byKeys && drag.consumeClick()) || onTool(tool === armed ? undefined : armed, byKeys);
   const ghost =
     drag.ghost !== undefined &&
-    createPortal(<ToolGhost at={drag.ghost.at} size={ghostSize} label={GHOST_LABELS[drag.ghost.tool]!} fromToolbar />, document.body);
+    createPortal(<DraggedTile tool={drag.ghost.tool} at={drag.ghost.at} size={ghostSize} placing={placing} />, document.body);
   const newAgent = (
     <Button
       variant="primary"
       className="create-toolbar-agent"
       icon={<Plus />}
-      aria-label="New agent"
-      aria-pressed={tool === 'agent'}
-      tooltip={<>Put a new agent on the board, or in a zone <Kbd>{keyText('make.agent')}</Kbd></>}
-      onClick={() => toggle('agent')}
-      onPointerDown={(event) => drag.start('agent', event)}
+      {...(tool === 'agent' ? ARMED.agent : { 'aria-label': 'New agent', tooltip: <>Put a new agent on the board, or in a zone <Kbd>{keyText('make.agent')}</Kbd></> })}
+      // A click the keyboard made (↵ or Space on the button) counts no presses.
+      onClick={(event) => toggle('agent', event.detail === 0)}
+      onPointerDown={(event) => drag.start('agent', event, tool)}
       data-tour="new-agent"
     >
       <span className="create-toolbar-word">New agent</span>
+      {tool === 'agent' && <CancelFace shortcut />}
     </Button>
   );
   const pointerTools = <PointerTools mode={tool === undefined ? mode : undefined} onMode={onMode} />;
@@ -99,17 +102,39 @@ export function CreateToolbar({ mode, onMode, tool, onTool, onSticky, onSteps, o
       {tools ? newAgent : <ShapesUnder armed={tool === 'shape'} onTool={onTool} anchor={newAgent} />}
       <Button
         icon={<SquareTerminal />}
-        aria-label="New shell"
-        aria-pressed={tool === 'shell'}
-        tooltip={<>Put a new shell on the board, or in a zone <Kbd>{keyText('make.shell')}</Kbd></>}
-        onClick={() => toggle('shell')}
-        onPointerDown={(event) => drag.start('shell', event)}
+        {...(tool === 'shell' ? ARMED.shell : { 'aria-label': 'New shell', tooltip: <>Put a new shell on the board, or in a zone <Kbd>{keyText('make.shell')}</Kbd></> })}
+        onClick={(event) => toggle('shell', event.detail === 0)}
+        onPointerDown={(event) => drag.start('shell', event, tool)}
       >
         <span className="create-toolbar-word">Shell</span>
+        {tool === 'shell' && <CancelFace />}
       </Button>
       {ghost}
     </Island>
   );
+}
+
+/** The Agent or Shell button while its tool is armed: it cancels. */
+const armedButton = (label: string) => ({ 'aria-label': label, 'data-armed': true, tooltip: <>Cancel <Kbd>{keyText('edit.escape')}</Kbd></> });
+const ARMED: Record<PlacedTool, ReturnType<typeof armedButton>> = { agent: armedButton('Cancel new agent'), shell: armedButton('Cancel new shell') };
+
+/** "Cancel" over the button's own icon and word, which stay under it unseen: the button keeps its width, so nothing beside it moves. */
+function CancelFace({ shortcut = false }: { shortcut?: boolean }) {
+  return (
+    <span className="create-toolbar-cancel">
+      <X />
+      <span className="create-toolbar-word">Cancel</span>
+      {shortcut && <Kbd className="create-toolbar-word">{keyText('edit.escape')}</Kbd>}
+    </span>
+  );
+}
+
+/** The tile dragged off the Agent or Shell button, which lights the zone it is over and says what letting go does. */
+function DraggedTile({ tool, at, size, placing }: { tool: PlacedTool; at: { x: number; y: number }; size: { width: number; height: number }; placing: TilePlacing }) {
+  const spot = placing.dropSpot(at);
+  const landing = spot && placing.landing(tool, spot);
+  useLitZone(placing, landing);
+  return <ToolGhost at={at} size={size} label={GHOST_LABELS[tool]} words={landingWords(landing, 'drag')} fromToolbar />;
 }
 
 /**
@@ -179,15 +204,17 @@ function DrawMenu({ tool, onTool, onSticky, onSteps, onQueue, onTodo, onSimulato
 }
 
 /**
- * Dragging the Agent or Shell tool straight off its button: past `TOOL_DRAG_MIN` a ghost tile follows the
+ * Dragging the Agent or Shell tool straight off its button: past `TOOL_DRAG_MIN` its tile follows the
  * pointer, and letting go hands where to `onDrop`. The click that may follow a drag is then not a click.
  */
-function useToolDrag(onDrop: (tool: DraggedTool, at: { x: number; y: number }) => void) {
-  const [ghost, setGhost] = useState<{ tool: DraggedTool; at: { x: number; y: number } }>();
+function useToolDrag(onDrop: (tool: PlacedTool, at: { x: number; y: number }) => void) {
+  const [ghost, setGhost] = useState<{ tool: PlacedTool; at: { x: number; y: number } }>();
   const dragged = useRef(false);
-  const start = (tool: DraggedTool, event: PointerEvent) => {
+  const cancel = useRef(() => {});
+  const start = (tool: PlacedTool, event: PointerEvent, armed: ArmedTool | undefined) => {
     dragged.current = false;
-    if (event.button !== 0) return;
+    // Its button cancels while its tool is armed.
+    if (event.button !== 0 || armed === tool) return;
     const from = { x: event.clientX, y: event.clientY };
     const move = (moved: globalThis.PointerEvent) => {
       const at = { x: moved.clientX, y: moved.clientY };
@@ -195,17 +222,23 @@ function useToolDrag(onDrop: (tool: DraggedTool, at: { x: number; y: number }) =
       dragged.current = true;
       setGhost({ tool, at });
     };
-    const end = (ended: globalThis.PointerEvent) => {
+    const stop = () => {
       window.removeEventListener('pointermove', move);
       window.removeEventListener('pointerup', end);
       window.removeEventListener('pointercancel', end);
       setGhost(undefined);
+    };
+    const end = (ended: globalThis.PointerEvent) => {
+      stop();
       if (dragged.current && ended.type === 'pointerup') onDrop(tool, { x: ended.clientX, y: ended.clientY });
     };
     window.addEventListener('pointermove', move);
     window.addEventListener('pointerup', end);
     window.addEventListener('pointercancel', end);
+    cancel.current = stop;
   };
+  // Esc puts the tile back: letting go then adds nothing.
+  useEscStep('tool', () => ghost !== undefined, () => cancel.current());
   /** Whether the click just heard ends a drag, and so does nothing more. */
   const consumeClick = () => {
     const was = dragged.current;

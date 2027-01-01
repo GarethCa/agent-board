@@ -1,5 +1,6 @@
 import { useEffect, useState } from 'react';
 import type { Agent, Board } from '@agent-board/daemon/protocol';
+import { needWords } from '../../../shared/needs-you';
 import { toastPresses } from './toast-press';
 import { ChevronDown, ChevronUp, EyeOff, Settings as SettingsIcon } from 'lucide-react';
 import { usePart } from '../board/board-parts';
@@ -40,13 +41,14 @@ const Count = ({ className, count }: { className: string; count: number }) => (
 );
 
 /** What the pill says: how many agents need the user. */
-const pillWords = (count: number): string => (count === 0 ? 'Nothing needs you' : `${count} need${count === 1 ? 's' : ''} you`);
+const pillWords = (count: number): string => (count === 0 ? 'Nothing needs you' : needWords(count));
 
 /**
  * The top-right island (chrome C): the Needs-you pill, which says how many agents wait for you on the board shown and
  * opens its inbox over the board, with "+N elsewhere" beside it while agents wait on other boards that aren't muted, the quiet count of agents on a command beside it, the Captain's button, with the same count, and
  * a gear that opens the Settings window. With the controls away (⌘.) it is the one thing left: the pill while anyone
- * here needs you, "+N elsewhere" while anyone does on another board, and an eye that brings the rest back.
+ * here needs you, "+N elsewhere" while anyone does on another board, and an eye that brings the rest back. While a
+ * window is over the board it fades with the other controls, and a sign says who needs you (NeedsYouSign).
  */
 export function NeedsYou({ agents, needs, onOpen, onOpenBoard, onSettings, onMaster, masterOpen }: NeedsYouProps) {
   const [open, setOpen] = useState(false);

@@ -9,9 +9,10 @@ For the chat view's Claude adapter (`packages/daemon/src/transcript-adapters.ts`
 - `transcripts/<session-id>/subagents/agent-<id>.jsonl` and `.meta.json`: the Agent call's subagent, as Claude Code
   keeps it beside the session, with the call that started it in `toolUseId`.
 
-- `transcripts/queued-mid-turn.jsonl`: a turn into which messages came while it ran, each a `queued_command` attachment
-  where Claude Code took it, at the step after a tool call: one the user typed (`commandMode: "prompt"`), a subagent's
-  report (`isMeta`, `origin.kind: "peer"`) and a background task's notification (`commandMode:
+- `transcripts/queued-mid-turn.jsonl`: a turn into which messages came while it ran, each a `queued_command`
+  attachment where Claude Code took it, at the step after a tool call: three the user typed (`commandMode: "prompt"`;
+  one with an image and one without have their `prompt` as a list of blocks, as 2.1.332 and 2.1.354 write some), a
+  subagent's report (`isMeta`, `origin.kind: "peer"`) and a background task's notification (`commandMode:
   "task-notification"`). Claude Code writes no `user` entry for any of them.
 - `transcripts/background-turn.jsonl`: in Claude Code 2.1.312's shapes, a turn that leaves a command in the background
   and ends (its `turn_duration`); hours later, the command's notification starting a turn of its own (a `user` entry

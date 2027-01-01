@@ -11,6 +11,7 @@ import { capBites, dragPopup, placePopup, POPUP_EDGES, popupSize, readPopupSize,
 import { useBoardCommands } from './commands';
 import { AgentView, type PopUpBoard } from './agent-view/AgentView';
 import { PopupWideContext } from './agent-view/AgentViewHeader';
+import { useOverBoard } from './window-over';
 import type { PopUpSplitting } from './agent-view/use-agent-view-row';
 import { opensBeside } from '../session/dropped-layout';
 import { GrowthContext } from '../session/side-measure';
@@ -35,6 +36,7 @@ export function AgentPopup({
   nodeId,
   onClose,
   board: huddleBoard,
+  boardHidden = false,
 }: {
   agent: Agent;
   /** A huddle's helpers, each a tab after its chat's (`popUpHelpers`); undefined for an agent that is no huddle. */
@@ -49,6 +51,8 @@ export function AgentPopup({
   onClose(): void;
   /** What a huddle's Board tab draws its board from; its agents are the ones its split picks from too. */
   board?: PopUpBoard | undefined;
+  /** Whether a huddle's own board or a flow board is what is behind it: neither takes a whiteboard's tab. */
+  boardHidden?: boolean | undefined;
 }) {
   const root = useRef<HTMLElement>(null);
   const board = useBoardCommands();
@@ -85,6 +89,8 @@ export function AgentPopup({
     pressedOnScrim.current = false;
   };
   const scrim = useRef<HTMLDivElement>(null);
+  const placed = useRef<HTMLDivElement>(null);
+  useOverBoard(placed, 'popup');
   // Another agent beside its own, as its saved layout has it: grown to the board's edges, from the start where this page
   // has had that layout before.
   const [split, setSplit] = useState(() => opensBeside(keptLayout({ kind: 'agent', id: agent.sessionId }), popped));
@@ -108,10 +114,10 @@ export function AgentPopup({
   useEffect(() => {
     if (drag === undefined) setOverBoard(false);
   }, [drag]);
-  const givesWay = drag !== undefined && becomesTile(drag) && (isSimulatorDrag(drag) ? drag.from.id === agent.sessionId : overBoard);
+  const givesWay = drag !== undefined && becomesTile(drag, boardHidden) && (isSimulatorDrag(drag) ? drag.from.id === agent.sessionId : overBoard);
   return (
     <div ref={scrim} className="agent-popup-scrim" data-testid="agent-popup-scrim" {...frost} data-gives-way={givesWay || undefined} onPointerDown={onScrimDown} onClick={onScrim} onDragOverCapture={(event) => setOverBoard(event.target === event.currentTarget)}>
-      <div className="agent-popup-frame" data-unsized={!sized || undefined} style={style}>
+      <div ref={placed} className="agent-popup-frame" data-unsized={!sized || undefined} style={style}>
         {/* nokey: the board's own keys (Delete, the arrows) leave the tiles behind it be. */}
         <section
           ref={root}
@@ -139,7 +145,8 @@ export function AgentPopup({
           </PopupWideContext.Provider>
         </section>
         {/* Split, it has all the board: nothing to drag. */}
-        {!split && edges}
+        {/* Not while a tab is dragged: they fill half the margin, where it is over the board. */}
+        {!split && drag === undefined && edges}
       </div>
     </div>
   );

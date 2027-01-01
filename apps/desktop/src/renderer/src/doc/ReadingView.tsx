@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type ReactNode } from 'react';
+import { PanelLeftClose, PanelLeftOpen } from 'lucide-react';
 import { Markdown } from '../session/Markdown';
 import { findKeyIsFor } from '../find/use-find';
 import { binding, isActive, keyText, pressed } from '../keys/registry';
@@ -8,7 +9,9 @@ import {
   findingsOf,
   placeKey,
   placeOf,
+  railOffered,
   railShown,
+  railToggled,
   readingOf,
   severityLine,
   spy,
@@ -19,7 +22,8 @@ import {
   type Spy,
 } from './reading';
 import type { Outline } from './remark-findings';
-import { useViewSetting } from '../board/view-settings';
+import { setViewSetting, useViewSetting } from '../board/view-settings';
+import { IconButton, Kbd } from '../ui';
 import { columnFills, type ReadingWidth } from './reading-width';
 import { watchRoom } from './watch-room';
 import './reading.css';
@@ -69,7 +73,7 @@ function sectionsOf(outline: Outline): Map<string, string> {
 /**
  * A long Markdown document to read: one column about 84 characters wide with the decision lifted to its top, findings folded to
  * their headlines, and at the left a rail of its sections and findings that marks where the reader is. The rail hides
- * in a narrow pane; ⌘\ shows or hides it. The reader's place (how far down, which findings are open) is kept by path.
+ * in a narrow pane, where ⌘\ alone opens it; else the button in its corner, or ⌘\, shows or hides it. The reader's place (how far down, which findings are open) is kept by path.
  */
 export function ReadingView({ text, title, path, onOpenLink, onStatus, testId, current, width: shownWidth }: ReadingViewProps) {
   const reading = useMemo(() => readingOf(text, title), [text, title]);
@@ -80,14 +84,16 @@ export function ReadingView({ text, title, path, onOpenLink, onStatus, testId, c
   const [width, setWidth] = useState(Number.POSITIVE_INFINITY);
   const setWidthTo = useViewSetting('readingWidth');
   const column = shownWidth ?? setWidthTo;
-  const [override, setOverride] = useState<boolean>();
+  const kept = useViewSetting('readingContents');
+  const [opened, setOpened] = useState(false);
   const [at, setAt] = useState<Spy>(NO_SPY);
   const [percent, setPercent] = useState(0);
   const [label, setLabel] = useState(() => timeLeft(reading.words, 0));
   const [scrolled, setScrolled] = useState(false);
   const [fits, setFits] = useState(true);
   const probe = useRef<HTMLDivElement>(null);
-  const shown = railShown(width, override);
+  const shown = railShown(width, { kept, opened });
+  const offered = railOffered(width, opened);
 
   const toTop = useCallback(() => scroller.current?.scrollTo({ top: 0, behavior: 'smooth' }), []);
   const jump = useCallback((id: string) => {
@@ -99,14 +105,22 @@ export function ReadingView({ text, title, path, onOpenLink, onStatus, testId, c
     if (target) box.scrollTo({ top: Math.max(0, topIn(box, target) - 16), behavior: 'smooth' });
   }, []);
 
-  // The width decides whether the rail shows: read before the first paint, so a narrow pane never flashes it.
+  // The width decides whether the rail shows: read before the first paint, so a narrow pane never flashes it. In layout
+  // pixels, as the observer's below is: an expanded tile is scaled with the board, and its rect on screen with it.
   useLayoutEffect(() => {
     const element = root.current;
-    if (element) setWidth(element.getBoundingClientRect().width);
+    if (element) setWidth(element.offsetWidth);
   }, []);
 
-  const overrideRef = useRef(override);
-  overrideRef.current = override;
+  const toggleRail = () => {
+    const next = railToggled(width, { kept, opened });
+    setOpened(next.opened);
+    if (next.kept !== kept) setViewSetting('readingContents', next.kept);
+    // Closed in a narrow view, the button goes too: the document takes the keyboard from it.
+    if (!railOffered(width, next.opened)) scroller.current?.focus({ preventScroll: true });
+  };
+  const toggleRef = useRef(toggleRail);
+  toggleRef.current = toggleRail;
   // ⌘\ in the document shows or hides the rail, before the board's menu can take it.
   useEffect(() => {
     const onKeyDown = (event: KeyboardEvent) => {
@@ -114,7 +128,7 @@ export function ReadingView({ text, title, path, onOpenLink, onStatus, testId, c
       if (!element || !pressed('window.readingRail', event) || !findKeyIsFor(element, event.target)) return;
       event.preventDefault();
       event.stopImmediatePropagation();
-      setOverride(!railShown(element.getBoundingClientRect().width, overrideRef.current));
+      toggleRef.current();
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
@@ -226,13 +240,30 @@ export function ReadingView({ text, title, path, onOpenLink, onStatus, testId, c
   const railText = useMemo(() => severityLine(findings), [findings]);
   const railKey = isActive(binding('window.readingRail'));
   return (
-    <div className="read-view" ref={root} data-rail={shown || undefined} data-width={column} style={{ '--read-fraction': 0 } as CSSProperties}>
+    <div className="read-view" ref={root} data-rail={shown || undefined} data-rail-button={offered || undefined} data-width={column} style={{ '--read-fraction': 0 } as CSSProperties}>
       <div className="read-progress" aria-hidden>
         <i />
       </div>
       <div className="read-body">
+        {/* One button in one corner, so pressing it again takes no move, and it keeps the keyboard. */}
+        {offered && (
+          <IconButton
+            icon={shown ? <PanelLeftClose /> : <PanelLeftOpen />}
+            className="read-rail-toggle"
+            aria-label={shown ? 'Hide contents' : 'Show contents'}
+            aria-expanded={shown}
+            tooltip={
+              <>
+                {shown ? 'Hide contents' : 'Show contents'}
+                {railKey && <Kbd>{keyText('window.readingRail')}</Kbd>}
+              </>
+            }
+            onClick={toggleRail}
+          />
+        )}
         {shown && (
           <nav className="read-rail" aria-label="On this page" data-testid="reading-rail">
+            <div className="read-rail-head">Contents</div>
             <div className="read-meter">
               <div className="read-meter-top">
                 <span>
@@ -253,15 +284,7 @@ export function ReadingView({ text, title, path, onOpenLink, onStatus, testId, c
                 </RailItem>
               ))}
             </ul>
-            <div className="read-rail-foot">
-              {railText}
-              {railText !== '' && railKey && <br />}
-              {railKey && (
-                <>
-                  <kbd>{keyText('window.readingRail')}</kbd> hides the rail
-                </>
-              )}
-            </div>
+            {railText !== '' && <div className="read-rail-foot">{railText}</div>}
           </nav>
         )}
         <div className="read-scroll" ref={scroller} tabIndex={0} data-testid={testId} data-current={current || undefined}>

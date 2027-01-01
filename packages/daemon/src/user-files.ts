@@ -110,7 +110,7 @@ function leadsTo(path: string, opened: BigIntStats): boolean {
  * who reads it, so it is thrown anew as `doing` (which names the real folder or file) and the system's reason, or as
  * `gone` says when something is missing, or as `tooLong` does when a name is. Any other error is thrown as it is.
  */
-function inPlainWords<T>(doing: string, gone: () => string | undefined, step: () => T, tooLong?: string): T {
+export function inPlainWords<T>(doing: string, gone: () => string | undefined, step: () => T, tooLong?: string): T {
   try {
     return step();
   } catch (error) {
@@ -138,7 +138,7 @@ function whyGone(path: string, opened: BigIntStats): string | undefined {
  * has no such paths (exFAT, for one). `use` is told how to say that the folder is gone, if it is: `path` is looked up
  * again for those words alone, never to decide what is written. `pathTo` stands in for such a disk in tests.
  */
-function withFolder<T>(path: string, use: (through: string, gone: () => string | undefined) => T, pathTo = pathOfOpen): T {
+export function withFolder<T>(path: string, use: (through: string, gone: () => string | undefined) => T, pathTo = pathOfOpen): T {
   const folder = inPlainWords(`opening the folder ${path}`, () => folderGone(path), () => openLinkFree(path));
   try {
     const opened = fstatSync(folder, { bigint: true });

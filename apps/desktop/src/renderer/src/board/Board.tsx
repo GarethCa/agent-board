@@ -16,6 +16,7 @@ import {
   type NodeChange,
   type NodeTypes,
   type Rect,
+  type Viewport,
   type XYPosition,
 } from '@xyflow/react';
 import {
@@ -65,6 +66,7 @@ import { isLead } from '@agent-board/daemon/work-units';
 import { helpersOf } from '@agent-board/daemon/huddles';
 import { closeHuddleLines, closeHuddleTeam, stopTeam } from './huddle-chat-menu';
 import { BoardChrome } from '../chrome/BoardChrome';
+import type { AskedPick } from '../chrome/BoardSpotlight';
 import { useChromeFolds } from '../chrome/chrome-folds';
 import type { PointerMode } from '../chrome/toolbar-parts';
 import type { ZoneSource } from '../chrome/zones';
@@ -76,7 +78,7 @@ import { markSeen } from '../session/mark-seen';
 import { canRestartLive } from '../session/RestartAgent';
 import { restartsInPlace, wakeAct, wakeBusyText } from './paused';
 import { boardMoving, boardSettled } from '../session/terminal-sharpness';
-import { handOffWebTabs, SessionWindowsLayer } from '../windows/SessionWindows';
+import { handOffWebTabs, SessionWindowsLayer, useMinimiseSaying } from '../windows/SessionWindows';
 import type { NavSession } from '../windows/session-nav';
 import { requestPopUpReview, requestReviewTab, reviewRoute } from '../review/review-tab';
 import { openPopUpOn, requestReviewPage, surfaceOfPage } from '../review/open-review-page';
@@ -108,10 +110,10 @@ import {
   type TabMove,
 } from '../session/shell-moves';
 import { isOwn } from '../session/own-halves';
-import { boardDrop, goesBack, isSimulatorDrag, simulatorDrop } from '../session/window-drags';
+import { boardDrop, goesBack, isSimulatorDrag, simulatorDrop, whiteboardOfDrag } from '../session/window-drags';
 import { surfaceKey } from '@agent-board/daemon/window-layout';
 import { documentSurfaceOf, gateSurfaceOf, liveShellCount, planSurfaceOf, pullRequestSurfaceOf, tabSurface } from '../session/tabs';
-import { poppedOut as poppedOutSessions, shownWindow } from '../windows/session-windows';
+import { poppedOut as poppedOutSessions, shownWindow, type SessionWindowEntry } from '../windows/session-windows';
 import { doBoardAgentAction } from '../windows/pop-out-actions';
 import { BoardBackdrop } from './BoardBackdrop';
 import { HuddleBoard, useBoardLevel } from './HuddleBoard';
@@ -160,24 +162,24 @@ import { HandOnHost } from './items/HandOn';
 import { WhiteboardFullHost } from './items/WhiteboardFull';
 import { WHITEBOARD_MIN_SIZE } from './items/whiteboard-frame';
 import { askStart } from '../whiteboard/sheet-starts';
-import { goingTooLine, leftBehind, stillLeftBehind } from '../whiteboard/whiteboard-moves';
+import { canGoToHuddle, goingTooLine, frameFromTabChange, frameStays, huddleChange, huddleTaking, leftBehind, stillLeftBehind, whiteboardTabDrop } from '../whiteboard/whiteboard-moves';
 import { LeftBehindChoice } from '../whiteboard/WhiteboardMoves';
 import { useNewWhiteboard, WhiteboardStoreContext } from '../whiteboard/whiteboards';
 import { DrainSheetHost } from './items/DrainSheet';
 import { FLOW_EDGE_TYPE, flowEdgeIdOf, flowEdgeIdsOf, flowEdges, type FlowRailData, handoffEnds, HandoffsContext, isFlowEdge, NEW_EDGE_LABEL, panClear } from './flow-edges';
 import { useFlowEdges } from './use-flow-edges';
-import { withTuckedClocks } from './tucked-clocks';
-import { withZoneTabsOver } from './zone-tab-layer';
-import { toDone, undoCleanUp, withDoneLines } from './done-lines';
+import { asDrawn, handoffLinks, withWorkLaidOut } from './drawn-board';
+import { CardReadsProvider, useCardReads, type CardActions } from './card-reads';
+import { toDone, undoCleanUp } from './done-lines';
 import { useSpineJoined } from './use-spine-joined';
-import { foldedSessionIds, foldedToast, roomOf, unfoldedToast, unfoldMoves, withFoldedExternals, withFoldedZones } from './fold-zone';
+import { foldedSessionIds, foldedToast, roomOf, unfoldedToast, unfoldMoves } from './fold-zone';
 import { letGoFoldedTerminals } from '../session/TerminalPane';
 import { letGoFoldedChats } from '../session/KeptChatView';
-import { clusterMoved, clusterPlacesOf, clusterTileDrops, foldedStack, laidOutTile, pinnedLead, withClusterDraft, withShelves, type ClusterDraft, type LanesDraft } from './shelves';
+import { clusterMoved, clusterPlacesOf, clusterTileDrops, foldedStack, laidOutTile, pinnedLead, withClusterDraft, type ClusterDraft, type LanesDraft } from './shelves';
 import { useClusterStyle, useClusterStyleLoaded } from './cluster-style';
 import { unpinned } from '@agent-board/daemon/cluster-layout';
 import { lanesInside } from '@agent-board/daemon/shelf-layout';
-import { newStageBoardPlace, stageBoardDropPlace, stageBoardDrops, stageBoardResizes, withStageBoards } from './stage-boards';
+import { newStageBoardPlace, stageBoardDropPlace, stageBoardDrops, stageBoardResizes } from './stage-boards';
 import { ShelvesContext } from './ShelvesView';
 import { useStageLater } from './use-stage-later';
 import { useShelves } from './use-shelves';
@@ -188,11 +190,10 @@ import { EdgeRules } from './EdgeRules';
 import { MasterPanel } from '../master/MasterPanel';
 import { masterRails } from '../master/master-view';
 import { useMasterPanel } from '../master/use-master-panel';
-import { BRIEF_EDGE_TYPE, briefEdges, cardHasAgent, issueCardFor } from './brief-edges';
+import { BRIEF_EDGE_TYPE, briefEdges, issueCardFor } from './brief-edges';
 import { handlesLost } from './handle-bounds';
 import { IssueCardDialog } from './IssueCardDialog';
 import { closeBox, openBox, openIfNone, zoneChanged, type NewAgentBox, type NewAgentFor } from './new-agent-box';
-import { IssueCardContext, type IssueCardActions } from './items/IssueNode';
 import { minimapLook } from './minimap';
 import { rebasedReplaces, replaceBases } from './node-replace';
 import { runOnceCreated } from './once-created';
@@ -202,12 +203,6 @@ import type { States } from './editing/history';
 import { SelectionBox, SnapGuides } from './editing/SelectionOverlays';
 import { useAskClaude } from './ask/AskClaude';
 import { SuggestionActionsContext, SuggestionGhosts, useSuggestionCommands } from './ask/SuggestionGhosts';
-import { DocumentCardsContext, type DocumentCards } from './items/DocumentNode';
-import { PlanCardsContext, type PlanCards } from './items/PlanNode';
-import { StepsLookupContext } from './items/StepsNode';
-import { TodoLookupContext } from './items/todo-lookup';
-import type { TodoLookup } from './items/todo-view';
-import type { StepsLookup } from './items/steps-view';
 import { useShownDocuments } from '../doc/use-shown-documents';
 import { CREW_STOP_LINE, agentDeleteAsk, agentLine, busyDeleteAsk, externalEnded, externalLine, sameDelete, type PendingDelete } from './editing/delete-plan';
 import { useEditing } from './editing/use-editing';
@@ -216,6 +211,7 @@ import { zoneDeleteText, type ZoneToDelete } from './editing/delete-zones';
 import { agentDeleteChanges, deleteChanges, historyKey, itemChange, patched, useHistory, type BoardState, type Change, type DissolvedGroup } from './editing/use-history';
 import { cleanUpMessage, layoutChoiceStep, movedToDoneMessage, placedByHandPatch, placementStep, resizeMove, tileMoveStep, tileStepAction, zoneTidy } from './hand-moves';
 import { useSnapping } from './editing/use-snapping';
+import { createFrameDrag } from './frame-drag';
 import type { Size } from './popup-size';
 import { keptOnBoard as keptOnBoardOf, tidySize, VIEW_FOLLOW_DELAY_MS } from './expanded';
 import { expandedTrace, FIT_NOTED_MS } from './expanded-trace';
@@ -231,11 +227,11 @@ import { usePart, usePartDrawn } from './board-parts';
 import { restoreViewSettings, setViewSetting, useViewSettings } from './view-settings';
 import { ConnectionCountsContext, drawnEdges, edgeCounts, nextConnectionsView, shownEdges, typingInTile } from './connections-view';
 import { railOf, withRailSelected } from './rails';
-import { CrewViewContext, type CrewView } from './crew-chip';
 import { AgentNoteLookContext } from './items/agent-note-look';
 import { agentNoteTethers, isTether, TETHER_EDGE_TYPE } from './items/agent-note-tethers';
 import { TetherEdge } from './items/TetherEdge';
 import {
+  backInPlace,
   boundsOnBoard,
   isItemNode,
   ITEM_NODE_PREFIX,
@@ -251,7 +247,6 @@ import {
 } from './items/items';
 import { MIN_SHAPE_SIZE } from './items/ShapeNode';
 import { cardOfRunningCrew, crewCardData, fedCrewsOf } from './items/crew-card';
-import { CrewCardBoardContext, type CrewCardBoard } from './items/CrewCardNode';
 import { SHAPES } from './items/shapes/catalogue';
 import { QuickInsert } from './items/shapes/QuickInsert';
 import { lastShape, noteShapeUsed } from './items/shapes/recents';
@@ -271,7 +266,6 @@ import { rowItemPlan, rowItemsOf, rowObstacles } from '@agent-board/daemon/zone-
 import { LinkIssueDialog } from './LinkIssueDialog';
 import { ClockDialog } from './ClockDialog';
 import { clockData, clockTethers, type ClockEditing } from './clocks';
-import { ClockBoardContext, type ClockBoard } from './items/ClockNode';
 import { useClockStatuses } from './use-clocks';
 import { GateCommandDialog } from '../gate/GateCommandDialog';
 import { ResumeExternalDialog } from './ResumeExternalDialog';
@@ -290,7 +284,6 @@ import { clearRooms, coveredView, fitView, followExpanded, topChrome, UNCOVERED 
 import { DEFAULT_REPRESENTATION, RepresentationProvider } from './representations';
 import { TileNode } from './TileNode';
 import { TileMenuBoardContext } from './tile-menu-board';
-import { HandPlacedContext } from './HandPlacedMark';
 import { ClickOpensContext, ShellFoldersContext, HuddleViewsContext, TileActionsContext, type ShellFolders, type TileActions, type TileData, type TileNodeType } from './tile';
 import {
   DRAGGED_TILE_Z_INDEX,
@@ -311,7 +304,8 @@ import {
   savedMove,
   savedPlace,
 } from './tiles';
-import { draggedBox, ToolOverlay, TOOL_DRAG_MIN, type ArmedTool } from './ToolOverlay';
+import { draggedBox, ToolOverlay, TOOL_DRAG_MIN, type ArmedTool, type TilePlace, type TilePlacing } from './ToolOverlay';
+import { inNextZone, landingIn, PLACING_CANCELLED, shiftToShow, startSpot, tileAt, type PlacedTool } from './placing';
 import { useAgentStarts } from './use-agent-starts';
 import { usePlaceSession } from './use-place-session';
 import { dropPlace, issueStartIn } from './place-session';
@@ -332,15 +326,15 @@ import { useBoardMenu } from './use-board-menu';
 import { useBoardShortcuts } from './use-board-shortcuts';
 import { useDeleteSelection } from './use-delete-selection';
 import { useRenameRequests } from './use-rename-requests';
-import { CONTROLS, quickInsertAt, SESSION_SURFACES } from './board-shortcuts';
+import { boardKeysBlocked, CONTROLS, leaveIslands, quickInsertAt, SESSION_SURFACES } from './board-shortcuts';
 import type { SheetContext } from '../keys/cheat-sheet';
 import { selectionSheet } from './selection-sheet';
 import { useCheatSheet } from '../keys/CheatSheet';
-import { keyText, pressed } from '../keys/registry';
+import { binding, isActive, keyText, pressed } from '../keys/registry';
 import { isTyping } from '../keys/typing';
 import { useEscStep } from '../keys/esc-ladder';
 import { useMenuBarKey, useMenuBarWhen } from '../keys/menu-bar-bridge';
-import { centreOf } from '../geometry';
+import { centreOf, contains } from '../geometry';
 import { useZoneResize } from './use-zone-resize';
 import { useMeasuredBoxes } from './measured-boxes';
 import { AgentNoteMeasurer } from './items/AgentNoteMeasurer';
@@ -349,7 +343,6 @@ import { arrival, boardStartPath, boardToSwitchTo, onBoard, sessionsOnBoard, sho
 import { useBoardSwitch, useCurrentBoard } from './use-current-board';
 import { useNeedsYouHere } from '../inbox/needs-you-here';
 import { useDemoCamera } from '../demo/use-demo-camera';
-import { projectSummaries, ProjectSummaryContext } from './project-summary';
 import { useNeedsYouShows } from '../needs-you-setting';
 
 // Module-level so React Flow never sees a new object and re-mounts every node.
@@ -611,6 +604,8 @@ function BoardView() {
   /** An agent opened from another board, waiting for its board to be shown, and what to ask of it once it opens. */
   const openOnArrival = useRef<{ sessionId: string; then?: (opened: AgentOpened) => void } | undefined>(undefined);
   const { windows, windowsRestored, windowsRef, showWindow, closeWindow, minimiseWindow, popOut, popOutTabWindow, openShell, openAgent, poppedOut, onShellChange } = useBoardWindows(keptOnBoard);
+  const minimiseSaying = useRef<(shown: SessionWindowEntry) => void>(() => {});
+  minimiseSaying.current = useMinimiseSaying();
   // Read when ⌘K opens a reviewer beside its pull request.
   const rounds = useReviews();
   /** The view settings every window shares: what a double-click opens, how agent notes look, which connections and tethers are drawn. */
@@ -661,8 +656,6 @@ function BoardView() {
   // aside as one; kept while the same so a frame moving with its crew redraws only the zones.
   const savedFrames = useMemo(() => crewFrames(frameableTiles(nodes)), [nodes]);
   const crewsKey = savedFrames.map((frame) => frame.members.join(' ')).join('\n');
-  const framedKey = savedFrames.flatMap((frame) => frame.members).join(' ');
-  const crewView = useMemo<CrewView>(() => ({ framed: new Set(framedKey.split(' ').filter(Boolean)) }), [framedKey]);
   const crewBlocks = useMemo(
     () => (crewsKey === '' ? [] : crewsKey.split('\n').map((members) => members.split(' ').map((id) => tileNodeId('agent', id)))),
     [crewsKey],
@@ -749,6 +742,8 @@ function BoardView() {
     },
     [flowStore, setViewport, getZoom, clearView],
   );
+  /** Where the board is flying to, and until when: a tile expanded meanwhile is followed from there. */
+  const flight = useRef<{ view: Viewport; until: number }>(undefined);
   /**
    * Flies the board to a part of it: centred, zoomed in to a size to read if the board is zoomed out past it, or out
    * as far as it must to fit. With reduced motion it jumps there. Returns how long the flight takes, in ms.
@@ -758,7 +753,9 @@ function BoardView() {
       const { minZoom } = flowStore.getState();
       const duration = motionDuration(tokenNumber('--motion-base'));
       expandedTrace.noteView('flyTo');
-      void setViewport(fitView(rect, clearView(), minZoom, Math.max(getZoom(), READABLE_ZOOM)), { duration });
+      const view = fitView(rect, clearView(), minZoom, Math.max(getZoom(), READABLE_ZOOM));
+      flight.current = { view, until: performance.now() + duration };
+      void setViewport(view, { duration });
       return duration;
     },
     [flowStore, setViewport, getZoom, clearView],
@@ -965,22 +962,12 @@ function BoardView() {
   const openAsRef = useRef(huddlesOpenAs);
   openAsRef.current = huddlesOpenAs;
   const zoomsIn = useCallback((huddle: string) => zoomsInto(huddle, levelRef.current, huddleViewsRef.current, openAsRef.current), []);
-  // What a folded zone's chip says of its agents: how many need you, and the rest by status, with the external sessions
-  // it hides counted too.
   const needsYouShows = useNeedsYouShows();
   const minimap = useMemo(() => minimapLook(needsYouShows), [needsYouShows]);
-  const foldedZones = nodes.flatMap((node) => (isZone(node) && node.data.zone.folded ? [node.id] : [])).join('\n');
-  const summaries = useMemo(
-    () => withFoldedExternals(projectSummaries(agents, needsYouShows), foldedZones === '' ? [] : foldedZones.split('\n'), externals),
-    [agents, needsYouShows, foldedZones, externals],
-  );
   // What each reviewer reviews, read from the review docs once each time they or the agents change, not per ⌘K render.
   const reviewed = useMemo(() => reviewedPullRequests(rounds, agents), [rounds, agents]);
   const reviewedRef = useRef(reviewed);
   reviewedRef.current = reviewed;
-  // The same map until a count changes: every well reads it, and agents change on every bit of activity.
-  const summariesKey = JSON.stringify([...summaries]);
-  const projectSummary = useMemo(() => summaries, [summariesKey]);
   restoreTiles.current = restoreExpanded;
   const clockStatuses = useClockStatuses(report, loaded);
   useCaptureReady(loaded);
@@ -996,20 +983,15 @@ function BoardView() {
   const clusterStyleLoaded = useClusterStyleLoaded();
   const [clusterDraft, setClusterDraft] = useState<ClusterDraft | null>(null);
   const stageLater = useStageLater(shown);
-  const shelfLinks = useMemo(() => flow.edges.map((edge) => ({ from: tileNodeId('agent', edge.from), to: tileNodeId('agent', edge.to) })), [flow.edges]);
+  const shelfLinks = useMemo(() => handoffLinks(flow.edges), [flow.edges]);
   const shelved = useMemo(
-    () =>
-      withStageBoards(withShelves(shown, { agents, links: shelfLinks, shows: needsYouShows, choice: shelves.choice, lanesDraft, clusterStyle }), {
-        agents,
-        links: shelfLinks,
-        shows: needsYouShows,
-        later: stageLater,
-      }),
+    () => withWorkLaidOut(shown, { agents, links: shelfLinks, shows: needsYouShows, choice: shelves.choice, lanesDraft, clusterStyle, later: stageLater }),
     [shown, agents, shelfLinks, needsYouShows, shelves.choice, stageLater, lanesDraft, clusterStyle],
   );
   const shelvedRef = useRef(shelved);
   shelvedRef.current = shelved;
   const dragFrom = useRef(new Map<string, { position: { x: number; y: number }; zIndex: number | undefined }>());
+  const [frameDrag] = useState(createFrameDrag);
   /** Draws the dragged nodes `ids` back where their drag took them from. */
   const putBack = (ids: readonly string[]) => {
     const from = new Map(ids.map((id) => [id, dragFrom.current.get(id)]));
@@ -1087,7 +1069,7 @@ function BoardView() {
   // A cluster dragged by its label is drawn moved over the board as laid out: the board isn't laid out again per move.
   // Each zone's tab is drawn over the tiles at rest on it.
   const drawn = useMemo(
-    () => withZoneTabsOver(withFoldedZones(withDoneLines(withTuckedClocks(withClusterDraft(shelved, clusterDraft))))),
+    () => asDrawn(withClusterDraft(shelved, clusterDraft)),
     [shelved, clusterDraft],
   );
   /**
@@ -1307,11 +1289,12 @@ function BoardView() {
           if (node === undefined || entry === undefined) return;
           const { width, height, minZoom, transform, domNode } = flowStore.getState();
           const [x, y, zoom] = transform;
+          const view = flight.current !== undefined && performance.now() < flight.current.until ? flight.current.view : { x, y, zoom };
           const rect = { ...node.internals.positionAbsolute, width: entry.width, height: entry.height };
           // Its footer holds its one ask: it opens clear of the minimap, the zoom bar and the side panels, not under them,
           // nor under the toolbar.
           const top = domNode === null || container.current === null ? 0 : topChrome(domNode, container.current);
-          const next = followExpanded(rect, { x, y, zoom }, { width, height, minZoom }, coveredNow(), top);
+          const next = followExpanded(rect, view, { width, height, minZoom }, coveredNow(), top);
           if (next === undefined) return;
           expandedTrace.noteView('followExpand');
           void setViewport(next, { duration: motionDuration(tokenNumber('--motion-base')) });
@@ -1687,37 +1670,6 @@ function BoardView() {
   useWrittenReviewPages((page) => {
     if (!poppedOut(page.sessionId)) requestReviewPage(page);
   });
-  const documentCards = useMemo<DocumentCards>(
-    () => ({
-      find(sessionId, documentId) {
-        const agent = agents.find((each) => each.sessionId === sessionId);
-        const document = agent?.docs.find((each) => each.id === documentId);
-        return agent === undefined || document === undefined ? undefined : { agent, document };
-      },
-      open: (agent, document) => tileActions.openDoc(agent, document),
-    }),
-    [agents, tileActions],
-  );
-  // A steps card names agents: who does a step, who waits on it, and who answers it while it is live.
-  const stepsLookup = useMemo<StepsLookup>(
-    () => ({
-      live: (sessionId) => agents.some((each) => each.sessionId === sessionId && each.endedAt === null),
-      name: (sessionId) => agents.find((each) => each.sessionId === sessionId)?.name,
-    }),
-    [agents],
-  );
-  // A to-do list names the agents that wrote its lines, by their names and harnesses now.
-  const todoLookup = useMemo<TodoLookup>(
-    () => ({
-      name: (sessionId) => agents.find((each) => each.sessionId === sessionId)?.name,
-      harness: (sessionId) => agents.find((each) => each.sessionId === sessionId)?.harness,
-    }),
-    [agents],
-  );
-  const planCards = useMemo<PlanCards>(
-    () => ({ find: (sessionId) => agents.find((each) => each.sessionId === sessionId), open: (agent) => tileActions.openPlan(agent) }),
-    [agents, tileActions],
-  );
 
   /**
    * The zones as laid out now, bottom one first, for placing an item or a tile. A folded zone is left out: its chip takes
@@ -1952,6 +1904,41 @@ function BoardView() {
     });
   };
 
+  /** The item that shows the whiteboard `id` on this board, if one does. */
+  const frameOf = (id: string): BoardItem | undefined =>
+    boardNodesRef.current.find((node): node is ItemNodeType => isItemNode(node) && node.data.item.kind === 'whiteboard' && node.data.item.data.whiteboardId === id)?.data.item;
+
+  /** Makes the whiteboard `id` a tab of `huddle`, and of no other: one undo step. Its frame stays where it is. */
+  const moveToHuddle = (id: string, huddle: string) => {
+    const was = whiteboardStore.all().get(id)?.huddle ?? null;
+    window.agentBoard.whiteboards.place({ id, huddle }).then(() => history.record([huddleChange(id, was, huddle)]), report('move the whiteboard'));
+  };
+
+  /**
+   * A whiteboard's tab let go at `point`: over another huddle's tile or window it is that huddle's tab; on the board its
+   * frame is centred there, and it stays a tab too. Not on a huddle's own board or a flow board, which take none.
+   */
+  const whiteboardDropped = (id: string, point: { x: number; y: number }) => {
+    if (zoomedIn) return;
+    const whiteboard = whiteboardStore.all().get(id);
+    const onWindow = document.elementFromPoint(point.x, point.y)?.closest(`${SESSION_SURFACES}, [data-testid="agent-popup"]`) != null;
+    const frame = frameOf(id);
+    const drop = whiteboardTabDrop(whiteboard, { owner: ownerAtPoint(point.x, point.y), onWindow, frame: frame?.id }, agents);
+    if (drop?.kind === 'huddle') return moveToHuddle(id, drop.huddle);
+    if (drop?.kind === 'otherBoard') {
+      toasts.show({ message: `“${whiteboard!.title}” is on another board. To put it here, first choose Take off the board in its tab’s ⋯ menu.` });
+      return;
+    }
+    if (drop === undefined) return;
+    const centre = screenToFlowPosition(point);
+    if (frame === undefined) {
+      const itemId = createItem('whiteboard', centre, { data: { whiteboardId: id } satisfies WhiteboardObjectData });
+      return history.record([frameFromTabChange(itemId, id)]);
+    }
+    const { width, height } = frame;
+    itemActions.update({ id: frame.id, ...placeOnBoard({ x: centre.x - width / 2, y: centre.y - height / 2 }, { width, height }, zoneLayouts()) });
+  };
+
   /**
    * Where a tab or pane dropped at `point` (on the screen) goes: into the tabs of the window or tile under it, or onto
    * the board as a shell tile centred there. Dropped on a window that won't take it (its own), it stays. A tab that is
@@ -1959,6 +1946,8 @@ function BoardView() {
    */
   const shellDropped = (drag: TabDrag, point: { x: number; y: number }) => {
     if (goesBackAt(drag, point)) return;
+    const whiteboard = whiteboardOfDrag(drag);
+    if (whiteboard !== undefined) return whiteboardDropped(whiteboard, point);
     if (isSimulatorDrag(drag)) {
       const overWindow = document.elementFromPoint(point.x, point.y)?.closest(`${SESSION_SURFACES}, [data-testid="agent-popup"]`) != null;
       const put = simulatorDrop(drag, overWindow);
@@ -1991,8 +1980,11 @@ function BoardView() {
   };
 
   /** Whether a drag held over the board at `point` would land on the tile or window there, which shows it would. */
-  const landsOn = (drag: TabDrag, owner: ReturnType<typeof ownerAtPoint>): boolean =>
-    owner !== undefined && (drag.kind === 'surface' ? boardDrop(drag, owner, false) !== undefined : dropMove(drag, { owner }) !== undefined);
+  const landsOn = (drag: TabDrag, owner: ReturnType<typeof ownerAtPoint>): boolean => {
+    const whiteboard = whiteboardOfDrag(drag);
+    if (whiteboard !== undefined) return !zoomedIn && huddleTaking(whiteboardStore.all().get(whiteboard), owner, agents) !== undefined;
+    return owner !== undefined && (drag.kind === 'surface' ? boardDrop(drag, owner, false) !== undefined : dropMove(drag, { owner }) !== undefined);
+  };
 
   /** The agent a lone shell tile dragged to `point` would become a tab of, dropped now: its tile's or window's under it. */
   const adopterOf = (dragged: BoardNode[], point: { x: number; y: number } | undefined) => {
@@ -2009,6 +2001,17 @@ function BoardView() {
     if (huddle == null) return undefined;
     const owner = ownerAtPoint(point.x, point.y, { skip: node.id, agentsOnly: true });
     return owner !== undefined && owner.id === huddle.sessionId ? { owner, udid, nodeId: node.id } : undefined;
+  };
+
+  /** The huddle a lone whiteboard's frame dragged to `point` becomes a tab of, dropped now, and whose tile or window is there. */
+  const huddleOfFrame = (dragged: BoardNode[], point: { x: number; y: number } | undefined) => {
+    const [node] = dragged;
+    if (dragged.length !== 1 || node === undefined || point === undefined || !isItemNode(node) || node.data.item.kind !== 'whiteboard') return undefined;
+    const { whiteboardId } = node.data.item.data as Partial<WhiteboardObjectData>;
+    const owner = ownerAtPoint(point.x, point.y, { skip: node.id, agentsOnly: true });
+    if (whiteboardId === undefined || owner === undefined) return undefined;
+    const huddle = huddleTaking(whiteboardStore.all().get(whiteboardId), owner, agents);
+    return huddle === undefined ? undefined : { owner, whiteboardId, huddle, nodeId: node.id };
   };
 
   /** The zone the dragged node would move into if dropped now, if it would change zone. */
@@ -2486,6 +2489,12 @@ function BoardView() {
 
   /** The tool armed for the next click or drag on the board (T, S, or its button), if any. */
   const [tool, setTool] = useState<ArmedTool>();
+  /** Where the Agent or Shell tool's tile is as the tool is armed: nowhere, till the pointer is over the board, armed with the pointer. */
+  const [toolFrom, setToolFrom] = useState<TilePlace>();
+  /** The zone that tile would land in, lit. */
+  const [placingOver, setPlacingOver] = useState<string>();
+  /** What is read out of that tile as the keyboard moves it. */
+  const [placingWords, setPlacingWords] = useState('');
   /** How a drag on the board acts while no tool is armed (V, H, or the toolbar). */
   const [mode, setMode] = useState<PointerMode>('select');
   const pickMode = useCallback((picked: PointerMode) => {
@@ -2543,10 +2552,28 @@ function BoardView() {
     setHandingOff(false);
   });
 
+  // Escape calls off a whiteboard's frame being dragged: it goes back, and stays there however the pointer moves until it
+  // is let go, which then does nothing.
+  const endFrameDrag = () => {
+    snapping.onDragStop();
+    setDropTarget(undefined);
+    dropOver.set(undefined);
+  };
+  useEscStep('frameDrag', frameDrag.isOn, () => {
+    const nodeId = frameDrag.callOff();
+    endFrameDrag();
+    if (nodeId !== undefined) setNodes((current) => backInPlace(current, nodeId));
+  });
+  // Taken off the board as it is dragged, its drag is over.
+  useEffect(() => {
+    if (frameDrag.goneFrom(nodesOnBoard)) endFrameDrag();
+  }, [nodesOnBoard]);
+
   /** The armed tool's click or drag, from `from` to `to` on the screen, made into an item. */
   const placeWithTool = useCallback(
     (armed: ArmedTool, from: { x: number; y: number }, to: { x: number; y: number }) => {
       setTool(undefined);
+      setPlacingWords('');
       const start = screenToFlowPosition(from);
       const end = screenToFlowPosition(to);
       const click = Math.hypot(to.x - from.x, to.y - from.y) < TOOL_DRAG_MIN;
@@ -2554,7 +2581,7 @@ function BoardView() {
         return setAddingZone({ layout: draggedZoneLayout(start, click ? start : end), source: 'empty' });
       }
       if (armed === 'agent' || armed === 'shell') {
-        // Where the pointer let go: the ghost tile was centred there.
+        // Where the pointer let go, or the keyboard had it: the tile was centred there.
         return armed === 'agent' ? placeSession.placeAgent(end) : placeSession.placeShell(end);
       }
       if (armed === 'text') {
@@ -2577,22 +2604,78 @@ function BoardView() {
     [screenToFlowPosition, createItem, addWhiteboard, placeSession],
   );
 
+  /** The board point under `at` on the screen, or undefined off the board or on one of the islands over it. */
+  const dropSpot = useCallback(
+    (at: { x: number; y: number }) => {
+      if (container.current === null || !contains(boardOnScreen(), at)) return undefined;
+      return document.elementFromPoint(at.x, at.y)?.closest('.ui-island') != null ? undefined : screenToFlowPosition(at);
+    },
+    [screenToFlowPosition, boardOnScreen],
+  );
+
   /**
    * The Agent or Shell tool dragged off the toolbar and let go at `at` on the screen: its tile goes there, unless
    * that is off the board or on one of the islands over it.
    */
   const dropTool = useCallback(
-    (dropped: 'agent' | 'shell', at: { x: number; y: number }) => {
+    (dropped: PlacedTool, at: { x: number; y: number }) => {
       setTool(undefined);
-      const board = container.current === null ? undefined : boardOnScreen();
-      const inside = board !== undefined && at.x >= board.x && at.x <= board.x + board.width && at.y >= board.y && at.y <= board.y + board.height;
-      if (!inside || document.elementFromPoint(at.x, at.y)?.closest('.ui-island') != null) return;
-      const point = screenToFlowPosition(at);
+      const point = dropSpot(at);
+      if (point === undefined) return;
       if (dropped === 'agent') placeSession.placeAgent(point);
       else placeSession.placeShell(point);
     },
-    [screenToFlowPosition, placeSession, boardOnScreen],
+    [placeSession, dropSpot],
   );
+
+  /** The part of the board in view that is clear of the islands along its top, and a little in from its edges: where the keyboard keeps the tile. */
+  const placingRoom = (): Rect => {
+    const view = viewRect();
+    const inset = tokenNumber('--island-inset') / getZoom();
+    const top = 2 * inset + tokenNumber('--island-height') / getZoom();
+    return { x: view.x + inset, y: view.y + top, width: view.width - 2 * inset, height: view.height - top - inset };
+  };
+  /** The room everything but a zone takes on the board now, for a free place among it. */
+  const takenRooms = (): Rect[] =>
+    getNodes()
+      .filter((node) => !isZone(node) && node.hidden !== true)
+      .map((node) => ({ ...absoluteOf(node), width: node.measured?.width ?? AGENT_TILE_SIZE.width, height: node.measured?.height ?? AGENT_TILE_SIZE.height }));
+  /** The Agent and Shell tools' tile, as the overlay and the toolbar carry it. */
+  const placing: TilePlacing = {
+    landing: placeSession.landing,
+    onOver: setPlacingOver,
+    dropSpot,
+    start: (placed) => startSpot(placingRoom(), zoneLayouts(), takenRooms(), currentZone, (zoneId) => landingIn(placed, zones.find((zone) => zone.id === zoneId)).does === 'refuse'),
+    nextZone: (from, key) => inNextZone(zoneLayouts(), takenRooms(), from, key),
+    show: (at) => {
+      const by = shiftToShow(tileAt(at), placingRoom());
+      if (by.x === 0 && by.y === 0) return;
+      const [x, y, zoom] = flowStore.getState().transform;
+      expandedTrace.noteView('placing');
+      void setViewport({ x: x - by.x * zoom, y: y - by.y * zoom, zoom });
+    },
+    say: setPlacingWords,
+  };
+
+  /** Arms `next`, or puts it down; `from` is where an Agent or Shell tool's tile shows at once. */
+  const armTool = (next: ArmedTool | undefined, from?: TilePlace) => {
+    setToolFrom(from);
+    setTool(next);
+    setPlacingWords((words) => (next === undefined && words !== '' ? PLACING_CANCELLED : ''));
+  };
+  /**
+   * Where `next`'s tile is taken up by keyboard: undefined where it carries none, or the keys that move it are off
+   * (Extended keyboard shortcuts) or not the board's, a dialog or a window being open over it.
+   */
+  const fromKeys = (next: ArmedTool | undefined): TilePlace | undefined =>
+    (next === 'agent' || next === 'shell') && isActive(binding('make.putDown')) && !boardKeysBlocked() ? { by: 'keys', at: placing.start(next) } : undefined;
+  /** A tool's key: the tile shows under the pointer if it is over the board, else where the keyboard takes it up. */
+  const toolKey = (pressedTool: ArmedTool) => {
+    if (tool === pressedTool) return armTool(undefined);
+    leaveIslands();
+    const at = pointer.current;
+    armTool(pressedTool, at !== undefined && dropSpot(at) !== undefined ? { by: 'click', at } : fromKeys(pressedTool));
+  };
 
   /** Moves a dragged item into the zone it was dropped on, or out onto the board, and saves where it is. */
   const itemDropped = useCallback(
@@ -3034,8 +3117,14 @@ function BoardView() {
         flow.actions.remove(flowEdgeId);
       }
     }
+    const staying = entries.flatMap((state) => {
+      const whiteboard = state?.type === 'whiteboardFrame' ? whiteboardStore.all().get(state.whiteboardId) : undefined;
+      return state?.type === 'whiteboardFrame' && whiteboard !== undefined && frameStays(whiteboard) ? [{ itemId: state.itemId, title: whiteboard.title }] : [];
+    });
+    for (const { title } of staying) toasts.show({ message: `“${title}” stays on the board, as it is in no huddle now` });
     for (const [key, state] of states) {
-      if (state === null && key.startsWith(historyKey.item(''))) itemActions.remove(key.slice(historyKey.item('').length));
+      const itemId = key.slice(historyKey.item('').length);
+      if (state === null && key.startsWith(historyKey.item('')) && !staying.some((each) => each.itemId === itemId)) itemActions.remove(itemId);
     }
     for (const state of entries) {
       if (state?.type === 'item') {
@@ -3130,6 +3219,11 @@ function BoardView() {
       } else if (state?.type === 'unfolded') {
         const nodeId = key.slice(historyKey.unfolded('').length);
         if (nodeIds.has(nodeId)) setUnfolded(nodeId, state.open);
+      } else if (state?.type === 'whiteboardHuddle') {
+        const id = key.slice(historyKey.whiteboardHuddle('').length);
+        if (canGoToHuddle(whiteboardStore.all().get(id), state, agentsRef.current)) {
+          window.agentBoard.whiteboards.place({ id, huddle: state.huddle }).catch(report('move the whiteboard back'));
+        }
       } else if (state?.type === 'name') {
         // Not through the tile action, which would record it; and left be if the session or shell has gone.
         if (nameOf(state.target) !== undefined) renameDirect(state.target, state.name).then((saved) => showZoneName(state.target, saved), report('undo the rename'));
@@ -3299,6 +3393,8 @@ function BoardView() {
     loaded: loaded && !zoomedIn,
     tool,
     setTool,
+    toolKey,
+    cancelTool: () => armTool(undefined),
     pickMode,
     createItem,
     pointer,
@@ -3944,7 +4040,7 @@ function BoardView() {
       uncover() {
         setPoppedUp(undefined);
         const shown = shownWindow(windowsRef.current);
-        if (shown !== undefined) minimiseWindow(shown.id);
+        if (shown !== undefined) minimiseSaying.current(shown);
       },
       openSurface(surface, beside) {
         const opening = boardOpening(surface, switcherBoard(beside), poppedOut);
@@ -3991,7 +4087,7 @@ function BoardView() {
         if (prefab !== undefined) setCrewFlow({ kind: 'prompt', prefab, suggested });
       },
     }),
-    [getNodes, getInternalNode, zoneLayouts, openShell, openAgentAsSet, report, selectOnly, bringIntoView, flyTo, clickOpens, tileActions, collapse, boardCentre, unfoldStack, showOnHuddle, toMainBoard, bringNode, showNode, toBoardOfItem, zoomsIn, switcherBoard, poppedOut, moveTab, popOutTabWindow, windowsRef, minimiseWindow],
+    [getNodes, getInternalNode, zoneLayouts, openShell, openAgentAsSet, report, selectOnly, bringIntoView, flyTo, clickOpens, tileActions, collapse, boardCentre, unfoldStack, showOnHuddle, toMainBoard, bringNode, showNode, toBoardOfItem, zoomsIn, switcherBoard, poppedOut, moveTab, popOutTabWindow, windowsRef],
   );
   useProvideBoardCommands(loaded ? boardCommands : undefined);
 
@@ -4000,20 +4096,25 @@ function BoardView() {
     if (crewStarted !== undefined && boardCommands.showTile({ kind: 'agent', id: crewStarted })) setCrewStarted(undefined);
   }, [crewStarted, nodes, boardCommands]);
 
-  // What a popped-out window's ⌘K switcher asked of the board, once it has loaded: a zone, New agent, a session's window.
+  // What a popped-out window's ⌘K switcher asked of the board, once it has loaded: a zone, New agent, a session's tile or window.
   const [boardRequest, setBoardRequest] = useState<BoardRequest>();
   useEffect(() => window.agentBoard.windows.onBoardRequested(setBoardRequest), []);
-  /** Counts the asks to show the board itself, at each of which the Boards home over it closes. */
+  /** Counts the asks to show the board, or something on it, at each of which the Boards home over it closes. */
   const [boardAsked, setBoardAsked] = useState(0);
+  /** What a popped-out window's ⌘K last asked for of a session, which the board's own ⌘K does, as if picked there. */
+  const [pickAsked, setPickAsked] = useState<AskedPick>();
   useEffect(() => {
     if (!loaded || boardRequest === undefined) return;
     setBoardRequest(undefined);
+    if (['board', 'zone', 'item', 'tile', 'open', 'follow'].includes(boardRequest.kind)) setBoardAsked((count) => count + 1);
     if (boardRequest.kind === 'zone') boardCommands.showZone(boardRequest.zoneId);
     else if (boardRequest.kind === 'item') tileActions.showItem(boardRequest.id);
+    else if (boardRequest.kind === 'tile') setPickAsked({ target: boardRequest.target, asks: 'board' });
+    else if (boardRequest.kind === 'open') setPickAsked({ target: boardRequest.target, asks: 'view' });
+    else if (boardRequest.kind === 'follow') setPickAsked({ target: boardRequest.target, asks: 'follow' });
     else if (boardRequest.kind === 'board') {
       toMainBoard();
       setPoppedUp(undefined);
-      setBoardAsked((count) => count + 1);
     }
     else if (boardRequest.kind === 'newAgent') boardCommands.newAgentNamed(boardRequest.name, boardRequest.zoneId);
     // One already open may hold a typed prompt or unsaved edits, which a pop-out's request mustn't throw away.
@@ -4026,14 +4127,8 @@ function BoardView() {
     else if (boardRequest.kind === 'agent') {
       const agent = agentsRef.current.find((known) => known.sessionId === boardRequest.sessionId);
       if (agent !== undefined) doBoardAgentAction(tileActions, agent, boardRequest.action);
-    } else {
-      // An agent picked in a tab window's ⌘K opens as a double-click on its tile does; any other window as it is.
-      const { target } = boardRequest;
-      const agent = target.kind === 'session' ? agentsRef.current.find((known) => known.sessionId === target.id) : undefined;
-      if (agent !== undefined) openAgentAsSet(agent);
-      else showWindow(target);
     }
-  }, [loaded, boardRequest, boardCommands, showWindow, crewFlow, openPrefab, openDraftById, tileActions, openAgentAsSet, toMainBoard]);
+  }, [loaded, boardRequest, boardCommands, crewFlow, openPrefab, openDraftById, tileActions, toMainBoard]);
 
   /** How an agent starts from the issue card `item`: the New agent dialog, the repo picker, or not now. */
   const issueStartOf = useCallback((item: BoardItem, card: IssueCardData) => {
@@ -4073,28 +4168,6 @@ function BoardView() {
   /** Opens the New agent dialog for an agent fed by the issue's card, which goes in once the agent has started: cancelled, it leaves no card. */
   const startFromIssue = useCallback((zone: Zone, issue: TrackerIssue) => setNewAgent({ zone, issue, issueZoneId: zone.id, card: issue }), []);
 
-  const issueCards = useMemo<IssueCardActions>(
-    () => ({
-      whyNoStart(item) {
-        const card = issueCardData(item.data);
-        const start = card === undefined ? undefined : issueStartOf(item, card);
-        return start?.kind === 'refuse' ? start.reason : undefined;
-      },
-      hasAgent: (card) => cardHasAgent(card, agents),
-      start(item) {
-        const card = issueCardData(item.data);
-        if (card === undefined) return;
-        const start = issueStartOf(item, card);
-        if (start.kind === 'refuse') return report('start an agent')(start.reason);
-        const { zone, issueZoneId } = start;
-        // In a zone the board slots the tile in clear of the card; a card loose on the board puts it beside itself.
-        const left = item.x + item.width + ZONE_PADDING;
-        const beside = dropPlace({ x: left + AGENT_TILE_SIZE.width / 2, y: item.y + AGENT_TILE_SIZE.height / 2 }, zoneLayouts());
-        setNewAgent({ zone, issue: card, issueZoneId, position: zone === undefined ? { x: beside.x, y: beside.y } : undefined });
-      },
-    }),
-    [agents, issueStartOf, zoneLayouts, report],
-  );
 
   /** The Add issue dialog's Start agent: the New agent dialog, with a repo field in a group. */
   const startFromZoneIssue = startFromIssue;
@@ -4106,19 +4179,6 @@ function BoardView() {
     () => ({ agents, fedCrews: JSON.parse(fedCrewsText) as FedCrew[], openAgent: openAgentAsSet, openLink: (url) => void window.agentBoard.trackers.openLink(url).catch(report('open the link')) }),
     [agents, fedCrewsText, openAgentAsSet, report],
   );
-  /** What crew cards draw from: the agents as they are now, how to open what a card points at, and its crew's stop. */
-  const crewCardBoard = useMemo<CrewCardBoard>(() => {
-    const withAgent = (sessionId: string, open: (agent: Agent) => void) => {
-      const agent = agentsRef.current.find((known) => known.sessionId === sessionId);
-      if (agent !== undefined) open(agent);
-    };
-    return {
-      agents,
-      openAgent: (sessionId) => withAgent(sessionId, openAgentAsSet),
-      openPullRequest: (sessionId, pr) => withAgent(sessionId, (agent) => tileActions.openPullRequest(agent, pr)),
-      stop: (card) => askStopCrew(card),
-    };
-  }, [agents, openAgentAsSet, tileActions, askStopCrew]);
   const queues = useMemo(() => boardItems.filter((item) => item.kind === 'queue'), [boardItems]);
   // A queue going through its things stops once it is gone from the board, or no longer the user's.
   useEffect(() => stopGoingThroughUnless(queues.filter((item) => queueData(item.data).audience === 'user').map((item) => item.id)), [queues]);
@@ -4128,16 +4188,34 @@ function BoardView() {
     const agent = owner === undefined ? undefined : agents.find((each) => each.sessionId === owner.id);
     return agent !== undefined && takesJobFrom(agent, zoneId) ? agent : undefined;
   };
-  const clockBoard = useMemo<ClockBoard>(
-    () => ({
-      statuses: clockStatuses,
-      agentName: (sessionId) => agents.find((agent) => agent.sessionId === sessionId)?.name,
-      edit(clockId) {
-        const node = nodesRef.current.find((known) => known.id === `${ITEM_NODE_PREFIX}${clockId}`);
-        if (node !== undefined && isItemNode(node)) setClockEditing({ clockId, data: node.data.item.data });
-      },
-    }),
-    [clockStatuses, agents],
+  // What the cards' buttons do. Each is kept by itself, so a card is drawn again only when its own changes.
+  const openDocument = useCallback<CardActions['openDocument']>((agent, document) => tileActions.openDoc(agent, document), [tileActions]);
+  const openPlan = useCallback<CardActions['openPlan']>((agent) => tileActions.openPlan(agent), [tileActions]);
+  const openPullRequest = useCallback<CardActions['openPullRequest']>((agent, pr) => tileActions.openPullRequest(agent, pr), [tileActions]);
+  const stopCrew = useCallback<CardActions['stopCrew']>((card) => askStopCrew(card), [askStopCrew]);
+  const editClock = useCallback<CardActions['editClock']>((clockId) => {
+    const node = nodesRef.current.find((known) => known.id === `${ITEM_NODE_PREFIX}${clockId}`);
+    if (node !== undefined && isItemNode(node)) setClockEditing({ clockId, data: node.data.item.data });
+  }, []);
+  const whyNoStart = useCallback<CardActions['whyNoStart']>((item) => {
+    const card = issueCardData(item.data);
+    const start = card === undefined ? undefined : issueStartOf(item, card);
+    return start?.kind === 'refuse' ? start.reason : undefined;
+  }, [issueStartOf]);
+  const startFromCard = useCallback<CardActions['startFromIssue']>((item) => {
+    const card = issueCardData(item.data);
+    if (card === undefined) return;
+    const start = issueStartOf(item, card);
+    if (start.kind === 'refuse') return report('start an agent')(start.reason);
+    const { zone, issueZoneId } = start;
+    // In a zone the board slots the tile in clear of the card; a card loose on the board puts it beside itself.
+    const left = item.x + item.width + ZONE_PADDING;
+    const beside = dropPlace({ x: left + AGENT_TILE_SIZE.width / 2, y: item.y + AGENT_TILE_SIZE.height / 2 }, zoneLayouts());
+    setNewAgent({ zone, issue: card, issueZoneId, position: zone === undefined ? { x: beside.x, y: beside.y } : undefined });
+  }, [issueStartOf, zoneLayouts, report]);
+  const cardReads = useCardReads(
+    { agents, externals, nodes, frames: savedFrames, clocks: clockStatuses, shows: needsYouShows },
+    { openDocument, openPlan, openAgent: openAgentAsSet, openPullRequest, editClock, stopCrew, whyNoStart, startFromIssue: startFromCard },
   );
 
   const allEdges = useMemo(() => {
@@ -4170,10 +4248,6 @@ function BoardView() {
     const kept = nodesInZone(drawn, CAPTURE_FRAME.zoneId);
     return { nodes: kept, edges: edgesAmong(edges, kept) };
   }, [drawn, edges]);
-  // The tiles placed by hand in a zone with a layout rule, for their pin mark: one set while the marks stay the same, so
-  // the tiles draw again only when one changes.
-  const handPlacedKey = nodes.flatMap((node) => (isZone(node) ? node.data.zone.handPlaced : [])).join('\n');
-  const handPlaced = useMemo<ReadonlySet<string>>(() => new Set(handPlacedKey === '' ? [] : handPlacedKey.split('\n')), [handPlacedKey]);
   const hiddenCounts = useMemo(() => {
     if (connections === 'all') return new Map<string, number>();
     const drawn = new Set(shownEdges(allEdges, connections, new Set()).map((edge) => edge.id));
@@ -4314,10 +4388,15 @@ function BoardView() {
   // Switched to another board, a session window left shown for the last one's agent or shell goes to the dock: the
   // session keeps running, and the dock or ⌘K brings it back.
   const shownBoard = useRef(boardId);
+  // But for a switch ⌘K made behind the window its pick opened in: it stays over the board named here.
+  const windowKeptOn = useRef<string>(undefined);
   useEffect(() => {
     const before = shownBoard.current;
     shownBoard.current = boardId;
     if (before === undefined || boardId === undefined || before === boardId) return;
+    const kept = windowKeptOn.current === boardId;
+    windowKeptOn.current = undefined;
+    if (kept) return;
     const away = shownOffBoard(windowsRef.current, sessionsOnBoard({ agents, shells: shells ?? [], zones }, boardId));
     if (away !== undefined) minimiseWindow(away);
     // Only on a switch (`before`): a window opened since for another board's session stays where the user put it.
@@ -4336,6 +4415,7 @@ function BoardView() {
       className={handingOff ? 'board board-connecting board-drawing-flow' : connecting !== undefined ? 'board board-connecting' : 'board'}
       ref={container}
       data-mode={mode}
+      data-placing={placingOver !== undefined || undefined}
       data-click-opens={clickOpens}
       onPointerMove={(event) => {
         pointer.current = { x: event.clientX, y: event.clientY };
@@ -4392,6 +4472,7 @@ function BoardView() {
       }}
       onPointerDownCapture={(event) => {
         tileMoves.onPressed({ x: event.clientX, y: event.clientY });
+        frameDrag.end();
         const classes = (event.target as HTMLElement).classList;
         keptSelection.current =
           event.shiftKey && (classes.contains('react-flow__pane') || classes.contains('zone'))
@@ -4406,35 +4487,31 @@ function BoardView() {
         }
       }}
     >
+      {/* Always there, as a screen reader reads only what changes in a status it already knows. */}
+      <span role="status" className="visually-hidden" data-testid="placing-words">
+        {/* Put down by another key (V, H, /), the tile's words go with it. */}
+        {tool === undefined && placingWords !== PLACING_CANCELLED ? '' : placingWords}
+      </span>
       {loaded && (
         <MoveToBoardContext value={moveToBoard}>
-        <DropTargetContext value={dropTarget}>
+        <DropTargetContext value={placingOver ?? dropTarget}>
           <SaveZoneLayoutContext value={saveLayout}>
             <ZoneResizeContext value={zoneResize}>
               <ZoneLanesContext value={zoneLanes}>
                       <ZoneBindingContext value={zoneBinding}>
-                      <IssueCardContext value={issueCards}>
                       <TileActionsContext value={tileActions}>
                       <ClickOpensContext value={clickOpens}>
                       <HuddleViewsContext value={huddleViewsShown}>
                       <BoardWindowsContext value={windows}>
                       <TileMenuBoardContext value={tileBoard}>
-                      <HandPlacedContext value={handPlaced}>
                       <ConnectionCountsContext value={hiddenCounts}>
-                      <CrewViewContext value={crewView}>
                       <AgentNoteLookContext value={agentNoteLook}>
                       <ShelvesContext value={shelvesActions}>
-                      <ProjectSummaryContext value={projectSummary}>
                       <ShellFoldersContext value={shellFolders}>
                       <RenameRequestContext value={renameRequests}>
                         <ItemActionsContext value={itemActions}>
-                          <DocumentCardsContext value={documentCards}>
-                          <PlanCardsContext value={planCards}>
-                          <StepsLookupContext value={stepsLookup}>
-                          <TodoLookupContext value={todoLookup}>
-                          <ClockBoardContext value={clockBoard}>
+                          <CardReadsProvider reads={cardReads}>
                           <QueueBoardContext value={queueBoard}>
-                          <CrewCardBoardContext value={crewCardBoard}>
                           <SuggestionActionsContext value={suggestionActions}>
                           <LiveRotationsContext value={rotations}>
                           <SeveralSelectedContext value={severalSelected}>
@@ -4460,8 +4537,9 @@ function BoardView() {
                               }}
                               connectionLineComponent={ConnectionLine}
                               onConnectEnd={connectorDropped}
-                              onNodesChange={(changes) => {
+                              onNodesChange={(all) => {
                                 const kept = keptSelection.current?.nodes;
+                                const changes = frameDrag.kept(all);
                                 onNodesChange(kept === undefined ? changes : changes.filter((change) => change.type !== 'select' || change.selected || !kept.has(change.id)));
                               }}
                               onSelectionEnd={() => {
@@ -4485,6 +4563,7 @@ function BoardView() {
                                   const stored = nodesRef.current.find((known) => known.id === node.id);
                                   return stored === undefined ? [] : [[node.id, { position: stored.position, zIndex: stored.zIndex }] as const];
                                 }));
+                                frameDrag.start(dragged);
                                 tileMoves.onDragStart('touches' in event ? event.touches[0] : event, dragged);
                                 snapping.onDragStart(dragged);
                                 placed.current.clear();
@@ -4511,8 +4590,11 @@ function BoardView() {
                                 }
                               }}
                               onNodeDrag={(event, _node, dragged) => {
-                                setDropTarget(dragged.length === 1 ? dropTargetOf(dragged[0]!) : undefined);
-                                const adopter = adopterOf(dragged, pointOf(event)) ?? homeOf(dragged, pointOf(event))?.owner;
+                                if (frameDrag.isOff()) return;
+                                const taker = huddleOfFrame(dragged, pointOf(event));
+                                // A frame a huddle takes goes back where it was, so into no zone.
+                                setDropTarget(dragged.length === 1 && taker === undefined ? dropTargetOf(dragged[0]!) : undefined);
+                                const adopter = adopterOf(dragged, pointOf(event)) ?? homeOf(dragged, pointOf(event))?.owner ?? taker?.owner;
                                 dropOver.set(adopter === undefined ? undefined : dropKey(adopter));
                               }}
                               onNodeDragStop={(event, _node, dragged) => {
@@ -4520,6 +4602,11 @@ function BoardView() {
                                 snapping.onDragStop();
                                 setDropTarget(undefined);
                                 dropOver.set(undefined);
+                                const calledOff = frameDrag.end();
+                                if (calledOff !== undefined) {
+                                  setNodes((current) => backInPlace(current, calledOff));
+                                  return;
+                                }
                                 // Let go on another board's row in the open board menu, what was dragged goes to that
                                 // board: back where it was here until the move takes it.
                                 const rowBoard = moveToBoard === undefined ? undefined : boardRowAt(pointOf(event));
@@ -4543,6 +4630,13 @@ function BoardView() {
                                 if (home !== undefined) {
                                   putBack([home.nodeId]);
                                   void window.agentBoard.simulators.bringBack(home.udid, home.owner.id).catch(report('bring the simulator back'));
+                                  return;
+                                }
+                                // A whiteboard's frame dropped on a huddle: a tab there, its frame back where it was.
+                                const taker = huddleOfFrame(dragged, pointOf(event));
+                                if (taker !== undefined) {
+                                  setNodes((current) => backInPlace(current, taker.nodeId));
+                                  moveToHuddle(taker.whiteboardId, taker.huddle);
                                   return;
                                 }
                                 // Where the drag last put it: snapped, and under the pointer, which React Flow's own reckoning
@@ -4650,8 +4744,10 @@ function BoardView() {
                               <SnapGuides guides={snapping.guides} />
                               {tool !== undefined && (
                                 <ToolOverlay
+                                  key={tool}
                                   tool={tool}
-                                  ghostSize={{ width: AGENT_TILE_SIZE.width * getZoom(), height: AGENT_TILE_SIZE.height * getZoom() }}
+                                  from={toolFrom}
+                                  placing={placing}
                                   onUse={(from, to) => placeWithTool(tool, from, to)}
                                 />
                               )}
@@ -4734,28 +4830,19 @@ function BoardView() {
                           </SeveralSelectedContext>
                           </LiveRotationsContext>
                           </SuggestionActionsContext>
-                          </CrewCardBoardContext>
                           </QueueBoardContext>
-                          </ClockBoardContext>
-                          </TodoLookupContext>
-                          </StepsLookupContext>
-                          </PlanCardsContext>
-                          </DocumentCardsContext>
+                          </CardReadsProvider>
                         </ItemActionsContext>
                       </RenameRequestContext>
                       </ShellFoldersContext>
-                      </ProjectSummaryContext>
                       </ShelvesContext>
                       </AgentNoteLookContext>
-                      </CrewViewContext>
                       </ConnectionCountsContext>
-                      </HandPlacedContext>
                       </TileMenuBoardContext>
                       </BoardWindowsContext>
                       </HuddleViewsContext>
                       </ClickOpensContext>
                       </TileActionsContext>
-                      </IssueCardContext>
                       </ZoneBindingContext>
               </ZoneLanesContext>
             </ZoneResizeContext>
@@ -4771,10 +4858,14 @@ function BoardView() {
           <BoardChrome
             board={currentBoard.board}
             boardAsked={boardAsked}
+            pickAsked={pickAsked}
             boards={currentBoard.boards}
             allZones={zones}
             needs={needsYouHere}
-            onOpenBoard={(picked) => void currentBoard.open(picked.id)}
+            onOpenBoard={(picked, options) => {
+              windowKeptOn.current = options?.keepWindow === true ? picked.id : undefined;
+              void currentBoard.open(picked.id);
+            }}
             onStartCrew={setCrewOnBoard}
             onKeyboardHelp={cheatSheet.open}
             gettingStarted={gettingStarted}
@@ -4803,8 +4894,9 @@ function BoardView() {
             mode={mode}
             onMode={pickMode}
             tool={tool}
-            onTool={setTool}
+            onTool={(next, byKeys) => armTool(next, byKeys === true ? fromKeys(next) : undefined)}
             ghostSize={{ width: AGENT_TILE_SIZE.width * getZoom(), height: AGENT_TILE_SIZE.height * getZoom() }}
+            placing={placing}
             onDropTool={dropTool}
             onSticky={() => createItem('sticky', boardCentre())}
             onSteps={() => createItem('steps', boardCentre())}
@@ -5126,6 +5218,7 @@ function BoardView() {
                     nodeId={tileNodeId('agent', popUpAgent.sessionId)}
                     onClose={closePopUp}
                     board={popUpBoard}
+                    boardHidden={zoomedIn}
                   />
                 )}
               </MoveToBoardContext>

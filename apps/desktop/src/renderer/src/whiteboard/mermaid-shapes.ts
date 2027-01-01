@@ -1,8 +1,9 @@
 // A whiteboard's Mermaid block turned into shapes, and back. Its shapes have the block as their `parent`: while there is
 // one, they are drawn in place of the block, which keeps its source. No React here, so it is unit-tested.
 import type { WhiteboardBlockData, WhiteboardItem, WhiteboardOp } from '@agent-board/daemon/protocol';
+import { convertedIn, endsOf } from '@agent-board/daemon/whiteboard-scope';
 import { diagramCopy } from '../board/editing/clipboard';
-import { authorName, endsOf } from './sections';
+import { authorName } from './sections';
 import type { AddedOp } from './sheet-drawing';
 import { boundsOf } from '../geometry';
 
@@ -10,12 +11,6 @@ const isLine = ({ kind }: WhiteboardItem) => kind === 'connector';
 /** The shapes that stand in for block `blockId`. Only shapes do: anything else said to be made from it is drawn beside it. */
 export const standIns = (items: readonly WhiteboardItem[], blockId: string) => items.filter(({ kind, parent }) => kind === 'shape' && parent === blockId);
 const joins = (item: WhiteboardItem, ids: ReadonlySet<string>) => isLine(item) && endsOf(item.data).some((id) => ids.has(id));
-
-/** The Mermaid blocks among `items` that shapes stand in for. */
-function convertedIn(items: readonly WhiteboardItem[]): ReadonlySet<string> {
-  const parents = new Set(items.flatMap(({ kind, parent }) => (parent === null || kind !== 'shape' ? [] : [parent])));
-  return new Set(items.flatMap(({ id, kind }) => (kind === 'mermaid' && parents.has(id) ? [id] : [])));
-}
 
 /**
  * `items` as they are drawn: without a block that shapes stand in for, or a line to it. One of `typedIn` is drawn in place

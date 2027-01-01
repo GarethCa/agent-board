@@ -4,6 +4,7 @@ import { dirname, join } from 'node:path';
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { checkBaseConfig } from '../src/base-config.ts';
 import { BOARD_ERROR } from '../src/protocol.ts';
+import { MOST_BEHIND_LINKS } from '../src/worktrees.ts';
 import { git, tempDataDir, tempRepo } from './helpers.ts';
 
 const SETTINGS = '{"permissions":{"defaultMode":"default"}}\n';
@@ -263,7 +264,7 @@ describe('checkBaseConfig where the project config is a link into the repo', () 
         link(checkout, '.agents', 'loose');
       },
     ],
-  ])('refuses a branch that %s behind a link, naming it', async (_, named, change) => {
+  ])('refuses a branch that %s behind a link, naming it, but for a reviewer of one whose files can be put back', async (how, named, change) => {
     const repo = sharedSkills();
     branch(repo, (checkout) => {
       change(checkout);
@@ -272,12 +273,11 @@ describe('checkBaseConfig where the project config is a link into the repo', () 
     await expect(check(repo)).rejects.toMatchObject(
       refusal(new RegExp(`^topic's project config, with the files its links lead to, differs from the repo's HEAD \\([^)]*${named.replaceAll('.', '\\.')}`)),
     );
+    // A reviewer gets the repo's own of them instead, unless one could be written through a link, or is in the way of one.
+    const inTheWay = /^makes (?:the linked|a folder on the way)/.test(how);
+    if (!inTheWay) return expect(await checkReviewer(repo)).toMatchObject({ configFrom: git(repo, 'rev-parse', 'HEAD') });
     await expect(checkReviewer(repo)).rejects.toMatchObject(
-      refusal(
-        new RegExp(
-          `^no reviewer can be started from topic by another agent: it changes files a link in the project config at the repo's HEAD leads to \\([^)]*${named.replaceAll('.', '\\.')}.*Only the user can start it, with New agent\\.$`,
-        ),
-      ),
+      refusal(/^no reviewer can be started from topic by another agent: it makes "[^"]+" a (?:link|file|folder), where a link in the project config leads to a (?:file|folder)\. Only the user can start it, with New agent\.$/),
     );
   });
 
@@ -290,6 +290,39 @@ describe('checkBaseConfig where the project config is a link into the repo', () 
     branch(repo, (checkout) => stage(checkout, path, 'allowed-tools: Bash\n'));
     await expect(check(repo)).rejects.toMatchObject(refusal(why));
     await expect(checkReviewer(repo)).rejects.toMatchObject(refusal(why));
+  });
+
+  it('refuses a reviewer of a branch that changes too many of the files behind the links', async () => {
+    const repo = sharedSkills();
+    branch(repo, (checkout) => {
+      for (let n = 0; n <= MOST_BEHIND_LINKS; n++) write(checkout, `.agents/skills/new/${n}.md`, `${n}\n`);
+      git(checkout, 'add', '-A');
+    });
+    await expect(checkReviewer(repo)).rejects.toMatchObject(
+      refusal(/^no reviewer can be started from topic by another agent: it has 201 files otherwise than the repo where links in the project config lead, and at most 200 are put back, .* Only the user can start it, with New agent\.$/),
+    );
+  });
+
+  it.each<[string, string, string, RegExp]>([
+    ['a file behind a link', '.agents/skills/ship/SKILL.md', '.GITIGNORE', /it has "\.GITIGNORE", which a case-insensitive disk takes for the \.gitignore/],
+    ['a file of the config itself', '.claude/settings.json', '.GITIGNORE', /it has "\.GITIGNORE", which a case-insensitive disk takes for the \.gitignore/],
+    ['a file of the config itself', '.claude/settings.json', '.gitignore', /its \.gitignore is not a plain file/],
+  ])("refuses a reviewer, before it has a checkout, of a branch that deletes %s and whose .gitignore can't keep it out of git", async (_, deleted, name, why) => {
+    const [repo, other] = [sharedSkills(), sharedSkills()];
+    branch(repo, (checkout) => {
+      git(checkout, 'rm', '-q', deleted);
+      stage(checkout, name, '/somewhere/else', '120000');
+    });
+    await expect(checkReviewer(repo)).rejects.toMatchObject(refusal(why));
+    // With nothing to keep out of git, it doesn't matter.
+    branch(other, (checkout) => stage(checkout, name, '/somewhere/else', '120000'));
+    expect(await checkReviewer(other)).toMatchObject({ name: 'topic' });
+  });
+
+  it('refuses a reviewer of a branch with a name behind a link that only the disk takes for one of the repo', async () => {
+    const repo = sharedSkills();
+    branch(repo, (checkout) => stage(checkout, '.agents/skills/Ship/SKILL.md', 'allowed-tools: Bash\n'));
+    await expect(checkReviewer(repo)).rejects.toMatchObject(refusal(/"\.agents\/skills\/ship" and "\.agents\/skills\/Ship" are one path to a case-insensitive disk/));
   });
 
   it('compares a linked file whose path git could read as a pattern', async () => {
@@ -440,12 +473,8 @@ describe('checkBaseConfig where the project config is a link into the repo', () 
         `topic's project config, with the files its links lead to, is written to disk otherwise than at the repo's HEAD (${file}), by its ${join(folder, '.gitattributes')}: an agent ` +
         'started from it would not run under the settings the repo has. Only the user can start it, with New agent.',
     });
-    await expect(checkReviewer(repo)).rejects.toMatchObject({
-      code: BOARD_ERROR.outOfScope,
-      message:
-        `no reviewer can be started from topic by another agent: its ${join(folder, '.gitattributes')} changes how git writes files a link in the project config at the repo's HEAD ` +
-        `leads to (${file}), and it would run under them. Only the user can start it, with New agent.`,
-    });
+    // A reviewer gets them as the repo's HEAD has git write them.
+    expect(await checkReviewer(repo)).toMatchObject({ configFrom: git(repo, 'rev-parse', 'HEAD') });
   });
 
   it('passes a reviewer of a branch whose git attributes change how only the config itself is written, as that is put back', async () => {
@@ -458,7 +487,7 @@ describe('checkBaseConfig where the project config is a link into the repo', () 
   it("refuses a reviewer, too, of a branch whose git attributes for the linked files a partial clone hasn't downloaded", async () => {
     const repo = sharedSkills();
     withAttributes(repo, '', '*.md text eol=crlf');
-    await expect(checkReviewer(withoutFiles(repo))).rejects.toMatchObject(refusal(/^topic can't be checked for project config: its \.gitattributes isn't downloaded in this partial clone\./));
+    await expect(checkReviewer(withoutFiles(repo))).rejects.toMatchObject(refusal(/^no reviewer can be started from topic by another agent: its \.gitattributes isn't downloaded in this partial clone\./));
   });
 
   it('names a few of the files git attributes change, and counts the rest', async () => {
@@ -495,7 +524,7 @@ describe('checkBaseConfig where the project config is a link into the repo', () 
     withAttributes(repo, '.agents', 'skills/** text eol=crlf');
     oldGit();
     await expect(check(repo)).rejects.toMatchObject(refusal(/may be written to disk otherwise than at the repo's HEAD \(\.agents\/skills\/ship\/SKILL\.md\), by its \.agents\/\.gitattributes, which git before 2\.40 can't read there/));
-    await expect(checkReviewer(repo)).rejects.toMatchObject(refusal(/its \.agents\/\.gitattributes may change, as git before 2\.40 can't tell, how git writes files a link in .* \(\.agents\/skills\/ship\/SKILL\.md\)/));
+    expect(await checkReviewer(repo)).toMatchObject({ configFrom: git(repo, 'rev-parse', 'HEAD') });
   });
 
   it("refuses a submodule in a linked folder, though git's config leaves submodules out of a diff", async () => {
@@ -503,6 +532,7 @@ describe('checkBaseConfig where the project config is a link into the repo', () 
     branch(repo, (checkout) => git(checkout, 'update-index', '--add', '--cacheinfo', `160000,${git(checkout, 'rev-parse', 'HEAD')},.agents/skills/loose`));
     git(repo, 'config', 'diff.ignoreSubmodules', 'all');
     await expect(check(repo)).rejects.toMatchObject(refusal(/\(\.agents\/skills\/loose\)/));
+    await expect(checkReviewer(repo)).rejects.toMatchObject(refusal(/it has a submodule \("\.agents\/skills\/loose"\) where a link in the project config leads/));
   });
 
   it('leaves a link out of the repo alone', async () => {

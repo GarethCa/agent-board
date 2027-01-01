@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
 import { setExtendedShortcuts } from '../keys/extended-shortcuts';
-import { appKeysReach, boardKey, boardKeysBlocked, boardShortcut, escapeCollapsesFront, quickInsertAt, SESSION_SURFACES } from './board-shortcuts';
+import { appKeysReach, boardKey, boardKeysBlocked, boardShortcut, carryingTile, escapeCollapsesFront, leaveIslands, quickInsertAt, SESSION_SURFACES } from './board-shortcuts';
 
 const press = (key: string, keys: Partial<Record<'metaKey' | 'ctrlKey' | 'shiftKey' | 'altKey' | 'repeat', boolean>> = {}) => ({
   key,
@@ -184,5 +184,36 @@ describe('where ⌘K, ⌘/ and ⌘⇧P reach', () => {
 
   it("leaves the pop-up out of where ⌫, a dropped tab and the board's blur go, which are a session window's or an expanded tile's", () => {
     expect(focusIn('[data-testid="agent-popup"]').closest(SESSION_SURFACES)).toBeNull();
+  });
+});
+
+describe("the Agent or Shell tool's tile", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  it('takes the arrows while it is carried, unless the extended keys are off: they nudge the selection then, as before', () => {
+    vi.stubGlobal('document', { querySelector: () => ({}) });
+    expect(carryingTile()).toBe(true);
+    expect(carryingTile(false)).toBe(false);
+    vi.stubGlobal('document', { querySelector: () => null });
+    expect(carryingTile()).toBe(false);
+  });
+
+  it("takes the keys from the toolbar button clicked last as a key arms the tool, and leaves a tile's focus be", () => {
+    class Focused {
+      blur = vi.fn();
+      within: string;
+      constructor(within: string) {
+        this.within = within;
+      }
+      closest = (selector: string) => (selector === this.within ? this : null);
+    }
+    vi.stubGlobal('HTMLElement', Focused);
+    const button = new Focused('.ui-island');
+    leaveIslands(button as unknown as Element);
+    expect(button.blur).toHaveBeenCalledOnce();
+    const tile = new Focused('.react-flow__node');
+    leaveIslands(tile as unknown as Element);
+    expect(tile.blur).not.toHaveBeenCalled();
+    leaveIslands(null);
   });
 });

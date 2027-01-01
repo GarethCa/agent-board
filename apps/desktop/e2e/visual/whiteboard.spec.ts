@@ -349,3 +349,26 @@ for (const { theme, suffix } of THEMES) {
     }
   });
 }
+
+for (const { theme, suffix } of THEMES) {
+  test(`a whiteboard's export menu, with what of it to export over what that can be, ${theme}`, async () => {
+    needsBaselines(`whiteboard-export-menu${suffix}`);
+    const dataDir = tempDataDir();
+    const { app, window } = await launchGallery(dataDir, theme, undefined, gallerySection('whiteboard-gallery'));
+    try {
+      const gallery = window.getByTestId('whiteboard-gallery');
+      await expect(gallery.getByTestId('whiteboard-drawn').getByTestId('whiteboard-block')).toHaveCount(3);
+      await gallery.getByTestId('whiteboard-export').getByRole('button', { name: 'Export' }).press('Enter');
+      const menu = window.getByRole('menu');
+      // The arrow keys and Space pick how much, and it stays open.
+      await expect(menu.getByRole('menuitemradio', { name: 'Whole whiteboard' })).toBeFocused();
+      await window.keyboard.press('ArrowDown');
+      await window.keyboard.press('Space');
+      await expect(menu.getByRole('menuitemradio', { name: 'Section: Sketch' })).toHaveAttribute('aria-checked', 'true');
+      await shootAtRest(window, menu, `whiteboard-export-menu${suffix}.png`);
+    } finally {
+      await app.close();
+      removeDataDir(dataDir);
+    }
+  });
+}

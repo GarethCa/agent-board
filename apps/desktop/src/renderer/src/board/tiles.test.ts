@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import type { Agent, AgentStart, ExternalSession, Shell, TilePosition, Zone } from '@agent-board/daemon/protocol';
-import { AGENT_TILE_SIZE, CHIP_SIZE, freeTileSlot, PERCH_ROOM, SPACING_GAPS, tileSlot, ZONE_PADDING, zoneGrid } from '@agent-board/daemon/board-layout';
+import { AGENT_TILE_SIZE, CHIP_SIZE, freeTileSlot, overlaps, PERCH_ROOM, SPACING_GAPS, tileSlot, ZONE_PADDING, zoneGrid } from '@agent-board/daemon/board-layout';
 import { boardToArrange, drawnIn, DRAGGED_TILE_Z_INDEX, edgeHeld, holdsHelpers, EXPANDED_DRAG_HANDLE, holdsTiles, resizesFrom, savedMove, savedPlace, shellWithPane, tileNodeId, tileSubject, withTiles, type BoardNode } from './tiles';
 import { EXPANDED_SIZE, expandTile } from './expanded';
 import type { TileNodeType } from './tile';
@@ -421,6 +421,76 @@ describe('withTiles: folded chips', () => {
       nodes = withTiles([zone('z')], [ended('a')], [], [], restored);
       expect(tile(nodes, 'agent:a').position).toEqual(drawn);
     }
+  });
+
+  // One that ended before the board drew it: started by another agent, say, while the app was closed.
+  describe('a closed agent with no place yet', () => {
+    const unplaced = (sessionId: string, zoneId: string | null) => ({ ...ended(sessionId), zoneId, position: null }) as Agent;
+    const box = (node: TileNodeType) => ({ ...node.position, width: node.width!, height: node.height! });
+
+    it.each([['in a zone', 'z'], ['loose on the board', null]] as const)('is drawn in a free spot %s, folded and unfolded, and stays there once that is saved', (_, zoneId) => {
+      const beside = [{ ...ended('b'), zoneId }, { ...live('c'), zoneId }] as Agent[];
+      const draw = (first: Agent, unfolded: string[] = []) => withTiles([zone('z')], [first, ...beside], [], [], new Map(), [], {}, new Set(unfolded));
+      const without = withTiles([zone('z')], beside, [], []);
+      const folded = draw(unplaced('a', zoneId));
+      const chip = tile(folded, 'agent:a');
+      const full = tile(draw(unplaced('a', zoneId), ['agent:a']), 'agent:a');
+
+      expect(chip).toMatchObject({ width: CHIP_SIZE.width, data: { folded: true } });
+      expect(full).toMatchObject({ width: AGENT_TILE_SIZE.width, height: AGENT_TILE_SIZE.height });
+      // The chip is centred in the place the full tile has.
+      expect(chip.position).toEqual({ x: full.position.x, y: full.position.y + chip.data.lift! });
+      for (const other of ['agent:b', 'agent:c']) {
+        expect(tile(folded, other).position).toEqual(tile(without, other).position);
+        for (const drawn of [chip, full]) expect(overlaps(box(drawn), box(tile(folded, other)))).toBe(false);
+      }
+
+      const saved = { ...unplaced('a', zoneId), position: { ...savedPlace(chip), z: null } } as Agent;
+      expect(tile(draw(saved), 'agent:a').position).toEqual(chip.position);
+      expect(tile(draw(saved, ['agent:a']), 'agent:a').position).toEqual(full.position);
+    });
+
+    it('keeps the next ones clear of it, each other and nothing moved', () => {
+      const nodes = withTiles([zone('z')], ['a', 'b', 'c', 'd', 'e'].map((id) => unplaced(id, 'z')), [], []);
+      const boxes = ['a', 'b', 'c', 'd', 'e'].map((id) => box(tile(nodes, `agent:${id}`)));
+      for (const [index, one] of boxes.entries()) for (const other of boxes.slice(index + 1)) expect(overlaps(one, other)).toBe(false);
+    });
+
+    it('stays under the pointer while it is dragged', () => {
+      const nodes = withTiles([zone('z')], [unplaced('a', 'z')], [], []);
+      const dragged = nodes.map((node) => (node.id === 'agent:a' ? { ...node, dragging: true, position: { x: 333, y: 222 } } : node)) as typeof nodes;
+      expect(tile(withTiles(dragged, [unplaced('a', 'z')], [], []), 'agent:a').position).toEqual({ x: 333, y: 222 });
+    });
+  });
+
+  // The daemon slots by the whole tile, folded or not: where the board picks another spot, the two disagree.
+  describe('a tile with no place yet, beside a chip', () => {
+    const box = (node: TileNodeType) => ({ ...node.position, width: node.width!, height: node.height! });
+    const cases = [
+      ['another agent in the zone', 'z', null, {}],
+      ['another agent loose on the board', null, null, {}],
+      ['its helper in the zone', 'z', 'a', {}],
+      ['its helper loose on the board', null, 'a', {}],
+      ['another agent beside one resized', 'z', null, { 'agent:a': { width: 300, height: 260 } }],
+      ['its helper beside it resized', 'z', 'a', { 'agent:a': { width: 300, height: 260 } }],
+    ] as const;
+
+    it.each(cases)('goes where it would beside the whole tile, so clear of it once unfolded: %s', (_, zoneId, spawnedBy, sizes) => {
+      // Where the next tile would go: its zone's first slot, or right of the zone.
+      const closed = { ...ended('a'), zoneId, position: { ...(zoneId === null ? { x: 840, y: 0 } : { x: 40, y: 40 }), z: null } } as Agent;
+      const next = { ...live('b'), zoneId, position: null, spawnedBy } as Agent;
+      const draw = (unfolded: string[], from: BoardNode[] = [zone('z')]) => withTiles(from, [closed, next], [], [], new Map(), [], sizes, new Set(unfolded));
+      const [folded, whole] = [draw([]), draw(['agent:a'])];
+
+      expect(tile(folded, 'agent:a').data.folded).toBe(true);
+      expect(tile(folded, 'agent:b').position).toEqual(tile(whole, 'agent:b').position);
+      expect(overlaps(box(tile(folded, 'agent:b')), box(tile(whole, 'agent:a')))).toBe(false);
+
+      // The same while the chip is held, where it is: it still stays under the pointer.
+      const held = draw([], folded.filter((node) => node.id !== 'agent:b').map((node) => (node.id === 'agent:a' ? { ...node, dragging: true } : node)) as BoardNode[]);
+      expect(tile(held, 'agent:a').position).toEqual(tile(folded, 'agent:a').position);
+      expect(tile(held, 'agent:b').position).toEqual(tile(whole, 'agent:b').position);
+    });
   });
 
   it('keeps a closed agent the user unfolded, or one expanded in place, a full tile', () => {

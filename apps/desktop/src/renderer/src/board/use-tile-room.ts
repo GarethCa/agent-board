@@ -9,7 +9,7 @@ const GIVES = ['data-short-name', 'data-no-about', 'data-no-branch', 'data-no-co
 /** The time beside its state, which goes first, and only where that saves its footer a row: a step is tried with it, then without. */
 const NO_WHEN = 'data-no-when';
 
-/** What it gives up, from nothing on: the first that leaves room for the rest is kept. The row goes only once the lines over it can't make room. */
+/** What it gives up for a part that never shrinks, from nothing on: the first that leaves room for the rest is kept. The row goes only once the lines over it can't make room. */
 const STEPS: readonly (readonly (typeof GIVES)[number][])[] = [
   [],
   ['data-short-name'],
@@ -20,6 +20,16 @@ const STEPS: readonly (readonly (typeof GIVES)[number][])[] = [
   ['data-short-name', 'data-no-about', 'data-no-command'],
   GIVES,
 ];
+
+/** What it gives up with no such part, for its lines and its footer: what it is for, then its branch's line, never the name, which says which agent it is. */
+const LINE_STEPS: typeof STEPS = [[], ['data-no-about'], ['data-no-about', 'data-no-branch']];
+
+/** The same where the branch's line warns that the agent isn't isolated, which always shows: there the name's second line goes instead. */
+const WARNED_LINE_STEPS: typeof STEPS = [[], ['data-no-about'], ['data-short-name', 'data-no-about']];
+
+/** What a tile tries in turn, each with the time beside its state and then without. `warned` is whether its branch's line warns that it isn't isolated. */
+export const roomSteps = (fixed: boolean, warned: boolean): readonly (readonly string[])[] =>
+  (fixed ? STEPS : warned ? WARNED_LINE_STEPS : LINE_STEPS).flatMap((each) => [each, [NO_WHEN, ...each]]);
 
 /** A tile's plain status, which gives way before all else. Any other text (what it asks, its flag, its notice, a row with buttons) is why it needs you, and keeps a line. */
 const PLAIN = '.hybrid-tile-description, .hybrid-tile-now';
@@ -32,30 +42,34 @@ function footerPushed(tile: Element): boolean {
 }
 
 /**
- * Makes room on a tile for what it says that never shrinks (the row of the command it runs, a question's chip, a row's
- * buttons) and for a line of why it needs you; `active` while it shows one of them. The ref is for the element that holds them. Its
- * plain status goes first, then what `STEPS` says, in that order. It fits again whenever the tile or a part of it changes
+ * Keeps the line under a tile's name (what it is for) whole or gone, never cut through its letters, and its footer in its
+ * place. While `fixed`, it also
+ * makes room for what the tile says that never shrinks (the row of the command it runs, a question's chip, a row's
+ * buttons) and for a line of why it needs you. The ref is for the element that holds them. Its
+ * plain status goes first, then what `STEPS` says, in that order. Otherwise the time goes, then that line, then its
+ * branch's, and the name keeps both its lines (`LINE_STEPS`). It fits again whenever the tile or a part of it changes
  * size, and when a part or what it says comes or goes, not as the row's clock ticks. Where a question's chip leaves no line for the
  * question even with all given up, the chip alone asks, and the lines stay. Each fit starts from nothing given up, and
  * what it measures is not changed by the text fitted under it, so the same tile always ends the same way: a fit that its
  * own change of size sets off changes nothing.
  */
-export function useTileRoom(active: boolean): RefObject<HTMLDivElement | null> {
+export function useTileRoom(fixed: boolean): RefObject<HTMLDivElement | null> {
   const ref = useRef<HTMLDivElement>(null);
   useLayoutEffect(() => {
     const said = ref.current;
     const tile = said?.closest('.hybrid-tile-agent');
-    if (!active || said === null || tile == null) return;
+    if (said === null || tile == null) return;
     const give = (step: readonly string[]) => {
       for (const each of [NO_WHEN, ...GIVES]) tile.toggleAttribute(each, step.includes(each));
     };
     const fit = () => {
       // With no command's row, the lines stay beside a question's chip: it asks alone unless there is room for both.
       const runs = said.querySelector(':scope > .hybrid-tile-command') !== null;
+      const warned = tile.querySelector(':scope > .hybrid-tile-branch > .hybrid-tile-shared') !== null;
       for (const chipAsks of runs ? [false, true] : [true]) {
-        for (const step of STEPS.flatMap((each) => [each, [NO_WHEN, ...each]])) {
+        for (const step of roomSteps(fixed, warned)) {
           give(step);
-          if (!aboutCut(tile) && !footerPushed(tile) && roomNeeded(said, chipAsks) <= said.clientHeight) return;
+          if (!aboutCut(tile) && !footerPushed(tile) && (!fixed || roomNeeded(said, chipAsks) <= said.clientHeight)) return;
         }
       }
     };
@@ -81,13 +95,14 @@ export function useTileRoom(active: boolean): RefObject<HTMLDivElement | null> {
       parts.disconnect();
       give([]);
     };
-  }, [active]);
+  }, [fixed]);
   return ref;
 }
 
-function aboutCut(tile: Element): boolean {
+/** Whether the line under the name is cut through its letters. One with nothing to say (a huddle's, where its task is its name) has no height, and isn't. */
+export function aboutCut(tile: Element): boolean {
   const about = tile.querySelector(':scope > .hybrid-tile-about');
-  if (about === null || getComputedStyle(about).display === 'none') return false;
+  if (about === null || about.textContent === '' || getComputedStyle(about).display === 'none') return false;
   return about.clientHeight < parseFloat(getComputedStyle(about).lineHeight) - LINE_SLACK;
 }
 

@@ -49,6 +49,26 @@ describe('ReadingView', () => {
   });
 });
 
+describe("a document's contents", () => {
+  const button = (html: string) => /<button[^>]*class="[^"]*read-rail-toggle[^"]*"[^>]*>/.exec(html)?.[0] ?? '';
+
+  it('has one button in its corner, to hide them, and to bring them back once hidden, which is remembered', () => {
+    const shown = render('# A\n\nText.');
+    expect(button(shown)).toContain('aria-label="Hide contents"');
+    expect(button(shown)).toContain('aria-expanded="true"');
+    expect(shown).not.toContain('hides the rail');
+    restoreViewSettings({ readingContents: false });
+    try {
+      const hidden = render('# A\n\nText.');
+      expect(hidden).not.toContain('read-rail"');
+      expect(button(hidden)).toContain('aria-label="Show contents"');
+      expect(button(hidden)).toContain('aria-expanded="false"');
+    } finally {
+      restoreViewSettings(DEFAULT_VIEW_SETTINGS);
+    }
+  });
+});
+
 describe('ReadingView width', () => {
   const widthOf = (props: { width?: 'column' | 'full' } = {}) =>
     /class="read-view"[^>]*data-width="(\w+)"/.exec(renderToStaticMarkup(createElement(ReadingView, { text: '# A\n\nText.', path: '/docs/a.md', onOpenLink: () => undefined, ...props })))?.[1];

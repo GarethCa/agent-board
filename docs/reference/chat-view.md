@@ -32,9 +32,11 @@ How the daemon reads a harness's transcript into the chat, in `packages/daemon/s
   - Which comes first decides a Claude message entry with no `version` at all: after a newer-major line it is skipped
     as unreadable, before one it is a format the adapter doesn't know and ends the transcript, as it did before.
 - **A message sent mid-turn, where Claude took it.** Claude Code 2.1 writes a message typed while a turn runs not as a
-  `user` entry but as an `attachment` of type `queued_command` (`commandMode: "prompt"`, its text in `prompt`), at
-  the step of that turn where it handed it to the model, after a tool call. The chat reads it there as the user's
-  message. A subagent's report (`isMeta`) is left out, as its `user` form is. A background task's notification
+  `user` entry but as an `attachment` of type `queued_command` (`commandMode: "prompt"`, its text in `prompt`), at the
+  step of that turn where it handed it to the model, after a tool call. The chat reads it there as the user's message.
+  `prompt` is a list of blocks for a message with an image, and now and then for one without (seen in 2.1.332 to
+  2.1.357): its text blocks are the message. No `user` entry repeats it, so it shows once, and no line says where its
+  image came from. A subagent's report (`isMeta`) is left out, as its `user` form is. A background task's notification
   (`commandMode: "task-notification"`) is a `notified` entry, as its `user` form is.
 - **How a shell left running ended.** Claude gives the exit code of a background command only in its
   `<task-notification>`: `completed` (finished), `failed`, or `killed` and `stopped` (stopped; `stopped` after a restart,
@@ -49,7 +51,13 @@ How the daemon reads a harness's transcript into the chat, in `packages/daemon/s
   notification as a shell's, as `workflow` on the `notified` entry: `finished`, `failed`, `stopped`, or `ended` for a
   status the daemon doesn't know. How many agents it had, how many failed, the tokens and the time are read only from the
   `<usage>` block that closes the notification, as the result before it is an agent's own text. They are known only then.
-- **What the chat leaves out, as the TUIs do.** Claude: `isMeta` and sidechain entries, server tools, compact
+- **Where a message's images came from.** Claude writes `[Image #1]` in the text of a message whose image it took from
+  a path, and just after it an `isMeta` line with `[Image: source: <path>]` for each image (seen in 2.1.322 to 2.1.358).
+  That line is an `image-sources` entry, which the chat doesn't draw: it compares the paths with those the message box
+  sent, so a message shows its own pictures even when an earlier one with the same words never came, and an image
+  pasted in the terminal is not taken for one the box sent. Without it (Codex; a chat that hasn't read the line yet), a
+  placeholder is matched only when a single message sent could be it, else it stays as text.
+- **What the chat leaves out, as the TUIs do.** Claude: other `isMeta` and sidechain entries, server tools, compact
   summaries, and slash-command and system-reminder text. Codex: `developer` messages, and user messages Codex tags as anything but
   `user.text` (its environment context); `event_msg`s, which repeat `response_item`s, except `turn_aborted`.
 - **Live states from the transcript.** Each entry carries `at`, the `timestamp` of its line (both harnesses write one),

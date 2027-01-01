@@ -56,7 +56,7 @@ export function FlowGuide({ flowId, at, world, trackers, setUps, change, onConne
   useEffect(takeFocus, [key, takeFocus]);
   const skips = at !== 'done' && 'n' in at;
   return (
-    <Island ref={bar} className="flow-guide" data-testid="flow-guide" role="region" aria-label="Finish this flow">
+    <Island ref={bar} className="flow-guide view-control" data-testid="flow-guide" role="region" aria-label="Finish this flow">
       <div className="flow-guide-words" aria-live="polite">
         <strong>{title}</strong>
         <span>{line}</span>

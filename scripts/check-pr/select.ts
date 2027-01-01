@@ -75,6 +75,7 @@ export const SCANNERS: ReadonlyArray<{ tests: readonly string[]; globs: readonly
   { tests: ['scripts/worker-hooks/test-budget.test.ts'], globs: ['.claude/worker-hooks/**'], why: 'the worker hooks it runs' },
   { tests: ['packages/daemon/test/recorded-startup-screens.test.ts'], globs: ['fixtures/claude/tui/**'], why: "Claude Code's start-up screens it replays" },
   { tests: ['scripts/gate-stamp/stamp.test.ts'], globs: ['scripts/**/*.{ts,sh}'], why: 'the scripts it scans for a writer of green stamps' },
+  { tests: ['scripts/stale-baselines/fresh.test.ts'], globs: ['scripts/visual.sh', 'apps/desktop/playwright.config.ts', 'apps/desktop/e2e/global-setup.ts', 'apps/desktop/e2e/visual/missing-baselines.ts'], why: 'the visual script it runs, and the config and setup it reads' },
 ];
 
 /** Files whose change falls back to the full gate. */

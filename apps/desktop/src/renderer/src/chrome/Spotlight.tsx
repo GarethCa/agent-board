@@ -13,12 +13,10 @@ import { openParkThought } from '../keys/park-thought';
 import { keysText, keyText, pressed } from '../keys/registry';
 import { agentPill, stateLabel, TILE_STATE_LABELS } from '../states';
 import { useNeedsYouShows } from '../needs-you-setting';
-import { useDock } from '../dock';
 import { Kbd, StatusPill, Tag, useToast } from '../ui';
 import type { Surface } from '@agent-board/daemon/window-layout';
 import type { WindowTarget } from '../../../preload/api';
 import { errorMessage, ipcErrorMessage } from '../../../shared/errors';
-import { outOfDock, type SessionWindows } from '../windows/session-windows';
 import { useReviews } from '../review/ReviewsProvider';
 import { reviewedPullRequests } from '../review/reviews';
 import {
@@ -50,15 +48,23 @@ import { requestChatJump } from '../session/chat-jump';
  */
 export interface SpotlightPlace<C> {
   context: C;
-  /** `show`: ↵ shows the tile on the board and ⌘↵ opens it, but see `enterOpens`. `switch`: ↵ switches the view to the session. */
-  mode: 'show' | 'switch';
+  /**
+   * What ↵ does with a session, staying where ⌘K was pressed; ⇧↵ goes to the other side (`enterAsks`). `show`: on the
+   * board, it shows its tile. `switch`: in a view, that view switches to it. `open`: in a view that can't show another
+   * session (an expanded tile, a tab window), its own view opens.
+   */
+  mode: 'show' | 'switch' | 'open';
   /** The row key of the session the view shows already (`agent:<session id>`, `shell:<id>`): picking it only closes. */
   current?: string;
-  /** Whether ⇧↵ opens the surface beside something here, rather than as ↵ does; with none, every surface does. */
+  /** Whether ⌘↵ opens the surface beside something here, rather than as ↵ does; with none, every surface does. */
   opensBeside?(surface: Surface): boolean;
-  /** On the board: ↵ opens a tile's view, as ⌘↵ and a double-click do, and ⇧↵ shows the tile, opening nothing. */
-  enterOpens?: boolean;
 }
+
+/**
+ * What a pick asks for: `board`, the session's tile on the board; `view`, its chat or terminal, and anything else as a
+ * pick of it always goes; `beside`, a pane of its own beside what is open.
+ */
+export type PickAsks = 'board' | 'view' | 'beside';
 
 /** What a click holds, for `enterAsks`: it picks as ↵ alone does. */
 const NO_KEYS = { metaKey: false, ctrlKey: false, shiftKey: false };
@@ -86,19 +92,17 @@ export interface SpotlightProps<C> {
   /** Undefined until they are listed. */
   shells: readonly Shell[] | undefined;
   zones: readonly Zone[];
-  /** The board's session windows, the ones the dock leaves out listed first; the other windows have none. */
-  windows?: SessionWindows;
   /** The items on huddles' own boards, found once something is typed; the other windows have none. */
   huddleItems?: readonly BoardItem[];
   /** Where ⌘K was pressed: `at`, the element it was pressed in (the page's host, for a web tab's page). */
   placeOf(at: Element | null): SpotlightPlace<C>;
   /**
-   * Does what the keys ask of the subject (`enterAsks`): with `open`, its view opens. False (now, or once it has asked
-   * the main process) if it showed nothing here, and the focus goes back. `windowed`: the row is one of the Windows
-   * group's, which brings its window back, but for ⇧↵ on the board, which only shows the tile. `beside` (⇧↵): it opens beside what is open (`opensBeside`). A setting is the switcher's
-   * own to open, from every window.
+   * Does what the keys ask of the subject (`enterAsks`). False (now, or once it has asked the main process) if it showed
+   * nothing here, and the focus goes back. A setting is the switcher's own to open, from every window.
    */
-  onPick(context: C, subject: BoardSubject, open: boolean, windowed: boolean, beside: boolean): boolean | Promise<boolean>;
+  onPick(context: C, subject: BoardSubject, asks: PickAsks): boolean | Promise<boolean>;
+  /** The session the view shows already was picked: the switcher only closes, and the board goes to its tile. */
+  onPickCurrent(subject: BoardSubject): void;
   /** Whether a new agent can start from here: "New agent named …" is offered only then. */
   canStartAgent: boolean;
   onNewAgent(context: C, name: string): void;
@@ -139,7 +143,7 @@ export const windowTargetOf = (subject: SpotlightSubject): WindowTarget | undefi
 
 /**
  * What picking `row` counts under in the picks that lift a row among matches as good (`recordPick`): its session's
- * row key, for its window's row too, so the session rises wherever it is listed. Undefined for the view already shown
+ * row key, so the session rises wherever it is listed. Undefined for the view already shown
  * (`current`), which picking only closes.
  */
 export function pickedKey(row: SpotlightRow, current: string | undefined): string | undefined {
@@ -148,27 +152,67 @@ export function pickedKey(row: SpotlightRow, current: string | undefined): strin
   return key === current ? undefined : key;
 }
 
-/** Whether ↵ opens the subject's view and ⇧↵ shows its tile: an agent's or a shell's, picked on the board. */
-export const enterOpensTile = (subject: SpotlightSubject, place: SpotlightPlace<unknown> | undefined): boolean =>
-  place?.enterOpens === true && (subject.kind === 'agent' || subject.kind === 'shell');
+/** Whether the subject has two sides, a tile on the board and a view of its own: an agent or a shell. */
+const hasTile = (subject: SpotlightSubject): boolean => subject.kind === 'agent' || subject.kind === 'shell';
+
+/** What of a row its keys go by: what it is about, and whether it is on another board. */
+type PickedRow = Pick<SpotlightRow, 'subject' | 'board'>;
 
 /**
- * Whether ⇧↵ opens the subject beside what is open: a session, a pull request or a web page, where the place has one to
- * be beside, but not a tile picked on the board, which ⇧↵ shows there; anything else as ↵ does.
+ * Whether ⌘↵ opens the row beside what is open: a session, a pull request or a page, where the place has one to be
+ * beside. Not a session picked on the board, whose view it opens there, nor from a view a row of another board, which
+ * switches to that board, away from what it would be beside.
  */
-export function opensBeside(subject: SpotlightSubject, place: SpotlightPlace<unknown> | undefined): boolean {
+export function opensBeside({ subject, board }: PickedRow, place: SpotlightPlace<unknown> | undefined): boolean {
   const surface = surfaceOfSubject(subject);
-  return surface !== undefined && !enterOpensTile(subject, place) && (place?.opensBeside?.(surface) ?? true);
+  if (place?.mode === 'show' ? hasTile(subject) : board !== undefined) return false;
+  return surface !== undefined && (place?.opensBeside?.(surface) ?? true);
 }
 
 /**
- * What ↵ on a row asks for, by the keys held with it: ⌘↵ opens it; ⇧↵ opens it beside what is open where it can. On
- * the board ↵ opens a tile's view too, and ⇧↵ asks only for its tile to be shown. A click asks what ↵ alone does.
+ * What ↵ on a row asks for, by the keys held with it. ↵ stays on the side ⌘K was pressed on: the board shows a session's
+ * tile, a view shows its chat or terminal. ⇧↵ goes to the other side. ⌘↵ opens the row beside what is open where it can,
+ * and its view elsewhere. What has no tile opens the same way with ↵ and ⇧↵. A click asks what ↵ alone does.
  */
-export function enterAsks(subject: SpotlightSubject, place: SpotlightPlace<unknown> | undefined, keys: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey'>): { open: boolean; beside: boolean } {
-  const enterOpens = !keys.shiftKey && enterOpensTile(subject, place);
-  return { open: keys.metaKey || keys.ctrlKey || enterOpens, beside: keys.shiftKey && opensBeside(subject, place) };
+export function enterAsks(row: PickedRow, place: SpotlightPlace<unknown> | undefined, keys: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey'>): PickAsks {
+  if (keys.metaKey || keys.ctrlKey) return opensBeside(row, place) ? 'beside' : 'view';
+  if (!hasTile(row.subject)) return 'view';
+  return (place?.mode === 'show') === keys.shiftKey ? 'view' : 'board';
 }
+
+/** What each key does with the row, in a word or two: ↵, ⇧↵ where it does something else, and whether ⌘↵ opens it beside. */
+export interface RowHints {
+  enter: string;
+  shift?: string;
+  beside: boolean;
+}
+
+/** The hints of the row picked, or of none, at `place`: what the field's pill and the foot say. */
+export function rowHints(row: PickedRow | undefined, place: SpotlightPlace<unknown> | undefined): RowHints {
+  const beside = row !== undefined && opensBeside(row, place);
+  const enter = place?.mode === 'show' ? 'show on board' : place?.mode === 'open' ? 'open' : 'switch';
+  switch (row?.subject.kind) {
+    case 'agent':
+    case 'shell':
+      return { enter, shift: place?.mode === 'show' ? 'open' : 'show on board', beside };
+    case 'zone':
+    case 'item':
+      return { enter: 'show on board', beside };
+    case 'filter':
+      return { enter: 'filter', beside };
+    case 'pr':
+    case 'web':
+    case 'document':
+    case 'crew':
+    case 'setting':
+      return { enter: 'open', beside };
+    default:
+      return { enter, beside };
+  }
+}
+
+/** A hint as the pill has it with another beside it: short, for the field's placeholder to stay whole. */
+const shortHint = (hint: string): string => (hint === 'show on board' ? 'show' : hint);
 
 /** What a row opens as a tab of a window: a session shown there, a document's, pull request's or web tab; undefined for anything else. */
 export function surfaceOfSubject(subject: SpotlightSubject): Surface | undefined {
@@ -208,11 +252,11 @@ const ACTION_ICONS: Record<SpotlightAction, LucideIcon> = { newBoard: Plus, park
  * ⌘K, a Spotlight-style switcher over any window of the app: a search field over the sessions and
  * zones, grouped before anything is typed and ranked once something is, live as they change, with the settings that
  * match under them; a setting picked opens the Settings window at its section. It opens wherever the
- * focus is, a terminal or a web tab's page too, and Esc gives the focus back where it was. What ↵ does is the
- * window's: the board's opens the session or switches the view in focus (`BoardSpotlight`), a popped-out window switches
- * its session (`PopOutSpotlight`).
+ * focus is, a terminal or a web tab's page too, and Esc gives the focus back where it was. ↵ stays on the side it was
+ * pressed on, the board or a view, and ⇧↵ goes to the other (`enterAsks`); how is the window's: the board's shows the
+ * tile or switches the view in focus (`BoardSpotlight`), a popped-out window switches its session (`PopOutSpotlight`).
  */
-export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems, placeOf, onPick, canStartAgent, onNewAgent, onCrew, boards, board, onBoard, onNewBoard, onNewWhiteboard, onPauseBoard }: SpotlightProps<C>) {
+export function Spotlight<C>({ ref, agents, shells, zones, huddleItems, placeOf, onPick, onPickCurrent, canStartAgent, onNewAgent, onCrew, boards, board, onBoard, onNewBoard, onNewWhiteboard, onPauseBoard }: SpotlightProps<C>) {
   const prefabs = usePrefabs();
   const waiting = usePrefabDrafts().drafts;
   const drafts = useMemo(() => waiting.map((draft) => ({ id: draft.id, name: draft.prefab.name, drafter: draft.drafter.name })), [waiting]);
@@ -250,11 +294,6 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
   }, []);
 
   const shows = useNeedsYouShows();
-  // The Windows group lists the windows the dock leaves out (Settings › Board › What shows › Dock).
-  const dock = useDock();
-  const listedWindows = useMemo(() => (windows === undefined ? undefined : outOfDock(windows, dock)), [windows, dock]);
-  // The id of the session the view shows already, from its row key (`agent:<id>`, `shell:<id>`).
-  const current = opened?.place.current?.replace(/^(agent|shell):/, '');
   const { openPullRequests, searchFailed, pastedPullRequest } = usePullRequestsFound(opened !== undefined, query);
   // Under pr:, why the open pull requests couldn't be read; they are asked for again the next time ⌘K opens.
   const note = pullRequestsNote(query, searchFailed);
@@ -264,8 +303,8 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
   const chats = useChatsFound(opened !== undefined, query);
   const groups = useMemo(
     () =>
-      spotlightGroups(query, { agents, shells: shells ?? [], zones, shows, windows: listedWindows, current, canStartAgent, prefabs, drafts, windowsListed: dock !== 'all', huddleItems, openPullRequests, pastedPullRequest, reviewed, boards, board: board?.id, picks, chats }),
-    [query, agents, shells, zones, shows, listedWindows, current, canStartAgent, prefabs, drafts, dock, huddleItems, openPullRequests, pastedPullRequest, reviewed, boards, board, picks, chats],
+      spotlightGroups(query, { agents, shells: shells ?? [], zones, shows, canStartAgent, prefabs, drafts, huddleItems, openPullRequests, pastedPullRequest, reviewed, boards, board: board?.id, picks, chats }),
+    [query, agents, shells, zones, shows, canStartAgent, prefabs, drafts, huddleItems, openPullRequests, pastedPullRequest, reviewed, boards, board, picks, chats],
   );
   // Which of a chat row's messages shows, stepped through with ⇥: the first until then, and again once the query changes.
   const [hitShown, setHitShown] = useState<{ key: string; query: string; at: number }>();
@@ -299,7 +338,7 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
     requestAnimationFrame(from.restore);
   }
 
-  function pick(row: SpotlightRow, open: boolean, beside = false) {
+  function pick(row: SpotlightRow, asks: PickAsks) {
     if (opened === undefined) return;
     const { subject } = row;
     // A filter is taken into the field, in place of the colon typed, for its value to follow.
@@ -309,8 +348,12 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
       return;
     }
     const key = pickedKey(row, opened.place.current);
-    if (key === undefined) return dismiss(opened);
-    recordPick(key);
+    // The view shows it already; its tile on the board is still somewhere to go.
+    if (key === undefined && asks !== 'board') {
+      if (subject.kind === 'agent' || subject.kind === 'shell') onPickCurrent(subject);
+      return dismiss(opened);
+    }
+    if (key !== undefined) recordPick(key);
     setOpened(undefined);
     // The field opens over where ⌘K was pressed, and gives the focus back there.
     if (subject.kind === 'action' && subject.action === 'parkThought') return openParkThought(opened.restore);
@@ -331,17 +374,17 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
               return false;
             },
           )
-        : onPick(opened.place.context, subject, open, row.window !== undefined, beside && opensBeside(subject, opened.place));
+        : onPick(opened.place.context, subject, asks);
     void Promise.resolve(shown).then((done) => done || requestAnimationFrame(opened.restore));
   }
 
   /** Picks the row as ↵ with `keys` held does; a click is ↵ with none. */
   function pickWith(row: SpotlightRow, keys: Pick<KeyboardEvent, 'metaKey' | 'ctrlKey' | 'shiftKey'>) {
-    const { open, beside } = enterAsks(row.subject, opened?.place, keys);
+    const asks = enterAsks(row, opened?.place, keys);
     // An agent opened from a message found in its conversation opens at that message; its tile only shown stays as it was.
     const hit = withHit(row).snippet;
-    if (row.hits !== undefined && hit?.messageAt !== undefined && row.subject.kind === 'agent' && (open || beside)) requestChatJump(row.subject.agent.sessionId, { ...hit, messageAt: hit.messageAt });
-    pick(row, open, beside);
+    if (row.hits !== undefined && hit?.messageAt !== undefined && row.subject.kind === 'agent' && asks !== 'board') requestChatJump(row.subject.agent.sessionId, { ...hit, messageAt: hit.messageAt });
+    pick(row, asks);
   }
 
   function startNew() {
@@ -360,7 +403,7 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
       setActiveKey(spotlightStep(groups, activeKeyNow, step, columnsStacked(columnsRef.current)));
     } else if (event.key === 'Tab' && !event.shiftKey && active?.subject.kind === 'filter') {
       event.preventDefault();
-      pick(active, false);
+      pick(active, 'view');
     } else if (event.key === 'Tab' && active?.hits !== undefined && active.hits.length > 1) {
       // ⇥ steps through the row's messages in place, ⇧⇥ back.
       event.preventDefault();
@@ -379,18 +422,12 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
     }
   };
 
-  const showing = place?.mode === 'show';
-  // A crew's row opens its prompt box, wherever ⌘K was pressed.
-  const opensCrew = active?.subject.kind === 'crew';
   const filtering = active?.subject.kind === 'filter';
-  const beside = active !== undefined && opensBeside(active.subject, place);
-  // On the board, ↵ opens a tile's view and ⇧↵ shows its tile: the pill and the foot say so. ⌘↵ opens it too, unsaid.
-  const shiftShows = active !== undefined && enterOpensTile(active.subject, place);
-  // Short beside ⇧↵, for the pill to leave the field's placeholder whole; the foot still says what each key does.
-  // A pull request or a page opens in a tab of its own, so ↵ opens it wherever ⌘K is.
-  const opensPage = active?.subject.kind === 'pr' || active?.subject.kind === 'web' || active?.subject.kind === 'document';
-  const enterOpens = opensCrew || opensPage || shiftShows || active?.subject.kind === 'setting';
-  const where = filtering ? 'filter' : enterOpens ? 'open' : showing ? (beside ? 'show' : 'show on board') : beside ? 'switch' : 'switch here';
+  const hints = rowHints(active, place);
+  // With room for two keys the pill says ⌘↵ only where ⇧↵ does nothing of its own; the foot says all three.
+  const second = hints.shift !== undefined ? `${keyText('dialog.otherSide')} ${shortHint(hints.shift)}` : hints.beside ? `${keyText('dialog.besideFromSwitcher')} beside` : undefined;
+  // The columns' keys and all three of ↵ are more than the foot's one line: it says ⇧↵ short, and leaves esc out.
+  const crowded = columns && hints.shift !== undefined && hints.beside;
   const newAgentRow = offerNew && (
     <div
       id={`${listId}-${NEW_AGENT_KEY}`}
@@ -453,9 +490,7 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
               onKeyDown={onKeyDown}
             />
             <span className="spotlight-where" data-testid="spotlight-where">
-              ↵ {where}
-              {beside && ` · ${keyText('dialog.openBeside')} beside`}
-              {shiftShows && ` · ${keyText('dialog.showOnBoard')} show`}
+              ↵ {second === undefined ? hints.enter : `${shortHint(hints.enter)} · ${second}`}
             </span>
           </div>
           <div className="spotlight-list" id={listId} role="listbox" aria-label="Sessions, zones and settings">
@@ -516,11 +551,16 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
             <span>
               {/* ↵ or ⇥ takes a filter into the field. */}
               <Kbd>{keyText('dialog.pick')}</Kbd>
-              {filtering && <Kbd>⇥</Kbd>} {filtering ? 'take' : enterOpens ? 'open' : showing ? 'show' : 'switch'}
+              {filtering && <Kbd>⇥</Kbd>} {filtering ? 'take' : hints.shift === undefined ? shortHint(hints.enter) : hints.enter}
             </span>
-            {beside && (
+            {hints.shift !== undefined && (
               <span>
-                <Kbd>{keyText('dialog.openBeside')}</Kbd> beside
+                <Kbd>{keyText('dialog.otherSide')}</Kbd> {crowded ? shortHint(hints.shift) : hints.shift}
+              </span>
+            )}
+            {hints.beside && (
+              <span>
+                <Kbd>{keyText('dialog.besideFromSwitcher')}</Kbd> beside
               </span>
             )}
             {active?.hits !== undefined && active.hits.length > 1 && (
@@ -528,20 +568,12 @@ export function Spotlight<C>({ ref, agents, shells, zones, windows, huddleItems,
                 <Kbd>⇥</Kbd> next hit
               </span>
             )}
-            {shiftShows && (
+            {/* Short with another key or the columns there too, for the foot to keep to one line. */}
+            {!crowded && (
               <span>
-                <Kbd>{keyText('dialog.showOnBoard')}</Kbd> show on board
+                <Kbd>{keyText('dialog.close')}</Kbd> {columns || second !== undefined ? 'back' : 'back to where you were'}
               </span>
             )}
-            {showing && !enterOpens && !filtering && (
-              <span>
-                <Kbd>{keyText('dialog.openFromSwitcher')}</Kbd> open
-              </span>
-            )}
-            {/* Short with ⇧↵ or the columns there too, for the foot to keep to one line. */}
-            <span>
-              <Kbd>{keyText('dialog.close')}</Kbd> {columns || beside || shiftShows ? 'back' : 'back to where you were'}
-            </span>
           </div>
         </RadixDialog.Content>
       </RadixDialog.Portal>

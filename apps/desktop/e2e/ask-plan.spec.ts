@@ -2,7 +2,7 @@ import { expect, type ElectronApplication, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { clickPopOut, latestAgent, pressAgain, screen, sessionWindow, spawnNew, tile, windowKey, withApp } from './agent-helpers.ts';
+import { clickPopOut, latestAgent, openNeedsYou, pressAgain, screen, sessionWindow, spawnNew, tile, windowKey, withApp } from './agent-helpers.ts';
 import { OWN_TAB, test } from './launch.ts';
 import { serveWebPages } from './web-server.ts';
 import { putDocsOnBoard, showTileParts } from './settings-helpers.ts';
@@ -14,9 +14,9 @@ const item = (window: Page, agent: Agent) => window.locator(`[data-testid="inbox
 const agentTile = (window: Page, agent: Agent) => tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`));
 const planView = (window: Page) => sessionWindow(window).getByTestId('plan-view');
 
-/** Opens the inbox from the Needs-you pill if it is closed. Dispatched: a session window's scrim may cover the pill. */
-async function openInbox(window: Page): Promise<void> {
-  if (!(await window.getByTestId('needs-you-inbox').isVisible())) await window.getByTestId('inbox-count').dispatchEvent('click');
+/** Opens the inbox if it is closed: from the Needs-you pill, or, given the app, from the menu bar, as the pill fades while a window is open. */
+async function openInbox(window: Page, app?: ElectronApplication): Promise<void> {
+  if (!(await window.getByTestId('needs-you-inbox').isVisible())) await (app === undefined ? window.getByTestId('inbox-count').click() : openNeedsYou(app));
   await expect(window.getByTestId('needs-you-inbox')).toBeVisible();
 }
 
@@ -151,7 +151,7 @@ test('a plan opens in a Plan tab from the inbox, changes requested there come ba
     await expect(agentTile(window, agent).getByTestId('tile-plan')).toHaveText('plan v2');
 
     // Approved from the inbox this time.
-    await openInbox(window);
+    await openInbox(window, app);
     await item(window, agent).getByRole('button', { name: `Approve plan v2 for ${agent.name}` }).click();
     await expect(item(window, agent)).toHaveCount(0);
     await expect(planView(window).getByTestId('plan-version').first()).toContainText('Approved');
@@ -216,7 +216,7 @@ test('a plan shown on the board is a card beside its agent, decided from Review 
     await source.press(windowKey('Escape'));
     await expect(source).toBeFocused();
     await expect(source).toHaveValue(/Backfill from the board file/);
-    await openInbox(window);
+    await openInbox(window, app);
     await expect(item(window, agent).getByTestId('plan-held')).toBeVisible();
     await expect(item(window, agent).getByRole('button', { name: `Approve plan v1 for ${agent.name}` })).toBeDisabled();
     await source.press('ControlOrMeta+s');

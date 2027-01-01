@@ -16,6 +16,7 @@
 import { spawn } from 'node:child_process';
 import vm from 'node:vm';
 import type { IntakeDecision } from './intake-engine.ts';
+import { isObject } from './json.ts';
 import { invalidParams } from './params.ts';
 import type {
   IntakeDeciderNode,
@@ -27,6 +28,7 @@ import type {
   IntakeScriptTry,
   Who,
 } from './protocol.ts';
+import { findSecret, secretShape } from './secret-shapes.ts';
 import { errorMessage } from './text-words.ts';
 
 /** How long a script may run on one item. */
@@ -344,9 +346,21 @@ export async function decideScript(
 const authorOf = (who: Who): IntakeScriptAuthor => (who.kind === 'user' ? 'you' : 'claude');
 
 /**
+ * A step's config as it came in, without its `keptScript` when that looks like it holds a secret. That setting is never
+ * the caller's (`stampScripts`), so a step sent back with only its script cleaned isn't refused for it, nor kept with it.
+ */
+export function withoutKeptSecret(kind: string, config: unknown): unknown {
+  if (!isObject(config) || scriptOf({ kind, config }) === undefined || findSecret(config.keptScript) === undefined) return config;
+  const rest = { ...config };
+  delete rest.keptScript;
+  return rest;
+}
+
+/**
  * `graph` with each script step's authorship as `who` changes it from `before`: a script changed (or new) is the
  * changer's, one left as it was keeps its author. `keptScript` is the script as the user last kept it: the one saved,
- * when `keep` (the user saves it, or applies a change), else what it was. Neither is the caller's to set. A script
+ * when `keep` (the user saves it, or applies a change), else what it was, unless that looks like it holds a secret: it
+ * would be in the new version too, and refused as the user applies it. Neither is the caller's to set. A script
  * that is too long or doesn't parse is refused, saying why, rather than saved to answer "not sure" for every item.
  */
 export function stampScripts(
@@ -371,7 +385,7 @@ export function stampScripts(
       const authoredBy =
         wasScript === script && typeof was?.config.authoredBy === 'string' ? was.config.authoredBy : authorOf(who);
       const wasKept = typeof was?.config.keptScript === 'string' ? was.config.keptScript : undefined;
-      const keptScript = keep ? script : wasKept;
+      const keptScript = keep ? script : wasKept === undefined || secretShape(wasKept) !== undefined ? undefined : wasKept;
       return {
         ...node,
         config: {
@@ -410,6 +424,16 @@ const diffBase = (node: { kind: string; config: Record<string, unknown> } | unde
     : typeof node.config.keptScript === 'string'
       ? node.config.keptScript
       : (scriptOf(node) ?? '');
+
+/**
+ * The diff a change to a step's script is shown with. It is kept with the change and read by agents, so an old script
+ * that looks like it holds a secret is not in it: one line says so, and the new script is shown whole.
+ */
+function changeDiff(before: string, after: string): string[] {
+  const shape = secretShape(before);
+  if (shape === undefined) return scriptDiff(before, after);
+  return [`- (the old script isn't shown: it looks like it holds ${shape})`, ...scriptDiff('', after)];
+}
 
 /** The most lines a diff compares; past that, the rest is shown as all taken out and all put in. */
 const MAX_DIFF_LINES = 400;
@@ -496,7 +520,7 @@ export function createScriptTrial(flow: IntakeFlow, graph: IntakeGraph, budget: 
     const script = scriptOf(node);
     const was = now.get(node.id);
     if (script === undefined || (was !== undefined && scriptOf(was) === script)) return [];
-    return [{ node, diff: scriptDiff(diffBase(was), script), tried: [] as IntakeScriptTry[], untried: 0 }];
+    return [{ node, diff: changeDiff(diffBase(was), script), tried: [] as IntakeScriptTry[], untried: 0 }];
   });
   return {
     async tryOn(item: IntakeItem): Promise<void> {

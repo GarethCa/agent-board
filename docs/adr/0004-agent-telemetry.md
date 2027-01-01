@@ -5,7 +5,9 @@ status: accepted
 
 Agent state comes from each harness's **hook system**, posted to the daemon; the chat view comes from the harness's **transcript file**; we never infer state by reading terminal output.
 
-Narrow exceptions read the screen the daemon keeps of a terminal. Two decide a step, never an agent's state: Continue on credits reads Claude's rate-limit menu, and a starting Claude agent's first prompt reads Claude's trust screen and its prompt (below). Each matches the screen text recorded from a real build and only acts on what it recognises.
+Narrow exceptions read the screen the daemon keeps of a terminal. Three decide a step, never an agent's state: Continue on credits reads Claude's rate-limit menu, a starting Claude agent's first prompt reads Claude's trust screen and its prompt (below), and a resumed Claude agent is typed at only once its screen has been read for Claude's resume menu (next). The first two match screen text recorded from a real build, and each only acts on what it recognises.
+
+**The resume menu (`resume-screen.ts`).** As Claude resumes a large conversation left for a while it can ask whether to carry on from a summary. No hook says so, and `SessionStart` fires all the same, so a message typed then was lost and its Enter picked the summary unseen. The menu has never been recorded: its two rows' words are in Claude Code 2.1.358's own build, and the rest of its look is a guess. It was accepted because typing blind already pressed Enter there. The board picks the summary row (`RESUME_ROW`) only when a message waits, once per start, with the menu the last thing on the screen and its pointer seen on that row. Any other menu, or this one if it no longer reads so, is typed at by no one: the user is asked to answer it, in fixed words that quote nothing of the screen. Record the menu as a fixture when someone sees it.
 
 One decides a state, as a safety net under a lost `Stop` (`quiet-turns.ts`). A Claude agent `running` or `thinking` (however that state came, a hook or a decision on the board) with no hook and no terminal output for 5 minutes moves to idle only if both of these hold, and the daemon log says which way it went and why:
 
@@ -74,7 +76,7 @@ The mechanics are in the reference pages: [agent state](../reference/agent-state
 
 **Codex's hook trust.**
 
-- The bypass flag is left out, fail-closed, when any entry named `.codex` exists from the start folder up to the worktree root, or when a path can't be checked: any config there can add hooks. The user is asked before Codex starts without the flag.
+- The bypass flag is left out, fail-closed, when any entry named `.codex` exists from the start folder up to the worktree root, or when a path can't be checked: any config there can add hooks. A start folder that is a link out of the worktree is looked above where it leads too, up to the repo it is in there, as Codex does. The user is asked before Codex starts without the flag.
 - Codex reloads hook config on `/new` and `/fork`, still under the flag. So while a flagged agent runs, the daemon watches those folders and ends the session once a `.codex` appears, whatever the sandbox.
 - "Trust all" trusts the repo's hooks along with ours, so the warning says to read them first.
 - Residual: `/new` can open a managed worktree outside the guarded folders; a second daemon can repoint the shared shim while agents run; and the env `exclude` the board passes replaces any list in the user's own Codex config, as merging would mean reading all of Codex's layered config.

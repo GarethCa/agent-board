@@ -26,7 +26,7 @@
  * and eye stay. Nor is what leads out of a view (the bars of a huddle, a saved crew and the sample board, the foot of a
  * flow board). An agent's pop-up over the board keeps its own.
  */
-:where(.board-control) {
+:where(.board-control, .view-control, .needs-you) {
   transition:
     opacity var(--motion-fast) var(--ease-out),
     visibility var(--motion-fast);
@@ -41,6 +41,20 @@
 /* With no one waiting the eye is alone there, and quieter till it is pointed at. */
 .needs-you[data-quiet]:not(:hover, :focus-within) {
   opacity: 0.75;
+}
+
+/*
+ * The same while a window is over the board (board/window-over.ts), and with them the top-right island, as a
+ * sign says who needs you, and the bars that lead out of a view (`view-control`), which can't be used under a window.
+ * A window keeps the controls of what it draws. The dock stays by a session window, which leaves room for it: it is how
+ * the next one is reached.
+ */
+:root[data-window-over] :is(.board-control, .view-control):not(:is([data-testid='agent-popup'], [data-testid='session-window']) *, .session-dock),
+:root[data-window-over='popup'] .session-dock,
+:root[data-window-over] .needs-you {
+  visibility: hidden;
+  opacity: 0;
+  pointer-events: none;
 }
 
 /* Clear of the traffic lights' safe zone, which is 0 unless they float over the board. */
@@ -1041,6 +1055,44 @@
   margin-left: var(--space-1);
 }
 
+/* The Agent or Shell button while its tool is armed: it cancels. Its icon and word stay, unseen, so it keeps its width. */
+.create-toolbar .ui-button[data-armed]:not(:disabled) {
+  position: relative;
+  border-color: var(--focus);
+  background: var(--raised);
+  box-shadow: none;
+  color: var(--toggle-on-ink);
+}
+
+.create-toolbar .ui-button[data-armed]:not(:disabled):hover {
+  background: var(--toggle-on);
+}
+
+.create-toolbar .ui-button[data-armed] > :not(.create-toolbar-cancel) {
+  visibility: hidden;
+}
+
+.create-toolbar-cancel {
+  position: absolute;
+  inset: 0;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: var(--space-1);
+}
+
+.create-toolbar-cancel > svg {
+  width: var(--icon-sm);
+  height: var(--icon-sm);
+}
+
+/* Its key, on this plain face, looks as a key does anywhere, not as on the button's own blue. */
+.create-toolbar .ui-button[data-armed] .ui-kbd {
+  border-color: var(--control-edge);
+  background: var(--raised);
+  color: var(--kbd-ink);
+}
+
 /* The Needs-you pill and settings (top right) */
 
 .needs-you-pill.ui-button {
@@ -1409,9 +1461,49 @@
 
 @media (prefers-reduced-motion: reduce) {
   .island-top-left,
+  .board-control,
+  .view-control,
+  .needs-you,
   .needs-you-pill {
     transition: none;
   }
+
+  .needs-you-sign {
+    animation: none;
+  }
+}
+
+/* Who needs you while a window is over the board and the pill has faded: over the dimmed board, in the island's corner. */
+.needs-you-sign {
+  position: absolute;
+  right: calc(var(--island-inset) + var(--space-2) + var(--captain-push, 0px));
+  z-index: var(--layer-window-sign);
+  display: flex;
+  align-items: center;
+  gap: var(--space-1-5);
+  color: var(--state-waiting-ink);
+  font-size: var(--font-size-md);
+  font-weight: var(--weight-semibold);
+  line-height: var(--leading-tight);
+  white-space: nowrap;
+  pointer-events: none;
+  animation: ui-fade var(--motion-fast) var(--ease-out);
+}
+
+/* A session window's dim is too dark for the words on their own, in the light themes: there they have the pill's fill. */
+.needs-you-sign[data-over='window'] {
+  right: calc(var(--island-inset) + var(--captain-push, 0px));
+  padding: var(--space-1) var(--space-2);
+  border-radius: var(--radius-pill);
+  background: var(--state-waiting-soft);
+}
+
+.needs-you-sign[data-no-room] {
+  visibility: hidden;
+}
+
+.needs-you-sign .needs-you-dot {
+  background: var(--state-waiting);
 }
 
 /* The keyboard cheat sheet (? on the board, ⌘/ anywhere): every key from the registry, in columns, centred over a scrim. */

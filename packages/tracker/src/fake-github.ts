@@ -187,7 +187,8 @@ export function createFakeGitHub(state: FakeGitHubState = FAKE_GITHUB_STATE): Fa
   setState(state);
   const dispose = () => {
     process.off('exit', dispose);
-    rmSync(dir, { recursive: true, force: true });
+    // A `gh` a daemon started may still be writing its call here.
+    rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });
   };
   process.once('exit', dispose);
   return {
