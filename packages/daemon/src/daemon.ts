@@ -36,7 +36,7 @@ import { boardMcpHandlers } from './board-mcp.ts';
 import { openBoardSession } from './board-ops.ts';
 import { createCaptureHost } from './zone-captures.ts';
 import { createLayoutMeasures } from './layout-measures.ts';
-import { freeSpotIn, layoutHandlers, newAgentPlacer, placementTurns, spotBesideAgent, topRowSpotFor, topRowSpotIn } from './orchestrator-layout.ts';
+import { freeOverlaps, freeSpotIn, layoutHandlers, newAgentPlacer, placementTurns, spotBesideAgent, topRowSpotFor, topRowSpotIn } from './orchestrator-layout.ts';
 import { createTodoHost } from './todos.ts';
 import { REMOVE_MEMORIES, saveRemovedMemories, tellRemovedMemories } from './removed-memories.ts';
 import { agentNoteAuthor } from './agent-notes.ts';
@@ -60,6 +60,8 @@ import { createQueueHost, type QueueHost } from './queues.ts';
 import { createCrewFlags } from './crew-flags.ts';
 import { createEventSubscriptions, type LandedReview } from './event-subscriptions.ts';
 import { CONFIG_COPIES_DIR, keepConfigCopiesIn } from './config-copy.ts';
+import { CONFIG_CHECKOUTS_DIR } from './project-config.ts';
+import { clearPrivateCheckouts } from './worktrees.ts';
 import type { HeldPullRequests } from './notices/merges.ts';
 import { createNotices } from './notices/notices.ts';
 import { createPost, type PostOptions } from './notices/post.ts';
@@ -117,6 +119,7 @@ import type { FetchLike } from './link-metadata.ts';
 import { createSafeFetch } from './safe-fetch.ts';
 import { createImageStore } from './image-store.ts';
 import { createImageSweeper } from './image-sweeper.ts';
+import { createWhiteboardExportHost } from './whiteboard-exports.ts';
 import { createWhiteboardHost } from './whiteboards.ts';
 import { createLinkCards } from './link-cards.ts';
 import { createCrewCards, type CrewCards } from './crew-cards.ts';
@@ -137,6 +140,7 @@ import { createIntakeStore, intakeHandlers } from './intake-flows.ts';
 import { createIntakePolls } from './intake-poll.ts';
 import { agentFlowItem, boardPullRequests, flowWakesFor } from './intake-pr-watches.ts';
 import { createPullRequestFacts } from './pull-request-facts.ts';
+import { createSecurityReviewCheck } from './security-reviews.ts';
 import { createWorktreeCleaner, DEFAULT_WORKTREE_CLEANUP_MS } from './worktree-cleaner.ts';
 import { createIntakeWebhooks } from './intake-webhook.ts';
 import { createPrefabLibrary } from './prefab-library.ts';
@@ -149,7 +153,7 @@ import { createReviewPresses, pressSender } from './review-presses.ts';
 import { createSelectionAsks } from './selection-asks.ts';
 import { createBoardMaster } from './master.ts';
 import { handleRpcLine, RpcMethodError, type RpcHandlers } from './rpc.ts';
-import { leftInBackground } from './background-commands.ts';
+import { leftInBackground, type BackgroundCommandsOptions } from './background-commands.ts';
 import { createSimulatorTabs } from './simulator-tabs.ts';
 import { createSimulatorTiles, type SimulatorTiles } from './simulator-tiles.ts';
 import { createSimulators, type SimulatorsOptions } from './simulators.ts';
@@ -179,10 +183,11 @@ import { flagLeadOf, helpersOf } from './huddles.ts';
 import { createHuddleChatHost, huddleChatHandlers } from './huddle-chat.ts';
 import { createHuddleWatchHost, hookCommand, pushesWork, huddleWatchHandlers } from './huddle-watches.ts';
 import { setupHandlers } from './setup-checks.ts';
-import { viewStateHandlers } from './view-state.ts';
+import { viewStateHandlers, viewStateReader } from './view-state.ts';
+import { createBoardLook } from './board-look.ts';
 import { createBoardPause } from './board-pause.ts';
 import { createBoards } from './boards.ts';
-import { createZoneSources, type ZoneSources } from './zone-sources.ts';
+import { createZoneSources, remoteReposOf, type ZoneSources } from './zone-sources.ts';
 import { linkedWorktrees, removeManagedClone, zoneDissolveHandlers } from './zone-dissolve.ts';
 import { zoneFoldHandlers } from './zone-fold.ts';
 import { createZoneTable, inGroupFolder, zoneHandlers } from './zones.ts';
@@ -253,6 +258,8 @@ export interface DaemonOptions {
   measureWaitMs?: number;
   /** How often agents at their prompt are looked at for commands left running in the background: 5 s by default. */
   backgroundPollMs?: number;
+  /** The process table those commands are looked for in: `ps` by default. Tests give their own. */
+  processes?: BackgroundCommandsOptions['list'];
   /** How often the transcript of an agent with a workflow running is read for its end; tests shorten it. */
   workflowPollMs?: number;
   /** How long a step of an agent's start may wait on another process: `START_STEP_TIMEOUT_MS` by default. */
@@ -334,6 +341,8 @@ export interface DaemonOptions {
    * `$AGENT_BOARD_SUBMIT_CONFIRM_MS` (for tests), else `DEFAULT_SUBMIT_CONFIRM_MS`.
    */
   submitConfirmMs?: number;
+  /** How long a resumed Claude may compact its conversation before the user is told a message waits on it: a minute by default. */
+  resumeCompactMs?: number;
   /** How long after the user's last key in an agent's terminal nothing is typed there for the board: `USER_IDLE_MS`. */
   userIdleMs?: number;
   /**
@@ -413,6 +422,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
   const releaseLock = await acquireDaemonLock(paths.lock, paths.socket);
   // Once the data dir is this daemon's, and before it opens a database there.
   tightenDataDir(paths.dataDir, log);
+  clearPrivateCheckouts(join(paths.dataDir, CONFIG_CHECKOUTS_DIR), log);
   let stopKeepingCopies: (() => void) | undefined;
   let db: DatabaseSync | undefined;
   let ingress: HookIngress | undefined;
@@ -968,12 +978,13 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       wakeHeld: (sessionId, key) => clocks.wakeHeld(sessionId, key),
       deleteHeld: (sessionId) => late.holds?.holds(sessionId) === true,
       clock,
+      processes: options.processes,
       roleTemplates,
       sessions,
       worktreesDir: options.worktreesDir ?? defaultWorktreesDir(),
       reviewsDir: join(options.dataDir, 'reviews'),
       launchSettingsDir: join(options.dataDir, 'launch-settings'),
-      configCheckoutsDir: join(options.dataDir, 'config-checkouts'),
+      configCheckoutsDir: join(options.dataDir, CONFIG_CHECKOUTS_DIR),
       launchSettings,
       groupsDir,
       scratchDir: options.scratchDir ?? (process.env.AGENT_BOARD_SCRATCH_DIR || join(homedir(), '.agent-board', 'scratch')),
@@ -1003,6 +1014,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       startStepTimeoutMs: options.startStepTimeoutMs,
       startLimitMs: options.startLimitMs ?? overrides.startLimitMs,
       submitConfirmMs: options.submitConfirmMs ?? overrides.submitConfirmMs,
+      resumeCompactMs: options.resumeCompactMs,
       userIdleMs: options.userIdleMs,
       trackers,
       pullRequests: (sessionId) => pullRequests.get(sessionId),
@@ -1025,6 +1037,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         boardPause.mayPause(sessionId);
         chatSearch.turnEnded(sessionId);
       },
+      startedOn: (sessionId, description) => late.queueHost?.startedOn(sessionId, description),
+      onPressing: (sessionId, text) => late.queueHost?.pressing(sessionId, text),
+      jobGone: (sessionId, text) => late.queueHost?.jobGone(sessionId, text) ?? false,
+      onFirstPromptDropped: (sessionId, text) => late.queueHost?.firstPromptDropped(sessionId, text),
       onTurnCut: (sessionId, why) => {
         late.simulatorTiles?.turnEnded(sessionId, undefined);
         intakeLimits.turnEnded(sessionId);
@@ -1035,7 +1051,10 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       onMessageHandedBack: (sessionId) => intakeLimits.messageHandedBack(sessionId),
       onTurnGone: (sessionId) => intakeLimits.turnGone(sessionId),
       onFlagCleared: (sessionId) => boardPause.mayPause(sessionId),
-      onProcessesReadable: (sessionId) => boardPause.mayPause(sessionId),
+      onProcessesReadable: (sessionId) => {
+        boardPause.mayPause(sessionId);
+        clocks.processesReadable(sessionId);
+      },
       onCommandsEnded: (sessionId) => boardPause.mayPause(sessionId),
       endTabs: (sessionId) => shells.deleteOwned(sessionId),
       beforeWorktreeRemoved: (sessionId, worktree, ownToo) => {
@@ -1203,7 +1222,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       db,
       dir: join(paths.dataDir, 'selection-asks'),
       images,
-      spawn: (params, place) => agents.spawn(params, undefined, place),
+      spawn: (params, place) => agents.spawn(params, undefined, place, { template: null, usersStart: true }),
       agent: (sessionId) => agents.get(sessionId),
       finalMessage: (sessionId) => agents.finalMessage(sessionId),
       zoneRepo: (zoneId) => {
@@ -1211,12 +1230,13 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         return zone?.repoRoot ?? zone?.defaultRepo ?? null;
       },
       call,
+      freeOverlaps: (tiles) => freeOverlaps(call, broadcast, tiles),
       log,
     });
     // The Captain (ADR-0019): started only from the app, in a folder of its own.
     const boardMaster = createBoardMaster({
       dir: join(paths.dataDir, 'master'),
-      spawn: (params, place) => agents.spawn(params, undefined, place),
+      spawn: (params, place) => agents.spawn(params, undefined, place, { template: null, usersStart: true }),
       agents: () => agents.list(),
       zones: () => zoneTable.list(),
     });
@@ -1302,6 +1322,14 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       // What a remove that asks no one checks: the one rule for unsaved work, and a review not in yet.
       unsavedWork: (agent) => closer.unsaved(agent),
       inReview: (sessionId) => reviews.inReview(sessionId),
+      securityReviewHeld: createSecurityReviewCheck({
+        // The zone may track its issues elsewhere, and a fork's checkout has two: every one it may be is asked.
+        reposOf: async (agent) => {
+          const tracked = githubRepo(repoZoneTracker(agent.sessionId));
+          return [...(tracked === undefined ? [] : [tracked]), ...(await remoteReposOf(agent.worktree))];
+        },
+        view: (ref) => viewPullRequest(ref, { gh }),
+      }),
       removeAsks,
       broadcast,
       log,
@@ -1356,6 +1384,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       queues: {
         crewJob: (itemId, sessionId) => late.queueHost?.crewJob(itemId, sessionId) ?? Promise.resolve(undefined),
         holds: (itemId, sessionId) => late.queueHost?.holds(itemId, sessionId) ?? false,
+        jobOf: (job, sessionId) => late.queueHost?.jobOf(job, sessionId) ?? 'gone',
+        messageDropped: (job, sessionId) => late.queueHost?.messageDropped(job, sessionId),
       },
       usage: weeklyUsed,
       usageHold: () => settings.get().crewUsageHold,
@@ -1533,6 +1563,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       udids: () => simulators.udids(),
     });
     late.simulatorTiles = simulatorTiles;
+    const captures = createCaptureHost({ ...(options.captureTimeoutMs === undefined ? {} : { timeoutMs: options.captureTimeoutMs }) });
+    const whiteboardExports = createWhiteboardExportHost({ app: captures.app });
     const whiteboards = createWhiteboardHost({
       sessions,
       agents,
@@ -1546,6 +1578,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       placementTurn,
       broadcast,
       log,
+      draw: whiteboardExports.draw,
+      logActivity: orchestrators.logActivity,
     });
     // To-do lists: lines for the user to do. A tick is saved and tells no one.
     const todos = createTodoHost({
@@ -1558,7 +1592,6 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       placementTurn,
     });
     late.visibleItems = (list, connection) => todos.visible(crewCards.visible(queueHost.visible(steps.visible(list, connection), connection), connection), connection);
-    const captures = createCaptureHost({ ...(options.captureTimeoutMs === undefined ? {} : { timeoutMs: options.captureTimeoutMs }) });
     const measures = createLayoutMeasures({ mayReport: captures.serves, ...(options.measureWaitMs === undefined ? {} : { waitMs: options.measureWaitMs }) });
     // A steps card an ask was put on, taken off the board, gives the ask back to its agent's tile.
     const items = itemHandlers(
@@ -1608,6 +1641,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
       clockPlanned: (clockId) => (schedules.status(clockId)?.nextRunAt ?? null) !== null,
       log,
     });
+    const boardLook = createBoardLook(viewStateReader(db), broadcast);
     const boards = createBoards(db, broadcast, {
       pauseChanged: (boardId, paused) => {
         if (paused) return boardPause.paused(boardId);
@@ -1771,7 +1805,8 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         if (simulator !== undefined) simulatorTiles.removed(simulator);
         return deleted;
       },
-      ...viewStateHandlers<SessionSubscriber>(db),
+      ...viewStateHandlers<SessionSubscriber>(db, boardLook.viewSaved),
+      ...boardLook.handlers<SessionSubscriber>(),
       ...boardCalls,
       ...settings.handlers<SessionSubscriber>(),
       ...notices.handlers<SessionSubscriber>(),
@@ -1836,6 +1871,7 @@ export async function startDaemon(options: DaemonOptions): Promise<Daemon> {
         visible: (list, connection) => late.visibleItems!(list, connection),
       }),
       ...captures.handlers,
+      ...whiteboardExports.handlers,
       ...measures.handlers,
       ...roleTemplates.defaultRoleHandlers<SessionSubscriber & BoardConnection>(orchestrators.access, () => zoneTable.list()),
       // A crew starts from a prefab as an orchestrator's agent does, through `orchestrator.spawn`.

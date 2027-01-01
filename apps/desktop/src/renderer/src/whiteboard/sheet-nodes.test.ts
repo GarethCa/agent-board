@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { WHITEBOARD_ITEM_KINDS, type WhiteboardItem, type WhiteboardItemKind } from '@agent-board/daemon/protocol';
-import { fittedItems, hasDrawing, penPath, ringed, sheetEdges, sheetNodes, withFit } from './sheet-nodes';
+import { fittedItems, hasDrawing, isDrawnOf, penPath, ringed, sheetEdges, sheetNodes, withFit } from './sheet-nodes';
 
 const AT = '2026-01-01T00:00:00.000Z';
 const item = (id: string, kind: WhiteboardItemKind, data: Record<string, unknown> = {}): WhiteboardItem => ({
@@ -16,6 +16,13 @@ describe('a whiteboard drawn as a sheet', () => {
     expect(nodes.map((node) => node.type)).toEqual(['item:shape', 'item:sticky', 'item:text', 'item:image', 'pen', 'section', 'agent', 'block', 'block', 'block']);
     expect(nodes[0]).toMatchObject({ id: 'item:shape', position: { x: 10, y: 20 }, width: 100, height: 50 });
     expect(sheetEdges([...items, line('l', 'shape', 'pen')])).toMatchObject([{ source: 'item:shape', sourceHandle: 'right', target: 'item:pen', targetHandle: 'left', data: { connector: { label: 'then' } } }]);
+  });
+
+  it('knows which node or line is which thing', () => {
+    const items = [item('a', 'shape'), item('b', 'sticky'), line('l', 'a', 'b')];
+    const drawn = [...sheetNodes(items), ...sheetEdges(items)].map(({ id }) => id);
+    expect(drawn.map((id) => isDrawnOf(id, ['b', 'l']))).toEqual([false, true, true]);
+    expect(drawn.map((id) => isDrawnOf(id, []))).toEqual([false, false, false]);
   });
 
   it('rings only the lines asked for, each in its ink, and leaves the others the same', () => {

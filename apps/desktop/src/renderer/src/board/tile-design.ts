@@ -33,6 +33,10 @@ export function setTileDesign(design: TileDesign): void {
   stored.set(design);
 }
 
+/** The design now, and its changes here or in another window, for what outlives every component. */
+export const tileDesignNow = (): TileDesign => tileDesignOf(stored.get());
+export const onTileDesign = stored.subscribe;
+
 /** The design picked, heard in every window as it changes. With no window (a server render, as tests do), today's. */
 export function useTileDesign(): TileDesign {
   // The server snapshot is today's design, not the default, on purpose: tiles rendered to markup with no window (the

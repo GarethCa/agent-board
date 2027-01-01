@@ -30,6 +30,7 @@
 }
 
 .read-body {
+  position: relative;
   display: grid;
   flex: 1;
   grid-template-columns: minmax(0, 1fr);
@@ -53,12 +54,33 @@
 .read-rail {
   display: flex;
   flex-direction: column;
-  gap: var(--space-3);
+  gap: var(--space-2);
   min-height: 0;
-  padding: var(--space-3-5) var(--space-2-5);
-  overflow-y: auto;
+  padding: var(--space-2-5);
   border-right: 1px solid var(--window-line);
-  background: var(--window-chrome);
+  background: var(--window-panel);
+}
+
+/* Level with the button in the corner over it (`.read-rail-toggle`). */
+.read-rail-head {
+  flex: none;
+  padding-left: var(--space-8);
+  color: var(--window-ink-soft);
+  font-size: var(--font-size-sm);
+  font-weight: var(--weight-semibold);
+  line-height: var(--control-sm);
+}
+
+/* In one corner, the rail shown or hidden: on the rail's head, or beside the document with its room kept. */
+.read-rail-toggle {
+  position: absolute;
+  top: var(--space-2-5);
+  left: var(--space-2);
+  z-index: var(--layer-raised);
+}
+
+.read-view[data-rail-button]:not([data-rail]) .read-body {
+  padding-left: var(--space-9);
 }
 
 .read-meter {
@@ -98,6 +120,12 @@
   list-style: none;
 }
 
+.read-list {
+  align-content: start;
+  min-height: 0;
+  overflow-y: auto;
+}
+
 .read-item {
   display: grid;
   grid-template-columns: 14px minmax(0, 1fr);
@@ -118,7 +146,7 @@
 
 .read-item:hover,
 .read-item:focus-visible {
-  background: var(--window-line);
+  background: var(--window-raised);
   color: var(--window-ink);
   outline: none;
 }
@@ -148,11 +176,11 @@
   background: var(--window-focus);
 }
 
-/* A tick, drawn as two sides of a box turned. */
+/* A tick, drawn as two sides of a box turned, cut out of the mark: as clear as the mark is in any theme. */
 .read-item[data-read] .read-mark::after {
   width: 6px;
   height: 3px;
-  border: solid var(--on-accent);
+  border: solid var(--window-panel);
   border-width: 0 0 1.5px 1.5px;
   content: '';
   transform: rotate(-45deg) translate(0, -1px);
@@ -160,7 +188,6 @@
 
 .read-up {
   margin-left: var(--space-1);
-  color: var(--window-ink-soft);
   font-size: var(--font-size-badge);
   font-weight: var(--weight-regular);
 }
@@ -264,7 +291,8 @@
   height: 24px;
   padding: 0 var(--space-2-25);
   border-radius: var(--radius-pill);
-  background: var(--window-line);
+  background: var(--window-bg);
+  border: 1px solid var(--read-card-edge);
   color: var(--window-ink-soft);
   font-size: var(--font-size-sm-plus);
   font-weight: var(--weight-bold);
@@ -280,16 +308,18 @@
 
 .read-verdict[data-tone='waiting'] {
   background: var(--window-notice);
+  border-color: transparent;
   color: var(--window-warning);
 }
 
 .read-verdict[data-tone='failed'] {
   background: var(--window-danger-soft);
+  border-color: transparent;
   color: var(--window-danger);
 }
 
 .read-verdict[data-tone='ok'] {
-  color: var(--window-live);
+  color: var(--window-added);
 }
 
 .read-decision-time {
@@ -407,8 +437,9 @@
 .doc-read pre {
   padding: var(--space-3) var(--space-3-5);
   overflow-x: auto;
+  border: 1px solid var(--window-line);
   border-radius: var(--radius-lg);
-  background: var(--window-chrome);
+  background: var(--window-panel);
 }
 
 .doc-read pre code {
@@ -468,12 +499,17 @@
   margin-right: var(--space-1);
   padding: 0 var(--space-1-75);
   border-radius: var(--radius-key);
-  background: var(--window-line);
+  background: var(--window-bg);
+  border: 1px solid var(--read-card-edge);
   color: var(--window-ink-soft);
   font-size: var(--font-size-xs);
   font-style: normal;
   font-weight: var(--weight-bold);
   vertical-align: 2px;
+}
+
+.doc-read .sev:is([data-sev='blocker'], [data-sev='major']) {
+  border-color: transparent;
 }
 
 .doc-read .sev[data-sev='blocker'] {

@@ -31,13 +31,12 @@ export interface KeptChats<Chat extends KeptChat> {
 }
 
 export function keptChats<Chat extends KeptChat>({ limit, make }: { limit: number; make(sessionId: string): Chat }): KeptChats<Chat> {
-  /** Each kept chat view counts for one against the limit, as a terminal counts its bytes against its budget. */
   interface Held {
     chat: Chat;
     bytes(): number;
     dispose(reason: LetGoReason): void;
   }
-  const store = keptTerminals<Held>({ budget: limit });
+  const store = keptTerminals<Held>({ budget: Infinity, most: limit });
 
   return {
     show(sessionId) {
@@ -45,7 +44,7 @@ export function keptChats<Chat extends KeptChat>({ limit, make }: { limit: numbe
       if (parked !== undefined) return { chat: parked.chat, reused: true };
       if (store.has(sessionId)) return undefined;
       const chat = make(sessionId);
-      store.add(sessionId, { chat, bytes: () => 1, dispose: (reason) => chat.dispose(reason) });
+      store.add(sessionId, { chat, bytes: () => 0, dispose: (reason) => chat.dispose(reason) });
       return { chat, reused: false };
     },
     park: (sessionId) => store.park(sessionId),

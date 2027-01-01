@@ -786,7 +786,7 @@ function FlowBoardShown({ board, desk, world, mode, onMode, onOpenBoard, flows, 
       {guide !== null && guiding !== null && edit !== undefined && (
         <FlowGuide bar={guideBar} flowId={guide.flowId} at={guiding} world={fullWorld} trackers={trackers} setUps={setUps} change={(make) => edit.change(guide.flowId, make)} onConnect={onConnect} onClose={guide.stepId === undefined ? () => setGuide(null) : leaveStep} />
       )}
-      <Island className="island-bottom-left flow-board-foot" data-testid="flow-board-foot" role="group" aria-label="Flows and what needs you">
+      <Island className="island-bottom-left flow-board-foot view-control" data-testid="flow-board-foot" role="group" aria-label="Flows and what needs you">
         <FlowsMenu
           lanes={layout.lanes}
           held={held}

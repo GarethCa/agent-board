@@ -7,11 +7,13 @@ import {
   MINIMISED_IPC,
   CAPTURE_IPC,
   CAPTURE_READS,
+  EXPORT_READS,
   BOARD_IPC,
   CONNECTOR_IPC,
   FLOW_EDGE_IPC,
   NOTICE_IPC,
   MERMAID_IPC,
+  WHITEBOARD_EXPORT_IPC,
   WHITEBOARD_IPC,
   INTAKE_IPC,
   INTERFACE_SIZE_IPC,
@@ -47,12 +49,14 @@ import { appearanceFromQuery } from '../shared/appearance';
 import { dockFrom } from '../shared/dock';
 import { ipcErrorMessage } from '../shared/errors';
 import { captureFrameFrom } from '../shared/capture';
+import { EXPORT_QUERY } from '../shared/whiteboard-export';
 import { acceptAfterFrom } from '../shared/accept';
 import { ipcCalls, readOnlyIpc } from './ipc';
 
-// A capture window only reads the board (shared/capture.ts).
-const capturing = captureFrameFrom(location.search) !== undefined;
-const ipc = capturing ? readOnlyIpc(ipcRenderer, CAPTURE_READS) : ipcRenderer;
+// A capture window only reads the board (shared/capture.ts), as the one that draws a whiteboard's export does.
+const exporting = new URLSearchParams(location.search).has(EXPORT_QUERY);
+const capturing = exporting || captureFrameFrom(location.search) !== undefined;
+const ipc = capturing ? readOnlyIpc(ipcRenderer, exporting ? EXPORT_READS : CAPTURE_READS) : ipcRenderer;
 const { invoke, subscribe, keyed } = ipcCalls(ipc);
 const sessionEvents = keyed<[SessionStreamEvent]>(SESSION_IPC.event);
 const webTabStates = keyed<[WebTabState]>(WEB_TAB_IPC.changed);
@@ -231,6 +235,12 @@ const api: AgentBoardApi = {
     history: (id, before) => invoke(WHITEBOARD_IPC.history, id, before),
     place: (params) => invoke(WHITEBOARD_IPC.place, params),
     onChanged: (listener) => subscribe(WHITEBOARD_IPC.changed, listener),
+  },
+  whiteboardExport: {
+    save: (ask) => invoke(WHITEBOARD_EXPORT_IPC.save, ask),
+    source: (ask) => invoke(WHITEBOARD_EXPORT_IPC.source, ask),
+    task: () => invoke(WHITEBOARD_EXPORT_IPC.task),
+    drawn: (sheet) => invoke(WHITEBOARD_EXPORT_IPC.drawn, sheet),
   },
   flowEdges: {
     list: () => invoke(FLOW_EDGE_IPC.list),

@@ -10,15 +10,28 @@ export interface SwitcherBoard {
   agents: readonly Agent[];
   /** The agent selected, by its session, if one alone is. */
   selected: string | undefined;
-  /** Whether it was picked to open beside (⇧↵). */
+  /** Whether it was picked to open beside (⌘↵). */
   beside: boolean;
   /** What each reviewer reviews, by its session. */
   reviewed: ReadonlyMap<string, ReviewedPullRequest>;
 }
 
+/** The agent a surface is of: the one that showed the document or recorded the hand-off doc, or whose pull request it is. Undefined for any other. */
+export function ownerOf(surface: Surface, agents: readonly Agent[]): Agent | undefined {
+  if (surface.kind === 'document' || surface.kind === 'doc') return agents.find((agent) => agent.sessionId === surface.sessionId);
+  if (surface.kind !== 'pr') return undefined;
+  const key = pullRequestKey(surface);
+  return agents.find((agent) =>
+    [...agent.pullRequests, ...agent.pushedPullRequests].some((each) => {
+      const ref = pullRequestOfUrl(each.url);
+      return ref !== undefined && pullRequestKey(ref) === key;
+    }),
+  );
+}
+
 /**
  * The agent whose window the pick opens in, and what opens there:
- * - a reviewer opened beside (⇧↵), in its own window with the pull request it reviews beside it;
+ * - a reviewer opened beside (⌘↵), in its own window with the pull request it reviews beside it;
  * - else, opened beside, in the window of the agent selected;
  * - else a pull request, in the window of the agent whose it is, and a document or hand-off doc in its agent's window.
  *
@@ -33,21 +46,8 @@ export function switcherPick(surface: Surface, { agents, selected, beside, revie
     const host = picked === selected ? undefined : agents.find((agent) => agent.sessionId === selected);
     if (host !== undefined) return { host, surface };
   }
-  if (surface.kind === 'document' || surface.kind === 'doc') {
-    const owner = agents.find((agent) => agent.sessionId === surface.sessionId);
-    if (owner !== undefined) return { host: owner, surface };
-  }
-  if (surface.kind === 'pr') {
-    const key = pullRequestKey(surface);
-    const owner = agents.find((agent) =>
-      [...agent.pullRequests, ...agent.pushedPullRequests].some((each) => {
-        const ref = pullRequestOfUrl(each.url);
-        return ref !== undefined && pullRequestKey(ref) === key;
-      }),
-    );
-    if (owner !== undefined) return { host: owner, surface };
-  }
-  return undefined;
+  const owner = ownerOf(surface, agents);
+  return owner && { host: owner, surface };
 }
 
 /** What a pick on the board opens: its host's window with the pick asked of it, a tab window of its own, or nothing. */

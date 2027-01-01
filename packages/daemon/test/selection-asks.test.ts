@@ -255,7 +255,7 @@ describe('asking about a selection', () => {
 
 describe('createSelectionAsks', () => {
   /** An ask host over a fresh database, its agent and daemon calls stubbed: what it calls is in `calls`. */
-  function host({ answered, moved = false }: { answered?: string; moved?: boolean }) {
+  function host({ answered, moved = false, freeFails = false }: { answered?: string; moved?: boolean; freeFails?: boolean }) {
     const db = new DatabaseSync(':memory:');
     migrate(db);
     const stored = join(tempDataDir(), 'stored.png');
@@ -272,6 +272,8 @@ describe('createSelectionAsks', () => {
       position: { x: 660, y: 600, z: 1 },
     } as unknown as Agent;
     const calls: [string, unknown][] = [];
+    const freed: string[] = [];
+    const logged: string[] = [];
     const asks = createSelectionAsks({
       db,
       dir: tempDataDir(),
@@ -285,10 +287,14 @@ describe('createSelectionAsks', () => {
         calls.push([method, params]);
         return method === 'item.create' ? { id: 'note1', height: 150 } : {};
       }) as never,
-      log: () => {},
+      freeOverlaps: async (tiles) => {
+        if (freeFails) throw new Error('no view state');
+        freed.push(...tiles);
+      },
+      log: (message) => void logged.push(message),
     });
     const params = { ...REVIEW_ASK, zoneId: 'z1', picturePath: incoming, note: { zoneId: 'z1', x: 660, y: 100 }, tile: { zoneId: 'z1', x: 660, y: 600 } };
-    return { asks, calls, ask: () => asks.handlers()['selection.ask'](params, undefined) };
+    return { asks, calls, freed, logged, ask: () => asks.handlers()['selection.ask'](params, undefined) };
   }
 
   it('puts an answer that came before the ask was recorded on the board at once', async () => {
@@ -312,12 +318,26 @@ describe('createSelectionAsks', () => {
     expect(calls[2]![1]).toMatchObject({ sessionId: 's1', x: 660, y: note.y + note.height + 16 });
   });
 
-  it('leaves the tile where the user moved it, and makes one note however often the turn ends', async () => {
-    const { asks, calls, ask } = host({ moved: true });
+  it('ends the overlaps and put-down marks of its tile as it moves it', async () => {
+    const { freed, ask } = host({ answered: 'Fine.' });
+    await ask();
+    await expect.poll(() => freed).toEqual(['agent:s1']);
+  });
+
+  it('says its tile moved and kept its old overlaps, when only ending them fails', async () => {
+    const { calls, logged, ask } = host({ answered: 'Fine.', freeFails: true });
+    await ask();
+    await expect.poll(() => logged).toEqual(['selection ask s1: its tile moved, and kept its old overlaps: no view state']);
+    expect(calls.at(-1)![0]).toBe('agent.move');
+  });
+
+  it('leaves the tile where the user moved it, its marks too, and makes one note however often the turn ends', async () => {
+    const { asks, calls, freed, ask } = host({ moved: true });
     await ask();
     expect(calls).toEqual([]);
     await Promise.all([asks.finished('s1', 'First.'), asks.finished('s1', 'Again.')]);
     await asks.finished('s1', 'Later.');
     expect(calls.map(([method]) => method)).toEqual(['item.create', 'connector.create']);
+    expect(freed).toEqual([]);
   });
 });

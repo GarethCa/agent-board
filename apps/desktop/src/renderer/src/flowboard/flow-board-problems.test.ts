@@ -29,6 +29,8 @@ const REFUSALS: readonly [message: string, stepId: string | null, title: string]
   ["step n-end's outcome must be one of queue, agent", 'n-end', 'This has a setting the app doesn’t know'],
   ['step n-end is an outcome: it has no lines out', 'n-end', 'Nothing can come after this'],
   ["step n-cap's config must be an object", 'n-cap', 'This step’s settings can’t be read'],
+  ["step n-rule's answers[0].when.value looks like it holds a GitHub token: a flow keeps every version of its settings, so no secret may be in them. Take it out.", 'n-rule', 'This looks like it holds a secret'],
+  ["step n-rule's apiKey is named as a secret is: a flow keeps every version of its settings, so no secret may be in them. Take it out.", 'n-rule', 'This looks like it holds a secret'],
   ["step n-rule's config is at most 16 KB", 'n-rule', 'This step holds too much'],
   ['step n-cap is a limit: its config needs atATime, perHour or perDay', 'n-cap', 'This limit has no limit yet'],
   ['step n-cap\'s config has "every": a limit takes atATime, perHour, perDay, freesWhen and stuckMinutes', 'n-cap', 'This limit has a setting it doesn’t use'],
@@ -54,6 +56,8 @@ const REFUSALS: readonly [message: string, stepId: string | null, title: string]
   ['a flow board holds at most 20 intake flows: delete one first, or make another flow board', null, 'A flow board holds 20 flows at most'],
   ["two of the flow's sources and steps share the id n-cap", null, 'Two of its steps are mixed up'],
   ['there is no intake flow flow-9: it was deleted', null, 'This flow was deleted'],
+  ["step n-rule's answer looks like it holds an npm token: a flow keeps every version of its steps, and what is said of them, so no secret may be there. Take it out.", 'n-rule', 'This looks like it holds a secret'],
+  ["the flow's name looks like it holds a GitHub token: a flow keeps every version of its steps, and what is said of them, so no secret may be there.", null, 'This name looks like it holds a secret'],
   // Not known, or not about a step the graph has: plain all the same.
   ['step 3 must be an object', null, 'This change can’t be saved'],
   ['graph needs a list of sources and a list of nodes', null, 'This change can’t be saved'],
@@ -94,6 +98,7 @@ describe('saveProblem', () => {
 describe('asideLine', () => {
   it('is in plain words, whatever was refused', () => {
     expect(asideLine('a flow has at most 40 steps')).toBe('A flow holds 40 steps at most. Take one out first, or start another flow.');
+    expect(asideLine("step n-cap's token is named as a secret is: a flow keeps every version of its settings")).toMatch(/^This looks like it holds a secret\. /);
     expect(asideLine("places: n-cap's place needs a number x and y")).toBe('Try it again.');
   });
 });

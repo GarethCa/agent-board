@@ -1,6 +1,7 @@
 import { describe, expect, it, vi } from 'vitest';
 import type { BrowserWindow } from 'electron';
-import { WINDOW_IPC } from '../preload/api';
+import { WINDOW_IPC, type BoardRequest } from '../preload/api';
+import { revealWindow } from './background';
 import { fitPlace, registerWindowIpc } from './windows';
 
 const handlers = vi.hoisted(() => new Map<string, (...args: unknown[]) => unknown>());
@@ -23,6 +24,39 @@ describe('asking a popped-out window for a tab', () => {
     expect(send.mock.calls).toEqual([[WINDOW_IPC.reviewAsked, 'whiteboard:w1', 'markdown']]);
     ask({}, 'someone else', 'whiteboard:w1', 'markdown');
     expect(send).toHaveBeenCalledTimes(1);
+  });
+});
+
+describe('asking the board for something from a popped-out window', () => {
+  const target = { kind: 'session' as const, id: 'moss', title: 'Moss' };
+  const registered = (open: boolean) => {
+    const send = vi.fn();
+    const window = { on: vi.fn(), isDestroyed: () => false, webContents: { send } } as unknown as BrowserWindow;
+    const openBoard = vi.fn(() => window);
+    registerWindowIpc({ open: () => window, view: { get: async () => null, set: async () => {} } as never, scale: { zoom: () => 1, openingSize: (size) => size }, board: () => (open ? window : undefined), openBoard });
+    vi.mocked(revealWindow).mockClear();
+    return { send, openBoard, ask: (request: BoardRequest) => handlers.get(WINDOW_IPC.boardRequest)!({}, request), take: () => handlers.get(WINDOW_IPC.takeBoardRequest)!({}) };
+  };
+
+  it('brings its window forward for a tile, and leaves it where it is to follow a pick', () => {
+    const { send, ask, take } = registered(true);
+    ask({ kind: 'follow', target });
+    expect(revealWindow).not.toHaveBeenCalled();
+    expect(send).toHaveBeenCalledWith(WINDOW_IPC.boardRequested);
+    expect(take()).toEqual({ kind: 'follow', target });
+    ask({ kind: 'tile', target });
+    expect(revealWindow).toHaveBeenCalledTimes(1);
+  });
+
+  it('opens no closed window to follow a pick, which waits for it, and never in place of an ask that opened it', () => {
+    const { openBoard, ask, take } = registered(false);
+    ask({ kind: 'follow', target });
+    expect(openBoard).not.toHaveBeenCalled();
+    expect(take()).toEqual({ kind: 'follow', target });
+    ask({ kind: 'zone', zoneId: 'z' });
+    ask({ kind: 'follow', target });
+    expect(openBoard).toHaveBeenCalledTimes(1);
+    expect(take()).toEqual({ kind: 'zone', zoneId: 'z' });
   });
 });
 

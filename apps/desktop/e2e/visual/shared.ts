@@ -1,11 +1,10 @@
 import { expect, type Locator, type Page } from '@playwright/test';
-import { existsSync } from 'node:fs';
-import { join } from 'node:path';
 import { launch, listFinishedTurns, TURN_MS } from '../agent-helpers.ts';
 import { test } from '../launch.ts';
 import { ignorePointer, RENDER_ARGS, RENDER_ENV, settle, VIEWPORT } from '../render.ts';
 import { openSettings } from '../settings-helpers.ts';
 import { untilStill, viewTransform, withDaemon } from '../board-helpers.ts';
+import { missingBaselines } from './missing-baselines.ts';
 
 // Visual regression for the Workbench theme, in one spec file per surface so Playwright runs them on several workers.
 // Baselines are per platform (`-linux`, `-darwin`) and both are committed, in `e2e/visual.spec.ts-snapshots/` (the
@@ -48,9 +47,6 @@ export async function openSettingsForShot(window: Page, pane?: string): Promise<
   return settings;
 }
 
-const SNAPSHOTS = join(import.meta.dirname, '..', 'visual.spec.ts-snapshots');
-
-/** Fails the test, saying how to fix it, if any of its `shots` has no baseline for this platform, unless baselines are being written. */
 /** The Captain's tile, muted with subagents at work: its badge and bell show, and its subagents perch after the badge, not under it. */
 export async function expectCaptainClear(tile: Locator): Promise<void> {
   await expect(tile.getByTestId('tile-muted')).toBeVisible();
@@ -58,10 +54,9 @@ export async function expectCaptainClear(tile: Locator): Promise<void> {
   expect(perch!.x).toBeGreaterThanOrEqual(badge!.x + badge!.width);
 }
 
+/** Fails the test, saying how to fix it, if any of its `shots` has no baseline for this platform, unless baselines are being written. */
 export function needsBaselines(...shots: string[]) {
-  const { updateSnapshots } = test.info().config;
-  if (updateSnapshots === 'all' || updateSnapshots === 'changed') return;
-  const missing = shots.filter((shot) => !existsSync(join(SNAPSHOTS, `${shot}-visual-${process.platform}.png`)));
+  const missing = missingBaselines(shots, test.info().config.updateSnapshots);
   expect(missing, `no ${process.platform} baseline for these shots: run \`pnpm visual:update\`, look at each PNG, and commit them`).toEqual([]);
 }
 

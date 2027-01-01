@@ -14,6 +14,7 @@ import { flagLeadOf } from './huddles.ts';
 import { newDeliveryKey } from './outbox.ts';
 import { agentRefOf, BOARD_EVENT_KINDS, type Agent, type AgentState, type BoardEventKind, type GateRun, type PullRequest } from './protocol.ts';
 import { invalidParams } from './params.ts';
+import { typedName } from './typed-name.ts';
 
 /** How long an event waits for others before it is told: what fires together is one message. */
 export const EVENT_GATHER_MS = 1000;
@@ -124,7 +125,7 @@ interface EventRow {
 /** The outbox key of the message a batch of events goes in. No sender may choose one with a colon. */
 const batchKey = (batch: string) => `events:${batch}`;
 
-const named = (agent: Pick<Agent, 'name' | 'sessionId'>) => `${agent.name} (${agentRefOf(agent.sessionId)})`;
+const named = (agent: Pick<Agent, 'name' | 'sessionId'>) => `${typedName(agent.name)} (${agentRefOf(agent.sessionId)})`;
 
 /** The message that tells `all`: a line each up to `EVENTS_LISTED`, in the order they fired, how to answer its crew if one is theirs, and how to stop them. */
 function eventMessage(all: readonly EventRow[]): string {

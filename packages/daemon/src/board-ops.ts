@@ -195,6 +195,7 @@ const REPEATABLE_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMethod>([
   'board.readTodos',
   'board.readWhiteboard',
   'board.whiteboardHistory',
+  'board.whiteboardSource',
   'boards.summary',
   'clock.list',
   'clockTemplate.list',

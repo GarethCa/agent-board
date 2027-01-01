@@ -59,7 +59,7 @@ export function DocTab({ doc, agent, visible, onFocus, onPaneKey }: DocTabProps)
     };
   }, [sessionId, path, visible, reads]);
   return (
-    <div className="review-viewer plan-viewer" ref={viewer} data-testid="doc-view">
+    <div className="review-viewer plan-viewer" data-page-theme="match" ref={viewer} data-testid="doc-view">
       <div className="plan-doc">
         <article className="plan-body" aria-label={docName(path)} data-testid="doc-body">
           <header className="plan-head">

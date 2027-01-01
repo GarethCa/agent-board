@@ -443,7 +443,7 @@ export function ComponentGallery() {
       </Section>
 
       <Section id="attachments" title="Attachments of a message">
-        <div className="component-gallery-window" data-chat-theme="match">
+        <div className="component-gallery-window" data-page-theme="match">
           <Row label="In the message box">
             <AttachmentRow attachments={attachments} onRemove={() => {}} onRetry={() => {}} />
           </Row>

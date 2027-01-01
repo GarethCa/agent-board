@@ -7,9 +7,12 @@ function entry(bytes: number): KeptEntry & { bytes: () => number; gone: LetGoRea
   return { gone, bytes: () => bytes, dispose: (reason) => void gone.push(reason) };
 }
 
+/** Once the page has finished the change it is in, as its terminals over the budget go. */
+const settled = () => Promise.resolve();
+
 describe('kept terminals', () => {
   it('keeps a parked terminal, and hands it back once', () => {
-    const keep = keptTerminals({ budget: 100 });
+    const keep = keptTerminals({ budget: 100, most: 50 });
     const one = entry(10);
     keep.add('a', one);
     expect(keep.take('a')).toBeUndefined();
@@ -20,14 +23,14 @@ describe('kept terminals', () => {
   });
 
   it('knows a terminal that shows, so a second pane of its session builds its own', () => {
-    const keep = keptTerminals({ budget: 100 });
+    const keep = keptTerminals({ budget: 100, most: 50 });
     keep.add('a', entry(10));
     expect(keep.has('a')).toBe(true);
     expect(keep.has('b')).toBe(false);
   });
 
   it('never lets go of one that shows, however far over the budget', () => {
-    const keep = keptTerminals({ budget: 10 });
+    const keep = keptTerminals({ budget: 10, most: 50 });
     const shown = entry(1000);
     keep.add('a', shown);
     keep.trim();
@@ -35,8 +38,8 @@ describe('kept terminals', () => {
     expect(keep.parked()).toEqual({ count: 0, bytes: 0 });
   });
 
-  it('lets go of the longest unseen first, until the parked ones fit the budget', () => {
-    const keep = keptTerminals({ budget: 100 });
+  it('lets go of the longest unseen first, until the parked ones fit the budget', async () => {
+    const keep = keptTerminals({ budget: 100, most: 50 });
     const [first, second, third] = [entry(60), entry(30), entry(40)];
     keep.add('a', first);
     keep.add('b', second);
@@ -45,14 +48,43 @@ describe('kept terminals', () => {
     keep.park('b');
     expect(keep.parked()).toEqual({ count: 2, bytes: 90 });
     keep.park('c');
+    await settled();
     expect(first.gone).toEqual(['budget']);
     expect(second.gone).toEqual([]);
     expect(third.gone).toEqual([]);
     expect(keep.parked()).toEqual({ count: 2, bytes: 70 });
   });
 
-  it('counts unseen from when it last left its pane, not from when it was first parked', () => {
-    const keep = keptTerminals({ budget: 100 });
+  it('keeps no more than so many, however little they hold, the last seen staying and one that shows not counted', async () => {
+    const keep = keptTerminals({ budget: 100, most: 2 });
+    const all = ['a', 'b', 'c', 'd'].map((id) => ({ id, held: entry(1) }));
+    for (const { id, held } of all) keep.add(id, held);
+    for (const id of ['a', 'b']) keep.park(id);
+    expect(keep.parked()).toEqual({ count: 2, bytes: 2 });
+    keep.park('c');
+    await settled();
+    expect(all.map(({ held }) => held.gone)).toEqual([['budget'], [], [], []]);
+    expect(keep.parked()).toEqual({ count: 2, bytes: 2 });
+  });
+
+  it('lets none go while a change still goes on, so a zone shown as another is left takes its own back', async () => {
+    const keep = keptTerminals({ budget: 100, most: 2 });
+    const back = [entry(1), entry(1)];
+    keep.add('b1', back[0]!);
+    keep.add('b2', back[1]!);
+    for (const id of ['b1', 'b2']) keep.park(id);
+    await settled();
+    for (const id of ['a1', 'a2']) keep.add(id, entry(1));
+    // The panes that go leave before those that come are shown.
+    for (const id of ['a1', 'a2']) keep.park(id);
+    expect([keep.take('b1'), keep.take('b2')]).toEqual(back);
+    await settled();
+    expect(back.map((each) => each.gone)).toEqual([[], []]);
+    expect(keep.parked()).toEqual({ count: 2, bytes: 2 });
+  });
+
+  it('counts unseen from when it last left its pane, not from when it was first parked', async () => {
+    const keep = keptTerminals({ budget: 100, most: 50 });
     const [first, second, third] = [entry(50), entry(50), entry(50)];
     keep.add('a', first);
     keep.add('b', second);
@@ -62,21 +94,23 @@ describe('kept terminals', () => {
     keep.take('a');
     keep.park('a');
     keep.park('c');
+    await settled();
     expect(second.gone).toEqual(['budget']);
     expect(first.gone).toEqual([]);
   });
 
-  it('lets go of a lone terminal larger than the budget as it parks', () => {
-    const keep = keptTerminals({ budget: 100 });
+  it('lets go of a lone terminal larger than the budget as it parks', async () => {
+    const keep = keptTerminals({ budget: 100, most: 50 });
     const big = entry(101);
     keep.add('a', big);
     keep.park('a');
+    await settled();
     expect(big.gone).toEqual(['budget']);
     expect(keep.has('a')).toBe(false);
   });
 
   it('lets go of a parked terminal when its session ends', () => {
-    const keep = keptTerminals({ budget: 100 });
+    const keep = keptTerminals({ budget: 100, most: 50 });
     const one = entry(10);
     keep.add('a', one);
     keep.park('a');
@@ -87,7 +121,7 @@ describe('kept terminals', () => {
   });
 
   it('leaves a shown terminal whose session ended on screen, and lets go of it as it leaves', () => {
-    const keep = keptTerminals({ budget: 100 });
+    const keep = keptTerminals({ budget: 100, most: 50 });
     const one = entry(10);
     keep.add('a', one);
     keep.forget('a', 'ended');
@@ -99,14 +133,14 @@ describe('kept terminals', () => {
   });
 
   it('forgets a session it never kept, and parks nothing for one it has no terminal of', () => {
-    const keep = keptTerminals({ budget: 100 });
+    const keep = keptTerminals({ budget: 100, most: 50 });
     keep.forget('nobody', 'ended');
     keep.park('nobody');
     expect(keep.parked().count).toBe(0);
   });
 
   it('adds a new terminal for a session whose last one has gone, so a relaunched session starts afresh', () => {
-    const keep = keptTerminals({ budget: 100 });
+    const keep = keptTerminals({ budget: 100, most: 50 });
     const old = entry(10);
     keep.add('a', old);
     keep.park('a');
@@ -119,7 +153,7 @@ describe('kept terminals', () => {
   });
 
   it('says why it let go of one forgotten while it showed, the first reason standing', () => {
-    const keep = keptTerminals({ budget: 100 });
+    const keep = keptTerminals({ budget: 100, most: 50 });
     const one = entry(10);
     keep.add('a', one);
     keep.forget('a', 'resized');
@@ -129,7 +163,7 @@ describe('kept terminals', () => {
   });
 
   it('hands back a parked terminal only if it suits, letting go of one that does not', () => {
-    const keep = keptTerminals({ budget: 100 });
+    const keep = keptTerminals({ budget: 100, most: 50 });
     const [one, two] = [entry(10), entry(10)];
     keep.add('a', one);
     keep.add('b', two);
@@ -142,7 +176,7 @@ describe('kept terminals', () => {
   });
 
   it('lets go of every parked terminal when told, and of one that shows as it leaves', () => {
-    const keep = keptTerminals({ budget: 100 });
+    const keep = keptTerminals({ budget: 100, most: 50 });
     const [parked, shown] = [entry(10), entry(10)];
     keep.add('a', parked);
     keep.add('b', shown);
@@ -156,7 +190,7 @@ describe('kept terminals', () => {
   });
 
   it('lets go of the terminals of sessions in folded zones: one parked now, one that shows as it leaves', () => {
-    const keep = keptTerminals({ budget: 100 });
+    const keep = keptTerminals({ budget: 100, most: 50 });
     const [parked, shown, other] = [entry(10), entry(10), entry(10)];
     keep.add('a', parked);
     keep.add('b', shown);
@@ -173,7 +207,7 @@ describe('kept terminals', () => {
   });
 
   it('never parks one opened while its zone stays folded, and keeps one again once its zone is unfolded', () => {
-    const keep = keptTerminals({ budget: 100 });
+    const keep = keptTerminals({ budget: 100, most: 50 });
     keep.fold(['a', 'b']);
     // Its window was opened from a list, and closed.
     const opened = entry(10);
@@ -193,7 +227,7 @@ describe('kept terminals', () => {
   });
 
   it('lets one forgotten for another reason go for that reason, folded or unfolded since', () => {
-    const keep = keptTerminals({ budget: 100 });
+    const keep = keptTerminals({ budget: 100, most: 50 });
     const ended = entry(10);
     keep.add('a', ended);
     keep.forget('a', 'ended');
@@ -208,7 +242,7 @@ describe('kept terminals', () => {
     afterEach(() => vi.useRealTimers());
 
     it('is held to the budget soon after it grows, checked once however much arrives', () => {
-      const keep = keptTerminals({ budget: 100, growthCheckMs: 1000 });
+      const keep = keptTerminals({ budget: 100, most: 50, growthCheckMs: 1000 });
       let bytes = 60;
       const growing: KeptEntry = { bytes: () => bytes, dispose: vi.fn() };
       const other = entry(30);
@@ -227,7 +261,7 @@ describe('kept terminals', () => {
     });
 
     it('sets no timer while nothing is parked', () => {
-      const keep = keptTerminals({ budget: 100, growthCheckMs: 1000 });
+      const keep = keptTerminals({ budget: 100, most: 50, growthCheckMs: 1000 });
       keep.add('a', entry(10));
       keep.grew();
       expect(vi.getTimerCount()).toBe(0);
@@ -236,11 +270,11 @@ describe('kept terminals', () => {
 });
 
 describe('the setting', () => {
-  it('is off unless it was turned on', () => {
-    expect(keepTerminalsFrom(undefined)).toBe(false);
-    expect(keepTerminalsFrom(false)).toBe(false);
-    expect(keepTerminalsFrom('yes')).toBe(false);
+  it('is on unless it was turned off', () => {
+    expect(keepTerminalsFrom(undefined)).toBe(true);
+    expect(keepTerminalsFrom(null)).toBe(true);
     expect(keepTerminalsFrom(true)).toBe(true);
+    expect(keepTerminalsFrom(false)).toBe(false);
   });
 });
 

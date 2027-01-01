@@ -1,6 +1,7 @@
 import { chmodSync, closeSync, lstatSync, openSync, readdirSync, type Stats } from 'node:fs';
 import { join } from 'node:path';
 import { CONFIG_COPIES_DIR } from './config-copy.ts';
+import { CONFIG_CHECKOUTS_DIR } from './project-config.ts';
 import { PASTED_IMAGES_DIR, SIMULATOR_STILLS_FOLDER } from './protocol.ts';
 
 /** What group and others may do, in a file mode. */
@@ -24,7 +25,7 @@ const OUR_FILES = [
 /** The folders agent-board makes at the top of the data dir. */
 const OUR_FOLDERS = new Set([
   'cleaned-worktrees',
-  'config-checkouts',
+  CONFIG_CHECKOUTS_DIR,
   'crews',
   'documents',
   'gates',

@@ -566,7 +566,7 @@ describe('reviews', () => {
     b.events.reviewLanded(REVIEW);
     b.settle();
     expect(b.messages()).toHaveLength(1);
-    expect(b.messages()[0]).toMatch(/other .*round 2.*fix-login.*approve/);
+    expect(b.messages()[0]).toMatch(/“other” .*round 2.*fix-login.*approve/);
     expect(b.messages('other')).toEqual([]);
   });
 
@@ -602,6 +602,6 @@ describe('reviews', () => {
     b.events.subscribe(LEAD, ['review-landed']);
     b.events.reviewLanded({ ...REVIEW, sessionId: 'gone', reviewer: 'Login reviewer' });
     b.settle();
-    expect(b.messages()[0]).toContain('Login reviewer (agent:gone) finished review round 2');
+    expect(b.messages()[0]).toContain('“Login reviewer” (agent:gone) finished review round 2');
   });
 });

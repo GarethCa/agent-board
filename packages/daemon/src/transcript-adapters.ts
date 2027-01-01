@@ -218,6 +218,32 @@ function claudeOfConversation(entry: Json): boolean {
 }
 
 function claudeAdapter(checkVersion: VersionCheck, subagent: boolean, tasks: ClaudeTasks): (entry: Json) => LineResult {
+  const read = claudeReader(checkVersion, subagent, tasks);
+  /** The `uuid` of the line the latest entry came from, when that is a message. */
+  let message: string | undefined;
+  return (entry) => {
+    const result = read(entry);
+    if (!Array.isArray(result)) return result;
+    const sources = result.length === 0 && message !== undefined && entry.parentUuid === message ? claudeImageSources(entry) : undefined;
+    const entries = sources === undefined ? result : [sources];
+    if (entries.length > 0) message = entries.at(-1)!.kind === 'user' && typeof entry.uuid === 'string' ? entry.uuid : undefined;
+    return entries;
+  };
+}
+
+/** Where Claude says an image it took came from; one it made smaller may have its sizes after the path. */
+const CLAUDE_IMAGE_SOURCE = /^\[Image: source: (.+?)(?:, original \d+x\d+[^\]]*)?\]$/s;
+
+/** The files a message's images came from: an `isMeta` line just after the message, with a block for each image. None when any of it is something else. */
+function claudeImageSources(entry: Json): ChatEntry | undefined {
+  if (entry.type !== 'user' || entry.isMeta !== true || !isObject(entry.message)) return undefined;
+  const { content } = entry.message;
+  const blocks = Array.isArray(content) ? content.map((block) => (isObject(block) && block.type === 'text' ? block.text : undefined)) : [content];
+  const paths = blocks.map((text) => (typeof text === 'string' ? CLAUDE_IMAGE_SOURCE.exec(text.trim())?.[1] : undefined));
+  return paths.length > 0 && paths.every((path) => path !== undefined) ? { kind: 'image-sources', paths } : undefined;
+}
+
+function claudeReader(checkVersion: VersionCheck, subagent: boolean, tasks: ClaudeTasks): (entry: Json) => LineResult {
   return (entry) => {
     if (typeof entry.type !== 'string') return { unsupported: UNRECOGNISED };
     const refused = typeof entry.version === 'string' ? checkVersion(entry.version) : undefined;
@@ -368,7 +394,7 @@ function claudeReportText(entry: Json): unknown {
   if (entry.type === 'queue-operation') return entry.operation === 'enqueue' ? entry.content : undefined;
   if (entry.type === 'user') return isObject(entry.message) ? entry.message.content : undefined;
   if (entry.type !== 'attachment' || !isObject(entry.attachment)) return undefined;
-  return entry.attachment.type === 'queued_command' && entry.attachment.commandMode === 'task-notification' ? entry.attachment.prompt : undefined;
+  return entry.attachment.type === 'queued_command' && entry.attachment.commandMode === 'task-notification' ? queuedText(entry.attachment.prompt) : undefined;
 }
 
 /** Where a call's result says the shell it left running writes its output: in a field, or before 2.1.334 only in its text. */
@@ -416,9 +442,21 @@ function claudeUser(entry: Json, content: unknown, tasks: ClaudeTasks): ChatEntr
  */
 function claudeQueued(attachment: unknown, tasks: ClaudeTasks): ChatEntry[] {
   if (!isObject(attachment) || attachment.type !== 'queued_command' || attachment.isMeta === true) return [];
-  if (typeof attachment.prompt !== 'string') return [];
-  if (attachment.commandMode === 'task-notification') return tasks.reported(attachment.prompt);
-  return (attachment.commandMode ?? 'prompt') === 'prompt' ? userText(attachment.prompt, tasks) : [];
+  const text = queuedText(attachment.prompt);
+  if (text === undefined) return [];
+  if (attachment.commandMode === 'task-notification') return tasks.reported(text);
+  return (attachment.commandMode ?? 'prompt') === 'prompt' ? userText(text, tasks) : [];
+}
+
+/**
+ * What a `queued_command` says. Claude writes it as text, or as a list of blocks: for a message with an image, and now
+ * and then for one without.
+ */
+function queuedText(prompt: unknown): string | undefined {
+  if (typeof prompt === 'string') return prompt;
+  if (!Array.isArray(prompt)) return undefined;
+  const texts = prompt.flatMap((block) => (isObject(block) && block.type === 'text' && typeof block.text === 'string' ? [block.text] : []));
+  return texts.length === 0 ? undefined : texts.join('\n');
 }
 
 /**
@@ -544,9 +582,11 @@ export function promptsIn(harness: Harness, line: string): string[] {
   }
   if (entry.type === 'attachment') {
     const attachment = entry.attachment;
-    return isObject(attachment) && attachment.type === 'queued_command' && typeof attachment.prompt === 'string' ? [attachment.prompt] : [];
+    const text = isObject(attachment) && attachment.type === 'queued_command' ? queuedText(attachment.prompt) : undefined;
+    return text === undefined ? [] : [text];
   }
-  if (entry.type !== 'user' || !isObject(entry.message)) return [];
+  // Claude writes its summary of a compacted conversation as the user's: no one sent it.
+  if (entry.type !== 'user' || entry.isCompactSummary === true || !isObject(entry.message)) return [];
   const content = entry.message.content;
   const typed = (text: string): string[] => {
     const command = commandTyped(text);

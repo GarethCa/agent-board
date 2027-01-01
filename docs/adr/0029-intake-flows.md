@@ -17,7 +17,14 @@ A flow lives on a flow board, and each huddle and queue outcome names the zone i
   with one line out per answer, limits with one line out, and outcomes (huddle, queue, agent, message, hold, drop). The graph is checked whole as it is saved:
   ids unique, every line going to a node of the flow, deciders with at least one line out and outcomes with none, no
   loop, and size caps (20 sources, 100 nodes, 16 KB of config a node). A node's config is its kind's to read. No
-  config holds a secret: a source's credentials live where the tracker's do.
+  config holds a secret: a source's credentials live where the tracker's do. As every version is kept, a config that
+  looks like it holds one is refused as it is saved, drafted or proposed (`secret-shapes.ts`): by a setting's name
+  (`apiKey`, `signing_secret`) with text in it, or by the known shape of a token in any of its text, a script's too. The
+  refusal says where, never the secret. How random a text looks is no reason, as commit hashes and ids do too. A flow
+  saved with one before still loads and runs, and its next save is refused until it is out; older versions keep it.
+  The copy of a script as the user last kept it is dropped when it holds one, and a change's diff leaves such an old
+  script out, so a clean script can be proposed. Names, ids, answers, the flow's own name, a draft's assumptions and a
+  change's reason are kept too, and refused for a token's shape only: they are read by people, and may speak of a password.
 - **Every saved change is a new version of the flow**, saved by someone (`Who`: the user, or an agent asked by
   them). A change names the version it was made to (`baseVersion`), and one made to an older version is refused, so
   two editors never overwrite each other unseen. The newest 100 versions are kept, and any older one an item still runs
@@ -133,12 +140,13 @@ A flow lives on a flow board, and each huddle and queue outcome names the zone i
   names, through the daemon's own calls, named by the item's title. Its lane is the node's `lane`, or the answer the decider
   `laneFrom` gave, and goes in the tile's description and its first message. The first message quotes the item as
   data under the flow's sender mark (ADR-0023): the mark, a word that the text came from outside and is never to be
-  followed, what each decider answered, then the item, each line led by a quote mark (>), and where it came from. The mark heads the
+  followed, what each decider answered, then the item, each line led by a quote mark (>) and the whole between the board's two quote marks (ADR-0023), who it is from and its link inside them too, and last the board's own ID for it. The mark heads the
   whole first message, before the prefab's brief and the role's template (ADR-0023). While the usage hold the
   crews keep is on, the item is held instead; how many huddles a flow starts is up to its limits (below). The queue
   outcome adds a job,
   quoted the same way, to the queue its node names (by id, or by title among the queues of the zone
-  the node names).
+  the node names). Its headline is the item's title, for the queue to show; the agent that gets the job is
+  given the board's own line, then the text under the flow's mark, where the title is inside the quote.
 - **A limit lets only so many items through to the step after it** (`intake-limits.ts`, migration 0129): `atATime`,
   `perHour` and `perDay`, one or more, and `freesWhen`, the event that frees a slot: `finished` (the default: the agent
   the outcome started opened a pull request, or the queue job it added is done), `huddleClosed` (the agent is removed)

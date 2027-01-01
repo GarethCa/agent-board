@@ -3,7 +3,8 @@ import { createServer } from 'node:http';
 import type { AddressInfo } from 'node:net';
 import { fileURLToPath } from 'node:url';
 import { launch } from './agent-helpers.ts';
-import { centreOf, drag, onTop, overlap, settledBox, tokenOf, withDaemon, wordsBox } from './board-helpers.ts';
+import { centreOf, drag, nodeRect, onTop, overlap, settledBox, tokenOf, withDaemon, wordsBox } from './board-helpers.ts';
+import { addRepoZone, startAgent } from './huddle-helpers.ts';
 import { removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 
@@ -923,6 +924,156 @@ test("a whiteboard moves between a huddle's tab and the board both ways, and clo
     await askDelete.getByRole('button', { name: 'Delete agent' }).click();
     await expect(card).toHaveCount(0, { timeout: 20_000 });
     await expect.poll(placed).toEqual({ huddle: null, onBoard: false });
+  } finally {
+    await app.close().catch(() => {});
+    await removeDataDir(dataDir);
+  }
+});
+
+test("a whiteboard's tab is dragged onto the board and its frame onto another huddle, each one undo, and Esc in a drag changes nothing", async () => {
+  test.setTimeout(90_000);
+  const { repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_TILE_DESIGN: '', AGENT_BOARD_CLICK_OPENS: 'popup' });
+  try {
+    await window.emulateMedia({ reducedMotion: 'reduce' });
+    const zone = await addRepoZone(window, repo);
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Plan the checkout', huddleChat: true });
+    const other = await startAgent(window, { zoneId: zone.id, prompt: 'Plan the refunds', huddleChat: true });
+    const id = await window.evaluate(async (huddle) => (await globalThis.window.agentBoard.whiteboards.create({ title: 'Plan', huddle })).id, chat.sessionId);
+    const placed = () =>
+      window.evaluate(async (asked) => {
+        const { huddle, itemId } = (await globalThis.window.agentBoard.whiteboards.list()).find((each) => each.id === asked)!;
+        return { huddle, onBoard: itemId !== null };
+      }, id);
+    const card = (sessionId: string) => window.locator(`[data-huddle][data-session-id="${sessionId}"]`);
+    const popup = window.getByTestId('agent-popup');
+    const scrim = window.getByTestId('agent-popup-scrim');
+    const frame = window.getByTestId('whiteboard-frame');
+    const tab = popup.locator(`.session-tab[data-tab="whiteboard:${id}"]`);
+    await expect(card(other.sessionId)).toBeVisible({ timeout: 30_000 });
+    await window.getByRole('button', { name: 'Fit View' }).click();
+    await settledBox(card(chat.sessionId));
+    await card(chat.sessionId).getByTestId('tile-whiteboard').click();
+    await expect(tab).toBeVisible();
+
+    // Over the pop-up's body it would split it; over the dimmed board it would go there, and only then does the pop-up give way.
+    const side = popup.locator('[data-testid="window-pane-drop"][data-words]');
+    const takeTab = async () => {
+      const from = centreOf(await settledBox(tab));
+      await window.mouse.move(from.x, from.y);
+      await window.mouse.down();
+      const body = await settledBox(popup);
+      await window.mouse.move(body.x + body.width * 0.96, body.y + body.height * 0.6, { steps: 12 });
+      await expect(side).toHaveAttribute('data-zone', 'right');
+      await expect(scrim).not.toHaveAttribute('data-gives-way', 'true');
+      // Just past its foot, where the strip that resizes it is. A step more there: the first over a new element is only its dragenter.
+      const out = { x: body.x + body.width / 2, y: body.y + body.height + 4 };
+      await window.mouse.move(out.x - 4, out.y, { steps: 6 });
+      await window.mouse.move(out.x, out.y);
+      await expect(scrim).toHaveAttribute('data-gives-way', 'true');
+      await expect(side).toHaveCount(0);
+      return out;
+    };
+    await takeTab();
+    await window.keyboard.press('Escape');
+    await window.mouse.up();
+    // The pointer moving with no button down tells the app the drag is over, if its end was not heard.
+    await window.mouse.move(400, 300);
+    await expect(scrim).not.toHaveAttribute('data-gives-way', 'true');
+    await expect(popup).toBeVisible();
+    expect(await placed()).toEqual({ huddle: chat.sessionId, onBoard: false });
+
+    // Let go there, its frame is centred under the pointer, and the tab stays.
+    const letGo = await takeTab();
+    await window.mouse.up();
+    await expect(frame).toHaveCount(1);
+    await expect.poll(placed).toEqual({ huddle: chat.sessionId, onBoard: true });
+    await expect(tab).toBeVisible();
+    await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
+    await expect(popup).toBeHidden();
+    const middle = centreOf(await settledBox(frame));
+    expect(Math.abs(middle.x - letGo.x)).toBeLessThan(6);
+    expect(Math.abs(middle.y - letGo.y)).toBeLessThan(6);
+    await window.keyboard.press('Meta+z');
+    await expect(frame).toHaveCount(0);
+    await expect.poll(placed).toEqual({ huddle: chat.sessionId, onBoard: false });
+    await window.keyboard.press('Meta+Shift+z');
+    await expect(frame).toHaveCount(1);
+
+    // Its frame over the other huddle's tile lights it; Esc puts the frame back, and letting go then does nothing.
+    await window.getByRole('button', { name: 'Fit View' }).click();
+    await settledBox(frame);
+    // Its place on the board, not on the screen: a drag held near the window's edge pans the view.
+    const place = () => nodeRect(window.locator('.react-flow__node', { has: frame }));
+    const before = await place();
+    const taker = card(other.sessionId);
+    const overOther = async () => {
+      const from = await settledBox(frame);
+      await window.mouse.move(from.x + from.width * 0.3, from.y + 8);
+      await window.mouse.down();
+      const to = centreOf(await settledBox(card(other.sessionId)));
+      await window.mouse.move(to.x, to.y, { steps: 12 });
+      await expect(taker).toHaveAttribute('data-drop-over', 'true');
+    };
+    await overOther();
+    await window.keyboard.press('Escape');
+    await expect(taker).not.toHaveAttribute('data-drop-over', 'true');
+    await expect.poll(place).toEqual(before);
+    const back = await settledBox(frame);
+    await window.mouse.move(back.x + back.width, back.y + back.height, { steps: 4 });
+    await window.mouse.up();
+    expect(await place()).toEqual(before);
+    expect(await placed()).toEqual({ huddle: chat.sessionId, onBoard: true });
+
+    // Let go on it, it is that huddle's tab and no other's, its frame back where it was; one undo gives it back.
+    await overOther();
+    await window.mouse.up();
+    await expect.poll(placed).toEqual({ huddle: other.sessionId, onBoard: true });
+    await expect.poll(place).toEqual(before);
+    await window.keyboard.press('Meta+z');
+    await expect.poll(placed).toEqual({ huddle: chat.sessionId, onBoard: true });
+    await expect.poll(place).toEqual(before);
+
+    // In no huddle since, its frame stays as the drop that made it is undone: it would be in no place.
+    const moveTo = (to: { huddle?: string | null; place?: null }) => window.evaluate((asked) => globalThis.window.agentBoard.whiteboards.place(asked), { id, ...to });
+    await moveTo({ huddle: null });
+    await expect.poll(placed).toEqual({ huddle: null, onBoard: true });
+    await window.keyboard.press('Meta+z');
+    await expect(window.getByText('“Plan” stays on the board, as it is in no huddle now')).toBeVisible();
+    await expect(frame).toHaveCount(1);
+    expect(await placed()).toEqual({ huddle: null, onBoard: true });
+
+    // Taken off the board as it is dragged, it leaves nothing lit, and Esc to what is next: here, the armed tool.
+    await overOther();
+    await moveTo({ huddle: chat.sessionId, place: null });
+    await expect(frame).toHaveCount(0);
+    await expect(taker).not.toHaveAttribute('data-drop-over', 'true');
+    await window.mouse.move(400, 300, { steps: 2 });
+    await window.mouse.up();
+    await window.keyboard.press('w');
+    await expect(window.getByTestId('board-tool')).toHaveAttribute('data-tool', 'whiteboard');
+    await window.keyboard.press('Escape');
+    await expect(window.getByTestId('board-tool')).toHaveCount(0);
+
+    // With its frame on another board, its tab let go here leaves that where it is, and says so.
+    const sideId = await window.evaluate(async (asked) => {
+      const { boards, whiteboards } = globalThis.window.agentBoard;
+      const side = await boards.create({ name: 'Side' });
+      await whiteboards.place({ id: asked, place: { zoneId: null, x: 40, y: 60, boardId: side.id } });
+      return side.id;
+    }, id);
+    const frames = () =>
+      window.evaluate(async () => (await globalThis.window.agentBoard.items.list()).filter(({ kind }) => kind === 'whiteboard').map(({ boardId, zoneId, x, y }) => ({ boardId, zoneId, x, y })));
+    const onSide = [{ boardId: sideId, zoneId: null, x: 40, y: 60 }];
+    expect(await frames()).toEqual(onSide);
+    await card(chat.sessionId).getByTestId('tile-whiteboard').click();
+    await expect(tab).toBeVisible();
+    await takeTab();
+    await window.mouse.up();
+    await expect(window.getByText('“Plan” is on another board.')).toBeVisible();
+    await expect(frame).toHaveCount(0);
+    expect(await frames()).toEqual(onSide);
   } finally {
     await app.close().catch(() => {});
     await removeDataDir(dataDir);

@@ -84,6 +84,7 @@ for (const { theme, scheme } of [{ theme: 'light', scheme: 'light' }, { theme: '
       await pinChatTimes(window);
       // Off the header, which shows the chat's Expand all while the pointer is on it.
       await window.mouse.move(2, 2);
+      await hideChatScrollbar(window);
       await shootAtRest(window, sessionWindow(window), `${shot}.png`);
     } finally {
       await app.close();
@@ -303,7 +304,7 @@ async function showAgentMessage(app: ElectronApplication, window: Page, repo: st
   await handOff(window, coder.sessionId, reviewing.sessionId, HANDED_OFF);
   await expect
     .poll(async () => (await agents(window)).find((agent) => agent.sessionId === reviewing.sessionId)?.lastMessage, { timeout: TURN_MS })
-    .toContain('⟨hand-off from Write the code');
+    .toContain('⟨hand-off from “Write the code”');
   await reviewer.dblclick();
   await sessionWindow(window).getByRole('group', { name: 'View' }).getByRole('button', { name: 'Chat' }).click();
   const chat = sessionWindow(window).getByTestId('chat-frame');
@@ -469,7 +470,7 @@ for (const theme of ['light', 'dark'] as const) {
 }
 
 test("the dark theme: a review doc in its implementer's session window, then its chat with the chat's controls in the header, wide and narrow", async () => {
-  needsBaselines('dark-review-viewer', 'dark-review-tab-row', 'dark-review-tab-row-narrow');
+  needsBaselines('dark-review-viewer', 'review-viewer', 'dark-review-tab-row', 'dark-review-tab-row-narrow');
   const { dir, repo, env } = scratch('review');
   const dataDir = tempDataDir();
   const { app, window } = await launch(
@@ -509,6 +510,19 @@ test("the dark theme: a review doc in its implementer's session window, then its
     // A round's time is the clock's when it ran.
     await expect.soft(window.locator('body')).toHaveScreenshot('dark-review-viewer.png', { ...SHOT, mask: [viewer.locator('.review-round-when')] });
     await restorePointer();
+
+    // The same in the light theme, picked while it shows; then dark again.
+    const pickTheme = async (theme: 'light' | 'dark') => {
+      await window.emulateMedia({ colorScheme: null });
+      await window.evaluate((mode) => globalThis.window.agentBoard.appearance.set({ mode, theme: 'agent-board' }), theme);
+      await expect(window.locator('html')).toHaveAttribute('data-theme', theme);
+    };
+    await pickTheme('light');
+    restorePointer = await ignorePointer(window);
+    await settle(window);
+    await expect.soft(window.locator('body')).toHaveScreenshot('review-viewer.png', { ...SHOT, mask: [viewer.locator('.review-round-when')] });
+    await restorePointer();
+    await pickTheme('dark');
 
     // The chat's controls are in the header, gone with the chat on the Review tab, and not in the tab row.
     const win = sessionWindow(window);

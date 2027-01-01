@@ -118,6 +118,13 @@ export function registerWindowIpc({ open, view, scale, board, openBoard }: Windo
   // One request waits at a time, taken by the board once it listens: it may be opening for it.
   let request: BoardRequest | null = null;
   ipcMain.handle(WINDOW_IPC.boardRequest, (_event, asked: BoardRequest) => {
+    if (asked.kind === 'follow') {
+      // Behind the window it was picked in: the board's stays where it is, and one asked to do more does that first.
+      if (request !== null && request.kind !== 'follow') return;
+      request = asked;
+      board()?.webContents.send(WINDOW_IPC.boardRequested);
+      return;
+    }
     const window = board() ?? openBoard();
     revealWindow(window);
     request = asked;

@@ -62,6 +62,10 @@ function memoryStore(): OutboxStore & { rows: (KeptWaiting & { delivered?: true 
       const row = find(id);
       if (row !== undefined && !row.delivered) delete row.typed;
     },
+    withdrawn(id) {
+      const row = find(id);
+      if (row !== undefined) row.withdrawn = true;
+    },
     retext(id, text) {
       const row = find(id);
       if (row === undefined || row.delivered || row.typed !== undefined) return false;
@@ -106,6 +110,9 @@ function setup(
   /** What waking an agent answers: started, unless a test says otherwise (a busy shell's refusal, after a look). */
   const waking: { answer: () => RunStart | Promise<RunStart> } = { answer: () => ({ started: true }) };
   const announced: { sessionId: string; handingOff: boolean }[] = [];
+  /** Whether each change told tries what waits for the agent, as the daemon does on its `agent.updated`. */
+  const daemon = { triesOnChange: false };
+  const logged: string[] = [];
   /** The fresh starts asked for (`wakeFresh`), what each answers, and whether an agent shows being started fresh. */
   const freshStarts: { sessionId: string; prompt: string; why: string }[] = [];
   const fresh: { starting: boolean; answer: () => Promise<RunStart> } = { starting: false, answer: async () => ({ started: true }) };
@@ -115,13 +122,18 @@ function setup(
   const takenBefore: string[] = [];
   /** What the user was told of messages given up on at a prompt, and of them going: `notSent`'s arguments. */
   const notSent: unknown[][] = [];
+  /** The texts Enter was heard pressed on (`pressing`), and whether a first prompt kept is to be typed no more. */
+  const pressed: string[] = [];
+  const firstPrompt = { over: false, dropped: [] as string[] };
+  /** Whether a queue's job has left its agent (`jobGone`). */
+  const job = { gone: false };
   const byId = new Map(rows.map((each) => [each.session_id, each]));
   const clock = createFakeClock(new Date('2026-10-22T10:00:00Z'));
   const prompt: { now: PromptNow } = { now: 'at-prompt' };
   /** The hook states whose drafts these deliveries drop, where a test joins them. */
   const keys: { states?: ReturnType<typeof createHookStates<HookStateRow>> } = {};
-  /** What a Codex agent's screen shows. */
-  const screen: { lines: string[] } = { lines: ['› Ask Codex to do anything'] };
+  /** What a Codex agent's screen shows, or the read of it under way; `unreadable`, reading it fails. */
+  const screen: { lines: string[]; reading?: Promise<string[]> | undefined; unreadable?: boolean } = { lines: ['› Ask Codex to do anything'] };
   /** The state the agents show, and what they last said. */
   const shown: { state: AgentState; lastMessage?: string; permissions?: PermissionPrompt[] } = { state: 'idle' };
   /**
@@ -140,6 +152,8 @@ function setup(
   const database = { closed: false, readsAfterClose: 0 };
   /** The prompts the agents' transcript records their harness taking, oldest first. */
   const transcript: string[] & { unreadable?: boolean } = [];
+  /** How many compactions by hand Claude's resume menu began, and whether its prompt is seen empty after one. */
+  const menu = { compactions: 0, empty: true };
   const read = () => {
     if (!database.closed) return;
     database.readsAfterClose += 1;
@@ -177,19 +191,32 @@ function setup(
       return prompt.now;
     },
     lookedAtKeys: (sessionId) => keys.states?.lookedAtKeys(sessionId) ?? (() => {}),
-    codexScreen: (sessionId) => (byId.get(sessionId)?.harness === 'codex' ? Promise.resolve(screen.lines) : undefined),
-    announce: (sessionId) => void announced.push({ sessionId, handingOff: deliveries.isHandingOff(sessionId) }),
+    codexScreen(sessionId) {
+      if (byId.get(sessionId)?.harness !== 'codex') return undefined;
+      if (screen.unreadable) return Promise.reject(new Error('no such session'));
+      return screen.reading ?? Promise.resolve(screen.lines);
+    },
+    announce(sessionId) {
+      announced.push({ sessionId, handingOff: deliveries.isHandingOff(sessionId) });
+      if (daemon.triesOnChange) deliveries.deliverAfterTurn(sessionId);
+    },
     undelivered: (sessionId, what, text, reason, from) =>
       void undelivered.push(`${sessionId} ${what}: ${text} (${reason})${from === undefined ? '' : ` from ${from}`}`),
     takenBefore: (sessionId) => void takenBefore.push(sessionId),
     notSent: (...args) => void notSent.push(args),
+    pressing: (_sessionId, text) => void pressed.push(text),
+    jobGone: () => job.gone,
+    firstPromptOver: () => firstPrompt.over,
+    firstPromptDropped: (_sessionId, text) => void firstPrompt.dropped.push(text),
+    compactions: () => menu.compactions,
+    emptyAfterCompaction: async () => menu.empty,
     promptsFromNow() {
       const mark = transcript.length;
       return () => transcript.slice(mark);
     },
     transcriptMark: () => (transcript.unreadable ? undefined : { path: '/transcript.jsonl', at: transcript.length }),
     promptsSince: (_sessionId, mark) => (transcript.unreadable ? undefined : transcript.slice(mark.at)),
-    log: () => {},
+    log: (line) => void logged.push(line),
     clock,
     submitConfirmMs: 1_000,
     ...(waiting === undefined ? {} : { waiting }),
@@ -221,7 +248,7 @@ function setup(
     database.closed = true;
   };
 
-  return { deliveries, writes, wakes, waking, freshStarts, fresh, announced, undelivered, takenBefore, notSent, prompt, keys, screen, shown, ready, failing, held, database, transcript, clock, advance, land, closeDaemon };
+  return { deliveries, writes, wakes, waking, freshStarts, fresh, announced, daemon, logged, undelivered, takenBefore, notSent, pressed, firstPrompt, job, prompt, keys, screen, shown, ready, failing, held, database, transcript, menu, clock, advance, land, closeDaemon };
 }
 
 describe('a long message at a Claude prompt', () => {
@@ -338,6 +365,161 @@ describe('a session ending with a message at its prompt', () => {
     await flush();
     expect(run.writes).toEqual([]);
     expect(run.undelivered).toEqual(['a Its first prompt: Resent whole (its session has ended)']);
+  });
+});
+
+describe('the press of Enter on a message', () => {
+  /** A message left unsent at the prompt, the user typing there before its Enter: none pressed on it yet. */
+  const leftUnsent = async () => {
+    const run = setup([row('a')]);
+    const answered = run.deliveries.answer('a', '!make test');
+    await flush();
+    run.prompt.now = 'typing';
+    run.deliveries.outputSeen('a');
+    await run.advance(200);
+    expect(await answered).toMatchObject({ unsent: expect.any(String) });
+    expect(run.pressed).toEqual([]);
+    return run;
+  };
+
+  it.each([
+    ['Enter', '\r', ['!make test']],
+    ['Ctrl-C', '\x03', []],
+    ['Ctrl-U', '\x15', []],
+    ['Ctrl-U and Enter in one', '\x15\r', []],
+  ])('is heard of one left unsent, as the user types %s in the terminal, only if that sends it', async (_keys, data, heard) => {
+    const { deliveries, pressed } = await leftUnsent();
+    deliveries.typed('a', data);
+    expect(deliveries.unsent('a')).toBeUndefined();
+    expect(pressed).toEqual(heard);
+  });
+
+  it('is heard once of one the user sends with Send', async () => {
+    const run = await leftUnsent();
+    run.prompt.now = 'at-prompt';
+    const sent = run.deliveries.send('a');
+    await flush();
+    run.deliveries.turnSeen('a');
+    expect(await sent).toEqual({ started: true });
+    expect(run.pressed).toEqual(['!make test']);
+  });
+
+  it.each([
+    ['a first prompt', (run: ReturnType<typeof setup>) => void run.deliveries.firstPrompt('a', '!make test', Promise.resolve(true)), 0],
+    ['a crew’s send', (run: ReturnType<typeof setup>) => void run.deliveries.tell('a', '!make test'), 0],
+    ['a message of the user’s', (run: ReturnType<typeof setup>) => void run.deliveries.answer('a', '!make test'), 1],
+  ])('comes only while the job is its agent’s, put back once typed: %s', async (_what, type, presses) => {
+    const run = setup([row('a')]);
+    type(run);
+    await flush();
+    expect(run.writes).toHaveLength(1);
+    run.job.gone = true;
+    run.deliveries.outputSeen('a');
+    await run.advance(200);
+    expect(run.pressed).toHaveLength(presses);
+    expect(run.writes[1]?.[1]).toBe(presses === 1 ? '\r' : '\x15');
+    expect(run.deliveries.unsent('a')).toBeUndefined();
+  });
+
+  it('is refused on Send for a job left unsent and put back since, which can be cleared', async () => {
+    const run = setup([row('a')]);
+    const told = run.deliveries.tell('a', '!make test');
+    await flush();
+    run.prompt.now = 'typing';
+    run.deliveries.outputSeen('a');
+    await run.advance(200);
+    await told;
+    run.prompt.now = 'at-prompt';
+    run.job.gone = true;
+    await expect(run.deliveries.send('a', false)).rejects.toThrow('its queue job is no longer the agent’s: clear it');
+    expect(run.pressed).toEqual([]);
+    run.deliveries.clear('a');
+    expect(run.deliveries.unsent('a')).toBeUndefined();
+  });
+
+  it('is never due on one to go only now, its agent not up yet: it is refused, and nothing of it waits', async () => {
+    const run = setup([row('a')], undefined, memoryStore());
+    run.deliveries.firstPrompt('a', undefined, new Promise(() => {}));
+    await expect(run.deliveries.answer('a', '!make test', false, undefined, undefined, undefined, () => true)).rejects.toThrow("a isn't ready yet");
+    expect(run.deliveries.queuedUntilUp('a')).toBe(0);
+  });
+
+  it('never comes on one that goes only while its job is its agent’s, put back as it waits behind another or once typed', async () => {
+    const run = setup([row('a')]);
+    const first = run.deliveries.answer('a', 'Say hello');
+    let its = true;
+    const handed = expect(run.deliveries.answer('a', '!make test', false, undefined, undefined, undefined, () => its)).rejects.toThrow('its queue job is no longer the agent’s');
+    await flush();
+    its = false;
+    run.deliveries.outputSeen('a');
+    await run.advance(200);
+    run.deliveries.turnSeen('a');
+    await first;
+    await handed;
+    expect(run.writes.filter(([, data]) => data.includes('!make test'))).toEqual([]);
+
+    its = true;
+    const typed = expect(run.deliveries.answer('a', '!make test', false, undefined, undefined, undefined, () => its)).rejects.toThrow('its queue job is no longer the agent’s');
+    await flush();
+    its = false;
+    run.deliveries.outputSeen('a');
+    await run.advance(200);
+    await typed;
+    expect(run.pressed).toEqual(['Say hello']);
+    expect(run.writes.at(-1)?.[1]).toBe('\x15');
+  });
+
+  it.each([
+    ['an ordinary job put back after an Enter that was lost, which is cleared', () => false, 1],
+    ['a job done once Enter was pressed, which is pressed again', (pressed: boolean) => pressed, 2],
+  ])('is asked about again before each one: %s', async (_what, afterwards, presses) => {
+    const run = setup([row('a')]);
+    let its = true;
+    const answered = run.deliveries.answer('a', 'Fix the login', false, undefined, undefined, undefined, (pressed) => its || afterwards(pressed)).catch((error: Error) => error.message);
+    await flush();
+    run.deliveries.outputSeen('a');
+    await run.advance(200);
+    const enters = () => run.writes.filter(([, data]) => data === '\r').length;
+    expect(enters()).toBe(1);
+    its = false;
+    await run.advance(1_000);
+    expect(enters()).toBe(presses);
+    if (presses === 2) run.deliveries.turnSeen('a');
+    expect(await answered).toEqual(presses === 2 ? { queued: false, inTurn: undefined } : 'its queue job is no longer the agent’s');
+    expect(run.writes.at(-1)?.[1]).toBe(presses === 2 ? '\r' : '\x15');
+    expect(run.deliveries.unsent('a')).toBeUndefined();
+  });
+
+  it('never comes on a first prompt kept as its terminal refused it, its job put back once it is typed', async () => {
+    const run = setup([row('a')], undefined, memoryStore());
+    run.failing.write = new Error('no terminal');
+    run.deliveries.firstPrompt('a', '!make test', Promise.resolve(true));
+    await flush();
+    run.failing.write = undefined;
+    const typed = () => run.writes.filter(([, data]) => data.includes('!make test')).length;
+    Object.defineProperty(run.job, 'gone', { get: () => typed() > 0 });
+    await run.advance(RETRY_MOST_MS);
+    expect(typed()).toBe(1);
+    expect(run.pressed).toEqual([]);
+    expect(run.writes.at(-1)?.[1]).toBe('\x15');
+  });
+
+  it.each([
+    [true, 0],
+    [false, 1],
+  ])('comes for a first prompt kept as its terminal refused it, unless it is over: %s', async (over, typed) => {
+    const store = memoryStore();
+    const run = setup([row('a')], undefined, store);
+    run.failing.write = new Error('no terminal');
+    run.deliveries.firstPrompt('a', '!make test', Promise.resolve(true));
+    await flush();
+    expect(store.all().map((each) => each.text)).toEqual(['!make test']);
+    run.failing.write = undefined;
+    run.firstPrompt.over = over;
+    await run.advance(RETRY_MOST_MS);
+    expect(run.writes.filter(([, data]) => data.includes('!make test'))).toHaveLength(typed);
+    if (over) expect(store.all()).toEqual([]);
+    expect(run.firstPrompt.dropped).toEqual(over ? ['!make test'] : []);
   });
 });
 
@@ -537,16 +719,136 @@ describe("a message to a Codex agent, whose own prompts take one key, and Enter 
     expect(states.promptNow(working)).toBe('working');
   });
 
-  it('leaves the line the user queued as their draft, where they answer the prompt with Escape and Codex puts it back', async () => {
+  /** A subagent's prompt over the agent's own composer, and an MCP server's question: a no to either lets the turn go on. */
+  const THEIRS = [ASKS[0]!, '', 'Thread: Robie [explorer]', '', ...ASKS.slice(1, -1), `${ASKS.at(-1)!} or o to open thread`];
+  const REQUEST = ['› 1. Yes, provide the requested info (y)', '2. No, but continue without it (n)', '3. Cancel this request (esc)', ASKS.at(-1)!];
+
+  /** `ASKS`, its pointer on the no. */
+  const ON_NO = ASKS.map((line) => (line.startsWith('›') ? line.slice(2) : line.startsWith('3.') ? `› ${line}` : line));
+
+  it.each([
+    ['Escape', '\x1b', ASKS],
+    ['n', 'n', ASKS],
+    ['Ctrl-C', '\x03', ASKS],
+    ["its row's number", '3', ASKS],
+    ['Enter on its row', '\r', ON_NO],
+  ])('leaves the line the user queued as their draft, where they say no to the prompt with %s and Codex puts it back', async (_how, key, lines) => {
     const { states, working, screen, press } = await typedAtPrompt();
     screen.lines = EMPTY;
     await press('Then lint');
     await press('\r');
     expect(states.isUserQueued('a')).toBe(true);
-    screen.lines = ASKS;
-    await press('\x1b');
+    screen.lines = lines;
+    await press(key);
     expect(states.promptNow(working)).toBe('typing');
     expect(states.isUserQueued('a')).toBe(false);
+  });
+
+  it.each([
+    ['Escape', '\x1b', true],
+    ['n', 'n', true],
+    ['y', 'y', false],
+  ])('does so at a prompt a hook told of too: %s', async (_how, key, back) => {
+    const { states, working, screen, press } = await typedAtPrompt();
+    screen.lines = EMPTY;
+    await press('Then lint');
+    await press('\r');
+    working.state = 'needs-permission';
+    screen.lines = ASKS;
+    await press(key);
+    working.state = 'thinking';
+    expect(states.isDrafting('a')).toBe(back);
+    expect(states.isUserQueued('a')).toBe(!back);
+  });
+
+  it.each([
+    ["n to a subagent's prompt", 'n', THEIRS],
+    ["Escape at a subagent's prompt", '\x1b', THEIRS],
+    ["Escape at an MCP server's question", '\x1b', REQUEST],
+  ])('keeps the line the user queued as queued, where the turn goes on past %s, told of by a hook or not', async (_how, key, lines) => {
+    for (const state of ['running', 'needs-permission'] as const) {
+      const { states, working, screen, press } = await typedAtPrompt();
+      screen.lines = EMPTY;
+      await press('Then lint');
+      await press('\r');
+      working.state = state;
+      screen.lines = lines;
+      await press(key);
+      expect([states.isUserQueued('a'), states.isDrafting('a')]).toEqual([true, false]);
+    }
+  });
+
+  it.each([
+    ['y', 'y'],
+    ['Enter on a yes', '\r'],
+  ])('keeps the line the user queued as queued, where they allow what the prompt asks with %s', async (_how, key) => {
+    const { states, working, screen, press } = await typedAtPrompt();
+    screen.lines = EMPTY;
+    await press('Then lint');
+    await press('\r');
+    screen.lines = ASKS;
+    await press(key);
+    expect(states.promptNow(working)).toBe('working');
+    expect(states.isUserQueued('a')).toBe(true);
+  });
+
+  it.each([
+    ['n', 'n', ASKS, 'A message'],
+    ['Enter on its no', '\r', ON_NO, 'A message'],
+    ['Escape', '\x1b', ASKS, 'A message'],
+    ['Enter on a yes', '\r', ASKS, undefined],
+    ["n, the prompt a subagent's", 'n', THEIRS, undefined],
+    ["Escape, the prompt a subagent's", '\x1b', THEIRS, undefined],
+    ["Ctrl-C, the prompt an MCP server's question", '\x03', REQUEST, undefined],
+  ])('queued in its turn is unsent once Codex puts it back, as the user answers a prompt with %s', async (_how, key, lines, unsent) => {
+    const { deliveries, screen } = await queuedInTurn();
+    screen.lines = lines;
+    deliveries.typed('a', key);
+    await flush();
+    expect(deliveries.unsent('a')).toBe(unsent);
+    // Allowed, the turn goes on with it still queued: the interrupt after tells it was put back.
+    deliveries.turnEnded('a', false, 'interrupted');
+    expect(deliveries.unsent('a')).toBe('A message');
+  });
+
+  /** `Also lint` queued in the agent's turn, from the board. */
+  const queuedInTurn = async () => {
+    const run = setup([row('a', { harness: 'codex' })]);
+    run.prompt.now = 'working';
+    const answered = run.deliveries.answer('a', 'Also lint');
+    await run.advance(2_000);
+    expect(await answered).toMatchObject({ inTurn: true });
+    return run;
+  };
+
+  it.each([
+    ['Enter', '\r', false],
+    ['Ctrl-U', '\x15', false],
+    ['Enter, the screen not to be read', '\r', true],
+  ])("is let go of once the user presses %s at the agent's own prompt", async (_how, key, unreadable) => {
+    const { deliveries, screen } = await queuedInTurn();
+    screen.lines = EMPTY;
+    screen.unreadable = unreadable;
+    deliveries.typed('a', key);
+    await flush();
+    deliveries.turnEnded('a', false, 'interrupted');
+    expect(deliveries.unsent('a')).toBeUndefined();
+  });
+
+  it("is let go of by no look at the screen from before it was queued", async () => {
+    const { deliveries, screen, advance } = await queuedInTurn();
+    let shown: (lines: string[]) => void = () => {};
+    screen.reading = new Promise((resolve) => (shown = resolve));
+    deliveries.typed('a', '\r');
+    screen.reading = undefined;
+    deliveries.promptSubmitted('a', 'Also lint');
+    const answered = deliveries.answer('a', 'Then test');
+    await advance(2_000);
+    expect(await answered).toMatchObject({ inTurn: true });
+    shown(EMPTY);
+    await flush();
+    deliveries.turnEnded('a', false, 'interrupted');
+    expect(deliveries.unsent('a')).toBe('A message');
   });
 
   it.each([
@@ -733,6 +1035,43 @@ describe('deliveries', () => {
     expect(presses()).toBe(6);
     expect(deliveries.unsent('a')).toBe('Its first prompt');
     expect(notSent).toEqual([['a', 'Its first prompt', 'no turn started on it after 6 presses of Enter', false]]);
+  });
+
+  describe("a first prompt typed as Claude's resume menu opens, which compacts the conversation", () => {
+    /** Typed, and its first Enter taken by the menu; `before` says what the transcript and the prompt show by then. */
+    const lost = async (before: (run: ReturnType<typeof setup>) => void) => {
+      const run = setup([row('a')]);
+      run.deliveries.firstPrompt('a', 'Fix the tests', Promise.resolve(true));
+      await run.advance(2_000);
+      run.menu.compactions += 1;
+      before(run);
+      await run.advance(4_000);
+      return { ...run, typed: run.writes.filter(([, data]) => data.includes('Fix the tests')).length };
+    };
+
+    it('is typed once more where the transcript has none of it and the prompt is empty', async () => {
+      const { typed, notSent } = await lost(() => {});
+      expect(typed).toBe(2);
+      expect(notSent).toEqual([]);
+    });
+
+    it('is not typed again where the transcript has it', async () => {
+      const { typed, notSent, deliveries } = await lost(({ transcript }) => transcript.push('Fix the tests'));
+      expect(typed).toBe(1);
+      expect(notSent).toEqual([]);
+      expect(deliveries.unsent('a')).toBeUndefined();
+    });
+
+    it.each([
+      ['the prompt is not seen empty', ({ menu }: ReturnType<typeof setup>) => void (menu.empty = false)],
+      ['something is typed at the prompt', ({ prompt }: ReturnType<typeof setup>) => void (prompt.now = 'typing')],
+    ])('is flagged, not typed again, where %s', async (_what, before) => {
+      const { typed, notSent, deliveries } = await lost(before);
+      expect(typed).toBe(1);
+      expect(deliveries.unsent('a')).toBe('Its first prompt');
+      expect(notSent).toHaveLength(1);
+      expect(notSent[0]![2]).toContain('it may be lost');
+    });
   });
 
   it('stops pressing Enter on a first prompt at once when its session ends, not after its wait', async () => {
@@ -1937,6 +2276,54 @@ describe('messages waiting for a turn to end', () => {
     expect(store.all()).toEqual([]);
   });
 
+  describe('one with an image, typed before a restart, where Claude wrote a placeholder for it', () => {
+    const SHOT = '/data/Application\\ Support/pasted-images/a1.png';
+    /** What is typed after the restart, with these prompts taken since (as Claude writes one it took mid-turn). */
+    const typedAfter = async (text: string, ...prompts: string[]) => {
+      const store = await shutDownMidSend(text);
+      const again = setup([row('a')], undefined, store);
+      for (const each of prompts) {
+        const prompt = [{ type: 'text', text: each }, { type: 'image', source: {} }];
+        again.transcript.push(...promptsIn('claude', JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', prompt, commandMode: 'prompt' } })));
+      }
+      again.deliveries.deliverAfterTurn('a');
+      await again.land('a');
+      return again.writes[0]![1];
+    };
+
+    it('is delivered, not typed again, by its words with a placeholder where each image was', async () => {
+      expect(await typedAfter(`Look at this ${SHOT}`, '[Image #1] before', 'Look at this [Image #3]')).toBe('Second');
+      expect(await typedAfter(`${SHOT} is the header, ${SHOT} the footer`, '[Image #1]\n\nis the header,[Image #2]\nthe footer')).toBe('Second');
+    });
+
+    it('is typed again where that is not all the prompt says, or the images are elsewhere, fewer or another by name', async () => {
+      const text = `Look at this ${SHOT}`;
+      for (const prompt of ['Look at this [Image #1] please', '[Image #1] Look at this', 'Look at this', 'Look at this [Image #1] [Image #2]', 'Look at this /data/other.png'])
+        expect(await typedAfter(text, prompt), prompt).toBe(text);
+    });
+
+    it('is typed again with no words of its own: any image would be it', async () => {
+      expect(await typedAfter(SHOT, '[Image #1]')).toBe(SHOT);
+    });
+
+    it('is typed again, and so is another with the same words, when one copy could be either', async () => {
+      const store = memoryStore();
+      const mark = { path: '/transcript.jsonl', at: 0 };
+      const other = SHOT.replace('a1', 'b2');
+      const first = setup([row('a')], undefined, store);
+      for (const path of [SHOT, other]) first.deliveries.queueAfterTurn('a', waiting(`Look at this ${path}`, []));
+      first.closeDaemon();
+      for (const { id } of store.all()) store.typed(id, mark);
+      const again = setup([row('a')], undefined, store);
+      again.transcript.push('Look at this [Image #1]');
+      again.deliveries.deliverAfterTurn('a');
+      await again.land('a');
+      again.deliveries.deliverAfterTurn('a');
+      await again.land('a');
+      expect(again.writes.map(([, text]) => text)).toEqual([`Look at this ${SHOT}`, '\r', `Look at this ${other}`, '\r']);
+    });
+  });
+
   it('types again one typed before a restart whose transcript cannot be read: never lost', async () => {
     const store = await shutDownMidSend();
     const again = setup([row('a')], undefined, store);
@@ -2691,6 +3078,525 @@ describe('the outbox carrying every message', () => {
     expect(await deliveries.answer('a', 'Wake up', false, undefined, 'lead', 'wake-1')).toEqual({ queued: false, duplicate: 'delivered' });
   });
 
+  it('keeps a message whose agent, woken with it, ends before its turn starts, for its next session, waking it no more', async () => {
+    const store = memoryStore();
+    const a = row('a', PAUSED);
+    const { deliveries, wakes, writes, land, shown, prompt, advance } = setup([a], undefined, store);
+    shown.state = 'hibernated';
+    await deliveries.answer('a', 'Wake up', false, undefined, undefined, 'wake-1');
+    Object.assign(a, { ended_at: null, hibernated_at: null });
+    shown.state = 'idle';
+    deliveries.firstPrompt('a', 'Wake up', Promise.resolve(true));
+    await flush();
+    expect(writes.map(([, data]) => submittedText(data))).toEqual(['Wake up']);
+    a.ended_at = '2026-10-22T10:00:01Z';
+    deliveries.ended('a');
+    prompt.now = 'at-prompt';
+    deliveries.outputSeen('a');
+    await advance(120_000);
+    expect(store.all().map(({ key, typed }) => ({ key, typed }))).toEqual([{ key: 'wake-1', typed: undefined }]);
+    expect(deliveries.waitingWhy('a')).toBe('it waits for its next session');
+    expect(wakes).toHaveLength(1);
+
+    a.ended_at = null;
+    shown.state = 'idle';
+    writes.length = 0;
+    deliveries.deliverAfterTurn('a');
+    await land('a');
+    expect(writes.map(([, data]) => submittedText(data))).toEqual(['Wake up', '\r']);
+    expect(store.all()).toEqual([]);
+  });
+
+  describe('one wake for one message, each change of the agent trying what waits for it', () => {
+    /** A paused agent whose wake, once it starts, has started it: another is refused. */
+    const paused = (kept: { text: string }[] = []) => {
+      const store = memoryStore();
+      for (const { text } of kept) store.add('a', { text, wakes: true });
+      const a = row('a', PAUSED);
+      const run = setup([a], undefined, store);
+      run.daemon.triesOnChange = true;
+      run.shown.state = 'hibernated';
+      const started = (): RunStart => {
+        if (a.ended_at === null) return { started: false, reason: 'it was started meanwhile', busy: true };
+        Object.assign(a, { ended_at: null, hibernated_at: null });
+        run.shown.state = 'idle';
+        run.deliveries.firstPrompt('a', run.wakes.at(-1)!.prompt, Promise.resolve(true));
+        return { started: true };
+      };
+      run.waking.answer = started;
+      const trail: string[] = [];
+      const typed = () => run.writes.map(([, data]) => submittedText(data));
+      return { ...run, a, store, started, trail, typed, typing: () => trail.filter((line) => line.startsWith('typing at')).length };
+    };
+
+    it('wakes it, and types the message, once', async () => {
+      const { deliveries, wakes, land, advance, store, logged, trail, typed, typing } = paused();
+      expect(await deliveries.answer('a', 'Wake up', false, (line) => void trail.push(line))).toEqual({ queued: false, woken: true });
+      await land('a');
+      await advance(RETRY_FIRST_MS * 2);
+      expect(wakes.map(({ prompt }) => prompt)).toEqual(['Wake up']);
+      expect(typed()).toEqual(['Wake up', '\r']);
+      expect(typing()).toBe(1);
+      expect(logged.filter((line) => line.includes('could not wake'))).toEqual([]);
+      expect(store.all()).toEqual([]);
+    });
+
+    it('wakes it once more after a wake refused for now, and types the message once', async () => {
+      const { deliveries, wakes, waking, started, land, advance, store, logged, trail, typed, typing } = paused();
+      waking.answer = () => ({ started: false, reason: 'its shell is running something', askUser: true });
+      expect(await deliveries.answer('a', 'Wake up', false, (line) => void trail.push(line))).toEqual({ queued: true });
+      await flush();
+      expect(wakes).toHaveLength(1);
+      waking.answer = started;
+      await advance(RETRY_FIRST_MS);
+      await land('a');
+      await advance(RETRY_FIRST_MS * 2);
+      expect(wakes).toHaveLength(2);
+      expect(typed()).toEqual(['Wake up', '\r']);
+      expect(typing()).toBe(1);
+      expect(logged.filter((line) => line.includes('could not wake'))).toHaveLength(1);
+      expect(store.all()).toEqual([]);
+    });
+
+    it('wakes it once each time a kept message is tried and refused for now again', async () => {
+      const { deliveries, wakes, waking, advance } = paused();
+      let tries = 0;
+      waking.answer = () => ({ started: false, reason: `its shell is running something (${(tries += 1)})`, askUser: true });
+      expect(await deliveries.answer('a', 'Wake up')).toEqual({ queued: true });
+      await advance(RETRY_FIRST_MS);
+      expect(wakes).toHaveLength(2);
+    });
+
+    it('says the message waits as it is being woken, not why an earlier wake was refused', async () => {
+      const { deliveries, waking, a } = paused();
+      waking.answer = () => ({ started: false, reason: 'its shell is running something', askUser: true });
+      expect(await deliveries.answer('a', 'First')).toEqual({ queued: true });
+      expect(deliveries.waitingWhy('a')).toBe("it can't be woken: its shell is running something");
+      waking.answer = () => {
+        // Started, its session not up yet.
+        Object.assign(a, { ended_at: null, hibernated_at: null });
+        deliveries.firstPrompt('a', 'First', new Promise<boolean>(() => {}));
+        return { started: true };
+      };
+      expect(await deliveries.answer('a', 'Second')).toEqual({ queued: true });
+      await flush();
+      expect(deliveries.waitingWhy('a')).toBe('it is being woken for it');
+    });
+
+    it('wakes it once for a message sent while a wake refused for good was under way, itself refused for now', async () => {
+      const { deliveries, wakes, waking, advance } = paused();
+      const { promise: looked, resolve: look } = Promise.withResolvers<void>();
+      waking.answer = () =>
+        wakes.length > 1 ? { started: false, reason: 'its shell is running something', askUser: true } : looked.then(() => ({ started: false, reason: 'its worktree is gone' }));
+      const first = deliveries.answer('a', 'First');
+      expect(await deliveries.answer('a', 'Second')).toEqual({ queued: true });
+      look();
+      await expect(first).rejects.toThrow("a can't be woken: its worktree is gone");
+      // Tried in its time, once, and once more after twice as long.
+      await advance(RETRY_FIRST_MS);
+      expect(wakes.map(({ prompt }) => prompt)).toEqual(['First', 'Second']);
+      await advance(RETRY_FIRST_MS * 2);
+      expect(wakes.map(({ prompt }) => prompt)).toEqual(['First', 'Second', 'Second']);
+    });
+
+    it('tries a new message at once, not when the last refused wake is due to be tried again', async () => {
+      const { deliveries, wakes, waking, started, land, advance, store, typed } = paused();
+      const message = (text: string) => ({ text, key: text, wakes: true as const, typing: () => {}, settled: () => {} });
+      waking.answer = () => ({ started: false, reason: 'its shell is running something', askUser: true });
+      deliveries.queueAfterTurn('a', message('First'));
+      deliveries.deliverNow('a');
+      await advance(RETRY_FIRST_MS * 3);
+      const tries = wakes.length;
+      waking.answer = started;
+      deliveries.queueAfterTurn('a', message('Second'));
+      await flush();
+      // Kept, it alone wakes nothing before its time.
+      expect(wakes).toHaveLength(tries);
+      deliveries.deliverNow('a');
+      await flush();
+      expect(wakes).toHaveLength(tries + 1);
+      await land('a');
+      await advance(RETRY_FIRST_MS * 2);
+      await land('a');
+      await advance(RETRY_FIRST_MS * 2);
+      expect(typed()).toEqual(['First', '\r', 'Second', '\r']);
+      expect(store.all()).toEqual([]);
+    });
+
+    it('comes up with nothing typed when the message it is being woken with is taken back', async () => {
+      const { deliveries, wakes, waking, a, shown, land, advance, store, typed } = paused();
+      const settled: unknown[] = [];
+      waking.answer = () => ({ started: true });
+      deliveries.queueAfterTurn('a', { text: 'Mine', key: 'mine', wakes: true, typing: () => {}, settled: (...how) => void settled.push(how) });
+      deliveries.deliverNow('a');
+      await flush();
+      expect(wakes).toHaveLength(1);
+      expect(deliveries.withdraw('a', 'mine')).toBe(true);
+      expect(store.all()).toEqual([]);
+      Object.assign(a, { ended_at: null, hibernated_at: null });
+      shown.state = 'idle';
+      deliveries.firstPrompt('a', 'Mine', Promise.resolve(true));
+      await land('a');
+      await advance(RETRY_FIRST_MS * 2);
+      expect(typed()).toEqual([]);
+      expect(settled).toEqual([[false, 'it was withdrawn']]);
+      expect(deliveries.waitingAfterTurn('a')).toBe(0);
+      // And it takes the next.
+      deliveries.queueAfterTurn('a', { text: 'Next', key: 'next', wakes: true, typing: () => {}, settled: () => {} });
+      deliveries.deliverNow('a');
+      await land('a');
+      expect(typed()).toEqual(['Next', '\r']);
+    });
+
+    it('wakes it with the first of two messages sent at once, and types the second after it, each once', async () => {
+      const { deliveries, wakes, waking, started, land, advance, store, typed } = paused();
+      // Its shell is looked at first: the second comes while the wake is under way.
+      const { promise: looked, resolve: look } = Promise.withResolvers<void>();
+      waking.answer = () => (wakes.length > 1 ? { started: false, reason: 'it is being started', busy: true } : looked.then(started));
+      const first = deliveries.answer('a', 'First');
+      const second = deliveries.answer('a', 'Second');
+      await flush();
+      look();
+      expect(await first).toEqual({ queued: false, woken: true });
+      expect(await second).toEqual({ queued: true });
+      await land('a');
+      await advance(RETRY_FIRST_MS * 2);
+      await land('a');
+      await advance(RETRY_FIRST_MS * 2);
+      expect(wakes.map(({ prompt }) => prompt)).toEqual(['First']);
+      expect(typed().filter((line) => line !== '\r')).toEqual(['First', 'Second']);
+      expect(store.all()).toEqual([]);
+    });
+
+    describe('a try that fails again', () => {
+      const BUSY: RunStart = { started: false, reason: 'its shell is running something', askUser: true };
+      const message = (text: string) => ({ text, wakes: true as const, typing: () => {}, settled: () => {} });
+      /** When each try comes, in ms from the first: twice as long after the one before, up to 30 seconds. */
+      const PACE = [0, 2_000, 6_000, 14_000, 30_000, 60_000, 90_000, 120_000];
+
+      /** As `paused`, its wakes failing with `fail`: `tries` is when each came, and `run` lets each message typed start its turn. */
+      const failingWakes = (fail: () => RunStart) => {
+        const setUp = paused();
+        const tries: number[] = [];
+        const failNow = () => {
+          tries.push(setUp.clock.now());
+          return fail();
+        };
+        setUp.waking.answer = failNow;
+        const run = async (ms: number) => {
+          for (let gone = 0; gone < ms; gone += 500) {
+            await setUp.advance(500);
+            setUp.deliveries.turnSeen('a');
+          }
+        };
+        return { ...setUp, run, failNow, tries: () => tries.map((at) => at - tries[0]!), forget: () => void tries.splice(0) };
+      };
+
+      it.each<[string, () => RunStart]>([
+        ['is refused for now', () => BUSY],
+        ['throws', () => {
+          throw new Error('ps timed out');
+        }],
+      ])('waits twice as long each time, up to 30 seconds, when the wake %s', async (_how, fail) => {
+        const { deliveries, run, tries } = failingWakes(fail);
+        deliveries.queueAfterTurn('a', message('First'));
+        await run(130_000);
+        expect(tries()).toEqual(PACE);
+      });
+
+      it('wakes the agent at once for a new message, and waits as long after it as it would have', async () => {
+        const { deliveries, run, tries } = failingWakes(() => BUSY);
+        deliveries.queueAfterTurn('a', message('First'));
+        await run(20_000);
+        expect(await deliveries.answer('a', 'Second')).toEqual({ queued: true });
+        await run(33_000);
+        expect(tries()).toEqual([0, 2_000, 6_000, 14_000, 20_000, 36_000]);
+      });
+
+      it('waits as at first once a message got through', async () => {
+        const { deliveries, waking, started, failNow, a, shown, store, run, tries, forget } = failingWakes(() => BUSY);
+        deliveries.queueAfterTurn('a', message('First'));
+        await run(20_000);
+        waking.answer = started;
+        await run(30_000);
+        expect(store.all()).toEqual([]);
+        Object.assign(a, PAUSED);
+        shown.state = 'hibernated';
+        waking.answer = failNow;
+        forget();
+        deliveries.queueAfterTurn('a', message('Second'));
+        await run(10_000);
+        expect(tries()).toEqual([0, 2_000, 6_000]);
+      });
+
+      it('types the next message soon after the first got through, however long the wait had grown', async () => {
+        const { deliveries, waking, started, clock, run, store } = failingWakes(() => BUSY);
+        deliveries.queueAfterTurn('a', message('First'));
+        deliveries.queueAfterTurn('a', message('Second'));
+        await run(65_000);
+        waking.answer = started;
+        const waitFor = async (left: number) => {
+          for (let gone = 0; store.all().length > left && gone < 60_000; gone += 500) await run(500);
+          return clock.now();
+        };
+        const first = await waitFor(1);
+        expect((await waitFor(0)) - first).toBeLessThanOrEqual(RETRY_FIRST_MS * 2);
+      });
+
+      describe('once its session is up, after 32 seconds of wakes refused', () => {
+        /** How long, in ms, until something is typed at the agent. */
+        const untilTyped = async ({ run, typed }: Pick<ReturnType<typeof failingWakes>, 'run' | 'typed'>) => {
+          let gone = 0;
+          for (; typed().length === 0 && gone < 60_000; gone += 500) await run(500);
+          return gone;
+        };
+
+        it.each([['no first prompt', undefined], ['a first prompt of its own', 'Carry on']])('types what waits soon after the user started it, with %s', async (_what, prompt) => {
+          const setUp = failingWakes(() => BUSY);
+          const { deliveries, a, shown, store, run, typed } = setUp;
+          deliveries.queueAfterTurn('a', message('First'));
+          await run(32_000);
+          Object.assign(a, { ended_at: null, hibernated_at: null });
+          shown.state = 'idle';
+          deliveries.firstPrompt('a', prompt, Promise.resolve(true));
+          expect(await untilTyped(setUp)).toBeLessThanOrEqual(RETRY_FIRST_MS + 500);
+          await run(RETRY_FIRST_MS * 2);
+          expect(typed().filter((line) => line !== '\r')).toEqual(prompt === undefined ? ['First'] : [prompt, 'First']);
+          expect(store.all()).toEqual([]);
+        });
+
+        it('types the message soon again when its first typing failed', async () => {
+          const setUp = failingWakes(() => BUSY);
+          const { deliveries, waking, started, failing, logged, run } = setUp;
+          deliveries.queueAfterTurn('a', message('First'));
+          await run(32_000);
+          failing.write = new Error('write EIO');
+          waking.answer = started;
+          for (let gone = 0; !logged.some((line) => line.includes("first prompt failed")) && gone < 60_000; gone += 500) await run(500);
+          failing.write = undefined;
+          expect(await untilTyped(setUp)).toBeLessThanOrEqual(RETRY_FIRST_MS + 500);
+        });
+      });
+
+      it('tries the next message at a live agent soon after one was typed, however long that one had waited', async () => {
+        const store = memoryStore();
+        const { daemon, deliveries, ready, writes, advance } = setup([row('a')], 'it is at work', store);
+        daemon.triesOnChange = true;
+        // At work on it once its turn starts, and no hook tells of that turn's end.
+        deliveries.queueAfterTurn('a', { ...message('First'), settled: () => void (ready.why = 'it is at work') });
+        deliveries.queueAfterTurn('a', message('Second'));
+        /** Runs until `done`, letting each message typed start its turn, and says for how long, in ms. */
+        const until = async (done: () => boolean) => {
+          let gone = 0;
+          for (; !done() && gone < 60_000; gone += 500) {
+            await advance(500);
+            deliveries.turnSeen('a');
+            await flush();
+          }
+          return gone;
+        };
+        for (let gone = 0; gone < 65_000; gone += 500) await advance(500);
+        ready.why = undefined;
+        await until(() => store.all().length === 1);
+        ready.why = undefined;
+        expect(await until(() => writes.some(([, data]) => submittedText(data) === 'Second'))).toBeLessThanOrEqual(RETRY_FIRST_MS + 500);
+      });
+
+      it('makes the wait no longer for a try that comes while a slow wake is under way', async () => {
+        const { deliveries, waking, clock, run } = failingWakes(() => BUSY);
+        const tries: number[] = [];
+        waking.answer = () => {
+          tries.push(clock.now());
+          return new Promise<RunStart>((resolve) => void clock.setTimer(() => resolve(BUSY), 9_000));
+        };
+        deliveries.queueAfterTurn('a', message('First'));
+        await run(25_000);
+        expect(tries.map((at) => at - tries[0]!)).toEqual([0, 10_000, 22_000]);
+      });
+
+      it('waits longer each time a message could not be typed, too', async () => {
+        const { daemon, deliveries, failing, logged, advance } = setup([row('a')], undefined, memoryStore());
+        daemon.triesOnChange = true;
+        failing.write = new Error('write EIO');
+        deliveries.queueAfterTurn('a', message('First'));
+        deliveries.deliverAfterTurn('a');
+        for (let gone = 0; gone < 130_000; gone += 500) await advance(500);
+        const tries = logged.filter((line) => line.startsWith('could not type a waiting message')).length;
+        expect(tries).toBeGreaterThanOrEqual(PACE.length - 1);
+        expect(tries).toBeLessThanOrEqual(PACE.length);
+      });
+    });
+
+    describe('in the order they were sent', () => {
+      const BUSY: RunStart = { started: false, reason: 'its shell is running something', askUser: true };
+      const quiet = { typing: () => {}, settled: () => {} };
+
+      /** As `paused`: `run` lets each message typed start its turn, for `ms`, and `order` is what was typed, Enters aside. */
+      const inOrder = (...given: Parameters<typeof paused>) => {
+        const setUp = paused(...given);
+        const run = async (ms: number) => {
+          for (let gone = 0; gone < ms; gone += 100) {
+            await setUp.advance(100);
+            setUp.deliveries.turnSeen('a');
+          }
+        };
+        return { ...setUp, run, order: () => setUp.typed().filter((line) => line !== '\r') };
+      };
+
+      it('types those a refused wake kept before one sent once it can be woken', async () => {
+        const { deliveries, waking, started, run, order, store } = inOrder();
+        waking.answer = () => BUSY;
+        expect(await deliveries.answer('a', 'First')).toEqual({ queued: true });
+        expect(await deliveries.answer('a', 'Second')).toEqual({ queued: true });
+        waking.answer = started;
+        expect(await deliveries.answer('a', 'Third')).toEqual({ queued: true });
+        await run(20_000);
+        expect(order()).toEqual(['First', 'Second', 'Third']);
+        expect(store.all()).toEqual([]);
+      });
+
+      it('types those whose session ended before it was up before one sent after', async () => {
+        const { deliveries, waking, wakes, started, run, order, a, shown } = inOrder();
+        const { promise: up, resolve: comeUp } = Promise.withResolvers<boolean>();
+        waking.answer = () => {
+          Object.assign(a, { ended_at: null, hibernated_at: null });
+          shown.state = 'idle';
+          deliveries.firstPrompt('a', wakes.at(-1)!.prompt, up);
+          return { started: true };
+        };
+        expect(await deliveries.answer('a', 'First')).toEqual({ queued: false, woken: true });
+        expect(await deliveries.answer('a', 'Second')).toEqual({ queued: true });
+        waking.answer = () => BUSY;
+        Object.assign(a, PAUSED);
+        shown.state = 'hibernated';
+        comeUp(false);
+        await flush();
+        waking.answer = started;
+        expect(await deliveries.answer('a', 'Third')).toEqual({ queued: true });
+        await run(20_000);
+        expect(order()).toEqual(['First', 'Second', 'Third']);
+      });
+
+      it('types one that waited as the agent was paused, and wakes nothing, before the one that wakes it', async () => {
+        const { deliveries, wakes, run, order } = inOrder();
+        deliveries.queueAfterTurn('a', { text: 'Earlier', ...quiet });
+        await flush();
+        expect(wakes).toEqual([]);
+        expect(await deliveries.answer('a', 'Later')).toEqual({ queued: true });
+        await run(15_000);
+        expect(order()).toEqual(['Earlier', 'Later']);
+      });
+
+      it('types those a daemon before it kept before one sent as it starts', async () => {
+        const { deliveries, run, order } = inOrder([{ text: 'First' }, { text: 'Second' }]);
+        expect(await deliveries.answer('a', 'Third')).toEqual({ queued: true });
+        await run(20_000);
+        expect(order()).toEqual(['First', 'Second', 'Third']);
+      });
+
+      it('types one sent as the agent starts behind those that wait for it to be up', async () => {
+        const { deliveries, waking, wakes, run, order, a, shown } = inOrder([{ text: 'First' }, { text: 'Second' }]);
+        const { promise: up, resolve: comeUp } = Promise.withResolvers<boolean>();
+        waking.answer = () => {
+          Object.assign(a, { ended_at: null, hibernated_at: null });
+          shown.state = 'idle';
+          deliveries.firstPrompt('a', wakes.at(-1)!.prompt, up);
+          return { started: true };
+        };
+        await run(RETRY_FIRST_MS);
+        expect(await deliveries.answer('a', 'Third')).toEqual({ queued: true });
+        comeUp(true);
+        await run(20_000);
+        expect(order()).toEqual(['First', 'Second', 'Third']);
+      });
+
+      it('refuses the one just sent for a wake refused for good, and hands the older one back to its own sender', async () => {
+        const { deliveries, waking, undelivered, store, run } = inOrder();
+        waking.answer = () => BUSY;
+        await deliveries.answer('a', 'First', false, undefined, 'lead');
+        waking.answer = () => ({ started: false, reason: 'its worktree is gone' });
+        await expect(deliveries.answer('a', 'Second', false, undefined, 'other')).rejects.toThrow("a can't be woken: its worktree is gone");
+        await run(RETRY_FIRST_MS);
+        expect(undelivered).toEqual(["a A message: First (it can't be woken: its worktree is gone) from lead"]);
+        expect(store.all()).toEqual([]);
+      });
+
+      it.each([4_000, 15_500, 31_000])('keeps the order, and says why they wait, when every wake throws for %i ms', async (ms) => {
+        const { deliveries, waking, wakes, started, run, order, undelivered } = inOrder([{ text: 'First' }, { text: 'Second' }, { text: 'Third' }]);
+        waking.answer = () => {
+          throw new Error('ps timed out');
+        };
+        await run(ms);
+        expect(new Set(wakes.map(({ prompt }) => prompt))).toEqual(new Set(['First']));
+        expect(deliveries.waitingWhy('a')).toBe("it can't be woken: ps timed out");
+        waking.answer = started;
+        await run(RETRY_MOST_MS + 25_000);
+        expect(order()).toEqual(['First', 'Second', 'Third']);
+        expect(undelivered).toEqual([]);
+      });
+
+      it('tries one whose typing failed again in its time, not on each change of the agent, before the one behind it', async () => {
+        const store = memoryStore();
+        const { daemon, deliveries, failing, logged, writes, advance } = setup([row('a')], undefined, store);
+        const tries = () => logged.filter((line) => line.startsWith('could not type a waiting message')).length;
+        daemon.triesOnChange = true;
+        deliveries.queueAfterTurn('a', { text: 'First', ...quiet });
+        deliveries.queueAfterTurn('a', { text: 'Second', ...quiet });
+        failing.write = new Error('write EIO');
+        deliveries.deliverAfterTurn('a');
+        await advance(RETRY_FIRST_MS / 2);
+        deliveries.deliverAfterTurn('a');
+        await flush();
+        expect(tries()).toBe(1);
+        await advance(RETRY_FIRST_MS);
+        expect(tries()).toBe(2);
+        failing.write = undefined;
+        for (let gone = 0; gone < 20_000; gone += 100) {
+          await advance(100);
+          deliveries.turnSeen('a');
+        }
+        expect(writes.map(([, data]) => submittedText(data)).filter((line) => line !== '\r')).toEqual(['First', 'Second']);
+        expect(store.all()).toEqual([]);
+      });
+
+      it.each(['its session ends before it is up', 'the user is typing as it comes up'])('keeps one sent as the agent starts before a later one, a hand-off between them, when %s', async (how) => {
+        const { deliveries, a, shown, run, order } = inOrder();
+        Object.assign(a, { ended_at: null, hibernated_at: null });
+        shown.state = 'idle';
+        const { promise: up, resolve: comeUp } = Promise.withResolvers<boolean>();
+        deliveries.firstPrompt('a', undefined, up);
+        expect(await deliveries.answer('a', 'First', false, undefined, 'lead')).toEqual({ queued: true });
+        deliveries.queueAfterTurn('a', { text: 'Hand-off', from: 'impl', wakes: true, ...quiet });
+        expect(await deliveries.answer('a', 'Second', false, undefined, 'lead')).toEqual({ queued: true });
+        if (how.startsWith('its session')) {
+          Object.assign(a, PAUSED);
+          shown.state = 'hibernated';
+          comeUp(false);
+        } else {
+          deliveries.typed('a', 'x');
+          comeUp(true);
+        }
+        await run(30_000);
+        expect(order()).toEqual(['First', 'Hand-off', 'Second']);
+      });
+
+      it('never drops a notice the agent is being woken with, which is typed', async () => {
+        const { deliveries, waking, a, shown, store } = inOrder();
+        deliveries.queueAfterTurn('a', { text: 'Your message to b was not delivered', about: 'b', lost: 1, ...quiet });
+        waking.answer = () => {
+          Object.assign(a, { ended_at: null, hibernated_at: null });
+          shown.state = 'idle';
+          deliveries.firstPrompt('a', 'Your message to b was not delivered', new Promise<boolean>(() => {}));
+          return { started: true };
+        };
+        await deliveries.answer('a', 'Later');
+        expect(deliveries.dropNotices('a', 'b')).toBe(0);
+        expect(store.all()).toHaveLength(2);
+      });
+
+    });
+  });
+
   it("keeps an agent's first prompt its session ended before taking, for its next session, rather than handing it back", async () => {
     const store = memoryStore();
     const a = row('a');
@@ -2779,6 +3685,123 @@ describe('the outbox carrying every message', () => {
     expect(wakes).toEqual([]);
     expect(store.all()).toEqual([]);
     expect(deliveries.waitingAfterTurn('a')).toBe(0);
+  });
+
+  it('takes back a message that waits, and neither one whose text has gone in nor one it does not know', async () => {
+    const store = memoryStore();
+    const { deliveries, writes, shown, land } = setup([row('a')], undefined, store);
+    const message = (text: string) => ({ text, key: text, typing: () => {}, settled: () => {} });
+    for (const text of ['First', 'Second', 'Third']) deliveries.queueAfterTurn('a', message(text));
+    deliveries.deliverNow('a');
+    await flush();
+    expect(writes.map(([, data]) => submittedText(data))).toEqual(['First']);
+    expect(deliveries.withdraw('a', 'First')).toBe(false);
+    expect(deliveries.withdraw('a', 'Second')).toBe(true);
+    expect(deliveries.withdraw('a', 'Second')).toBe(false);
+    expect(deliveries.withdraw('b', 'Third')).toBe(false);
+    await land('a');
+    shown.state = 'idle';
+    deliveries.deliverNow('a');
+    await land('a');
+    expect(writes.map(([, data]) => submittedText(data))).toEqual(['First', '\r', 'Third', '\r']);
+    expect(store.all()).toEqual([]);
+  });
+
+  it.each(['typed after a turn', 'its first prompt'])('drops a message withdrawn once its text went in, if the session ends before its turn: %s', async (way) => {
+    const store = memoryStore();
+    const first = way === 'its first prompt';
+    const a = row('a', first ? PAUSED : {});
+    const { deliveries, writes, shown, prompt, advance } = setup([a], undefined, store);
+    if (first) shown.state = 'hibernated';
+    deliveries.queueAfterTurn('a', { text: 'Mine', key: 'mine', wakes: true, typing: () => {}, settled: () => {} });
+    deliveries.deliverNow('a');
+    if (first) {
+      Object.assign(a, { ended_at: null, hibernated_at: null });
+      shown.state = 'idle';
+      deliveries.firstPrompt('a', 'Mine', Promise.resolve(true));
+    }
+    await flush();
+    expect(writes.map(([, data]) => submittedText(data))).toEqual(['Mine']);
+    expect(deliveries.withdraw('a', 'mine')).toBe(false);
+    a.ended_at = '2026-10-22T10:00:01Z';
+    deliveries.ended('a');
+    prompt.now = 'at-prompt';
+    deliveries.outputSeen('a');
+    await advance(120_000);
+    expect(store.all()).toEqual([]);
+    expect(deliveries.waitingAfterTurn('a')).toBe(0);
+  });
+
+  it("never types a withdrawn message again once Claude's resume menu lost its text", async () => {
+    const store = memoryStore();
+    const a = row('a', PAUSED);
+    const { deliveries, writes, shown, menu, advance } = setup([a], undefined, store);
+    shown.state = 'hibernated';
+    deliveries.queueAfterTurn('a', { text: 'Mine', key: 'mine', wakes: true, typing: () => {}, settled: () => {} });
+    deliveries.deliverNow('a');
+    Object.assign(a, { ended_at: null, hibernated_at: null });
+    shown.state = 'idle';
+    deliveries.firstPrompt('a', 'Mine', Promise.resolve(true));
+    await advance(2_000);
+    expect(deliveries.withdraw('a', 'mine')).toBe(false);
+    menu.compactions += 1;
+    await advance(4_000);
+    expect(writes.filter(([, data]) => data.includes('Mine'))).toHaveLength(1);
+    expect(store.all()).toEqual([]);
+    expect(deliveries.waitingAfterTurn('a')).toBe(0);
+  });
+
+  it.each(['not taken up', 'taken up'])('after a restart, never types again a message withdrawn as its text went in: %s', async (how) => {
+    const store = memoryStore();
+    const before = setup([row('a')], undefined, store);
+    for (const text of ['Mine', 'Next']) before.deliveries.queueAfterTurn('a', { text, key: text, typing: () => {}, settled: () => {} });
+    before.deliveries.deliverNow('a');
+    await flush();
+    expect(before.deliveries.withdraw('a', 'Mine')).toBe(false);
+    before.deliveries.close();
+
+    const { deliveries, writes, transcript, land } = setup([row('a')], undefined, store);
+    if (how === 'taken up') transcript.push('Mine');
+    deliveries.deliverAfterTurn('a');
+    await land('a');
+    expect(writes.map(([, data]) => submittedText(data))).toEqual(['Next', '\r']);
+    expect(store.state('Mine')).toBe(how === 'taken up' ? 'delivered' : undefined);
+  });
+
+  it('drops a withdrawn message found not taken up by a daemon that stopped before it dropped it', () => {
+    const store = memoryStore();
+    store.withdrawn(store.add('a', { text: 'Mine' }, 'mine').id);
+    const { deliveries } = setup([row('a')], undefined, store);
+    expect(store.all()).toEqual([]);
+    expect(deliveries.waitingAfterTurn('a')).toBe(0);
+  });
+
+  it('takes back no message its transcript shows taken up before a restart: it was delivered', () => {
+    const store = memoryStore();
+    const kept = store.add('a', { text: 'Mine' }, 'mine');
+    store.typed(kept.id, { path: '/transcript.jsonl', at: 0 });
+    const { deliveries, transcript } = setup([row('a')], undefined, store);
+    transcript.push('Mine');
+    expect(deliveries.withdraw('a', 'mine')).toBe(false);
+    expect(store.state('mine')).toBe('delivered');
+  });
+
+  it('tells its store when a message was left at the prompt unsent, not taken up', async () => {
+    const store = memoryStore();
+    const told: (boolean | undefined)[] = [];
+    const { deliveries, land, advance } = setup([row('a')], undefined, { ...store, delivered: (id, sent) => (told.push(sent), store.delivered(id)) });
+    const message = (text: string) => ({ text, key: text, typing: () => {}, settled: () => {} });
+    deliveries.queueAfterTurn('a', message('Taken up'));
+    deliveries.deliverAfterTurn('a');
+    await land('a');
+    deliveries.queueAfterTurn('a', message('Left there'));
+    deliveries.deliverAfterTurn('a');
+    await flush();
+    deliveries.outputSeen('a');
+    await advance(150);
+    await advance(8_000);
+    expect(told).toEqual([true, false]);
+    expect(deliveries.unsent('a')).toBe('A message');
   });
 
   it('tries a refused wake again later, the message kept, saying why on its tile', async () => {

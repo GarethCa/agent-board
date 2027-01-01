@@ -43,7 +43,7 @@ export function GateTab({ sessionId, agent, visible }: { sessionId: string; agen
 
   if (run === undefined) {
     return (
-      <div className="pr-view gate-view" data-testid="gate-view">
+      <div className="pr-view gate-view" data-page-theme="match" data-testid="gate-view">
         <div className="gate-empty">
           <p className="pr-quiet">The gate hasn&rsquo;t run for {name} yet.</p>
           {status?.command === null ? (
@@ -66,7 +66,7 @@ export function GateTab({ sessionId, agent, visible }: { sessionId: string; agen
   const blocked = agent === undefined ? `${name} has gone` : composerBlock(agent)?.reason;
   const canSend = blocked === undefined && failedStep !== undefined;
   return (
-    <div className="pr-view gate-view" data-testid="gate-view" data-status={run.status} data-stale={stale !== undefined || undefined}>
+    <div className="pr-view gate-view" data-page-theme="match" data-testid="gate-view" data-status={run.status} data-stale={stale !== undefined || undefined}>
       <header className="pr-head gate-head">
         <div className="gate-title-row">
           <h3 className="gate-headline" data-tone={gateTone(run)} data-testid="gate-headline">

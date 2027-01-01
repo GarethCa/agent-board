@@ -437,7 +437,6 @@ const SAME_IN_EVERY_THEME = new Set([
   '--window-disabled',
   '--window-disabled-ink',
   '--window-notice',
-  '--window-notice-edge',
   '--window-chat-you',
   '--window-chat-you-ink',
   '--agent-note-term-strong',
@@ -576,7 +575,7 @@ const TEXT_PAIRS: [text: string, background: string][] = [
   ['--shelf-wants-ink', '--shelf-wants'],
   ['--shelf-problem-ink', '--shelf-problem'],
   ...['--shelf-band-ink', '--shelf-at-work-ink', '--shelf-done-ink', '--shelf-limit-ink'].map((ink): [string, string] => [ink, '--shelf-band']),
-  // A review doc's severity groups: each head in its colour, and its count on it (ReviewViewer, outside the window).
+  // A review doc's severity groups: each head in its colour, and its count on it (ReviewViewer).
   ...['blocker', 'major', 'minor'].flatMap((severity): [string, string][] => [
     [`--severity-${severity}`, '--raised'],
     ['--on-severity', `--severity-${severity}`],
@@ -603,11 +602,9 @@ const WINDOW_PAIRS = [
   ...TEXT_PAIRS.filter(([text, background]) => WINDOW_BACKGROUNDS.includes(background) && WINDOW_TEXTS.includes(text)),
   // A banner over a terminal: an agent that exited, a pane that ended.
   ['--window-ink-soft', '--window-raised'],
-  // A PR tab's diff: the Open chip, and the line numbers on an added, deleted or hunk row.
+  // A PR tab's Open chip, and the line numbers on a hunk's row.
   ['--window-added', '--window-diff-added'],
-  ['--muted', '--window-diff-added'],
   ['--muted', '--window-diff-hunk'],
-  ['--muted', '--danger-soft'],
   // A shell astray in another agent's worktree: its warning tag.
   ['--warning-ink', '--warning-soft'],
 ];
@@ -740,8 +737,8 @@ describe('themes', () => {
    */
   const SURFACES = [
     ['window', [WINDOW]],
-    ['chat-light', ["[data-chat-theme='light']", WINDOW]],
-    ['chat-match', ["[data-chat-theme='match']", WINDOW]],
+    ['chat-light', ["[data-page-theme='light']", WINDOW]],
+    ['chat-match', ["[data-page-theme='match']", WINDOW]],
     ['master-panel', ['.master-panel-chat']],
     ['settings', ['.settings-window']],
   ] as const;
@@ -1147,9 +1144,9 @@ describe("another agent's message in the chat", () => {
   const senders = rules.filter(({ selectors }) => selectors.some((each) => /^\.chat-agent(\[|$)/.test(each))).flatMap(({ decls }) => [...decls].filter(([name]) => name === '--sender').map(([, value]) => /^var\((--[\w-]+)\)$/.exec(value)![1]!));
   /** Where a chat is drawn: matching the app, as a dark window, light, and the Captain's panel. */
   const CHATS: [name: string, scopes: string[]][] = [
-    ['matching', ["[data-chat-theme='match']", WINDOW]],
+    ['matching', ["[data-page-theme='match']", WINDOW]],
     ['dark', [WINDOW]],
-    ['light', ["[data-chat-theme='light']", WINDOW]],
+    ['light', ["[data-page-theme='light']", WINDOW]],
     ["Captain's", ['.master-panel-chat']],
   ];
 
@@ -1164,7 +1161,7 @@ describe("another agent's message in the chat", () => {
       .flatMap(([, value]) => [...value.matchAll(/var\((--[\w-]+)\)/g)].map((match) => match[1]!))
       .filter((name) => name !== '--sender' && !/^--(space|radius)/.test(name));
     expect(read.length).toBeGreaterThan(0);
-    const fixed = [...new Set(read)].filter((name) => new Set(THEME_SCOPES.map(({ stack }) => hexOf(name, ["[data-chat-theme='match']", WINDOW, ...stack]))).size === 1);
+    const fixed = [...new Set(read)].filter((name) => new Set(THEME_SCOPES.map(({ stack }) => hexOf(name, ["[data-page-theme='match']", WINDOW, ...stack]))).size === 1);
     expect(fixed).toEqual([]);
   });
 
@@ -1210,11 +1207,11 @@ describe('the light chat view', () => {
         if (decl.value === 'var(--window-bg)') for (const each of rule.selectors) painted.add(each);
       });
     });
-    expect(painted.has(".session-chat-view[data-chat-theme='light']")).toBe(true);
-    expect(painted.has(".session-chat-view[data-chat-theme='match']")).toBe(true);
+    expect(painted.has(".session-chat-view[data-page-theme='light']")).toBe(true);
+    expect(painted.has(".session-chat-view[data-page-theme='match']")).toBe(true);
   });
 
-  const LIGHT_CHAT = "[data-chat-theme='light']";
+  const LIGHT_CHAT = "[data-page-theme='light']";
   const stack = [LIGHT_CHAT, WINDOW, ':root'];
 
   it.each([...WINDOW_PAIRS, ...CHAT_PAIRS])('%s on %s meets WCAG AA', (text, background) => {
@@ -1257,14 +1254,14 @@ describe.each(THEME_SCOPES)("the Captain's chat in the $id look", ({ stack: look
   });
 
   it("marks the message box's focus as a session window's matching chat does", () => {
-    const matching = ["[data-chat-theme='match']", WINDOW, ...look];
+    const matching = ["[data-page-theme='match']", WINDOW, ...look];
     for (const name of ['--focus-halo', '--shadow-focus']) expect(resolve(name, [...stack, ':root'], 0), name).toBe(resolve(name, [...matching, ':root'], 0));
   });
 });
 
 // A chat that matches the app sits inside the dark window but reads the app theme's roles, in every look.
 describe.each(THEME_SCOPES)('the matching chat in the $id look', ({ stack: look }) => {
-  const stack = ["[data-chat-theme='match']", WINDOW, ...look];
+  const stack = ["[data-page-theme='match']", WINDOW, ...look];
 
   // The app's own roles (a muted label on its hover fill) are the app's to hold; the chat's own are held here.
   const OWN = [...WINDOW_PAIRS, ...CHAT_PAIRS].filter(([text, background]) => !['--text', '--text-soft', '--muted', '--placeholder', '--on-primary', '--danger'].includes(text!) || background!.startsWith('--window'));
@@ -1286,16 +1283,60 @@ describe.each(THEME_SCOPES)('the matching chat in the $id look', ({ stack: look 
   });
 });
 
-// A review page and a finding in the diff sit in the dark session window, whatever the app's theme.
-describe.each(THEME_SCOPES)('a review page in the $id look', ({ stack: look }) => {
-  const stack = ['.review-page', WINDOW, ...look];
+// A document, a plan and a doc are read in the app's theme, in every look, though the window round them is dark.
+describe.each(THEME_SCOPES)('a document in the $id look', ({ stack: look }) => {
+  const stack = ["[data-page-theme='match']", WINDOW, ...look];
+  const over = (name: string, scope: string) => resolve(name, [scope, ...stack, ':root'], 0);
 
   it.each([
-    // A code block's lines, their numbers, and inline code.
-    ['--text', '--success-soft'],
-    ['--text', '--state-failed-soft'],
-    ['--muted', '--success-soft'],
-    ['--muted', '--state-failed-soft'],
+    // But for the Terminal / Chat switch, which no document has.
+    ...WINDOW_PANEL_PAIRS.filter(([, background]) => !['--window-line', '--window-edge'].includes(background!)),
+    // The page, the contents beside it, the item being read, and one pointed at.
+    ...['--window-bg', '--window-panel'].flatMap((background) => [['--window-ink', background], ['--window-ink-soft', background]]),
+    ['--window-ink', '--window-raised'],
+    // A verdict, and a finding's severity.
+    ['--window-warning', '--window-notice'],
+    ['--window-danger', '--window-danger-soft'],
+    ['--window-added', '--window-bg'],
+  ])('%s on %s meets WCAG AA', (text, background) => {
+    expect(contrast(hexOf(text!, stack), hexOf(background!, stack))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(['.read-view', '.doc-read'])('has its links read on the page and on a card, in %s', (scope) => {
+    const [card, link] = ['--read-card', '--read-link'].map((name) => over(name, scope));
+    for (const background of [card!, hexOf('--window-bg', stack)]) expect(contrast(link!, background)).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("reads through a find's marks, and on the one it shows", () => {
+    const match = mix(hexOf('--accent', stack), hexOf('--window-bg', stack), shareOf('--find-match-mix', stack));
+    expect(contrast(hexOf('--window-ink', stack), match)).toBeGreaterThanOrEqual(4.5);
+    expect(contrast(hexOf('--on-accent', stack), hexOf('--find-match-active', stack))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it("shows a contents mark, its tick cut out of it, and a finding's dot", () => {
+    for (const name of ['--window-focus', '--window-danger', '--window-warning']) expect(contrast(hexOf(name, stack), hexOf('--window-panel', stack)), name).toBeGreaterThanOrEqual(3);
+  });
+
+});
+
+// The Review and PR tabs are read in the app's theme too, in every look.
+describe.each(THEME_SCOPES)('a review or a pull request in the $id look', ({ stack: look }) => {
+  const stack = ['.review-page', "[data-page-theme='match']", WINDOW, ...look];
+
+  it.each([
+    // The controls, the diff, the rounds and the findings, but for the Terminal / Chat switch, which neither has.
+    ...WINDOW_PAIRS,
+    ...WINDOW_PANEL_PAIRS.filter(([, background]) => !['--window-line', '--window-edge'].includes(background!)),
+    // A diff's lines and their numbers, in a pull request and in a review's code.
+    ...['--diff-added-row', '--diff-removed-row', '--diff-jumped-row'].flatMap((row) => [['--text', row], ['--text-soft', row]]),
+    // The state chips, and a code block's inline code.
+    ['--text-soft', '--hover'],
+    ['--window-chat-you-ink', '--window-chat-you'],
+    ['--danger', '--danger-soft'],
+    // Line counts and a check's link.
+    ...['--window-added', '--danger', '--window-code-title'].flatMap((text) => ['--raised', '--surface'].map((background) => [text, background])),
+    // Approve and merge.
+    ['--on-primary', '--success-fill'],
     ['--window-ink', '--window-raised'],
     // Links and chips, the severity badges, line counts and what a press came to.
     ...['--accent-ink', '--success', '--state-failed-ink', '--state-waiting-ink'].flatMap((text) => ['--raised', '--surface'].map((background) => [text, background])),
@@ -1304,6 +1345,7 @@ describe.each(THEME_SCOPES)('a review page in the $id look', ({ stack: look }) =
     ['--accent-ink', '--accent-soft'],
     ['--success', '--success-soft'],
     ['--state-failed-ink', '--state-failed-soft'],
+    ['--text-soft', '--state-failed-soft'],
     ['--text-soft', '--state-waiting-soft'],
     ['--state-waiting-ink', '--state-waiting-soft'],
     // A callout or a note in a tone.
@@ -1316,15 +1358,112 @@ describe.each(THEME_SCOPES)('a review page in the $id look', ({ stack: look }) =
     expect(contrast(hexOf(`--shape-ink-${tone}`, stack), hexOf(`--shape-fill-${tone}`, stack))).toBeGreaterThanOrEqual(3);
   });
 
-  it.each(['--finding-mark', '--finding-mark-failed', '--finding-mark-waiting'])('draws %s at 3:1 on a plain and an added line', (mark) => {
-    const colour = /#[0-9a-f]{6}$/i.exec(resolve(mark, ['.pr-diff', ...stack, ':root'], 0))![0];
-    for (const line of ['--window-bg', '--window-diff-added']) expect(contrast(colour, hexOf(line, stack)), line).toBeGreaterThanOrEqual(3);
+  it.each(['--window-added', '--danger', '--checks-pending', '--muted'])("draws a check's icon, %s, at 3:1", (icon) => {
+    expect(contrast(hexOf(icon, stack), hexOf('--raised', stack))).toBeGreaterThanOrEqual(3);
   });
 
-  it.each(['.pr-diff-finding', '.simulator-tab'])('gives %s, in the window too, the same colours', (scope) => {
+  it.each(['--finding-mark', '--finding-mark-failed', '--finding-mark-waiting'])('draws %s at 3:1 on a plain, an added and a deleted line', (mark) => {
+    const colour = /#[0-9a-f]{6}$/i.exec(resolve(mark, ['.pr-diff', ...stack, ':root'], 0))![0];
+    for (const line of ['--window-bg', '--diff-added-row', '--diff-removed-row']) expect(contrast(colour, hexOf(line, stack)), line).toBeGreaterThanOrEqual(3);
+  });
+
+  it('has tints that show on the page, and an added line apart from a removed one', () => {
+    const [page, added, removed, jumped] = ['--raised', '--diff-added-row', '--diff-removed-row', '--diff-jumped-row'].map((name) => hexOf(name, stack)) as [string, string, string, string];
+    for (const tint of [added, removed, jumped]) expect(deltaE(tint, page)).toBeGreaterThanOrEqual(4);
+    expect(deltaE(added, removed)).toBeGreaterThanOrEqual(4);
+  });
+
+  // By its lines over and under it: in some packs its fill is nearly an added line's.
+  it('draws the lines along the row jumped to at 3:1, on it and on any row beside it', () => {
+    for (const row of ['--raised', '--diff-added-row', '--diff-removed-row', '--diff-jumped-row', '--window-diff-hunk']) expect(contrast(hexOf('--accent-ink', stack), hexOf(row, stack)), row).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each(['--finding-mark', '--finding-mark-failed', '--finding-mark-waiting'])('keeps %s at 3:1 on the line jumped to', (mark) => {
+    const colour = /#[0-9a-f]{6}$/i.exec(resolve(mark, ['.pr-diff', ...stack, ':root'], 0))![0];
+    expect(contrast(colour, hexOf('--diff-jumped-row', stack))).toBeGreaterThanOrEqual(3);
+  });
+
+  it.each([".pr-view[data-page-theme='match']", ".review-blocks-gallery-column[data-page-theme='match']"])('gives %s the same tints', (scope) => {
     expect(scopes.get(scope)).toEqual(scopes.get('.review-page'));
   });
+});
 
+// The window round a tab is dark, so a light page that sets no colour of its own would inherit pale text.
+describe("a window's tab in the app's theme", () => {
+  const inks = new Set<string>();
+  postcss.parse(read('app.css')).walkRules((rule) => {
+    rule.walkDecls('color', ({ value }) => {
+      if (value === 'var(--text)') for (const each of rule.selectors) inks.add(each);
+    });
+  });
+
+  // Read from the components, so a tab added later is held to it too. Galleries aside: they draw inside a page of their own.
+  const tabs = new Set(
+    readdirSync(here, { recursive: true, encoding: 'utf8' })
+      .filter((file) => file.endsWith('.tsx') && !file.endsWith('Gallery.tsx'))
+      .flatMap((file) => [...read(file).matchAll(/className="([\w -]+)"[^<>]*? data-page-theme="match"/g)].map(([, classes]) => classes!)),
+  );
+  // In the sidebar, which is in the app's theme already.
+  tabs.delete('shelf-shells');
+
+  it('finds the tabs', () => {
+    expect([...tabs]).toEqual(expect.arrayContaining(['todo-tab', 'web-view', 'simulator-tab', 'session-side-view', 'doc-viewer', 'review-page', 'pr-view gate-view']));
+  });
+
+  it.each([...tabs])('sets its own text colour on %s', (classes) => {
+    expect(classes.split(' ').some((name) => inks.has(`.${name}`))).toBe(true);
+  });
+});
+
+// The Gate, To-do, Web and Simulator tabs, and a view beside the panes, in the app's theme too.
+describe.each(THEME_SCOPES)("the rest of a window's tabs in the $id look", ({ stack: look }) => {
+  const match = ["[data-page-theme='match']", WINDOW, ...look];
+  // An agent expanded on a huddle's Board beside the panes: its terminal is dark in every theme.
+  it("keeps the window's own colours inside a view beside the panes", () => {
+    const inside = [WINDOW, '.session-side-view > :not([data-page-theme])', '.session-side-view', ...match];
+    const repointed = [...scopes.get("[data-page-theme='match']")!.keys()].filter((name) => name.startsWith('--window-'));
+    expect(repointed).toContain('--window-bg');
+    for (const name of repointed) expect(resolve(name, [...inside, ':root'], 0), name).toBe(resolve(name, [...look, ':root'], 0));
+  });
+
+  it.each(['--text', '--text-soft', '--danger'])("%s reads on a refused line of an agent's activity, in a side and over the window", (text) => {
+    for (const stack of [match, look]) {
+      const [danger, raised] = [hexOf('--danger', stack), hexOf('--raised', stack)];
+      const ground = mix(danger, raised, 0.05);
+      expect(contrast(hexOf(text, stack), ground)).toBeGreaterThanOrEqual(4.5);
+      expect(deltaE(ground, raised), 'shows on the page').toBeGreaterThanOrEqual(2);
+    }
+  });
+
+  it("marks a gate's picked step at 3:1", () => {
+    expect(contrast(hexOf('--accent-ink', look), hexOf('--raised', match))).toBeGreaterThanOrEqual(3);
+  });
+
+  const GATE_TEXTS = ['--window-added', '--danger', '--muted', '--text-soft', '--text'];
+
+  it.each(GATE_TEXTS)("%s reads on a gate's picked step", (text) => {
+    expect(contrast(hexOf(text, match), mix(hexOf('--accent', match), hexOf('--raised', match), 0.05))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each([
+    // A gate's headline, its steps' results and times, plain and pointed at, and its link.
+    ...GATE_TEXTS.flatMap((text) => ['--raised', '--panel'].map((background) => [text, background])),
+    ['--window-code-title', '--raised'],
+    // A simulator's notes, its keyboard button on, and the steps it starts by.
+    ['--warning-ink', '--warning-soft'],
+    ['--text', '--warning-soft'],
+    ['--accent-ink', '--accent-soft'],
+    ['--accent-ink', '--raised'],
+    ['--muted', '--sunken'],
+  ])('%s on %s meets WCAG AA', (text, background) => {
+    expect(contrast(hexOf(text!, match), hexOf(background!, match))).toBeGreaterThanOrEqual(4.5);
+  });
+
+  it.each(['.todo-tab', '.session-side-view'])("lays %s's cards on the app's own ground", (scope) => {
+    const stack = [scope, ...match];
+    expect(hexOf('--surface', stack)).toBe(hexOf('--surface', look));
+    for (const text of ['--text', '--muted']) expect(contrast(hexOf(text, stack), hexOf('--surface', stack)), text).toBeGreaterThanOrEqual(4.5);
+  });
 });
 
 describe('the token checks', () => {

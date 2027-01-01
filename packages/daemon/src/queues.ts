@@ -14,8 +14,10 @@ import { checkCardSizes } from './card-fold.ts';
 import { transaction } from './db-transaction.ts';
 import { notReadBecause, readsItem } from './item-scope.ts';
 import { isObject } from './json.ts';
+import { breakDeviceMark, hasOwnMark } from './sender-marker.ts';
+import { withJobText } from './issue-prompt.ts';
 import { cutText } from './text-words.ts';
-import { jobBrief, jobTextOf, rowNamed } from './queue-lines.ts';
+import { jobBrief, jobTextOf, rowNamed, goesAlone, runsInShell } from './queue-lines.ts';
 import type { Answered } from './deliveries.ts';
 import { invalidParams, outOfScope, paramsObject, stringParam } from './params.ts';
 import {
@@ -41,11 +43,13 @@ import {
   type QueueAudience,
   type QueueChange,
   type QueueData,
+  type JobWriter,
   type QueueJob,
   type QueueJobChange,
   type QueueDrain,
   isFreshAgent,
   MAX_DRAIN_AGENTS,
+  MAX_DESCRIPTION_LENGTH,
   MAX_DRAIN_DROPS,
   takesHandOn,
   type Who,
@@ -106,10 +110,12 @@ const MAX_HISTORY_BYTES = 8 * 1024 * 1024;
 
 /** A drained agent's terminal, as a clock's fresh agent's. */
 const DRAIN_SIZE = { cols: 120, rows: 40 };
+/** What a `!` job's result says: the board knows only that it was typed. */
+const TYPED_RESULT = 'Typed once at its agent’s prompt, and not repeated. Its terminal shows how it went.';
 /** The most characters of a job's first line a drained agent's name takes. */
 const MAX_DRAIN_NAME = 32;
 /** A queue's ref, as the CLI reads it: unique where its title may not be, and safe in a shell line. */
-const itemRef = (item: BoardItem) => `item:${item.id}`;
+const itemRef = (item: Pick<BoardItem, 'id'>) => `item:${item.id}`;
 
 /** A queue card's data as stored, checked. */
 export function checkQueueData(data: Record<string, unknown>): void {
@@ -150,6 +156,8 @@ interface JobRow {
   result: string | null;
   hidden_until: string | null;
   made_by: string;
+  /** Whose the text is (`QueueJob.textBy`), as JSON. */
+  text_by: string | null;
   created_at: string;
   updated_at: string;
   /** Its latest version's `by` and `action`, read with it: null for a row whose history has been trimmed away. */
@@ -184,11 +192,22 @@ const toJob = (row: JobRow): QueueJob => ({
   result: row.result,
   hiddenUntil: row.hidden_until,
   madeBy: JSON.parse(row.made_by) as Who,
+  textBy: row.text_by === null ? null : (JSON.parse(row.text_by) as JobWriter),
   changedBy: JSON.parse(row.changed_by ?? row.made_by) as Who,
   lastChange: (row.last_change ?? 'add') as QueueJobChange,
   createdAt: row.created_at,
   updatedAt: row.updated_at,
 });
+
+/**
+ * Whose a job's text is once `by` made the text and link those of `after`. The user's own becomes an agent's that changes
+ * either, as both are typed. An agent's, a flow's and one not known stay so, whoever edits it: what is left of it can't be told.
+ */
+function textByAfter(row: JobRow, after: Pick<JobRow, 'text' | 'link'>, by: Who): string | null {
+  const same = after.text === row.text && after.link === row.link;
+  if (same || by.kind === 'user' || row.text_by === null) return row.text_by;
+  return (JSON.parse(row.text_by) as JobWriter).kind === 'user' ? JSON.stringify(by) : row.text_by;
+}
 
 /** A job row with who changed it last and how, from its newest version (by the history index: item, row, seq). */
 const JOB_COLUMNS = `*,
@@ -224,6 +243,13 @@ export interface QueueHost {
   keepStarted(params: unknown): void;
   /** An agent's turn ended: a drained one done with its job is closed, if its drain says so. */
   turnEnded(sessionId: string): void;
+  /**
+   * Enter is about to be pressed on `text` at the agent's prompt. A `!` job it holds that goes alone is done from here:
+   * its agent isn't told how to finish it, and a command that may have run never goes back to run again.
+   */
+  pressing(sessionId: string, text: string): void;
+  /** What the agent a queue started on the job its `description` is starts again with (`AgentHostOptions.startedOn`): a `!` job only while it holds it. */
+  startedOn(sessionId: string, description: string): string | null | undefined;
   /** Refuses an update that makes a queue the user's while an agent holds one of its jobs. */
   checkUpdate(params: unknown): void;
   /**
@@ -238,6 +264,14 @@ export interface QueueHost {
   crewJob(itemId: string, sessionId: string): Promise<{ job: string; brief: string } | undefined>;
   /** Whether agent `sessionId` holds a job of queue `itemId` not yet done. */
   holds(itemId: string, sessionId: string): boolean;
+  /** Whether `text` is a `!` job of the user's the agent took and has no more, never typed there (`AgentHostOptions.jobGone`). */
+  jobGone(sessionId: string, text: string): boolean;
+  /** A first prompt kept for the agent, a `!` job it no longer holds (`startedOn`), was dropped, never typed: said in the job's history. */
+  firstPromptDropped(sessionId: string, text: string): void;
+  /** A message with job `job` for agent `sessionId` was dropped, never typed, as it no longer holds the job: said in the job's history. */
+  messageDropped(job: string, sessionId: string): void;
+  /** How job `job`, taken for agent `sessionId`, stands (`CrewQueues.jobOf`). */
+  jobOf(job: string, sessionId: string): { brief: string } | { doneAt: string } | 'gone';
   handlers<Context extends BoardConnection>(): RpcHandlers<QueueMethods, Context>;
 }
 
@@ -250,6 +284,14 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
     DELETE FROM queue_jobs WHERE item_id NOT IN (SELECT id FROM board_items);
     DELETE FROM board_history WHERE item_id NOT IN (SELECT id FROM board_items);
   `);
+  // An older daemon changes a job's text and leaves `text_by` as it was, but its history says nothing of whose the text is.
+  // A job whose newest version is such a one may hold anyone's words.
+  db.exec(`
+    UPDATE queue_jobs SET text_by = NULL WHERE text_by IS NOT NULL AND (
+      SELECT json_type(h.value, '$.textBy') IS NULL FROM board_history h
+      WHERE h.item_id = queue_jobs.item_id AND h.row_id = queue_jobs.id ORDER BY h.seq DESC LIMIT 1
+    );
+  `);
 
   const sql = {
     jobs: db.prepare(`SELECT ${JOB_COLUMNS} FROM queue_jobs WHERE item_id = ? ORDER BY done_at IS NOT NULL, CASE WHEN done_at IS NULL THEN position END, done_at DESC, id`),
@@ -258,10 +300,10 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
     openCount: db.prepare('SELECT COUNT(*) AS n FROM queue_jobs WHERE item_id = ? AND done_at IS NULL'),
     ends: db.prepare('SELECT MIN(position) AS front, MAX(position) AS back FROM queue_jobs WHERE item_id = ? AND done_at IS NULL'),
     insertJob: db.prepare(
-      'INSERT INTO queue_jobs (id, item_id, kind, text, link, position, drops, made_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
+      'INSERT INTO queue_jobs (id, item_id, kind, text, link, position, drops, made_by, text_by, created_at, updated_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)',
     ),
     updateJob: db.prepare(
-      'UPDATE queue_jobs SET text = ?, link = ?, position = ?, taken_by = ?, taken_at = ?, drops = ?, done_by = ?, done_at = ?, result = ?, hidden_until = ?, updated_at = ? WHERE id = ?',
+      'UPDATE queue_jobs SET text = ?, text_by = ?, link = ?, position = ?, taken_by = ?, taken_at = ?, drops = ?, done_by = ?, done_at = ?, result = ?, hidden_until = ?, updated_at = ? WHERE id = ?',
     ),
     deleteJob: db.prepare('DELETE FROM queue_jobs WHERE id = ?'),
     placeJob: db.prepare('UPDATE queue_jobs SET position = ? WHERE id = ?'),
@@ -283,6 +325,8 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
        ORDER BY EXISTS (SELECT 1 FROM queue_jobs WHERE id = h.row_id), seq`,
     ),
     deleteHistory: db.prepare('DELETE FROM board_history WHERE seq = ?'),
+    takesBy: db.prepare("SELECT value FROM board_history WHERE action = 'take' AND json_extract(value, '$.takenBy.sessionId') = ?"),
+    jobsTypedTo: db.prepare("SELECT * FROM queue_jobs WHERE json_extract(done_by, '$.sessionId') = ? AND result = ?"),
     takenJobs: db.prepare('SELECT * FROM queue_jobs WHERE taken_by IS NOT NULL AND done_at IS NULL'),
     // A row keeps its newest `keep` versions.
     trimHistory: db.prepare(
@@ -334,8 +378,8 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
   const titleOf = (item: BoardItem) => dataOf(item).title;
 
   /** The card's count brought up to date, which also tells the app it changed. */
-  const countOf = (item: BoardItem) => (sql.openCount.get(item.id) as { n: number }).n;
-  const touch = async (item: BoardItem): Promise<BoardItem> => options.call('item.update', { id: item.id, data: { count: countOf(item) } });
+  const countOf = (item: Pick<BoardItem, 'id'>) => (sql.openCount.get(item.id) as { n: number }).n;
+  const touch = async (item: Pick<BoardItem, 'id'>): Promise<BoardItem> => options.call('item.update', { id: item.id, data: { count: countOf(item) } });
 
   // ---- who calls ----
 
@@ -415,26 +459,26 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
   };
   const linkParam = (link: unknown): string | null => {
     if (link === null || link === undefined) return null;
-    if (typeof link !== 'string' || link.trim() === '' || link.trim().length > MAX_JOB_LINK || /[\r\n]/.test(link)) throw invalidParams(`a link is one line of 1 to ${MAX_JOB_LINK} characters`);
+    if (typeof link !== 'string' || link.trim() === '' || link.trim().length > MAX_JOB_LINK || /\s/.test(link.trim())) throw invalidParams(`a link is one word (a URL, a path, #12) of at most ${MAX_JOB_LINK} characters`);
     return link.trim();
   };
   const front = (itemId: string) => ((sql.ends.get(itemId) as { front: number | null }).front ?? 1) - 1;
   const back = (itemId: string) => ((sql.ends.get(itemId) as { back: number | null }).back ?? 0) + 1;
 
   /** Saves the job row as it is now, a change by `by`, and records the version. */
-  const putJob = (item: BoardItem, row: JobRow, by: Who, action: string): QueueJob => {
+  const putJob = (item: Pick<BoardItem, 'id'>, row: JobRow, by: Who, action: string): QueueJob => {
     const at = now();
-    sql.updateJob.run(row.text, row.link, row.position, row.taken_by, row.taken_at, row.drops, row.done_by, row.done_at, row.result, row.hidden_until, at, row.id);
+    sql.updateJob.run(row.text, row.text_by, row.link, row.position, row.taken_by, row.taken_at, row.drops, row.done_by, row.done_at, row.result, row.hidden_until, at, row.id);
     const saved: QueueJob = { ...toJob(sql.job.get(row.id) as unknown as JobRow), changedBy: by, lastChange: action as QueueJobChange };
     remember(item.id, saved.id, action, saved, by, at);
     options.jobChanged?.(saved);
     return saved;
   };
 
-  const insertJob = (item: BoardItem, id: string, kind: QueueJob['kind'], text: string, link: string | null, position: number, by: Who, action: string, drops = 0): QueueJob => {
+  const insertJob = (item: BoardItem, id: string, kind: QueueJob['kind'], text: string, link: string | null, position: number, by: Who, action: string, { drops = 0, textBy = by }: { drops?: number; textBy?: JobWriter | null } = {}): QueueJob => {
     if (countOf(item) >= MAX_QUEUE_OPEN) throw invalidParams(`“${titleOf(item)}” holds ${MAX_QUEUE_OPEN} open jobs, its most`);
     const at = now();
-    sql.insertJob.run(id, item.id, kind, text, link, position, drops, JSON.stringify(by), at, at);
+    sql.insertJob.run(id, item.id, kind, text, link, position, drops, JSON.stringify(by), textBy === null ? null : JSON.stringify(textBy), at, at);
     const saved: QueueJob = { ...toJob(sql.job.get(id) as unknown as JobRow), changedBy: by, lastChange: action as QueueJobChange };
     remember(item.id, id, action, saved, by, at);
     return saved;
@@ -460,7 +504,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
   /** Whether an agent could take the job now. */
   const isWaiting = (row: JobRow) => agentsWork(row.kind) && row.taken_by === null && row.done_at === null && !starting.has(row.id) && !hidden(row);
   /** The first job to give an agent unasked: one dropped back MAX_DRAIN_DROPS times is left for a person, not given to agent after agent. */
-  const nextForDrain = (rows: readonly JobRow[]) => rows.find((row) => isWaiting(row) && row.drops < MAX_DRAIN_DROPS);
+  const nextUnasked = (rows: readonly JobRow[]) => rows.find((row) => isWaiting(row) && row.drops < MAX_DRAIN_DROPS);
   /** `row` once the open rows are numbered again in the order given; only a place that changes is written. Not a version: the row is as it was. */
   const renumbered = (open: readonly JobRow[], row: JobRow): QueueJob => {
     open.forEach((each, index) => index + 1 !== each.position && sql.placeJob.run(index + 1, each.id));
@@ -492,7 +536,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
   const dropped = (row: JobRow, front_: number): JobRow => ({ ...row, taken_by: null, taken_at: null, drops: row.drops + 1, position: front_ });
 
   /** `me` is the agent changing it, null for the user. */
-  const changeQueue = (item: BoardItem, change: QueueChange, me: Agent | null): QueueJob | null =>
+  const changeQueue = (item: BoardItem, change: QueueChange, me: Agent | null, fromFlow = false): QueueJob | null =>
     transaction(db, () => {
       const by = me === null ? USER : agentWho(me);
       const data = dataOf(item) as QueueData;
@@ -522,15 +566,15 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
         notStarting(row);
         return row;
       };
-      // Finished, dropped or removed meanwhile, it would leave the starting agent with nothing: an edit or a move is fine.
-      if (change.action === 'done' || change.action === 'drop' || change.action === 'remove' || change.action === 'later') {
+      // Finished, dropped or removed meanwhile, it would leave the starting agent with nothing, and changed, with the old text: a move is fine.
+      if (change.action === 'edit' || change.action === 'done' || change.action === 'drop' || change.action === 'remove' || change.action === 'restore' || change.action === 'later') {
         const named = pick(jobRows(item.id), change.job);
         if (named !== undefined) notStarting(named);
       }
       switch (change.action) {
         case 'add': {
           const kind = kindFor(data.audience, change.kind);
-          return insertJob(item, randomUUID(), kind, addText(change), linkParam(change.link), change.front === true ? front(item.id) : back(item.id), by, 'add');
+          return insertJob(item, randomUUID(), kind, addText(change), linkParam(change.link), change.front === true ? front(item.id) : back(item.id), by, 'add', fromFlow ? { textBy: { kind: 'flow' } } : {});
         }
         case 'edit': {
           const row = jobFor(item, change.job);
@@ -538,7 +582,7 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
           const text = change.text === undefined ? row.text : jobText(change.text);
           const link = change.link === undefined ? row.link : linkParam(change.link);
           if (text === row.text && link === row.link) throw invalidParams('nothing to change: give the new text or link');
-          return putJob(item, { ...row, text, link }, by, 'edit');
+          return putJob(item, { ...row, text, link, text_by: textByAfter(row, { text, link }, by) }, by, 'edit');
         }
         case 'remove': {
           const row = jobFor(item, change.job);
@@ -610,11 +654,16 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
           const rowId = current?.id ?? pastRow(item.id, change.job)?.id;
           if (rowId === undefined) throw invalidParams(`“${data.title}” has no job ${change.job}, nor any history of one`);
           const value = versionValue(item, rowId, change.version);
+          // Whose the text was then; a version saved before that was kept doesn't say.
+          const then = (value as Partial<QueueJob>).textBy ?? null;
+          // The user's words put back by an agent are the agent's doing: a command of theirs isn't to run again on its say.
+          const same = current !== undefined && current.text === value.text && current.link === value.link;
+          const textBy = by.kind === 'user' || then?.kind !== 'user' ? then : same ? toJob(current).textBy : by;
           // A removed job comes back with its drops counted, as it was; a take it had is not given back.
           // Its kind as this queue now takes it: the queue may have changed hands since.
-          if (current === undefined) return insertJob(item, rowId, queueKindOn(data.audience, value.kind), value.text, value.link, back(item.id), by, 'restore', value.drops);
+          if (current === undefined) return insertJob(item, rowId, queueKindOn(data.audience, value.kind), value.text, value.link, back(item.id), by, 'restore', { drops: value.drops, textBy });
           notHeldByOther(current, 'changes');
-          return putJob(item, { ...current, text: value.text, link: value.link }, by, 'restore');
+          return putJob(item, { ...current, text: value.text, link: value.link, text_by: textBy === null ? null : JSON.stringify(textBy) }, by, 'restore');
         }
         case 'move': {
           if (change.before !== null && typeof change.before !== 'string') throw invalidParams('before must be the open job to move it before, or null for last');
@@ -655,7 +704,8 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
     if (agent === undefined) throw invalidParams(`no agent ${sessionId}`);
     if (!reads(agent, item)) throw outOfScope(`${agent.name} doesn't use “${data.title}”: hand it a job from a queue in its zone, or a loose one`);
     if (!takesHandOn(agent)) throw invalidParams(`${agent.name} is busy or asking you something: hand a job to an idle agent`);
-    const text = rawText.trim();
+    // An agent may have written the job.
+    const text = breakDeviceMark(rawText.trim());
     if (text === '' || text.length > MAX_JOB_TEXT) throw invalidParams(`the message is 1 to ${MAX_JOB_TEXT} characters`);
     const before = jobFor(item, ref);
     const taker = JSON.stringify(agentWho(agent));
@@ -666,43 +716,77 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
       notPutOff(before);
       return putJob(item, { ...before, taken_by: taker, taken_at: now() }, USER, 'take');
     });
+    /** The job while it is still this hand-on's: put back and taken again meanwhile, by this agent too, it isn't. */
+    const stillIts = () => {
+      const row = sql.job.get(before.id) as unknown as JobRow | undefined;
+      return row !== undefined && row.taken_by === taker && row.taken_at === taken.takenAt && row.done_at === null ? row : undefined;
+    };
     /**
      * The take undone, as the message never reached the agent: only while the job is still this hand-on's, clearing the
-     * take alone and its own history row, so a change made meanwhile (an edit, a move) stays.
+     * take alone and its own history row, so a change made meanwhile (an edit, a move) stays. Whether it was.
      */
-    const undo = () =>
+    const undo = (): boolean =>
       transaction(db, () => {
-        const row = sql.job.get(before.id) as unknown as JobRow | undefined;
-        if (row === undefined || row.taken_by !== taker || row.done_at !== null) return;
+        const row = stillIts();
+        if (row === undefined) return false;
         sql.untake.run(row.id);
         sql.dropLastTake.run(item.id, row.id);
         options.jobChanged?.(toJob({ ...row, taken_by: null, taken_at: null }));
+        return true;
       });
+    /** Undoes the take and says why, and that the job waits again only where it does. */
+    const notGiven = (why: string) => invalidParams(`${agent.name} didn't get it (${why})${undo() ? ': the job is waiting again' : ''}`);
     let answered: Answered;
+    if (runsInShell(text)) handing.set(sessionId, { job: before.id, text });
     try {
-      answered = await options.agents.answer(sessionId, text);
+      // It goes now or not at all: waiting for the agent's session, for its turn to be typed, or for an Enter that was
+      // lost to be pressed again, it could be sent once the job is another's. A `!` job is done at the first press.
+      const goes = (pressed: boolean) => (pressed && runsInShell(text)) || stillIts() !== undefined;
+      answered = await options.agents.answer(sessionId, text, undefined, undefined, undefined, undefined, goes);
     } catch (error) {
-      undo();
+      if (!undo()) throw invalidParams(`${agent.name} didn't get it (${(error as Error).message})`);
       throw error;
+    } finally {
+      handing.delete(sessionId);
     }
     // Held as the user types there (only another agent's message is, never the board's): the agent never got it.
-    if ('userTyping' in answered) {
-      undo();
-      throw invalidParams(`${agent.name} didn't get it (the user is typing at its prompt): the job is waiting again`);
-    }
-    // Typed but given up on, Enter starting no turn: the agent never got it. Queued until its session is up, or for
-    // after a turn it started as the text landed: it gets it then, so the job is its.
+    if ('userTyping' in answered) throw notGiven('the user is typing at its prompt');
+    // Typed but given up on, Enter starting no turn: the agent never got it. Queued for after a turn it started as the
+    // text landed: it gets it then, so the job is its.
     if (answered.unsent !== undefined) {
-      undo();
+      const refused = notGiven(answered.unsent);
       // Nor is the message left typed at its prompt, for an Enter later to send a job it no longer has.
       try {
         options.agents.clearUnsent(sessionId);
       } catch {
         // Gone from its prompt already: nothing to clear.
       }
-      throw invalidParams(`${agent.name} didn't get it (${answered.unsent}): the job is waiting again`);
+      const current = sql.job.get(before.id) as unknown as JobRow | undefined;
+      // Enter was pressed on a `!` job: it may have run, so it stays done.
+      if (current !== undefined && current.done_at !== null) return toJob(current);
+      throw refused;
     }
-    return taken;
+    return toJob((sql.job.get(taken.id) as unknown as JobRow | undefined) ?? before);
+  };
+
+  // ---- a `!` job, done as it is typed ----
+
+  /** The message being handed on to each agent now, when it is a `!` command: the user may have changed it from the job's. */
+  const handing = new Map<string, { job: string; text: string }>();
+  /** `text` however its spaces and line breaks were typed. */
+  const plain = (text: string) => text.replace(/\s+/g, ' ').trim();
+  const pressing = (sessionId: string, text: string) => {
+    if (!runsInShell(text)) return;
+    const typed = plain(text);
+    const handed = handing.get(sessionId);
+    const held = sql.jobsTakenBy.all(sessionId) as unknown as JobRow[];
+    const row =
+      (handed !== undefined && plain(handed.text) === typed ? held.find((each) => each.id === handed.job) : undefined) ??
+      held.find((each) => goesAlone(toJob(each)) && plain(each.text) === typed);
+    if (row === undefined) return;
+    const by = JSON.parse(row.taken_by!) as Who;
+    transaction(db, () => putJob({ id: row.item_id }, { ...row, taken_by: null, taken_at: null, done_by: row.taken_by, done_at: now(), result: TYPED_RESULT, hidden_until: null }, by, 'done'));
+    void touch({ id: row.item_id }).catch((error: unknown) => options.log?.(`queue ${row.item_id}: its card wasn't told a job is done: ${(error as Error).message}`));
   };
 
   // ---- drain ----
@@ -717,7 +801,8 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
 
   /**
    * Starts fresh agents for the queue's waiting jobs while its drain is on and fewer than `most` of its jobs are taken,
-   * each job taken for its agent and its text the agent's task. Only for agents, in a zone, and not No agents.
+   * each job taken for its agent and its text the agent's task. A command the user wrote (`goesAlone`) is skipped, left
+   * for them to hand on. Only for agents, in a zone, and not No agents.
    */
   const drain = (itemId: string): Promise<void> => {
     const going: Promise<void> = (draining.get(itemId) ?? Promise.resolve())
@@ -754,27 +839,31 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
       if (settings?.on !== true || data.audience !== 'agents' || data.noAgents) return;
       const rows = jobRows(item.id);
       const held = rows.filter((row) => row.taken_by !== null && row.done_at === null).length;
-      const next = nextForDrain(rows);
+      const next = nextUnasked(rows.filter((row) => !goesAlone(toJob(row))));
       if (next === undefined || held >= settings.most) return;
       if (options.heldForUsage?.({ boardId: item.boardId, harnesses: [settings.harness], key: `queue ${item.id}`, again: () => void drain(item.id) })) return;
       starting.add(next.id);
       let agent: Agent;
       try {
+        const job = toJob(next);
+        // Its tile says the job, where its prompt starts with the board's line.
+        const forJob = <T extends object>(start: T): T => (job.textBy?.kind === 'user' ? start : withJobText(start, job.text));
         agent = await options.placeAgent(item.zoneId, (position) =>
-          options.agents.spawn({
+          options.agents.spawn(forJob({
             zoneId: item.zoneId,
             position,
             harness: settings.harness,
             model: settings.model ?? undefined,
             role: settings.role ?? undefined,
             name: cutText(next.text.split('\n', 1)[0]!.trim(), MAX_DRAIN_NAME),
-            prompt: jobBrief({ title: data.title, ref: itemRef(item) }, next.id, next.text, next.link, 'taken for you'),
+            prompt: jobBrief({ title: data.title, ref: itemRef(item) }, job, 'taken for you'),
             ...DRAIN_SIZE,
-          }),
+          })),
         );
         transaction(db, () => {
           const row = sql.job.get(next.id) as unknown as JobRow | undefined;
-          if (row !== undefined && row.taken_by === null && row.done_at === null) putJob(item, { ...row, taken_by: JSON.stringify(agentWho(agent)), taken_at: now() }, agentWho(agent), 'take');
+          if (row === undefined || row.taken_by !== null || row.done_at !== null) return;
+          putJob(item, { ...row, taken_by: JSON.stringify(agentWho(agent)), taken_at: now() }, agentWho(agent), 'take');
         });
       } finally {
         starting.delete(next.id);
@@ -819,6 +908,30 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
       transaction(db, () => putJob(item, dropped(current, front(item.id)), JSON.parse(current.taken_by!) as Who, 'drop'));
     }
     for (const item of touched.values()) await touch(item);
+  };
+
+  /**
+   * Whether `job` is the one an agent described as `description` was started on. A description is cut: the start of the
+   * prompt for a job of the user's, up to the queue's title, as that may have changed since, and the job's text for any other.
+   */
+  const describedAs = (job: QueueJob, description: string) => {
+    const [start, rest] = (job.textBy?.kind === 'user' ? jobBrief({ title: '\0', ref: '' }, job, 'taken for you') : job.text).split('\0', 2);
+    const cut = breakDeviceMark(rest === undefined ? start!.trim() : start!.trimStart()).slice(0, MAX_DESCRIPTION_LENGTH);
+    return rest === undefined ? description === cut : description.startsWith(cut);
+  };
+  /** The `!` job the agent was started on, if it holds it no more: typed already, or back in its queue, which decides who runs it. */
+  const commandLost = (sessionId: string, description: string): QueueJob | undefined => {
+    const typed = (sql.jobsTypedTo.all(sessionId, TYPED_RESULT) as unknown as JobRow[]).map(toJob);
+    const once = (sql.takesBy.all(sessionId) as { value: string }[]).map((take) => JSON.parse(take.value) as QueueJob).filter(goesAlone);
+    return [...typed, ...once].find((job) => describedAs(job, description));
+  };
+  /** Its history alone: the job itself is as it was. Not for one the agent has done: it was typed there before. */
+  const messageDropped = (job: string, sessionId: string) => {
+    const row = sql.job.get(job) as unknown as JobRow | undefined;
+    const agent = options.agents.get(sessionId);
+    if (row === undefined || agent === undefined) return;
+    if (row.done_by !== null && (JSON.parse(row.done_by) as { sessionId?: string }).sessionId === sessionId) return;
+    transaction(db, () => remember(row.item_id, row.id, 'unsent', toJob(row), agentWho(agent), now()));
   };
 
   const listFor = async (me: Agent) => (await queueItems()).filter((item) => reads(me, item));
@@ -872,16 +985,55 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
       const agent = options.agents.get(sessionId);
       // As the drain does: none from a queue set to No agents, and none dropped back MAX_DRAIN_DROPS times, left for a person.
       if (item === undefined || agent === undefined || dataOf(item).audience !== 'agents' || dataOf(item).noAgents) return undefined;
-      const next = nextForDrain(jobRows(item.id));
+      const next = nextUnasked(jobRows(item.id));
       if (next === undefined) return undefined;
       const again = () => options.feedCrews?.(item.id);
       if (options.heldForUsage?.({ boardId: item.boardId, harnesses: [agent.harness], key: `crew ${sessionId}`, again })) return undefined;
       transaction(db, () => putJob(item, { ...next, taken_by: JSON.stringify(agentWho(agent)), taken_at: now() }, agentWho(agent), 'take'));
-      return { job: next.id, brief: jobBrief({ title: titleOf(item), ref: itemRef(item) }, next.id, next.text, next.link, 'taken for you') };
+      return { job: next.id, brief: jobBrief({ title: titleOf(item), ref: itemRef(item) }, toJob(next), 'taken for you') };
+    },
+
+    pressing,
+
+    startedOn(sessionId, description) {
+      const held = (sql.jobsTakenBy.all(sessionId) as unknown as JobRow[]).find((row) => describedAs(toJob(row), description));
+      if (held === undefined) return commandLost(sessionId, description) === undefined ? undefined : null;
+      const stored = (sql.itemData.get(held.item_id) as { data: string } | undefined)?.data;
+      if (stored === undefined) return undefined;
+      return jobBrief({ title: (JSON.parse(stored) as QueueData).title, ref: itemRef({ id: held.item_id }) }, toJob(held), 'taken for you');
     },
 
     holds(itemId, sessionId) {
       return (sql.jobsTakenBy.all(sessionId) as unknown as JobRow[]).some((row) => row.item_id === itemId);
+    },
+
+    jobGone(sessionId, text) {
+      if (!runsInShell(text)) return false;
+      const description = text.slice(0, MAX_DESCRIPTION_LENGTH);
+      const its = [...(sql.jobsTakenBy.all(sessionId) as unknown as JobRow[]), ...(sql.jobsTypedTo.all(sessionId, TYPED_RESULT) as unknown as JobRow[])];
+      return !its.some((row) => describedAs(toJob(row), description)) && commandLost(sessionId, description) !== undefined;
+    },
+
+    firstPromptDropped(sessionId, text) {
+      const lost = commandLost(sessionId, text.slice(0, MAX_DESCRIPTION_LENGTH));
+      if (lost === undefined) return;
+      messageDropped(lost.id, sessionId);
+      // Changed since it was taken, it is still the agent's, which was never told of it: it goes back in line.
+      void putBack((sql.jobsTakenBy.all(sessionId) as unknown as JobRow[]).filter((row) => row.id === lost.id)).catch((error: unknown) =>
+        options.log?.(`job #${lost.id.slice(0, 8)} wasn't put back: ${(error as Error).message}`),
+      );
+    },
+
+    messageDropped,
+
+    jobOf(job, sessionId) {
+      const row = sql.job.get(job) as unknown as JobRow | undefined;
+      const by = (who: string | null) => who !== null && (JSON.parse(who) as { sessionId?: string }).sessionId === sessionId;
+      if (row === undefined) return 'gone';
+      if (row.done_at !== null) return by(row.done_by) ? { doneAt: row.done_at } : 'gone';
+      const stored = (sql.itemData.get(row.item_id) as { data: string } | undefined)?.data;
+      if (!by(row.taken_by) || stored === undefined) return 'gone';
+      return { brief: jobBrief({ title: (JSON.parse(stored) as QueueData).title, ref: itemRef({ id: row.item_id }) }, toJob(row), 'taken for you') };
     },
 
     async sessionEnded(sessionId, keepsLease) {
@@ -941,7 +1093,8 @@ export function createQueueHost(options: QueueHostOptions): QueueHost {
           const p = paramsObject(params);
           const change = queueChange(p.change);
           const item = await queueItem(stringParam(p, 'id'));
-          const job = changeQueue(item, change, null);
+          // An intake flow's job, which only the daemon itself can say.
+          const job = changeQueue(item, change, null, hasOwnMark(params));
           return { item: await touch(item), job };
         },
         'queue.hand': async (params) => {

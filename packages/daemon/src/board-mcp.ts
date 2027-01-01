@@ -7,7 +7,7 @@ import { addSchedule, listSchedules, listTemplates, removeSchedule, removeTempla
 import { listSteps, newSteps, readStepsCard, stepsUpdate, stepWords, updateSteps, type StepsUpdate } from './steps-ops.ts';
 import { draftFlow, flowItems, flowLog, itemTrail, listFlows, setFlowNode, showFlow, testFire } from './intake-ops.ts';
 import { listQueues, newQueue, queueHistory, queueUpdate, readQueue, updateQueue, type QueueUpdate } from './queue-ops.ts';
-import { changeWhiteboard, isWhiteboardPlace, listWhiteboards, newWhiteboard, placeWhiteboard, readWhiteboard, undoWhiteboard, WHITEBOARD_KINDS_TEXT, WHITEBOARD_PLACES, whiteboardHistory } from './whiteboard-ops.ts';
+import { changeWhiteboard, isWhiteboardPlace, listWhiteboards, lookAtWhiteboard, newWhiteboard, placeWhiteboard, readWhiteboard, undoWhiteboard, WHITEBOARD_KINDS_TEXT, WHITEBOARD_PLACES, whiteboardHistory } from './whiteboard-ops.ts';
 import { changeTodo, readTodos, remind } from './todo-ops.ts';
 import {
   addEdge,
@@ -802,6 +802,21 @@ export const BOARD_MCP_TOOLS: Tool[] = [
     },
   },
   {
+    name: 'whiteboard_export',
+    description:
+      'See a whiteboard as the app draws it, or one section of it: a PNG in the answer, to check how it looks. The app must be open. ' +
+      'It writes no file: for a PNG, SVG, PDF, or its Mermaid or Markdown source, run `agent-board whiteboard export` in your shell.',
+    inputSchema: {
+      type: 'object',
+      properties: {
+        whiteboard: { type: 'string', description: 'The whiteboard, by ref (whiteboard:3f2a91c0), title, or the ref of its object on the board.' },
+        section: { type: 'string', description: "One section alone, by its title or the start of its id. A big sheet's words are too small to read whole." },
+      },
+      required: ['whiteboard'],
+      additionalProperties: false,
+    },
+  },
+  {
     name: 'remind',
     description:
       "Add to-dos for the user to your to-do list, in your zone's top row (made by your first): things only they can do, such as " +
@@ -1235,7 +1250,7 @@ export const ORCHESTRATOR_MCP_TOOLS: Tool[] = [
       "Send an agent its next message: any agent but yourself. Never to one that " +
       "needs the user's permission, and never a harness command. To one still starting or mid-turn it is queued until " +
       "its turn ends. If it was typed but no turn started, it fails saying so: then submit or clear, instead of text. " +
-      'The agent reads it headed with your sender mark, `⟨send from <your name> · <your ref>⟩`; the result says how it starts.',
+      'The agent reads it headed with your sender mark, `⟨send from “<your name>” · <your ref>⟩`; the result says how it starts.',
     inputSchema: {
       type: 'object',
       properties: {
@@ -2031,7 +2046,7 @@ export interface McpMethods {
   'tools/call': { params: { name?: string; arguments?: Record<string, unknown> }; result: ToolResult };
 }
 
-/** A tool's answer is text, and for `zone_screenshot` a picture before it. */
+/** A tool's answer is text, and for `zone_screenshot` and `whiteboard_export` a picture before it. */
 type ToolContent = { type: 'text'; text: string } | { type: 'image'; data: string; mimeType: 'image/png' };
 
 interface ToolResult {
@@ -2729,6 +2744,13 @@ const TOOL_CALLS: Record<string, (session: BoardSession, args: Record<string, un
     if ([item, from, history ? true : undefined].filter((each) => each !== undefined).length > 1) throw new BoardError('give one of item, from and history');
     if (before !== undefined && !history) throw new BoardError('before goes with history');
     return history ? whiteboardHistory(session, whiteboard, before) : readWhiteboard(session, whiteboard, { item, from });
+  },
+  whiteboard_export: async (session, args) => {
+    const { png, caption } = await lookAtWhiteboard(session, stringArg(args, 'whiteboard'), stringArg(args, 'section', true));
+    return [
+      { type: 'image', data: png, mimeType: 'image/png' },
+      { type: 'text', text: caption },
+    ];
   },
   whiteboard_update: async (session, args) => {
     const whiteboard = stringArg(args, 'whiteboard');

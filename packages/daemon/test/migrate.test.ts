@@ -670,6 +670,18 @@ describe('the clock-watches migration', () => {
   });
 });
 
+describe('the job-text-by migration', () => {
+  it('says of no job so far whose its text is', () => {
+    const { db, through } = databaseBefore('job_text_by');
+    db.exec(`INSERT INTO board_items (id, kind, x, y, width, height, z, data, board_id) VALUES ('work', 'queue', 0, 0, 340, 244, 1, '{"title":"Work","audience":"agents"}', (SELECT id FROM boards LIMIT 1));
+      INSERT INTO queue_jobs (id, item_id, kind, text, position, made_by) VALUES ('j', 'work', 'task', 'Fix it', 1, '{"kind":"user"}');`);
+
+    through();
+
+    expect(db.prepare('SELECT text, text_by FROM queue_jobs').all()).toEqual([{ text: 'Fix it', text_by: null }]);
+  });
+});
+
 describe('the queue-kinds migration', () => {
   it("names each queue row's kind by who its queue is for, in the rows and their history, and leaves a memory's history alone", () => {
     const { db, through } = databaseBefore('queue_kinds');

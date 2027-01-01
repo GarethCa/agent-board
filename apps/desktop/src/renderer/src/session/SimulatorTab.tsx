@@ -50,7 +50,7 @@ export function SimulatorPane({ label, driver, split, focused, onSplit, onUnspli
   const about = footText({ foot: runtime, driver: face.driver });
   const using = view.phone?.focused === true && view.state.kind === 'live';
   return (
-    <div className="simulator-tab" data-split={split || undefined} data-focused={(split && focused) || undefined} data-using={using || undefined}>
+    <div className="simulator-tab" data-page-theme="match" data-split={split || undefined} data-focused={(split && focused) || undefined} data-using={using || undefined}>
       <div className="simulator-tab-head">
         <SimulatorStatus kind={view.state.kind} status={face.status} />
         <span className="simulator-tab-note" title={about || undefined}>
@@ -71,7 +71,7 @@ export function SimulatorPane({ label, driver, split, focused, onSplit, onUnspli
 /** The pane of a simulator that is on the board, in place of its screen, which only one place shows at a time. */
 export function SimulatorAwayPane({ name, off = false, onShow, onBringBack }: { name: string; /** Its device is off, and a window keeps no tab of one that is. */ off?: boolean; onShow(): void; onBringBack(): void }) {
   return (
-    <div className="simulator-tab simulator-tab-away" data-testid="simulator-away">
+    <div className="simulator-tab simulator-tab-away" data-page-theme="match" data-testid="simulator-away">
       <Smartphone aria-hidden />
       <b>{name} is on the board</b>
       <span>{off ? 'It is off: boot it there to bring it back.' : 'Agents in the huddle still drive it.'}</span>
@@ -90,7 +90,7 @@ export function SimulatorAwayPane({ name, off = false, onShow, onBringBack }: { 
 /** The pane while its tab is dragged. */
 function SimulatorWaitingPane() {
   return (
-    <div className="simulator-tab simulator-tab-waiting" data-testid="simulator-waiting">
+    <div className="simulator-tab simulator-tab-waiting" data-page-theme="match" data-testid="simulator-waiting">
       The tab waits here while you drag
     </div>
   );

@@ -59,6 +59,8 @@ describe('the Esc ladder', () => {
     const tool = step('tool');
     expect(escStep([tool, connect, handOff], esc(), 'capture')).toBe(handOff);
     expect(escStep([tool, connect], esc(), 'capture')).toBe(connect);
+    const frame = step('frameDrag');
+    expect(escStep([step('frontTile'), connect, frame], esc(), 'capture')).toBe(frame);
     expect(escStep([tool], esc(), 'capture')).toBeUndefined();
     expect(escStep([handOff], esc(), 'bubble')).toBeUndefined();
   });

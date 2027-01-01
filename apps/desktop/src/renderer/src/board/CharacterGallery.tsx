@@ -99,7 +99,7 @@ export function CharacterChangeDemo() {
   );
 }
 
-/** Every subagent's pose in every body, for checking how they look. The app shows it at `#gallery`. */
+/** Every subagent's pose in every body, for checking how they look. The app shows it at `#gallery`, and alone at `#gallery-poses`. */
 export function CharacterGallery() {
   return (
     <table className="character-gallery" data-testid="character-gallery">

@@ -436,7 +436,7 @@ describe("a crew member's flag", () => {
 
     await setup.recorder.waitForText(lead.agent.sessionId, 'needs you:');
     const screen = setup.recorder.screenText(lead.agent.sessionId);
-    expect(screen).toContain(`[agent-board] flaky fixer (agent:${member.agent.sessionId.slice(0, 8)}) needs you: can't reproduce it on CI`);
+    expect(screen).toContain(`[agent-board] “flaky fixer” (agent:${member.agent.sessionId.slice(0, 8)}) needs you: can't reproduce it on CI`);
 
     const heard = await lead.connection.call('orchestrator.wait', { token: lead.token, since, crew: true, timeoutMs: 2000 });
     expect(heard.events).toContainEqual(expect.objectContaining({ kind: 'flagged', sessionId: member.agent.sessionId, detail: "can't reproduce it on CI, only locally" }));
@@ -448,7 +448,7 @@ describe("a crew member's flag", () => {
     await member.connection.call('board.setStatus', { token: member.token, summary: 'PR #12 is open', done: true });
 
     await setup.recorder.waitForText(lead.agent.sessionId, 'finished:');
-    expect(setup.recorder.screenText(lead.agent.sessionId)).toContain(`[agent-board] flaky fixer (agent:${member.agent.sessionId.slice(0, 8)}) finished: PR #12 is open`);
+    expect(setup.recorder.screenText(lead.agent.sessionId)).toContain(`[agent-board] “flaky fixer” (agent:${member.agent.sessionId.slice(0, 8)}) finished: PR #12 is open`);
   });
 
   it.each([
@@ -460,7 +460,7 @@ describe("a crew member's flag", () => {
     const member = await lead.connection.call('orchestrator.spawn', { token: lead.token, prompt: `Ask back: STATUS: ${state} | PR #9 is open`, name: 'quiet builder' });
 
     await setup.recorder.waitForText(lead.agent.sessionId, says);
-    expect(setup.recorder.screenText(lead.agent.sessionId)).toContain(`[agent-board] quiet builder (agent:${member.sessionId.slice(0, 8)}) ${says}`);
+    expect(setup.recorder.screenText(lead.agent.sessionId)).toContain(`[agent-board] “quiet builder” (agent:${member.sessionId.slice(0, 8)}) ${says}`);
   });
 
   it('is raised to the user, once, when its orchestrator sits at a prompt it cannot be typed at', async () => {
@@ -502,8 +502,8 @@ describe("a crew member's flag", () => {
     await setup.recorder.waitForAgent(lead.agent.sessionId, (a) => a.state === 'idle' && a.endedAt === null);
     clock.advance(CREW_FLAG_GATHER_MS);
     // Its resumed session answers what was typed at it: the line, and nothing of the member's quiet.
-    const told = await setup.recorder.waitForAgent(lead.agent.sessionId, (a) => a.lastMessage?.includes('[agent-board] quiet builder') === true);
-    expect(told.lastMessage).toContain(`[agent-board] quiet builder (agent:${member.sessionId.slice(0, 8)}) needs you: waiting on review`);
+    const told = await setup.recorder.waitForAgent(lead.agent.sessionId, (a) => a.lastMessage?.includes('[agent-board] “quiet builder”') === true);
+    expect(told.lastMessage).toContain(`[agent-board] “quiet builder” (agent:${member.sessionId.slice(0, 8)}) needs you: waiting on review`);
     expect(told.lastMessage).not.toContain('idle');
   });
 
@@ -636,6 +636,8 @@ describe("a crew member's flag", () => {
     clock.advance(60_000);
     const stalled = await setup.recorder.waitForAgent(member.sessionId, (a) => a.untypedPrompt !== null);
     expect(stalled.flag).toMatchObject({ to: 'orchestrator', reason: expect.stringContaining('first prompt') });
+    // Nothing of its screen, which would be typed at the orchestrator's prompt as the board's own words.
+    expect(stalled.flag!.reason).toMatch(/Its terminal shows: look at it there$/);
     clock.advance(CREW_FLAG_GATHER_MS);
     await setup.recorder.waitForText(lead.agent.sessionId, 'flaky fixer');
     expect(setup.recorder.screenText(lead.agent.sessionId)).toContain("needs you: its session never said it was up, so its first prompt isn't typed");

@@ -83,8 +83,16 @@ const gone = (graph: IntakeGraph) => (to: string | undefined) => to !== undefine
 // Read from outside, a line may hold what is no step's id at all.
 const unjoined = (to: unknown) => typeof to !== 'string' || to === '';
 
+/** A refusal of a step whose settings, name or answers look like they hold a secret. The daemon says where, never the secret. */
+const SECRET = / (?:is named as a secret is|looks like it holds an? [a-z ]+): a flow keeps every version /i;
+const SECRET_WORDS: Words = {
+  title: 'This looks like it holds a secret',
+  text: 'A flow keeps every version of its steps, so a password or token can’t go in one. Take it out, or delete this step and add it again. If it was saved before, replace it where it came from: older versions keep it.',
+};
+
 /** A refusal about a step, by the words after the daemon's name for it, and what to say instead. */
 const ON_STEP: readonly [RegExp, (graph: IntakeGraph, step: Step, match: RegExpExecArray) => Words | null][] = [
+  [SECRET, () => SECRET_WORDS],
   [/^(?:'s line ".*")? goes to .*, which is no step of the flow$/s, (graph, step) => nowhere(graph, linesOf(graph, step, gone(graph)), 'The step that came next is gone.')],
   [/^ needs at least one line out|^ must name the step its items go to first$|^ is a limit: it has one line out|^ is a router: it needs an otherwise row|^ is a router: its row ".*" needs a line out|^'s line ".*" must name the step it goes to$/s, (graph, step) => nowhere(graph, linesOf(graph, step, unjoined), 'Nothing comes next yet.')],
   [
@@ -122,6 +130,7 @@ const CAP_WORDS: Record<string, string> = { atATime: 'at a time', perHour: 'an h
 
 /** A refusal about the whole flow, and what to say instead. */
 const ON_FLOW: readonly [RegExp, (match: RegExpExecArray) => Words][] = [
+  [/^the flow's name looks like it holds an? /, () => ({ title: 'This name looks like it holds a secret', text: 'The name is kept with the flow and in its log. Give it another, and if this one was saved before, replace the secret where it came from.' })],
   [/^a flow has at most (\d+) (sources|steps)$/, (match) => ({ title: `A flow holds ${match[1]} ${match[2]} at most`, text: 'Take one out first, or start another flow.' })],
   [/^a flow board holds at most (\d+) /, (match) => ({ title: `A flow board holds ${match[1]} flows at most`, text: 'Delete one first, or make another flow board.' })],
   [/^two of the flow's sources and steps share the id /, () => ({ title: 'Two of its steps are mixed up', text: 'Undo, then add the step again.' })],
@@ -162,7 +171,7 @@ function flowWords(message: string): Words | undefined {
 
 /** Why a change to no graph wasn't made, in plain words: where steps sit, or the steps in no flow. */
 export function asideLine(message: string): string {
-  const words = flowWords(message);
+  const words = flowWords(message) ?? (SECRET.test(message) ? SECRET_WORDS : undefined);
   return words === undefined ? 'Try it again.' : problemLine(words);
 }
 

@@ -11,6 +11,7 @@ import type { PrintRequest } from './print.ts';
 import { CODEX_START_SCREENS, codexComposer, codexEditPrompt, codexLoadingComposer, codexStartScreen, isCodexStartScreen } from './codex-screens.ts';
 import * as demo from './demo.ts';
 import { drawRateLimitMenu, rateLimitMenuRows, RATE_LIMIT_CONTINUE, RATE_LIMIT_STOP_ROW } from './rate-limit-menu.ts';
+import { drawResumeMenu } from './resume-menu.ts';
 import { SPINNER_LINE, drawPromptBox, drawTrustScreen } from './trust-screen.ts';
 
 /** A session run in the terminal's alternate screen (`runFullscreen`). */
@@ -306,6 +307,13 @@ const PLAN_DIALOG = 'Would you like to proceed?\n❯ 1. Yes, and use auto mode\n
 
 /** How long a session answered on its trust screen with `slow-prompt` shows a line of its own before its prompt. */
 const SLOW_PROMPT_MS = 1_000;
+/** How long after its `SessionStart` Claude's resume menu is drawn, with `FAKE_HARNESS_RESUME_MENU=late`: past the board's look for one. */
+const RESUME_MENU_LATE_MS = 1_500;
+/** How long the resume menu's summary takes with `FAKE_HARNESS_RESUME_MENU=slow`. */
+const SLOW_COMPACT_MS = 4_000;
+/** What of `keys` a menu hears: a paste, one still arriving too, is dropped whole. */
+// eslint-disable-next-line no-control-regex -- a paste's marks
+const keysOutsidePastes = (keys: string): string => keys.replace(/\x1b\[200~[^]*?(\x1b\[201~|$)/g, '');
 /** How long a session answered on its trust screen with `slow-redraw` leaves it drawn after Enter. */
 const SLOW_REDRAW_MS = 600;
 /**
@@ -505,6 +513,8 @@ export class FakeSession {
       }
     }
     if (harness === 'codex' && this.dialect.interactive) await this.codexStartup();
+    const resumeMenu = process.env.FAKE_HARNESS_RESUME_MENU ?? '0';
+    if (resumeMenu !== '0' && harness === 'claude' && this.dialect.interactive && this.resumed) return this.resumeMenu(resumeMenu);
     if (this.dialect.sessionStartWithFirstPrompt) this.sessionStartDue = true;
     else {
       try {
@@ -1158,6 +1168,59 @@ export class FakeSession {
     if (process.env.FAKE_HARNESS_TRUST_SCREEN === 'slow-prompt') {
       this.print('Starting Claude Code…\n');
       await this.sleep(SLOW_PROMPT_MS);
+    }
+    this.printLines(drawPromptBox());
+  }
+
+  /**
+   * Claude's resume menu (`resume-menu.ts`), its `SessionStart` fired as it opens, or, `late`, just before it is drawn.
+   * Up and Down move its pointer, Enter picks its row and a row's number that row; anything else, a paste whole, is dropped. The summary row
+   * compacts the conversation, as `/compact` does: no turn. Either leaves Claude's prompt, empty.
+   */
+  private async resumeMenu(kind: string): Promise<void> {
+    const late = kind === 'late';
+    const draw = () => this.printLines(drawResumeMenu(on, kind === 'other'));
+    let on: 'summary' | 'full' = 'summary';
+    let picked = false;
+    this.takeKeysRaw();
+    if (!late) draw();
+    const started = this.fireSessionStart();
+    if (late) setTimeout(() => !picked && draw(), RESUME_MENU_LATE_MS);
+    let read = '';
+    while (!picked) {
+      const before = keysOutsidePastes(read).length;
+      const keys = await this.readKeys();
+      if (keys === '') return;
+      read += keys;
+      this.takeKeysRaw();
+      // eslint-disable-next-line no-control-regex -- the arrow keys' escape sequences
+      for (const [key] of keysOutsidePastes(read).slice(before).matchAll(/\x1b\[[AB]|[\r\n12]/g)) {
+        picked = !key.startsWith('\x1b');
+        if (key === '1' || key === '2') on = key === '1' ? 'summary' : 'full';
+        if (picked) break;
+        on = key.endsWith('B') ? 'full' : 'summary';
+        this.print('\x1b[2J\x1b[H');
+        draw();
+      }
+    }
+    if (process.stdin.isTTY) process.stdin.setRawMode(false);
+    // The line reader has all of it too, a paste's own line breaks each ending a line: they were the menu's.
+    this.heldKeys = '';
+    for (let ends = read.match(/\r\n|\r|\n/g)?.length ?? 0; ends > 0; ends -= 1) await this.readRawLine();
+    this.heldKeys = /[^\r\n]*$/.exec(read)![0];
+    await started;
+    this.print('\x1b[2J\x1b[H');
+    if (on === 'summary' && kind !== 'other') {
+      await this.fire('PreCompact', { trigger: 'manual', custom_instructions: '' });
+      if (kind === 'slow') {
+        this.printLines(['✻ Compacting conversation…', '', ...drawPromptBox()]);
+        await this.sleep(SLOW_COMPACT_MS);
+        this.print('\x1b[2J\x1b[H');
+      }
+      if (kind !== 'cut-short') {
+        await this.fire('SessionStart', { source: 'compact', model: this.dialect.model });
+        await this.fire('PostCompact', { trigger: 'manual', compact_summary: '' });
+      }
     }
     this.printLines(drawPromptBox());
   }

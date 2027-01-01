@@ -197,6 +197,7 @@ const job = (id: string, text: string, more: Partial<QueueJob> = {}): QueueJob =
   result: null,
   hiddenUntil: null,
   madeBy: WRITER,
+  textBy: WRITER,
   changedBy: WRITER,
   lastChange: 'add',
   createdAt: AT,

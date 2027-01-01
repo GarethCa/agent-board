@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useRef, useState, type RefObject } from 'react';
 import { SelectionMode, useNodesInitialized, useReactFlow, useStore, useStoreApi, type FinalConnectionState, type ReactFlowProps } from '@xyflow/react';
 import { MAX_WHITEBOARD_IMAGE_BYTES, type Agent, type ConnectorSide, type WhiteboardChange, type WhiteboardView } from '@agent-board/daemon/protocol';
+import { inSection, sectionTitleOf } from '@agent-board/daemon/whiteboard-scope';
 import { errorMessage } from '../../../shared/errors';
 import { ConnectionLine } from '../board/ConnectionLine';
 import { CONNECTOR_EDGE_PREFIX } from '../board/connectors/endpoints';
@@ -13,6 +14,8 @@ import { useEscStep } from '../keys/esc-ladder';
 import { isTyping } from '../keys/typing';
 import { useToast } from '../ui';
 import { AuthorOutlines, SignatureCorner } from './Authors';
+import { ExportContextMenu } from './export/ExportMenu';
+import { showSheet } from './export/shown-sheets';
 import { createFocusBack } from './focus-back';
 import { hasHistory, HistoryStrip, useHistory } from './HistoryStrip';
 import { backWarning, standIns } from './mermaid-shapes';
@@ -22,10 +25,10 @@ import { PresentBar, SectionTabs } from './SectionTabs';
 import { SheetCanvas } from './SheetCanvas';
 import { SheetDraw } from './SheetDraw';
 import { SheetToolbar, type SheetTool } from './SheetToolbar';
-import { authorInks, inkOf, inSection, nextSectionAt, outlineOf, sectionTitleOf } from './sections';
+import { authorInks, inkOf, nextSectionAt, outlineOf } from './sections';
 import { SheetStarts } from './SheetStarts';
 import { boxOp, chipOp, imageOp, lineOp, mermaidOp, SECTION_SIZE, type AddedOp } from './sheet-drawing';
-import { hasDrawing, nodeIdOf, ringed, type SheetNode } from './sheet-nodes';
+import { edgeIdOf, hasDrawing, isDrawnOf, nodeIdOf, ringed, type SheetNode } from './sheet-nodes';
 import { takeStart, useAskedStart, type StartKind } from './sheet-starts';
 import { FIT_PRESENTED, isNarrow, LOOKED_AT_PRESENTED } from './sheet-view';
 import { itemOfNode, useSheetEditing, type SheetDrawing } from './use-sheet-editing';
@@ -34,7 +37,15 @@ import { useShownSection } from './use-shown-section';
 
 /** What opens to be typed in as it is drawn. */
 const TYPED_AT_ONCE: ReadonlySet<SheetTool> = new Set(['sticky', 'text', 'section', 'mermaid', 'markdown', 'code']);
-const edgeIdOf = (itemId: string): string => `${CONNECTOR_EDGE_PREFIX}${itemId}`;
+
+/** Whether `target` is in one of the things `selected`, or in the box React Flow lays over what a marquee picked. */
+function isOnPicked(target: Element, selected: readonly string[]): boolean {
+  const on = target.closest<HTMLElement | SVGElement>('.react-flow__node, .react-flow__edge, .react-flow__nodesselection');
+  if (on === null || selected.length === 0) return false;
+  const id = on.dataset['id'];
+  return id === undefined ? on.matches('.react-flow__nodesselection') : isDrawnOf(id, selected);
+}
+
 /** How far apart several images added together are. */
 const APART = 24;
 
@@ -70,6 +81,10 @@ export function DrawingSheet({ view, agents, boardId, onOpenAgent, root }: Drawi
   const { screenToFlowPosition } = useReactFlow();
   const on = useShownSection(drawing.items, framed);
   const { presenting, shown } = on;
+  // What its export menus offer, wherever they are.
+  const { id } = view.whiteboard;
+  useEffect(() => showSheet(id, { items: drawing.items, selected: drawing.selected, drawnOn: true }), [id, drawing.items, drawing.selected]);
+  const [menuAt, setMenuAt] = useState<{ x: number; y: number }>();
   const history = useHistory(view.whiteboard.id);
   const inks = useMemo(() => authorInks(drawing.items, history.changes), [drawing.items, history.changes]);
   const inShown = useMemo(() => (shown === undefined ? drawing.items : inSection(shown, drawing.items)), [shown, drawing.items]);
@@ -168,6 +183,11 @@ export function DrawingSheet({ view, agents, boardId, onOpenAgent, root }: Drawi
     onNodeMouseLeave: () => setHovered(undefined),
     onEdgeMouseEnter: (_event, edge) => setHovered(edge.id.slice(CONNECTOR_EDGE_PREFIX.length)),
     onEdgeMouseLeave: () => setHovered(undefined),
+    onContextMenu: (event) => {
+      if (presenting || isTyping(event.nativeEvent) || !isOnPicked(event.target as Element, drawing.selected)) return;
+      event.preventDefault();
+      setMenuAt({ x: event.clientX, y: event.clientY });
+    },
     // Null for a move the sheet made itself.
     onMoveEnd: (event, moved) => {
       if (event !== null) on.moved(moved);
@@ -317,6 +337,7 @@ export function DrawingSheet({ view, agents, boardId, onOpenAgent, root }: Drawi
           )}
         </>
       )}
+      {menuAt !== undefined && <ExportContextMenu id={id} at={menuAt} onClose={() => setMenuAt(undefined)} onCloseFocus={focus} />}
     </SeveralSelectedContext>
   );
 }

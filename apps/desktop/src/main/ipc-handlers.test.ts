@@ -1,7 +1,11 @@
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { existsSync, mkdtempSync, readFileSync, rmSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+import { beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest';
 import type { DaemonLink } from '@agent-board/daemon/client';
 
 const handlers = new Map<string, (...args: unknown[]) => unknown>();
+const { showSaveDialog } = vi.hoisted(() => ({ showSaveDialog: vi.fn() }));
 
 vi.mock('electron', () => ({
   app: { isPackaged: true, on: () => {} },
@@ -13,8 +17,10 @@ vi.mock('electron', () => ({
   net: {},
   protocol: {},
   shell: {},
-  BrowserWindow: class {},
-  dialog: {},
+  BrowserWindow: class {
+    static fromWebContents = () => null;
+  },
+  dialog: { showSaveDialog },
 }));
 
 const { registerAgentIpc } = await import('./agents');
@@ -265,6 +271,24 @@ describe("main's crew prefab calls", () => {
     recording();
     expect(await invoke('orchestrator:check-prefab', prefab)).toBeNull();
     expect(await invoke('orchestrator:check-prefab', { ...prefab, name: 'x'.repeat(49) })).toMatch(/at most 48 characters/);
+  });
+
+  it('exports a prefab where the user picks, asking before it replaces a file, and writes nothing when they cancel', async () => {
+    const folder = mkdtempSync(join(tmpdir(), 'ab-prefab-'));
+    onTestFinished(() => rmSync(folder, { recursive: true }));
+    const path = join(folder, 'pair.crew.json');
+    recording();
+
+    showSaveDialog.mockResolvedValueOnce({ canceled: true, filePath: '' });
+    expect(await invoke('orchestrator:export-prefab', prefab)).toBe(false);
+    expect(existsSync(path)).toBe(false);
+
+    showSaveDialog.mockResolvedValueOnce({ canceled: false, filePath: path });
+    expect(await invoke('orchestrator:export-prefab', prefab)).toBe(true);
+    expect(JSON.parse(readFileSync(path, 'utf8'))).toMatchObject({ name: 'Pair' });
+    expect(showSaveDialog).toHaveBeenLastCalledWith(
+      expect.objectContaining({ defaultPath: 'pair.crew.json', properties: expect.arrayContaining(['showOverwriteConfirmation']), filters: [{ name: 'Crew prefab', extensions: ['json'] }] }),
+    );
   });
 
   it('refuses to export a prefab its own import would refuse, before asking where to write it', async () => {

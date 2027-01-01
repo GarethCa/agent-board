@@ -2,6 +2,7 @@ import { rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
+import { removeAskText } from '../src/remove-ask-told.ts';
 import { BOARD_ERROR, needsYouKind, RPC_ERROR, waitsOnUser, type Agent, type RemoveAsk, type RemoveAskLeft, type RemoveAskResult } from '../src/protocol.ts';
 import type { DaemonClient } from '../src/client.ts';
 import { BOARD_SOCKET_ENV, BOARD_TOKEN_ENV } from '../src/board-env.ts';
@@ -163,7 +164,9 @@ describe('asking the user to remove tiles', () => {
     await setup.client.call('removeAsk.decide', { sessionId: me.sessionId, askId: ask.id, allow: true, include: [live.sessionId] });
     const told = await waited(answer);
     expect(told.removed.map((tile) => tile.name)).toEqual(['done', 'live']);
-    expect(told.kept).toEqual([{ sessionId: lead.agent.sessionId, name: lead.agent.name, why: expect.stringMatching(/^held back: .*is still running$/) }]);
+    expect(told.kept).toEqual([{ sessionId: lead.agent.sessionId, name: lead.agent.name, why: `held back: ${child.name}, an agent it started, is still running`, names: { name: child.name, at: 11 } }]);
+    // Typed at the agent, the other one's name stands apart; the user's inbox has it as it is.
+    expect(removeAskText(told)).toContain(`stays: held back: “${child.name}”, an agent it started, is still running.`);
     expect(await names(setup)).toEqual(expect.arrayContaining([lead.agent.name, child.name]));
     expect(await names(setup)).not.toContain('live');
   });
@@ -199,7 +202,7 @@ describe('asking the user to remove tiles', () => {
     const told = await waited(answer);
     expect(told.removed).toEqual([]);
     expect(told.kept).toEqual([
-      { sessionId: impl.sessionId, name: 'impl', why: `its reviewer ${reviewer.name} stays, and its Delete would take it` },
+      { sessionId: impl.sessionId, name: 'impl', why: `its reviewer ${reviewer.name} stays, and its Delete would take it`, names: { name: reviewer.name, at: 13 } },
       { sessionId: reviewer.sessionId, name: reviewer.name, why: expect.stringMatching(/^held back: still running/) },
     ]);
     expect(await names(setup)).toEqual(expect.arrayContaining(['impl', reviewer.name]));
@@ -218,7 +221,7 @@ describe('asking the user to remove tiles', () => {
     const told = await waited(answer);
     expect(told.removed).toEqual([]);
     expect(told.kept).toEqual([
-      { sessionId: impl.sessionId, name: 'impl', why: `its reviewer ${reviewer.name} stays, and its Delete would take it` },
+      { sessionId: impl.sessionId, name: 'impl', why: `its reviewer ${reviewer.name} stays, and its Delete would take it`, names: { name: reviewer.name, at: 13 } },
       { sessionId: reviewer.sessionId, name: reviewer.name, why: expect.stringMatching(/unsaved|uncommitted/i) },
     ]);
     expect(await names(setup)).toEqual(expect.arrayContaining(['impl', reviewer.name]));
@@ -234,13 +237,15 @@ describe('asking the user to remove tiles', () => {
     const ask = await askOf(setup, me.sessionId);
     expect(ask.tiles).toEqual([{ sessionId: impl.sessionId, name: 'impl', held: `its reviewer ${reviewer.name} would go with it` }]);
     await setup.client.call('removeAsk.decide', { sessionId: me.sessionId, askId: ask.id, allow: true });
-    expect(await first).toEqual({ outcome: 'allowed', removed: [], kept: [{ sessionId: impl.sessionId, name: 'impl', why: `held back: its reviewer ${reviewer.name} would go with it` }] });
+    expect(await first).toEqual({ outcome: 'allowed', removed: [], kept: [{ sessionId: impl.sessionId, name: 'impl', why: `held back: its reviewer ${reviewer.name} would go with it`, names: { name: reviewer.name, at: 24 } }] });
 
     // Ticked, its reviewer with unsaved work refuses the Delete, so both stay.
     const second = connection.call('orchestrator.askRemove', { token, sessionIds: [impl.sessionId] });
     const again = await askOf(setup, me.sessionId);
     await setup.client.call('removeAsk.decide', { sessionId: me.sessionId, askId: again.id, allow: true, include: [impl.sessionId] });
-    expect((await waited(second)).kept).toEqual([{ sessionId: impl.sessionId, name: 'impl', why: expect.stringMatching(/unsaved|uncommitted/i) }]);
+    const unsaved = await waited(second);
+    expect(unsaved.kept).toEqual([{ sessionId: impl.sessionId, name: 'impl', why: expect.stringMatching(/unsaved|uncommitted/i), names: { name: reviewer.name, at: 0 } }]);
+    expect(removeAskText(unsaved)).toContain(`“impl” stays: “${reviewer.name}”: `);
     expect(await names(setup)).toEqual(expect.arrayContaining(['impl', reviewer.name]));
 
     // With its work gone, ticked, both go, and the orchestrator is told of the reviewer too.
@@ -337,7 +342,7 @@ describe('asking the user to remove tiles', () => {
 
     await setup.client.call('removeAsk.decide', { sessionId: me.sessionId, askId: ask.id, allow: true });
     expect(await names(setup)).not.toContain('old-a');
-    await setup.recorder.waitForText(me.sessionId, 'The answer to your ask to remove old-a');
+    await setup.recorder.waitForText(me.sessionId, 'The answer to your ask to remove “old-a”');
   });
 
   it("keeps the ask up once the orchestrator's next turn begins: the call returns at once, and the answer comes as a message", async () => {
@@ -352,7 +357,7 @@ describe('asking the user to remove tiles', () => {
     expect(await names(setup)).toContain('old-a');
 
     await setup.client.call('removeAsk.decide', { sessionId: me.sessionId, askId: ask.id, allow: false });
-    await setup.recorder.waitForText(me.sessionId, 'The user denied removing old-a');
+    await setup.recorder.waitForText(me.sessionId, 'The user denied removing “old-a”');
     expect(await names(setup)).toContain('old-a');
   });
 
@@ -402,7 +407,7 @@ describe('the ask from the CLI and the MCP', () => {
     let ask = await askOf(setup, me.sessionId);
     await setup.client.call('removeAsk.decide', { sessionId: me.sessionId, askId: ask.id, allow: false });
     expect(await command).toBe(0);
-    expect(out).toMatch(/^The user denied removing old-a and old-b: nothing was removed\./);
+    expect(out).toMatch(/^The user denied removing “old-a” and “old-b”: nothing was removed\./);
 
     const mcp = new McpClient(
       { command: TEST_CLI_LAUNCHER.command, args: [...TEST_CLI_LAUNCHER.args, 'mcp'], env: { ...process.env, AGENT_BOARD_SOCKET: setup.daemon.socketPath, AGENT_BOARD_IDENTITY: token } },
@@ -414,7 +419,7 @@ describe('the ask from the CLI and the MCP', () => {
     ask = await askOf(setup, me.sessionId);
     expect(ask.tiles.map((tile) => tile.sessionId)).toEqual([a.sessionId, b.sessionId]);
     await setup.client.call('removeAsk.decide', { sessionId: me.sessionId, askId: ask.id, allow: true });
-    await setup.recorder.waitForText(me.sessionId, 'Removed old-a and old-b');
+    await setup.recorder.waitForText(me.sessionId, 'Removed “old-a” and “old-b”');
     expect(await names(setup)).not.toContain('old-a');
   });
 });

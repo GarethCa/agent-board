@@ -8,6 +8,9 @@ import type { AgentShell, BackgroundCommand, Harness } from './protocol.ts';
 /** How often the process table is read while an agent at its prompt may have a command running. */
 const POLL_MS = 5_000;
 
+/** Why an agent isn't paused while `ps` can't be read: a pause would end a command it left running. A clock tries again on it. */
+export const COMMANDS_UNREAD = "a command it left running may still run: the list of running processes couldn't be read, so try again";
+
 /** How long `ps` gets to answer. */
 const PS_TIMEOUT_MS = 2_000;
 

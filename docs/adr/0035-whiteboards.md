@@ -146,7 +146,8 @@ holds no agents, shells or zones.
   - Main doesn't take the page's word for it. It reads the answer with an XML parser, refuses one with anything not on
     the same list (or that the parser so much as warns about), and keeps what it writes from what it read, never the
     text the page sent: two parsers can read the same text differently. It also refuses a picture over its limits on
-    size, and a `<use>` that leads to another `<use>`, as a few of those can stand for any number of shapes.
+    size, counting each part again for every link that draws it, and one with a link to a part that has links of its
+    own. Mermaid draws none of those.
   - The board gets the address of an SVG that main holds in memory, and shows it in an `<img>`, where nothing in an SVG
     runs or loads. An export can take the same SVG.
 - **A drawing has a real time limit.** One Mermaid never finishes would hold any timer on its own thread, so main keeps

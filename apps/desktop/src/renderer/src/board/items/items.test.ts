@@ -3,7 +3,7 @@ import type { Node } from '@xyflow/react';
 import type { BoardItem } from '@agent-board/daemon/protocol';
 import type { ItemChange } from '../../../../preload/api';
 import { changeBacklog } from '../change-backlog';
-import { boundsOnBoard, itemNode, placeOnBoard, restoredData, restoredUpdate, UNKNOWN_ITEM_NODE_TYPE, withItem, withItemChange, withoutItem } from './items';
+import { backInPlace, boundsOnBoard, itemNode, placeOnBoard, restoredData, restoredUpdate, UNKNOWN_ITEM_NODE_TYPE, withItem, withItemChange, withoutItem } from './items';
 
 const zones = [
   { id: 'a', x: 0, y: 0, width: 500, height: 400 },
@@ -84,6 +84,17 @@ describe('itemNode', () => {
     });
     expect(itemNode(item()).parentId).toBeUndefined();
   });
+});
+
+it("draws a dragged item back at the place it has now, though that changed as it was dragged", () => {
+  const zone = { id: 'z', position: { x: 0, y: 0 }, data: {} } as Node;
+  const other = itemNode(item({ id: 'i2' })) as Node;
+  const dragged = { ...itemNode(item()), position: { x: 700, y: 700 }, dragging: true } as Node;
+  const moved = withItem([zone, dragged, other], item({ zoneId: 'z', x: 30, y: 40 }));
+  expect(moved.find(({ id }) => id === dragged.id)?.position).toEqual({ x: 700, y: 700 });
+  const back = backInPlace(moved, dragged.id);
+  expect(back.find(({ id }) => id === dragged.id)).toMatchObject({ parentId: 'z', position: { x: 30, y: 40 } });
+  expect(back.find(({ id }) => id === other.id)).toBe(other);
 });
 
 describe('withItem', () => {

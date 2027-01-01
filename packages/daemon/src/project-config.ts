@@ -1,6 +1,6 @@
 // A repo's project config, and whether a reviewer's checkout still has the one it was started under.
 import { createHash } from 'node:crypto';
-import { closeSync, constants, fstatSync, openSync, readdirSync, readFileSync, readlinkSync, type Dirent } from 'node:fs';
+import { closeSync, constants, fstatSync, lstatSync, openSync, readdirSync, readFileSync, readlinkSync, type Dirent } from 'node:fs';
 import { join } from 'node:path';
 
 /**
@@ -8,6 +8,12 @@ import { join } from 'node:path';
  * from a branch whose config differs from the repo's HEAD would run under settings whoever made the branch chose.
  */
 export const PROJECT_CONFIG_PATHS = ['.claude', '.mcp.json', '.codex'];
+
+/** What an agent is set up by in a repo, in its root or any folder: that config, and the instructions and skills it reads. */
+export const SETUP_PATHS = [...PROJECT_CONFIG_PATHS, '.agents', 'CLAUDE.md', 'CLAUDE.local.md', 'AGENTS.md', 'AGENTS.override.md'];
+
+/** The folder of the data dir a reviewer's project config is written by way of, where no agent's sandbox can write. */
+export const CONFIG_CHECKOUTS_DIR = 'config-checkouts';
 
 /**
  * The paths, from the repo's root, of the project config an agent working in `folder` of it can run under: that of the
@@ -45,7 +51,7 @@ export function diskFold(path: string): string {
 export const BRANCH_CONFIG = 'branch';
 
 /** Where Claude Code keeps the worktrees it makes for its own subagents: no config of the checkout they are in. */
-const HARNESS_WORKTREES = '.claude/worktrees';
+export const HARNESS_WORKTREES = '.claude/worktrees';
 
 /** Longest path a refusal names in full: a branch chose it. */
 const MAX_PATH_SHOWN = 120;
@@ -53,7 +59,7 @@ const MAX_PATH_SHOWN = 120;
 /** One thing in a worktree's project config, by its path from the worktree's root as the disk spells it. */
 interface ConfigEntry {
   path: string;
-  entry: Dirent;
+  entry: Pick<Dirent, 'isDirectory' | 'isFile' | 'isSymbolicLink'>;
 }
 
 /**
@@ -61,13 +67,21 @@ interface ConfigEntry {
  * as it is on disk: what git tracks, ignores or skips makes no difference to the harness that reads it. No link is
  * followed: a part of `folder` that isn't a folder is given itself. A name the disk takes for a part of `folder`, or for
  * one of `PROJECT_CONFIG_PATHS` there, counts too, however it is spelled. So does everything but folders at each of
- * `targets`, where links in that config lead, or what is on the way there instead of a folder. Throws when a folder can't
- * be read.
+ * `targets`, where links in that config lead, or what is on the way there instead of a folder. A folder that can't be
+ * read is left out and told to `unread`; without that, it throws. With `named`, that is looked for in place of
+ * `PROJECT_CONFIG_PATHS`.
  */
-function* configEntries(worktree: string, folder: string, targets: string[]): Generator<ConfigEntry> {
-  const names = new Set(PROJECT_CONFIG_PATHS);
-  const listed = (at: string) =>
-    readdirSync(join(worktree, at), { withFileTypes: true }).map((entry) => ({ path: at === '' ? entry.name : `${at}/${entry.name}`, entry }));
+export function* configEntries(worktree: string, folder: string, targets: string[], unread?: (path: string, error: unknown) => void, named = PROJECT_CONFIG_PATHS): Generator<ConfigEntry> {
+  const names = new Set(named.map(diskFold));
+  const listed = (at: string): { path: string; entry: Dirent }[] => {
+    try {
+      return readdirSync(join(worktree, at), { withFileTypes: true }).map((entry) => ({ path: at === '' ? entry.name : `${at}/${entry.name}`, entry }));
+    } catch (error) {
+      if (unread === undefined) throw error;
+      unread(join(worktree, at), error);
+      return [];
+    }
+  };
   // A folder inside `.claude` is met twice: from the root, and as a level of its own.
   const met = new Set<string>();
   const parts = folder === '' ? [] : folder.split('/');
@@ -126,6 +140,36 @@ function contentOf(worktree: string, { path, entry }: ConfigEntry, was?: string)
   }
 }
 
+/** What is at `path` of the folder `root`, as a record keeps it. Throws when nothing is there, or it can't be read. */
+export const configContentAt = (root: string, path: string): string => contentOf(root, { path, entry: lstatSync(join(root, path)) });
+
+/** What a record (`projectConfigRecord`) says; undefined for a text that is none. */
+function readRecord(record: string): { folder: string; targets: string[]; entries: [string, string][] } | undefined {
+  try {
+    const kept = JSON.parse(record) as [string, string][] | { folder: string; targets?: string[]; entries: [string, string][] };
+    const { folder, targets = [], entries } = Array.isArray(kept) ? { folder: '', entries: kept } : kept;
+    const isRecord = typeof folder === 'string' && Array.isArray(targets) && Array.isArray(entries) && entries.every((entry) => Array.isArray(entry));
+    return isRecord ? { folder, targets, entries } : undefined;
+  } catch {
+    return undefined;
+  }
+}
+
+/**
+ * The first path in `wanted` at which `record` has something else than is given for it there (`configContentAt`), or has
+ * anything where that is undefined; undefined when there is none. Claude Code's own worktrees are in no record, so what is
+ * wanted there isn't missed.
+ */
+export function recordedOtherwise(record: string, wanted: ReadonlyMap<string, string | undefined>): string | undefined {
+  // By the name the disk takes a path for: it may spell one otherwise than git.
+  const kept = new Map(readRecord(record)?.entries.map(([path, content]) => [diskFold(path), content]));
+  for (const [path, content] of wanted) {
+    const has = kept.get(diskFold(path));
+    if (has !== content && !(has === undefined && `/${path}`.includes(`/${HARNESS_WORKTREES}/`))) return path;
+  }
+  return undefined;
+}
+
 /**
  * The project config of an agent working in `folder` of the worktree (`''`, its root), as it is on disk, for
  * `projectConfigRefusal` to compare with later: each path and what it holds, as JSON, with the folder when there is one.
@@ -151,8 +195,9 @@ export function projectConfigRecord(worktree: string, folder = '', targets: stri
 export function projectConfigRefusal(worktree: string, record: string): string | undefined {
   const refused = (what: string) =>
     `the project config in its checkout has changed since it started (${what}): start a new reviewer instead`;
-  const kept = JSON.parse(record) as [string, string][] | { folder: string; targets?: string[]; entries: [string, string][] };
-  const { folder, targets = [], entries } = Array.isArray(kept) ? { folder: '', entries: kept } : kept;
+  const kept = readRecord(record);
+  if (kept === undefined) return "what was kept of the project config in its checkout can't be read: start a new reviewer instead";
+  const { folder, targets, entries } = kept;
   const named = (path: string) => {
     const shown = JSON.stringify(path.length > MAX_PATH_SHOWN ? `${path.slice(0, MAX_PATH_SHOWN)}…` : path);
     return targets.some((target) => path === target || path.startsWith(`${target}/`)) ? `${shown}, which a link in it leads to,` : shown;

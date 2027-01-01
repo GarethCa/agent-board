@@ -9,7 +9,7 @@ const lead = { kind: 'agent', sessionId: 'lead', name: 'lead' } as const;
 const impl = { kind: 'agent', sessionId: 'impl', name: 'impl' } as const;
 
 function job(id: string, more: Partial<QueueJob> = {}): QueueJob {
-  return { id, queueId: 'q', kind: 'task', text: id, link: null, state: 'queued', result: null, hiddenUntil: null, takenBy: null, takenAt: null, drops: 0, doneBy: null, doneAt: null, madeBy: lead, changedBy: lead, lastChange: 'add', createdAt: at(9), updatedAt: at(9), ...more };
+  return { id, queueId: 'q', kind: 'task', text: id, link: null, state: 'queued', result: null, hiddenUntil: null, takenBy: null, takenAt: null, drops: 0, doneBy: null, doneAt: null, madeBy: lead, textBy: lead, changedBy: lead, lastChange: 'add', createdAt: at(9), updatedAt: at(9), ...more };
 }
 
 const asking = { agent: { sessionId: 's1', name: 'Fixer', zoneId: null }, kind: 'asks', since: at(11) } as unknown as NeedsYouEntry;

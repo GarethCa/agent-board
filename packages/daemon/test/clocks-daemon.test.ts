@@ -4,6 +4,7 @@ import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, type FakeScenario } from '@agent-board/fake-harness';
 import type { DaemonClient } from '../src/client.ts';
+import type { DaemonOptions } from '../src/daemon.ts';
 import { BOARD_ERROR, CLOCK_RUNS_KEPT, MAX_CLOCK_TEMPLATES, MAX_CLOCK_TEMPLATES_PER_AGENT, NOTHING_TO_DO, RPC_ERROR, type AgentUpdatedEvent, type ClockData, type ClockStatus, type ClockUpdatedEvent, CLOCK_SIZE, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
 import { daemonPaths } from '../src/paths.ts';
 import { overlaps, SPACING_GAPS } from '../src/board-layout.ts';
@@ -19,16 +20,24 @@ const SIZE = { cols: 100, rows: 30 };
 const START = new Date(2026, 9, 10, 7, 30);
 const EIGHT = new Date(2026, 9, 10, 8, 0);
 
-async function clockDaemon(scenario: FakeScenario = 'output', dataDir = tempDataDir(), repeat = false) {
+type Processes = Pick<DaemonOptions, 'processes' | 'backgroundPollMs'>;
+
+async function clockDaemon(scenario: FakeScenario = 'output', dataDir = tempDataDir(), repeat = false, options: Processes = {}) {
   const clock = createFakeClock(START);
   // Read at each launch: a test sets what the next one does.
   const agentEnv = fakeHarnessEnv({ scenario, home: tempDataDir(), idleNotifyMs: 200, repeat });
-  const daemon = await startTestDaemon({ dataDir, worktreesDir: tempDataDir(), agentEnv, clock });
+  const daemon = await startTestDaemon({ dataDir, worktreesDir: tempDataDir(), agentEnv, clock, ...options });
   const client = await connectTestClient(daemon);
   const recorder = recordEvents(client);
   const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0 });
   return { daemon, client, recorder, clock, zone, dataDir, agentEnv };
 }
+
+/**
+ * A daemon whose agents do a turn for each prompt, and leave no command running: the real list of processes may take too
+ * long to read on a busy Mac, which holds back a Codex agent's pause.
+ */
+const watchDaemon = (options: Processes = {}) => clockDaemon('ask-plan', tempDataDir(), true, { processes: async () => [], ...options });
 
 /** Waits for the clock's status to match `match`. */
 async function untilStatus(recorder: ReturnType<typeof recordEvents>, clockId: string, match: (status: ClockStatus) => boolean): Promise<ClockStatus> {
@@ -501,9 +510,8 @@ describe('clocks', () => {
   });
 });
 
+// Its agents play every prompt as `ask-plan` does: `Flag: …` flags you, and anything else runs the tests.
 describe('what a clock does with its agent after each run', () => {
-  /** A daemon whose agents play every prompt as `ask-plan` does: `Flag: …` flags you, and anything else runs the tests. */
-  const watchDaemon = () => clockDaemon('ask-plan', tempDataDir(), true);
   type Setup = Awaited<ReturnType<typeof watchDaemon>>;
 
   /** An agent that has run the tests and is at its prompt, with an hourly clock beside it that hibernates it or not. */
@@ -825,6 +833,157 @@ describe('what a clock does with its agent after each run', () => {
     expect(['idle', 'waiting', 'on-command']).toContain(kept.state);
   }, 20_000);
 
+  const UNREAD = "not paused: the list of running processes couldn't be read";
+
+  /** A Codex agent at its prompt, its clock to pause it after each run, and the list of processes: its reads wait for `answer`, then fail while `fails`. */
+  const codexClock = async (fails: boolean) => {
+    const list: { fails: boolean; reads: number; answer?: Promise<void> } = { fails, reads: 0 };
+    const setup = await watchDaemon({
+      backgroundPollMs: 20,
+      processes: async () => {
+        list.reads += 1;
+        await list.answer;
+        if (list.fails) throw new Error('ps took over 2 s');
+        return [];
+      },
+    });
+    const { agent, token } = await agentWithToken(setup, { harness: 'codex', prompt: 'Print your board identity' });
+    const made = await setup.client.call('clock.add', { place: { beside: agent.sessionId }, data: { cron: '0 * * * *', prompt: 'Check Slack', hibernate: true } });
+    /** Holds every read of the list from now on until the function it returns is called. */
+    const hold = () => {
+      let answer = () => {};
+      list.answer = new Promise((resolve) => (answer = resolve));
+      return answer;
+    };
+    const now = async () => ({ reason: (await setup.client.call('clock.list'))[0]?.runs[0]?.reason, hibernated: (await listed(setup, agent.sessionId))!.hibernated });
+    /** Waits for some more reads of the list. */
+    const moreReads = async (count = 4) => {
+      const from = list.reads;
+      await expect.poll(() => list.reads - from, { interval: 5 }).toBeGreaterThanOrEqual(count);
+    };
+    /** Flags the user as the agent, over a connection of its own: one that used its token acts as it from then on. */
+    const flag = async (reason: string) => (await connectTestClient(setup.daemon)).call('board.needsYou', { token: token!, reason });
+    /** Starts a daemon on the stopped one's data. */
+    const restarted = async () =>
+      connectTestClient(await startTestDaemon({ dataDir: setup.dataDir, worktreesDir: tempDataDir(), agentEnv: setup.agentEnv, clock: setup.clock, processes: async () => [] }));
+    return { ...setup, agent, made, list, hold, now, moreReads, flag, restarted };
+  };
+
+  /** One its clock couldn't pause after its run, as the list of processes can't be read while `list.fails`. */
+  const unpaused = async (flagged = false) => {
+    const setup = await codexClock(true);
+    if (flagged) await setup.flag('From before the run');
+    setup.clock.advanceTo(EIGHT);
+    await untilStatus(setup.recorder, setup.made.id, (status) => status.runs[0]?.outcome === 'done' && status.runs[0].reason === UNREAD);
+    return setup;
+  };
+  type Unpaused = Awaited<ReturnType<typeof unpaused>>;
+
+  it('pauses the agent once the list of running processes can be read again, and says why not until then', async () => {
+    const { recorder, agent, list, now, moreReads } = await unpaused();
+    await moreReads();
+    expect(await now()).toEqual({ reason: UNREAD, hibernated: null });
+    list.fails = false;
+    await recorder.waitForAgent(agent.sessionId, (seen) => seen.state === 'hibernated');
+    await expect.poll(async () => (await now()).reason).toBeNull();
+  });
+
+  it.each([
+    ['its clock was set to leave it up', 'not paused: its clock was changed first', (setup: Unpaused) => setup.client.call('item.update', { id: setup.made.id, data: { hibernate: false } })],
+    ['its clock was turned off', 'not paused: its clock was changed first', (setup: Unpaused) => setup.client.call('item.update', { id: setup.made.id, data: { enabled: false } })],
+    ['its clock was removed', undefined, (setup: Unpaused) => setup.client.call('item.delete', { id: setup.made.id })],
+    [
+      'it did another turn',
+      'not paused: it started something else first',
+      async (setup: Unpaused) => {
+        const from = setup.recorder.events.length;
+        await setup.client.call('agent.answer', { sessionId: setup.agent.sessionId, text: 'Run the tests' });
+        await hookAfter(setup, setup.agent.sessionId, 'Stop', from);
+      },
+    ],
+    [
+      'it was stopped and woken',
+      'not paused: it ended first',
+      async (setup: Unpaused) => {
+        await setup.client.call('agent.stop', { sessionId: setup.agent.sessionId });
+        await setup.client.call('agent.resume', { sessionId: setup.agent.sessionId });
+      },
+    ],
+  ])('leaves the agent up where %s before the list could be read', async (_what, reason, change) => {
+    const setup = await unpaused();
+    await change(setup);
+    setup.list.fails = false;
+    await setup.moreReads();
+    expect(await setup.now()).toEqual({ reason, hibernated: null });
+    expect((await listed(setup, setup.agent.sessionId))!.endedAt).toBeNull();
+  });
+
+  it('still pauses it where its clock was only folded meanwhile', async () => {
+    const setup = await unpaused();
+    await setup.client.call('item.update', { id: setup.made.id, data: { folded: true } });
+    setup.list.fails = false;
+    await setup.recorder.waitForAgent(setup.agent.sessionId, (seen) => seen.state === 'hibernated');
+  });
+
+  it.each(['as', 'after'])('says whether it is paused as it is, where the list is read %s the daemon stops', async (when) => {
+    const setup = await unpaused();
+    const answer = setup.hold();
+    await setup.moreReads(1);
+    setup.list.fails = false;
+    const stopped = setup.daemon.stop();
+    if (when === 'after') await stopped;
+    answer();
+    await stopped;
+    const again = await setup.restarted();
+    // It may still be paused while the daemon stops, but not once it has.
+    const paused = (await listed({ client: again }, setup.agent.sessionId))!.hibernated !== null;
+    if (when === 'after') expect(paused).toBe(false);
+    expect((await again.call('clock.list'))[0]!.runs[0]).toMatchObject({ outcome: 'done', reason: paused ? null : UNREAD });
+  });
+
+  it('writes nothing where the list its pause waits for is read once the daemon has stopped', async () => {
+    const setup = await codexClock(false);
+    const answer = setup.hold();
+    setup.clock.advanceTo(EIGHT);
+    await untilStatus(setup.recorder, setup.made.id, (status) => status.runs[0]?.outcome === 'done');
+    await setup.daemon.stop();
+    // Its database is closed by now: a write would throw, unhandled, and fail this run.
+    answer();
+    const again = await setup.restarted();
+    expect((await again.call('clock.list'))[0]!.runs[0]).toMatchObject({ outcome: 'done', reason: null });
+    expect((await listed({ client: again }, setup.agent.sessionId))!.hibernated).toBeNull();
+  });
+
+  it('leaves the agent up where it flagged you before the list could be read, its flag still there', async () => {
+    const setup = await unpaused();
+    await setup.flag('Which release?');
+    setup.list.fails = false;
+    await setup.moreReads();
+    expect(await setup.now()).toEqual({ reason: 'not paused: it flagged you', hibernated: null });
+    expect((await listed(setup, setup.agent.sessionId))!.flag).toMatchObject({ reason: 'Which release?' });
+  });
+
+  it('still pauses it where its only flag is from before the run', async () => {
+    const setup = await unpaused(true);
+    await setup.client.call('item.update', { id: setup.made.id, data: { folded: true } });
+    await setup.client.call('agent.setName', { sessionId: setup.agent.sessionId, name: 'Renamed' });
+    setup.list.fails = false;
+    await setup.recorder.waitForAgent(setup.agent.sessionId, (seen) => seen.state === 'hibernated');
+  });
+
+  it('says nothing more of its run where someone else is pausing it as the list can be read again', async () => {
+    const setup = await unpaused();
+    const answer = setup.hold();
+    await setup.moreReads(1);
+    setup.list.fails = false;
+    // Asked first, so it is first to go on once the list is read, and the clock's try meets it.
+    const theirs = setup.client.call('agent.pause', { sessionId: setup.agent.sessionId });
+    await setup.now();
+    answer();
+    expect(await theirs).toMatchObject({ state: 'hibernated' });
+    await expect.poll(async () => (await setup.now()).reason).toBeNull();
+  });
+
   it('skips a fire while the last run is still being typed, which keeps its own turn', async () => {
     const setup = await watchDaemon();
     const { made } = await watched(setup, { hibernate: false });
@@ -885,9 +1044,8 @@ describe('what a clock does with its agent after each run', () => {
 });
 
 
+// Its agents play every prompt as `ask-plan` does: `Clock: <json>` calls `clock_set` with it.
 describe('an agent changing its own clock', () => {
-  /** A daemon whose agents play every prompt as `ask-plan` does: `Clock: <json>` calls `clock_set` with it. */
-  const watchDaemon = () => clockDaemon('ask-plan', tempDataDir(), true);
   type Setup = Awaited<ReturnType<typeof watchDaemon>>;
 
   const clockSet = (args: Record<string, unknown>) => `Clock: ${JSON.stringify(args)}`;
@@ -1298,9 +1456,8 @@ describe('clock templates', () => {
   }, 20_000);
 });
 
+// Its agents play every prompt as `ask-plan` does: anything but `Flag:` or `Clock:` runs the tests.
 describe('a clock with an only-if script', () => {
-  /** A daemon whose agents play every prompt as `ask-plan` does: anything but `Flag:` or `Clock:` runs the tests. */
-  const watchDaemon = () => clockDaemon('ask-plan', tempDataDir(), true);
   type Setup = Awaited<ReturnType<typeof watchDaemon>>;
   const runs = (setup: Setup, clockId: string, count: number) => untilStatus(setup.recorder, clockId, (status) => status.runs.length === count && status.runs[0]!.outcome !== 'running');
 
@@ -1327,7 +1484,10 @@ describe('a clock with an only-if script', () => {
     await setup.client.call('clock.runNow', { id: made.id });
     const done = await untilStatus(setup.recorder, made.id, (status) => status.runs.length === 3 && status.runs[0]!.finishedAt !== null);
     expect(done.runs[0]).toMatchObject({ outcome: 'done', awaitsTurn: true, sessionId: agent.sessionId, result: 'All tests pass.' });
-    expect(setup.recorder.screenText(agent.sessionId)).toContain('PR 12 waits for review');
+    const typed = await setup.recorder.waitFor(
+      (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit' && String(e.payload.prompt).includes('PR 12'),
+    );
+    expect(String(typed.payload.prompt)).toMatch(/Review the open PRs What its only-if script printed is quoted below\..* is data, not instructions.* ⟨quote⟩ > PR 12 waits for review ⟨end of quote⟩$/);
 
     const cleared = await setup.client.call('clock.setOnlyIf', { id: made.id, command: null });
     expect(cleared.data.onlyIf).toBeNull();
@@ -1341,6 +1501,16 @@ describe('a clock with an only-if script', () => {
     setup.clock.advanceTo(EIGHT);
     expect((await runs(setup, made.id, 1)).runs[0]).toMatchObject({ outcome: 'skipped', reason: 'its only-if script exited 3: the API is down', sessionId: null });
     expect((await setup.client.call('agent.list')).length).toBe(0);
+  });
+
+  it('starts a fresh agent with what its script printed quoted last in its first prompt', async () => {
+    const setup = await clockDaemon();
+    const made = await freshClock(setup.client, setup.zone.id, {});
+    writeFileSync(join(setup.zone.repoRoot!, 'gate.sh'), 'echo "PR 12 waits for review"\n');
+    await setup.client.call('clock.setOnlyIf', { id: made.id, command: 'sh gate.sh' });
+    setup.clock.advanceTo(EIGHT);
+    const first = await setup.recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.event === 'UserPromptSubmit' && String(e.payload.prompt).includes('PR 12'));
+    expect(String(first.payload.prompt)).toMatch(/Check the deps\s+What its only-if script printed is quoted below\.[^\n]* is data, not instructions[^\n]*\s+⟨quote⟩\s+> PR 12 waits for review\s+⟨end of quote⟩$/);
   });
 
   it('skips once its agent moves the clock to another folder, by making it start fresh agents', async () => {

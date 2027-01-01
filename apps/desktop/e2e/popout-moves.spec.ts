@@ -1,6 +1,8 @@
 import { expect, type ElectronApplication, type Locator, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
 import { agents, clickPopOut, launch, sessionWindow, SHELL_ENV, spawnAgent, tabNamedIn, TURN_MS, windowKey } from './agent-helpers.ts';
+import { bareWellPoint, centreOf, settledBox } from './board-helpers.ts';
+import { addRepoZone, startAgent } from './huddle-helpers.ts';
 import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test, newShellInZone } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { serveWebPages } from './web-server.ts';
@@ -318,6 +320,59 @@ test("a shell tab drags out of an agent's pop-up and its popped-out window to a 
     await expect(shellTiles(window)).toHaveCount(0);
     await expect(tabsOf(implPopped)).toHaveCount(2);
     expect(await running(window, pane)).toBe(true);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test("a whiteboard's tab drags from its huddle's popped-out window onto the board and onto another huddle's tile, each undone with ⌘Z there", async () => {
+  const { dir, repo, env } = scratch('output');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: 'popup' });
+  try {
+    const zone = await addRepoZone(window, repo);
+    const chat = await startAgent(window, { zoneId: zone.id, prompt: 'Plan the checkout', huddleChat: true });
+    const other = await startAgent(window, { zoneId: zone.id, prompt: 'Plan the refunds', huddleChat: true });
+    await expect(agentTile(window, other.sessionId)).toBeVisible({ timeout: TURN_MS });
+    const id = await window.evaluate(async (huddle) => (await globalThis.window.agentBoard.whiteboards.create({ title: 'Plan', huddle })).id, chat.sessionId);
+    const placed = () =>
+      window.evaluate(async (asked) => {
+        const { huddle, itemId } = (await globalThis.window.agentBoard.whiteboards.list()).find((each) => each.id === asked)!;
+        return { huddle, onBoard: itemId !== null };
+      }, id);
+
+    await agentTile(window, chat.sessionId).dblclick();
+    const popup = window.getByTestId('agent-popup');
+    const [chatPage] = await Promise.all([app.waitForEvent('window'), popup.getByRole('button', { name: 'Pop out', exact: true }).click()]);
+    if (await popup.isVisible()) await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
+    await expect(popup).toHaveCount(0);
+    await window.getByRole('button', { name: 'Fit View' }).click();
+    const tab = sessionWindow(chatPage).locator(`[data-testid="session-tab"][data-tab="whiteboard:${id}"]`);
+    await expect(tab).toBeVisible();
+
+    // Let go on the board, in its zone, its frame is centred there and its tab stays in the window it came from.
+    const frame = window.getByTestId('whiteboard-frame');
+    const at = await bareWellPoint(window, window.getByTestId('zone'));
+    await dropOnBoard(chatPage, window, at, await startDrag(tab));
+    await expect(frame).toHaveCount(1);
+    await expect.poll(placed).toEqual({ huddle: chat.sessionId, onBoard: true });
+    await expect(tab).toBeVisible();
+    const middle = centreOf(await settledBox(frame));
+    expect(Math.abs(middle.x - at.x)).toBeLessThan(6);
+    expect(Math.abs(middle.y - at.y)).toBeLessThan(6);
+    await undoOffTerminal(chatPage);
+    await expect(frame).toHaveCount(0);
+    await expect.poll(placed).toEqual({ huddle: chat.sessionId, onBoard: false });
+
+    // Over the other huddle's tile, which lights, it is that huddle's tab and no longer this window's.
+    await dragAcross(tab, agentTile(window, other.sessionId));
+    await expect.poll(placed).toEqual({ huddle: other.sessionId, onBoard: false });
+    await expect(tab).toHaveCount(0);
+    await undoOffTerminal(chatPage);
+    await expect.poll(placed).toEqual({ huddle: chat.sessionId, onBoard: false });
+    await expect(tab).toBeVisible();
   } finally {
     await app.close();
     await removeDataDir(dataDir);

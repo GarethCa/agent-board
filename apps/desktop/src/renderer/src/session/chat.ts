@@ -43,9 +43,9 @@ export type ChatItem =
   | { kind: 'assistant' | 'notice'; key: string; text: string; at?: string }
   /**
    * `from` names the agent a message came from (ADR-0023); a message without one is the user's, and `press` one they
-   * sent by pressing a button of the agent's review page.
+   * sent by pressing a button of the agent's review page; `device` names the paired device they sent it from. `images` is where its images came from, when the transcript says.
    */
-  | { kind: 'user'; key: string; text: string; from?: MessageSender; press?: PressMessage; skill?: number; at?: string }
+  | { kind: 'user'; key: string; text: string; from?: MessageSender; press?: PressMessage; device?: string; skill?: number; images?: readonly string[]; at?: string }
   | { kind: 'thinking'; key: string; text: string; ms?: number; at?: string }
   | { kind: 'compacted'; key: string; at?: string }
   | { kind: 'interrupted'; key: string; stopped?: ToolCall; at?: string }
@@ -110,6 +110,7 @@ export function chatItems(entries: readonly ChatEntry[]): ChatItem[] {
       case 'compacted':
         items.push({ kind: 'compacted', key: `compacted-${index}`, ...stamp(entry.at) });
         break;
+      case 'image-sources':
       case 'notified':
       case 'turn-ended':
         break;
@@ -129,13 +130,16 @@ export function chatItems(entries: readonly ChatEntry[]): ChatItem[] {
           break;
         }
         if (entry.kind === 'user') {
+          const images = imageSources(entries, index);
           items.push({
             kind: 'user',
             key: `user-${index}`,
             text: entry.text,
             ...(entry.from === undefined ? {} : { from: entry.from }),
             ...(entry.press === undefined ? {} : { press: entry.press }),
+            ...(entry.device === undefined ? {} : { device: entry.device }),
             ...(entry.skill === undefined ? {} : { skill: entry.skill }),
+            ...(images === undefined ? {} : { images }),
             ...stamp(entry.at),
           });
           break;
@@ -145,6 +149,12 @@ export function chatItems(entries: readonly ChatEntry[]): ChatItem[] {
     }
   });
   return items;
+}
+
+/** Where the images of the message at `index` came from, when the transcript says: in the entry just after it. */
+export function imageSources(entries: readonly ChatEntry[], index: number): readonly string[] | undefined {
+  const next = entries[index + 1];
+  return next?.kind === 'image-sources' ? next.paths : undefined;
 }
 
 /** How long from one time the transcript wrote to a later one, if it wrote both. */

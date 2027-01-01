@@ -1,7 +1,6 @@
 import { memo, useCallback, useContext, useEffect, useMemo, useState } from 'react';
 import { useReactFlow, type NodeProps } from '@xyflow/react';
 import { Bot, Inbox, Ticket } from 'lucide-react';
-import { jobsFrom } from '@agent-board/daemon/queue-lines';
 import { QUEUE_CARD_SIZE, LIST_CARD_FOLDED_SIZE, LIST_CARD_MIN_SIZE, type QueueAudience, type QueueChange, type QueueJob, type StepsWho } from '@agent-board/daemon/protocol';
 import { IconButton, useToast } from '../../ui';
 import { ItemActionsContext, nodeElement, useOnlySelected, type ItemNodeType } from './items';
@@ -11,7 +10,7 @@ import { useNeedsYouShows } from '../../needs-you-setting';
 import { goThrough, moveGoingThrough, openDrain, openHandOn, QueueBoardContext, stopGoingThrough, useGoingThrough } from './queue-board';
 import { lookCount, lookItems, needsInScope } from './to-look-at';
 import { QueueGoThrough } from './QueueGoThrough';
-import { QueueCardView, QueueIconView, QueuePeek, type AddJob, type JobActions } from './QueueCard';
+import { QueueCardView, QueueIconView, QueuePeek, saveEdit, type AddJob, type JobActions } from './QueueCard';
 import { QueueFull } from './QueueFull';
 import { useNow } from '../../inbox/use-now';
 import { usagePauseText, useQueuePause } from '../../usage-pause';
@@ -64,7 +63,8 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
   // The user's queue shows Needs-you rows too: its zone's agents', or every agent's when it is loose.
   const board = useContext(QueueBoardContext);
   const pause = useQueuePause(item.boardId, takerHarnesses(item.id, queue, board.fedCrews));
-  const paused = pause === null || !hasJobToStart(shown) ? undefined : usagePauseText(pause);
+  const drained = queue.drain?.on === true;
+  const paused = pause === null || !hasJobToStart(shown, drained && !board.fedCrews.some((crew) => crew.queueId === item.id)) ? undefined : usagePauseText(pause);
   const shows = useNeedsYouShows();
   const needs = useMemo(() => (queue.audience === 'user' ? needsInScope(needsYouEntries(board.agents, shows), item.zoneId) : []), [queue.audience, board.agents, shows, item.zoneId]);
   const { setNodes } = useReactFlow();
@@ -93,6 +93,18 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
     [item.id, queue.title, toast],
   );
   const add: AddJob = (job) => void change({ action: 'add', ...job });
+  /** Puts a removed row back from its history, as it last was: its text, its body and whose it is. Undefined when it can't be. */
+  const putBack = async (job: QueueJob): Promise<QueueJob | undefined> => {
+    try {
+      const kept = (await window.agentBoard.items.queueHistory(item.id, job.id)).find((version) => version.value !== null);
+      if (kept === undefined) throw new Error('its history is gone');
+      return (await change({ action: 'restore', job: job.id, version: kept.version })) ? (kept.value ?? undefined) : undefined;
+    } catch (error) {
+      toast.show({ tone: 'error', id: `queue-${item.id}`, message: `Could not put back “${jobLine(job)}”: ${errorMessage(error)}` });
+      return undefined;
+    }
+  };
+  const edit: JobActions['onEdit'] = (job, line) => void change({ action: 'edit', job: job.id, ...line });
   // A removed row is one Undo from back, where it was: its history keeps its text, and the row after it says where.
   const removeJob = (job: QueueJob) => {
     const open = shown.filter((each) => each.state !== 'done');
@@ -104,15 +116,10 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
         action: {
           label: 'Undo',
           onClick: () =>
-            void window.agentBoard.items.queueHistory(item.id, job.id).then(
-              async (versions) => {
-                const kept = versions.find((version) => version.value !== null);
-                if (kept === undefined || !(await change({ action: 'restore', job: job.id, version: kept.version }))) return;
-                // Back where it was, when the row that followed it is still open: else at the end, where restore puts it.
-                if (after !== undefined) await window.agentBoard.items.changeQueue(item.id, { action: 'move', job: job.id, before: after.id }).catch(() => undefined);
-              },
-              (error: unknown) => toast.show({ tone: 'error', id: `queue-${item.id}`, message: `Could not put back “${jobLine(job)}”: ${errorMessage(error)}` }),
-            ),
+            void putBack(job).then(async (back) => {
+              // Back where it was, when the row that followed it is still open: else at the end, where restore puts it.
+              if (back !== undefined && after !== undefined) await window.agentBoard.items.changeQueue(item.id, { action: 'move', job: job.id, before: after.id }).catch(() => undefined);
+            }),
         },
       });
     });
@@ -120,7 +127,7 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
   // What a row can have done to it, the same from the peek and from full screen.
   const acts: JobActions = {
     onAdd: add,
-    onEdit: (job, line) => void change({ action: 'edit', job: job.id, ...line }),
+    onEdit: edit,
     onMove: (job, before) => change({ action: 'move', job: job.id, before: before?.id ?? null }),
     onDone: (job) => change({ action: 'done', job: job.id }),
     onDrop: (job) => change({ action: 'drop', job: job.id }),
@@ -129,7 +136,7 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
     onGone: (job, draft) =>
       toast.show({
         message: `“${jobLine(job)}” was removed while you edited it`,
-        ...(draft.trim() === '' ? {} : { persistent: true, action: { label: 'Add your text back', onClick: () => jobsFrom(draft).forEach((line) => add({ kind: job.kind, ...line })) } }),
+        ...(draft.trim() === '' ? {} : { persistent: true, action: { label: 'Add your text back', onClick: () => void putBack(job).then((back) => back !== undefined && saveEdit(back, draft, edit)) } }),
       }),
     // A queue set to No agents gives its jobs to no agent: no Hand, as no drag.
     onHand: queue.noAgents
@@ -216,7 +223,7 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
       scope={scope}
       zoneColor={zone.color}
       count={lookCount(jobs === undefined ? queue.count : shown.filter((job) => job.state !== 'done').length, needs)}
-      next={nextJob(shown)}
+      next={nextJob(shown, drained)}
       pulse={fresh !== undefined}
       sub={fresh === undefined ? undefined : agentLine(fresh)}
       foot={fedBy.length === 0 ? undefined : <QueueFedBy origins={fedBy} />}
@@ -286,6 +293,7 @@ export const QueueNode = memo(function QueueNode({ id: nodeId, data, selected: p
           zoneColor={zone.color}
           audience={queue.audience}
           jobs={shown}
+          drained={drained}
           focusAdd={shown.length === 0}
         />
       </ListCardPeekPopover>

@@ -64,8 +64,9 @@
   --on-light-fill: #1b1a19; /* text on a light fill a user picked, such as an amber or green board's dot, dark in every theme */
   --selection: color-mix(in srgb, var(--accent) 8%, transparent); /* the board's drag-to-select box */
   --selection-edge: var(--accent); /* the box round a selection of several, and the marquee's edge */
-  --find-match: color-mix(in srgb, var(--accent) 24%, transparent); /* a find's matches in a document */
-  --find-match-active: color-mix(in srgb, var(--accent) 50%, transparent); /* the match it shows */
+  --find-match-mix: 14%; /* how much accent a find's matches take: faint enough to read through in every theme */
+  --find-match: color-mix(in srgb, var(--accent) var(--find-match-mix), transparent); /* a find's matches in a document, underlined in the accent */
+  --find-match-active: var(--accent); /* the match it shows, in --on-accent */
   --snap-guide: #e64980; /* the alignment guides while dragging (WbTools) */
 
   /* The primary action: Start, Send, Save */
@@ -372,6 +373,7 @@
   --steps-icon-radius: 20px; /* the icon tile's rounded square */
   --steps-icon-ring: 0 0 0 3px var(--surface), 0 0 0 5.5px var(--steps-yours); /* round the icon tile while a step is yours */
   --steps-dot-ring: inset 0 0 0 3px var(--raised); /* the hollow in the dot of the step it is on */
+  --gate-picked-mark: inset 3px 0 0 var(--accent-ink); /* the gate's step whose log is shown */
   --steps-open-mark: inset 3px 0 0 var(--steps); /* the open step's rule */
   --steps-yours-mark: inset 3px 0 0 var(--steps-yours); /* the user's step's rule */
   --quick-ask-open-ring: 0 0 0 3px var(--shadow-attention-ring); /* round an ask chip while its ask is open */
@@ -676,7 +678,6 @@
   --window-disabled: #333333;
   --window-disabled-ink: #858585;
   --window-notice: #3f3420; /* a notice over the terminal, e.g. a held permission prompt */
-  --window-notice-edge: #6a4526; /* a notice's edge in the dark window, quieter than its words */
   --window-warning: #f0a46c; /* a warning, as text over the terminal or on a notice */
   --window-chat-you: #26315c; /* your message in the chat view */
   --window-chat-you-ink: #dbe4ff;
@@ -768,6 +769,7 @@
   --layer-panel: 22; /* the Captain's docked panel: over the dock, which ends under it */
   --layer-notice: 23; /* a notice over the board's chrome, the docked panel included */
   --layer-popup: 24; /* an agent's pop-up and its scrim: over the board, its chrome and the dock, under a dialog */
+  --layer-window-sign: 25; /* who needs you, said over the dimmed board round a window: over a pop-up's scrim, under a dialog */
   --layer-dialog: 30; /* a modal dialog and its scrim */
   --layer-popover: 40; /* menus and popovers, which a dialog may open */
   --layer-toast: 50;
@@ -1224,14 +1226,59 @@
   --app-state-hibernated-ink: var(--state-hibernated-ink);
 }
 
+/* The session window's own dark colours under another name, for a session drawn inside a page that matches the app. */
+:root {
+  --dark-window-bg: var(--window-bg);
+  --dark-window-chrome: var(--window-chrome);
+  --dark-window-panel: var(--window-panel);
+  --dark-window-composer: var(--window-composer);
+  --dark-window-field: var(--window-field);
+  --dark-window-ink: var(--window-ink);
+  --dark-window-ink-soft: var(--window-ink-soft);
+  --dark-window-line: var(--window-line);
+  --dark-window-edge: var(--window-edge);
+  --dark-window-raised: var(--window-raised);
+  --dark-window-live: var(--window-live);
+  --dark-window-focus: var(--window-focus);
+  --dark-window-selection: var(--window-selection);
+  --dark-window-accent: var(--window-accent);
+  --dark-window-accent-hover: var(--window-accent-hover);
+  --dark-window-danger: var(--window-danger);
+  --dark-window-danger-soft: var(--window-danger-soft);
+  --dark-window-disabled: var(--window-disabled);
+  --dark-window-disabled-ink: var(--window-disabled-ink);
+  --dark-window-notice: var(--window-notice);
+  --dark-window-warning: var(--window-warning);
+  --dark-window-chat-you: var(--window-chat-you);
+  --dark-window-chat-you-ink: var(--window-chat-you-ink);
+  --dark-window-added: var(--window-added);
+  --dark-window-diff-added: var(--window-diff-added);
+  --dark-window-diff-hunk: var(--window-diff-hunk);
+  --dark-window-chat-subagent: var(--window-chat-subagent);
+  --dark-window-code-keyword: var(--window-code-keyword);
+  --dark-window-code-string: var(--window-code-string);
+  --dark-window-code-number: var(--window-code-number);
+  --dark-window-code-comment: var(--window-code-comment);
+  --dark-window-code-title: var(--window-code-title);
+  --dark-window-code-type: var(--window-code-type);
+  --dark-window-code-attr: var(--window-code-attr);
+  --dark-window-divider-hover: var(--window-divider-hover);
+  --dark-window-pressed: var(--window-pressed);
+  --dark-window-chat-agent: var(--window-chat-agent);
+  --dark-window-think: var(--window-think);
+  --dark-window-limit: var(--window-limit);
+  --dark-window-limit-soft: var(--window-limit-soft);
+  --dark-window-removed: var(--window-removed);
+}
+
 /*
  * The session window is dark in every theme, as a terminal is. Its controls read the same role tokens as everywhere
  * else, pointed here at the window's own, so a button in it is the same Button. Aliases resolve where they are
  * declared, so each role a control reads is pointed again here, not only the literals.
  */
 [data-surface='window'],
-[data-chat-theme='light'],
-[data-chat-theme='match'] {
+[data-page-theme='light'],
+[data-page-theme='match'] {
   color-scheme: dark;
   --surface: var(--window-chrome);
   --raised: var(--window-bg);
@@ -1281,40 +1328,6 @@
   --shadow-input: none;
 }
 
-/*
- * A review page, a finding in the diff, and a simulator's tab sit in the dark session window: the roles their blocks
- * read beyond a control's (links, tones, severities, a callout's fill) take the window's colours too. The dialog a
- * button opens is drawn over the app, outside the page, and keeps the app theme's.
- */
-.review-page,
-.pr-diff-finding,
-.simulator-tab,
-.review-blocks-gallery-column[data-surface='window'] {
-  --accent: var(--window-focus);
-  --accent-ink: var(--window-code-title);
-  --accent-soft: var(--window-diff-hunk);
-  --success: var(--window-added);
-  --success-soft: var(--window-diff-added);
-  --state-failed: var(--window-danger);
-  --state-failed-ink: var(--window-danger);
-  --state-failed-soft: var(--window-danger-soft);
-  --state-waiting-ink: var(--window-warning);
-  --state-waiting-soft: var(--window-notice);
-  --shape-ink-blue: var(--window-code-title);
-  --shape-ink-green: var(--window-added);
-  --shape-ink-violet: var(--window-code-keyword);
-  --shape-ink-teal: var(--window-code-attr);
-  --shape-fill-blue: color-mix(in srgb, var(--shape-ink-blue) 14%, var(--window-bg));
-  --shape-fill-green: color-mix(in srgb, var(--shape-ink-green) 14%, var(--window-bg));
-  --shape-fill-violet: color-mix(in srgb, var(--shape-ink-violet) 14%, var(--window-bg));
-  --shape-fill-teal: color-mix(in srgb, var(--shape-ink-teal) 14%, var(--window-bg));
-}
-
-/* A simulator's notes in its tab (view only, Device Hub): their edge, too, is the dark window's. */
-.simulator-tab :is(.simulator-hub, .simulator-view-only) {
-  --warning-edge: var(--window-notice-edge);
-}
-
 /* Beside a diff's line a review found something on, by how serious it is. Set here, not on the root, to take the window's colours. */
 .pr-diff {
   --finding-mark: inset 3px 0 0 var(--window-ink-soft);
@@ -1322,12 +1335,16 @@
   --finding-mark-waiting: inset 3px 0 0 var(--window-warning);
 }
 
-/* The reading view's own colours, worked out from the window's on it, so a theme's window reaches them. */
 .read-view {
   --read-fraction: 0; /* how far down the reader is, 0 to 1: set as they scroll */
-  --read-card: var(--window-chrome);
+}
+
+/* A document's own colours, worked out from the window's on it, so a theme's window reaches them: in the reading view, and in Edit's preview, which has none round it. */
+.read-view,
+.doc-read {
+  --read-card: var(--window-panel);
   --read-card-edge: color-mix(in srgb, var(--window-edge) 50%, var(--window-line));
-  --read-link: color-mix(in srgb, var(--window-focus) 55%, var(--window-ink));
+  --read-link: color-mix(in srgb, var(--window-focus) 45%, var(--window-ink));
 }
 
 /*
@@ -1335,7 +1352,7 @@
  * the window's colours turned light. It sits on the chat's own elements, inside the dark window, so the role block
  * above lists it too, to resolve its roles again from these literals. Fixed colours, not the app theme pack's.
  */
-[data-chat-theme='light'] {
+[data-page-theme='light'] {
   color-scheme: light;
   --window-bg: #ffffff;
   --window-chrome: #f6f4ef;
@@ -1380,7 +1397,7 @@
  * to the page's contrast in every theme.
  */
 .master-panel-chat,
-[data-chat-theme='match'] {
+[data-page-theme='match'] {
   --window-bg: var(--app-raised);
   --window-chrome: var(--app-raised);
   --window-panel: color-mix(in srgb, var(--app-surface) 70%, var(--app-raised));
@@ -1422,10 +1439,88 @@
  * the app's own; and its composer's well is the page's colour, so what sits in it (a decision card's labels) reads as it
  * does on the page.
  */
-[data-chat-theme='match'] {
+[data-page-theme='match'] {
   --hover: var(--app-hover);
   --pressed: var(--app-pressed);
+  --review-location: var(--app-hover);
   --window-composer: var(--app-raised);
+}
+
+/* A to-do list's card, a huddle's Board and a whiteboard lie on the app's own ground, not on a card's colour. */
+.todo-tab,
+.session-side-view {
+  --surface: var(--app-surface);
+}
+
+/*
+ * What a view beside the panes holds reads the app's roles, as on the board itself, but keeps the window's own colours: a
+ * huddle's Board can have an agent expanded in it, whose terminal is dark in every theme and whose chat may be set to dark.
+ */
+.session-side-view > :not([data-page-theme]) {
+  --window-bg: var(--dark-window-bg);
+  --window-chrome: var(--dark-window-chrome);
+  --window-panel: var(--dark-window-panel);
+  --window-composer: var(--dark-window-composer);
+  --window-field: var(--dark-window-field);
+  --window-ink: var(--dark-window-ink);
+  --window-ink-soft: var(--dark-window-ink-soft);
+  --window-line: var(--dark-window-line);
+  --window-edge: var(--dark-window-edge);
+  --window-raised: var(--dark-window-raised);
+  --window-live: var(--dark-window-live);
+  --window-focus: var(--dark-window-focus);
+  --window-selection: var(--dark-window-selection);
+  --window-accent: var(--dark-window-accent);
+  --window-accent-hover: var(--dark-window-accent-hover);
+  --window-danger: var(--dark-window-danger);
+  --window-danger-soft: var(--dark-window-danger-soft);
+  --window-disabled: var(--dark-window-disabled);
+  --window-disabled-ink: var(--dark-window-disabled-ink);
+  --window-notice: var(--dark-window-notice);
+  --window-warning: var(--dark-window-warning);
+  --window-chat-you: var(--dark-window-chat-you);
+  --window-chat-you-ink: var(--dark-window-chat-you-ink);
+  --window-added: var(--dark-window-added);
+  --window-diff-added: var(--dark-window-diff-added);
+  --window-diff-hunk: var(--dark-window-diff-hunk);
+  --window-chat-subagent: var(--dark-window-chat-subagent);
+  --window-code-keyword: var(--dark-window-code-keyword);
+  --window-code-string: var(--dark-window-code-string);
+  --window-code-number: var(--dark-window-code-number);
+  --window-code-comment: var(--dark-window-code-comment);
+  --window-code-title: var(--dark-window-code-title);
+  --window-code-type: var(--dark-window-code-type);
+  --window-code-attr: var(--dark-window-code-attr);
+  --window-divider-hover: var(--dark-window-divider-hover);
+  --window-pressed: var(--dark-window-pressed);
+  --window-chat-agent: var(--dark-window-chat-agent);
+  --window-think: var(--dark-window-think);
+  --window-limit: var(--dark-window-limit);
+  --window-limit-soft: var(--dark-window-limit-soft);
+  --window-removed: var(--dark-window-removed);
+}
+
+/*
+ * A review page's and a pull request's tints under text: a diff's added and removed lines, a finding's box, a callout.
+ * Mixed on the page lighter than the app's own chips, so the plain text over them reads in the dimmest pack too.
+ */
+.review-page,
+.pr-view[data-page-theme='match'],
+.review-blocks-gallery-column[data-page-theme='match'] {
+  --diff-added-row: color-mix(in srgb, var(--state-running) 12%, var(--raised));
+  --diff-removed-row: color-mix(in srgb, var(--danger) 10%, var(--raised));
+  --diff-jumped-row: color-mix(in srgb, var(--accent) 15%, var(--raised));
+  --state-failed-soft: color-mix(in srgb, var(--state-failed) 5%, var(--raised));
+  --state-waiting-soft: color-mix(in srgb, var(--state-waiting) 10%, var(--raised));
+  --shape-fill-blue: color-mix(in srgb, var(--shape-ink-blue) 10%, var(--raised));
+  --shape-fill-green: color-mix(in srgb, var(--shape-ink-green) 10%, var(--raised));
+  --shape-fill-violet: color-mix(in srgb, var(--shape-ink-violet) 10%, var(--raised));
+  --shape-fill-teal: color-mix(in srgb, var(--shape-ink-teal) 10%, var(--raised));
+}
+
+/* Its scrollbars and native controls are the app's too: the role block above has them dark, as the window's are. */
+:root:not([data-scheme='dark']) [data-page-theme='match'] {
+  color-scheme: light;
 }
 
 /* The Captain's chat marks a field's focus by the session window's halo, not the board's fainter one. */
@@ -1435,8 +1530,8 @@
 }
 
 /* What the chat reads that :root worked out from the dark literals, worked out again from these. */
-[data-chat-theme='light'],
-[data-chat-theme='match'],
+[data-page-theme='light'],
+[data-page-theme='match'],
 .master-panel-chat {
   --window-divider-hover: color-mix(in srgb, var(--window-focus) 50%, transparent);
   --window-pressed: var(--window-edge);

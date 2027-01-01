@@ -43,6 +43,10 @@ export default defineConfig({
     // Mermaid's other layout is under the Eclipse licence, and isn't shipped.
     resolve: { alias: { 'elkjs/lib/elk.bundled.js': join(import.meta.dirname, 'src/renderer/src/mermaid-page/no-elk.ts') } },
     // `mermaid` is the hidden page that draws Mermaid (src/main/mermaid-page.ts): nothing of it is in the app's own.
-    build: { rollupOptions: { input: { index: 'src/renderer/index.html', mermaid: 'src/renderer/mermaid.html' } } },
+    build: {
+      rollupOptions: { input: { index: 'src/renderer/index.html', mermaid: 'src/renderer/mermaid.html' } },
+      // A font is always a file: an exported whiteboard takes the ones its text uses from there (whiteboard/export/fonts.ts).
+      assetsInlineLimit: (file: string) => (file.endsWith('.woff2') ? false : undefined),
+    },
   },
 });

@@ -1,19 +1,20 @@
-// A page's terminals that outlive their panes, when the setting asks for it (off by default). A terminal that leaves its pane stays alive and attached, parked, so a
-// pane mounted again for its session shows it at once rather than building a terminal and parsing the session's whole
-// scrollback again. Parked terminals share a memory budget, measured by the scrollback they hold: past it, the longest
-// unseen is let go, and its session comes back the slower way, from the daemon's snapshot. A terminal that shows is never
-// let go for the budget. Each window is its own page, with its own budget.
+// A page's terminals that outlive their panes, unless the setting is turned off. A terminal that leaves its pane stays
+// alive and attached, parked, so a pane mounted again for its session shows it at once rather than building a terminal and
+// parsing the session's whole scrollback again. Parked terminals share a memory budget, measured by the scrollback they
+// hold, and are only so many, as each was measured to take far more of the window's memory than that budget counts. Past
+// either, the longest unseen is let go, and its session comes back the slower way, from the daemon's snapshot. A terminal
+// that shows is never let go for them. Each window is its own page, with its own budget.
 
 /**
- * Why a terminal was let go: past the budget; its session ended; its connection dropped or its attach failed; another
+ * Why a terminal was let go: past the budget, or one too many; its session ended; its connection dropped or its attach failed; another
  * window resized its session while it was parked; it followed an earlier run of a relaunched session; it never showed;
  * the setting was turned off; or its zone was folded.
  */
 export type LetGoReason = 'budget' | 'ended' | 'disconnected' | 'resized' | 'relaunched' | 'hidden' | 'setting' | 'folded';
 
-/** The saved keep-sessions setting (once named for terminals alone), off unless it was turned on. */
+/** The saved keep-sessions setting (once named for terminals alone), on unless it was turned off. */
 export function keepTerminalsFrom(saved: unknown): boolean {
-  return saved === true;
+  return saved !== false;
 }
 
 /** A kept terminal, as far as the budget goes. */
@@ -29,7 +30,8 @@ const BYTES_PER_CELL = 12;
 
 /**
  * What a terminal costs before any scrollback: its objects, DOM and daemon connection. The rendering deep dive measured
- * 2–3 MB of heap for a kept terminal.
+ * 2–3 MB of heap for a kept terminal. The window's whole memory was later measured at about 25 MB more for each, so this
+ * counts too little, and the limit on how many are kept makes up for it.
  */
 const TERMINAL_BYTES = 3_000_000;
 
@@ -48,7 +50,10 @@ export interface KeptTerminals<Entry extends KeptEntry> {
    * the session, and is let go.
    */
   take(sessionId: string, usable?: (entry: Entry) => boolean): Entry | undefined;
-  /** Parks a terminal that left its pane, as the most recently seen; one that has been forgotten is let go instead. */
+  /**
+   * Parks a terminal that left its pane, as the most recently seen; one that has been forgotten is let go instead. What
+   * is then over the budget goes once the page has finished this change, so panes shown in the same one take theirs first.
+   */
   park(sessionId: string): void;
   /** It can no longer serve its session: lets go of it now if parked, or as it leaves its pane. */
   forget(sessionId: string, reason: LetGoReason): void;
@@ -62,7 +67,7 @@ export interface KeptTerminals<Entry extends KeptEntry> {
   forgetAll(reason: LetGoReason): void;
   /** A parked terminal took more output: checks the budget soon, once however much arrives. */
   grew(): void;
-  /** Lets go of the longest unseen until the parked terminals fit the budget. */
+  /** Lets go of the longest unseen until the parked terminals fit the budget and are no more than `most`. */
   trim(): void;
   /** How many are parked, and what they hold. */
   parked(): { count: number; bytes: number };
@@ -75,12 +80,13 @@ interface Held<Entry> {
   forgotten?: LetGoReason;
 }
 
-export function keptTerminals<Entry extends KeptEntry>({ budget, growthCheckMs = 1000 }: { budget: number; growthCheckMs?: number }): KeptTerminals<Entry> {
+export function keptTerminals<Entry extends KeptEntry>({ budget, most, growthCheckMs = 1000 }: { budget: number; most: number; growthCheckMs?: number }): KeptTerminals<Entry> {
   /** By session id, the longest unseen first: each moves to the end as it leaves its pane. */
   const held = new Map<string, Held<Entry>>();
   /** The sessions in folded zones, whose terminals are never parked. */
   let folded: ReadonlySet<string> = new Set();
   let check: ReturnType<typeof setTimeout> | undefined;
+  let trimming = false;
 
   const parkedOnes = () => [...held].filter(([, each]) => !each.shown);
 
@@ -92,10 +98,12 @@ export function keptTerminals<Entry extends KeptEntry>({ budget, growthCheckMs =
   const trim = () => {
     const parked = parkedOnes().map(([sessionId, each]) => ({ sessionId, each, bytes: each.entry.bytes() }));
     let total = parked.reduce((sum, { bytes }) => sum + bytes, 0);
+    let count = parked.length;
     for (const { sessionId, each, bytes } of parked) {
-      if (total <= budget) return;
+      if (total <= budget && count <= most) return;
       letGo(sessionId, each, 'budget');
       total -= bytes;
+      count--;
     }
   };
 
@@ -125,7 +133,12 @@ export function keptTerminals<Entry extends KeptEntry>({ budget, growthCheckMs =
       each.shown = false;
       held.delete(sessionId);
       held.set(sessionId, each);
-      trim();
+      if (trimming) return;
+      trimming = true;
+      queueMicrotask(() => {
+        trimming = false;
+        trim();
+      });
     },
     forget(sessionId, reason) {
       const each = held.get(sessionId);

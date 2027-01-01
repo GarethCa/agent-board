@@ -2,9 +2,10 @@
 import { useEffect, useMemo, useState, type RefObject } from 'react';
 import { useReactFlow, useStore, type Viewport } from '@xyflow/react';
 import type { WhiteboardItem } from '@agent-board/daemon/protocol';
+import { sectionsOf } from '@agent-board/daemon/whiteboard-scope';
 import { contains, centreOf, type Rect } from '../geometry';
 import { motionDuration, tokenNumber } from '../theme';
-import { sectionsOf, steppedSection, stillShown } from './sections';
+import { steppedSection, stillShown } from './sections';
 import { FIT_OVER_TOOLS, FIT_OVER_TOOLS_NARROW, FIT_PRESENTED, fitOptions, inRoom, isNarrow, middleOf, viewOf, type SheetFit } from './sheet-view';
 
 /** How long the sheet takes to go from one section to another. */

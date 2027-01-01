@@ -1,6 +1,6 @@
 import { expect, type Page } from '@playwright/test';
 import type { Agent } from '@agent-board/daemon/protocol';
-import { answersReady, pressThen, screen, sessionWindow, spawnNew, tile, withApp } from './agent-helpers.ts';
+import { answersReady, pressThen, screen, sessionWindow, spawnNew, tile, TURN_MS, withApp } from './agent-helpers.ts';
 import { test } from './launch.ts';
 
 // A steps card an agent waits on, in Needs you and above its composer: a set to answer (the fake claude's `Steps: …`),
@@ -45,9 +45,10 @@ test('a set an agent waits on is answered and sent from Needs you, in its steppe
     await expect(stepper.getByTestId('steps-stepper-send')).toHaveText(/Send 2 answers/);
     await stepper.getByTestId('steps-stepper-send').click();
 
-    // Sent, it leaves Needs you, and the answers are typed at the agent's prompt.
+    // Sent, it leaves Needs you, and the answers are typed at the agent's prompt once its turn is over: it may still be writing.
     await expect(inbox(window).getByTestId('steps-wait')).toHaveCount(0);
     await window.keyboard.press('Escape');
+    await expect(tile(window)).toHaveAttribute('data-state', 'waiting', { timeout: TURN_MS });
     await openSession(window, agent);
     await expect(screen(window)).toContainText('[agent-board] The user answered your steps “Release 1.4”');
     await expect(screen(window)).toContainText('SQLite');

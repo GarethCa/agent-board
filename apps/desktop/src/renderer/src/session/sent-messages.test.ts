@@ -32,6 +32,13 @@ describe('which sent messages the transcript has yet to show', () => {
     expect(waiting([ship], transcript([fromCaptain, user('Ship it')]))).toEqual([]);
   });
 
+  test('the same words the user sent from a paired device are no copy', () => {
+    const ship = sent('Ship it');
+    const fromPhone: ChatEntry = { kind: 'user', text: 'Ship it', device: 'Work phone' };
+    expect(waiting([ship], transcript([fromPhone]))).toEqual([ship]);
+    expect(waiting([ship], transcript([fromPhone, user('Ship it')]))).toEqual([]);
+  });
+
   test('a copy is the whole message: one that only mentions its words, or adds to them, is not', () => {
     const ok = sent('ok');
     expect(waiting([ok], transcript([user('Ada says the build is ok now'), user('ok, the PR is ready'), user('yesterday')]))).toEqual([ok]);

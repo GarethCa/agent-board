@@ -92,6 +92,7 @@ import { documentTitle } from './document-names.ts';
 import { addSchedule, checkOwnSchedule, checkSchedule, checkTemplate, listSchedules, listTemplates, removeSchedule, removeTemplate, saveTemplate, setOwnSchedule } from './clock-ops.ts';
 import { listSteps, newSteps, readStepsCard, stepsUpdate, stepWords, updateSteps } from './steps-ops.ts';
 import { draftFlow, flowItems, flowLog, itemTrail, listFlows, setFlowNode, showFlow, testFire } from './intake-ops.ts';
+import { EXPORT_ENDINGS, exportKind, exportWhiteboard } from './whiteboard-export-ops.ts';
 import { changeWhiteboard, imageFromDisk, isWhiteboardPlace, listWhiteboards, newWhiteboard, placeWhiteboard, readWhiteboard, undoWhiteboard, WHITEBOARD_KINDS_TEXT, WHITEBOARD_PLACES, whiteboardHistory } from './whiteboard-ops.ts';
 import { listQueues, newQueue, queueHistory, queueUpdate, readQueue, updateQueue, type QueueUpdateInput } from './queue-ops.ts';
 import { changeTodo, readTodos, remind } from './todo-ops.ts';
@@ -199,6 +200,7 @@ import {
   type WaitState,
   type WorkCategoryParams,
   type LaunchSettings,
+  MAX_WHITEBOARD_EXPORT_BYTES,
   WHITEBOARD_KEPT_DAYS,
 } from './protocol.ts';
 import { parseEnvPairs } from './launch-settings.ts';
@@ -1066,7 +1068,7 @@ marked a reply, and the answer opens no way back.
 Any agent may send the Captain a message, as any other agent. The Captain is told who it is from.
 
 What the agent reads starts with your sender mark, so it and its chat know the message is
-yours, not the user's: \`⟨send from impl · agent:944e1234⟩ Fix the review points: ...\`
+yours, not the user's: \`⟨send from “impl” · agent:944e1234⟩ Fix the review points: ...\`
 (\`reply\` instead of \`send\` when it answers the agent's message, flag or question). send
 prints how it starts, as typed (with --json, all of it).
 
@@ -1315,6 +1317,9 @@ they stay, and the command says where and why. The user's Stop in the app keeps 
 As an agent, close one the user started by hand only by asking them (--remove --ask).
 A huddle's chat closes with its helpers, and none closes while a helper holds unsaved work; as
 an agent, only when you started each helper yourself.
+As an agent, with or without --remove, not while it, or one going with it, holds the security
+review of a pull request still open: a file .agent-board/security-review-<name>.md in its
+worktree, whose first heading names the pull request, as (#123). Ask the user instead.
 
   --remove   Delete it with its worktree and branch, keeping nothing: in a shell, or outside
              agent-board, any. As an agent, one you did not start, or with a reviewer or
@@ -1932,7 +1937,8 @@ holds is its, or the user's, to change. At most 200 open jobs a queue.
   whiteboard: {
     usage:
       "agent-board whiteboard new <title>... [--on-board] | whiteboard ls [--all] | whiteboard read <whiteboard> [--item <id> | --from <n>] | whiteboard change <whiteboard> [--seen <n>] ('<steps>' | --file <path>|-) | " +
-      'whiteboard undo <whiteboard> <change> | whiteboard place <whiteboard> tab|board|both | whiteboard history <whiteboard> [--before <n>]',
+      'whiteboard undo <whiteboard> <change> | whiteboard place <whiteboard> tab|board|both | whiteboard history <whiteboard> [--before <n>] | ' +
+      'whiteboard export <whiteboard> --out <file> [--section <name>] [--replace]',
     text: `A whiteboard is a sheet you, other agents and the user draw and write on together: shapes joined
 by connectors, sticky notes, sections, code. It is a tab in a huddle, an object on the board, or
 both. Every item says who made it and who last changed it, and any change can be undone. Any
@@ -1955,6 +1961,14 @@ agent reads and writes any whiteboard, at the same time as others.
                                 One in neither is kept for ${WHITEBOARD_KEPT_DAYS} days: this puts it back.
   whiteboard history <whiteboard>
                                 Its changes, newest first, each with who made it (--before <n>: older).
+  whiteboard export <whiteboard> --out <file>
+                                Save it as a file, or only one section (--section <name>, or its id). The
+                                file's ending says what: .png, .svg or .pdf as the app draws it (it must be
+                                open), .mmd or .md for the source of its Mermaid or Markdown blocks. Several
+                                blocks go in a new folder of that name. A file goes only inside your own
+                                worktree, never in .git or what an agent is set up by (.claude, .codex,
+                                .agents, .mcp.json, CLAUDE.md, AGENTS.md, or a file those name), and over
+                                one already there only with --replace. At most ${MAX_WHITEBOARD_EXPORT_BYTES / 1024 / 1024} MB.
 
 <whiteboard> is its ref (whiteboard:3f2a…), its title, or the ref of its object on the board.
 
@@ -2228,7 +2242,7 @@ export const TOOL_COMMANDS: Record<string, string> = {
   remove_schedule: 'schedule', save_clock_template: 'schedule', list_clock_templates: 'schedule',
   remove_clock_template: 'schedule', steps_new: 'steps', steps_read: 'steps', steps_update: 'steps',
   queue_new: 'queue', queue_read: 'queue', queue_update: 'queue', whiteboard_new: 'whiteboard',
-  whiteboard_read: 'whiteboard', whiteboard_update: 'whiteboard', remind_read: 'remind', remind_update: 'remind',
+  whiteboard_read: 'whiteboard', whiteboard_update: 'whiteboard', whiteboard_export: 'whiteboard', remind_read: 'remind', remind_update: 'remind',
   prefabs: 'prefab', prefab_draft: 'prefab', set_role: 'roles', remove_role: 'roles',
   intake_read: 'intake', intake_draft: 'intake', intake_set: 'intake', intake_test_fire: 'intake',
 };
@@ -2491,6 +2505,7 @@ const OPTIONS = {
   relation: { type: 'string' },
   style: { type: 'string' },
   out: { type: 'string' },
+  section: { type: 'string' },
   label: { type: 'string' },
   icon: { type: 'string' },
   'from-label': { type: 'string' },
@@ -2597,7 +2612,7 @@ export const COMMAND_OPTIONS: Record<string, readonly Option[]> = {
   steps: ['title', 'file', 'mine', 'undo', 'send'],
   remind: ['mine'],
   queue: ['all', 'kind', 'front', 'link', 'file', 'for-user', 'most', 'body', 'result', 'done'],
-  whiteboard: ['all', 'on-board', 'item', 'from', 'seen', 'before', 'file'],
+  whiteboard: ['all', 'on-board', 'item', 'from', 'seen', 'before', 'file', 'out', 'section', 'replace'],
   watches: ['every'],
   reviews: ['round'],
   'new-agents-on': [],
@@ -3400,7 +3415,7 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
     }
     case 'whiteboard': {
       const [sub = '', ref, ...after] = positionals;
-      const allowed: Record<string, readonly Option[]> = { new: ['on-board'], ls: ['all'], read: ['item', 'from'], change: ['seen', 'file'], undo: [], place: [], history: ['before'] };
+      const allowed: Record<string, readonly Option[]> = { new: ['on-board'], ls: ['all'], read: ['item', 'from'], change: ['seen', 'file'], undo: [], place: [], history: ['before'], export: ['out', 'section', 'replace'] };
       if (!Object.hasOwn(allowed, sub)) throw new UsageError(`the whiteboard commands are ${Object.keys(allowed).map((each) => `\`whiteboard ${each}\``).join(', ')}`);
       for (const option of COMMAND_OPTIONS.whiteboard!) {
         if (values[option] !== undefined && !allowed[sub]!.includes(option)) throw new UsageError(`--${option} is not for \`whiteboard ${sub}\``);
@@ -3445,6 +3460,12 @@ function parseCommand(command: string, args: string[]): (session: BoardSession, 
           const [place] = after;
           if (!isWhiteboardPlace(place) || after.length > 1) throw new UsageError(`give the whiteboard, and ${WHITEBOARD_PLACES.slice(0, -1).join(', ')} or ${WHITEBOARD_PLACES.at(-1)}`);
           return async (session) => print(await placeWhiteboard(session, ref, place));
+        }
+        case 'export': {
+          atMost(0, 'give one whiteboard');
+          const out = string('out');
+          if (out === undefined || exportKind(out) === undefined) throw new UsageError(`give --out <file>, ending in ${EXPORT_ENDINGS.slice(0, -1).join(', ')} or ${EXPORT_ENDINGS.at(-1)}`);
+          return async (session) => print(await exportWhiteboard(session, ref, { out: resolve(process.cwd(), out), section: string('section'), replace: values.replace === true }));
         }
         default: {
           atMost(0, 'give one whiteboard');

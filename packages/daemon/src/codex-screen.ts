@@ -2,6 +2,7 @@
 // it asks to make edits, to pick its session choice for the user (ADR-0004).
 
 import { BOX_DRAWING } from './sessions.ts';
+import { pressesEscape } from './terminal-input.ts';
 
 /** Its composer: the prompt glyph (`»` at Ultra effort, `effort_ignition.rs`), then what is typed or its placeholder. */
 const COMPOSER = /^[›»](\s|$)/;
@@ -132,6 +133,40 @@ export function codexAsksAnything(lines: string[]): boolean {
   const footed = footer.length > 0 && footer.every((line) => FOOTER.test(line));
   const composer = shown.findLastIndex((line) => COMPOSER.test(line) && (footed || !POINTED_OPTION.test(line)));
   return CHOICE_ROW.test(squash(shown.slice(composer + 1).join('')));
+}
+
+/**
+ * The last row of a prompt, a no, whitespace out: its number, its words and the key it names. Only the first ends the
+ * turn: the others, over permissions and an MCP server's question, let it go on, whichever key says no.
+ */
+const LAST_NO = /(\d)\.(No,andtell|No,continuewithoutpermissions|No,butcontinue|Declineandcontinue|Cancelthisrequest)[^()]{0,24}(?:\(([^()]{1,20})\))?/g;
+
+/** Whether the prompt on `screen`, whitespace out, is another thread's: by its footer or, that key unbound, its header. */
+function ofAnotherThread(screen: string): boolean {
+  if (screen.endsWith('toopenthread')) return true;
+  const title = Math.max(screen.lastIndexOf('Wouldyouliketo'), screen.lastIndexOf('Doyouwanttoapprove'), 0);
+  return /^(?:[^?]{1,120}\?)?Thread:/.test(screen.slice(title));
+}
+
+/**
+ * Whether `data`, pressed at a prompt of Codex's whose screen is `lines` (`codexAsksAnything`), says no and ends the
+ * agent's own turn, so that Codex puts the lines queued in it back in its composer. Read in its source
+ * (rust-v0.162.0-alpha.17.2, codex-rs), not measured: `approval_overlay.rs` sends `Cancel` for Escape, Ctrl-C, `n` and
+ * its row's own key, for that row's number at once, and for Enter on it; core's `session/handlers.rs` then interrupts
+ * the turn of the thread that asked, a subagent's for a prompt headed `Thread:`, and `chatwidget/input_restore.rs`
+ * restores the lines. `d`, on a row that goes on without the command, interrupts nothing.
+ */
+export function codexNoEndsTurn(lines: string[], data: string): boolean {
+  const shown = lines.map((line) => line.trim());
+  const screen = squash(shown.join(''));
+  // The last, as a command it asks about may hold any words.
+  const [, number, words = 'No,andtell', key] = [...screen.matchAll(LAST_NO)].at(-1) ?? [];
+  if (words !== 'No,andtell' || ofAnotherThread(screen)) return false;
+  // That row may be cut off: these say no wherever it is.
+  if (data === 'n' || data.includes('\x03') || pressesEscape(data)) return true;
+  if (data !== '\r') return data !== '' && (data === number || data === key);
+  const pointed = shown.findLastIndex((line) => POINTED_OPTION.test(line));
+  return pointed !== -1 && /^›\d\.No,andtell/.test(squash(shown.slice(pointed).join('')));
 }
 
 /** What its composer shows while empty (`chatwidget.rs`): in a conversation, and in one opened beside it. */

@@ -39,8 +39,8 @@ interface WindowPanesProps {
   trailingOf?(pane: PaneView): ReactNode;
   /** In an agent's screen, the view its agents show: each half of a pane then says what a drop would leave in it. */
   dropView?: SessionView | undefined;
-  /** The theme of the chat a pane shows, for its strip to match; undefined over a terminal or a page, which has the window's dark one. */
-  chatThemeOf?(pane: PaneView): ChatTheme | undefined;
+  /** The theme of the chat or document a pane shows, for its strip to match; undefined over anything else, which has the window's dark one. */
+  pageThemeOf?(pane: PaneView): ChatTheme | undefined;
 }
 
 /**
@@ -49,7 +49,7 @@ interface WindowPanesProps {
  * terminal; those not showing stay attached behind the one that is. A tab dragged over a pane shows where it would
  * land: in its strip from the middle, or in a new pane at an edge.
  */
-export function WindowPanes({ panes, stripTab, renderSurface, here, panelId, inlineStrip, trailingOf, dropView, chatThemeOf }: WindowPanesProps) {
+export function WindowPanes({ panes, stripTab, renderSurface, here, panelId, inlineStrip, trailingOf, dropView, pageThemeOf }: WindowPanesProps) {
   const container = useRef<HTMLDivElement>(null);
   /** A side-by-side divider's sides, to snap it to, and step it through, 120 columns for a terminal beside a page. */
   const sidesAt = (divider: Divider): SplitSides | undefined => {
@@ -83,7 +83,7 @@ export function WindowPanes({ panes, stripTab, renderSurface, here, panelId, inl
             data-testid="window-pane"
             data-pane={pane.id}
             data-top={pane.rect.y === 0 || undefined}
-            data-chat-theme={chatThemeOf?.(pane)}
+            data-page-theme={pageThemeOf?.(pane)}
             data-focused={(several && pane.active.key === panes.keysIn) || undefined}
             hidden={pane.behind}
             style={boxStyle(pane.rect)}

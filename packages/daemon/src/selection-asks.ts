@@ -6,6 +6,7 @@ import { copyFileSync, mkdirSync, rmSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
 import { agentNoteAuthor, agentNoteData, agentNoteSize } from './agent-notes.ts';
+import { tileSizeKey } from './board-layout.ts';
 import { isObject } from './json.ts';
 import { dimensionParam, finiteNumberParam, invalidParams, optionalStringParam, paramsObject, stringParam } from './params.ts';
 import {
@@ -294,6 +295,8 @@ export interface SelectionAskOptions {
   zoneRepo(zoneId: string): string | null;
   /** The daemon's own methods: the note, its arrow and the tile's move are made as the board makes them. */
   call: DaemonCall;
+  /** Ends the overlaps and put-down marks of the tiles it moved, by key (`freeOverlaps`). */
+  freeOverlaps(tiles: readonly string[]): Promise<void>;
   log(message: string): void;
 }
 
@@ -376,9 +379,18 @@ export function createSelectionAsks(options: SelectionAskOptions): SelectionAsks
     const now = options.agent(sessionId);
     const unmoved = now !== undefined && now.zoneId === record.tile.zoneId && now.position?.x === record.tile.x && now.position?.y === record.tile.y;
     if (unmoved && record.tile.zoneId === record.note.zoneId) {
-      await options
+      const moved = await options
         .call('agent.move', { sessionId, zoneId: record.note.zoneId, x: record.note.x, y: record.note.y + size.height + NOTE_TILE_GAP })
-        .catch((error: unknown) => options.log(`selection ask ${sessionId}: its tile stayed put: ${(error as Error).message}`));
+        .then(() => true)
+        .catch((error: unknown) => {
+          options.log(`selection ask ${sessionId}: its tile stayed put: ${(error as Error).message}`);
+          return false;
+        });
+      if (moved) {
+        await options
+          .freeOverlaps([tileSizeKey('agent', sessionId)])
+          .catch((error: unknown) => options.log(`selection ask ${sessionId}: its tile moved, and kept its old overlaps: ${(error as Error).message}`));
+      }
     }
   };
 

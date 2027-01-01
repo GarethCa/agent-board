@@ -18,15 +18,15 @@ import { ipcErrorMessage } from '../../../shared/errors';
 import { throttled } from './throttle';
 import { openTerminal } from './open-terminal';
 import { keyHeld, linkPresses } from './link-press';
-import { refreshLinks } from './link-refresh';
+import { leaveLinks, refreshLinks } from './link-refresh';
 import { showSnapshot } from './terminal-snapshot';
 import { useWebLinkOpener } from './web-links';
 import { gpuPool, type GpuPool } from './terminal-gpu';
 import { fontGate, namesFamily, terminalFonts } from './terminal-font';
 import { boardSettled, onBoardSettled, onResolutionChange, sharpen } from './terminal-sharpness';
-import { keptTerminals, terminalBytes, type KeptEntry } from './kept-terminals';
+import { terminalBytes, type KeptEntry } from './kept-terminals';
 import { useViewSettings, useViewSettingsLoaded } from '../board/view-settings';
-import { CACHE_BYTES, keepingOffScreen, letGoWhenTurnedOff, timing } from './keep-off-screen';
+import { keepingOffScreen, letGoWhenTurnedOff, pageTerminals, timing } from './keep-off-screen';
 
 /** The click that opens a local address in the output in a web tab, as the platform writes it. */
 
@@ -38,9 +38,6 @@ const REFIT_INTERVAL_MS = 80;
  * expanded tile panned back into view) shows it at once, rather than building a terminal and parsing the session's
  * snapshot again (`kept-terminals.ts`). `keep-off-screen.ts` says when it is on.
  */
-/** What a page's parked terminals may hold: about ten sessions with a full scrollback, at 100 columns. */
-const KEPT_BYTES = CACHE_BYTES ?? 150_000_000;
-
 /** Set by main from `AGENT_BOARD_TERMINAL_RENDERER=dom` for tests, never in a packaged build: no terminal uses the GPU. */
 const DOM_ONLY = typeof location !== 'undefined' && new URLSearchParams(location.search).get('terminalRenderer') === 'dom';
 
@@ -92,7 +89,7 @@ interface KeptTerminal extends KeptEntry {
   leave(): void;
 }
 
-const kept = keptTerminals<KeptTerminal>({ budget: KEPT_BYTES });
+const kept = pageTerminals<KeptTerminal>();
 
 /** From the first kept terminal: turned off, the setting lets them all go. */
 const followSetting = letGoWhenTurnedOff(() => kept.forgetAll('setting'));
@@ -110,8 +107,8 @@ function park(sessionId: string, entry: KeptTerminal): void {
   entry.leave();
   if (!entry.everShown()) kept.forget(sessionId, 'hidden');
   kept.park(sessionId);
-  // What the parked terminals hold now, for the benchmark.
-  timing('terminal.parked', performance.now(), kept.parked());
+  // What the parked terminals hold once any over the budget have gone, for the benchmark.
+  queueMicrotask(() => timing('terminal.parked', performance.now(), kept.parked()));
 }
 
 /** Where a pane's attachment to its session stands. */
@@ -524,6 +521,7 @@ export function TerminalPane({ sessionId, onStatus, focused = true, autoFocus = 
       },
       leave() {
         inPane = false;
+        leaveLinks(terminal);
         element.remove();
         visibility.unobserve(element);
         Object.assign(binding, NO_PANE);

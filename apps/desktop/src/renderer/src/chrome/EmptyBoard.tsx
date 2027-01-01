@@ -8,7 +8,7 @@ import type { ZoneSource } from './zones';
  * What a board with no zones shows in its middle: the two ways to start, a new agent (which arms the Agent tool,
  * as the toolbar's does) and a zone.
  */
-export function EmptyBoard({ onAddZone, onTool }: { onAddZone(source: ZoneSource): void; onTool(tool: ArmedTool): void }) {
+export function EmptyBoard({ onAddZone, onTool }: { onAddZone(source: ZoneSource): void; onTool(tool: ArmedTool, byKeys?: boolean): void }) {
   return (
     <div className="empty-board">
       <EmptyState
@@ -17,7 +17,7 @@ export function EmptyBoard({ onAddZone, onTool }: { onAddZone(source: ZoneSource
         art={<BrandMark variant="plain" className="empty-board-mark" />}
         action={
           <div className="empty-board-actions">
-            <Button variant="primary" icon={<Plus />} onClick={() => onTool('agent')}>
+            <Button variant="primary" icon={<Plus />} onClick={(event) => onTool('agent', event.detail === 0)}>
               New agent
             </Button>
             <Button icon={<SquareDashedMousePointer />} onClick={() => onAddZone('empty')}>

@@ -1,10 +1,18 @@
+import { globSync } from 'node:fs';
+import { join } from 'node:path';
 import js from '@eslint/js';
+import { includeIgnoreFile } from 'eslint/config';
 import reactHooks from 'eslint-plugin-react-hooks';
 import tseslint from 'typescript-eslint';
 import globals from 'globals';
 
+/** The repo's `.gitignore`, and any an app has of its own. */
+const gitignores = globSync(['.gitignore', 'apps/*/.gitignore'], { cwd: import.meta.dirname }).map((path) => join(import.meta.dirname, path));
+
 export default tseslint.config(
-  { ignores: ['**/node_modules/**', '**/out/**', '**/dist/**', '**/test-results/**', '**/test-results-visual/**', '**/playwright-report/**', '**/*.config.*.mjs'] },
+  // What git leaves out is built or written by a tool, so nobody's to lint. Each file's patterns count from its own folder.
+  ...includeIgnoreFile(gitignores, { gitignoreResolution: true }),
+  { ignores: ['**/*.config.*.mjs'] },
   js.configs.recommended,
   ...tseslint.configs.recommended,
   {

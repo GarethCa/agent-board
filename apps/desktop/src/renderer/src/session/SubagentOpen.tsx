@@ -83,7 +83,7 @@ export const SubagentOpen = memo(function SubagentOpen({ agent, standing, opened
         pressedOut.current = true;
       }}
     >
-      <div className="subagent-open-card" data-surface="window" data-chat-theme={chatTheme ?? 'match'} data-testid="subagent-open">
+      <div className="subagent-open-card" data-surface="window" data-page-theme={chatTheme ?? 'match'} data-testid="subagent-open">
         {subagent === undefined ? (
           <SubagentList standing={standing} onOpen={(id) => onOpen({ id, fromList: true })} onClose={onClose} />
         ) : (

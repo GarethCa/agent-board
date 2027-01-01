@@ -280,11 +280,11 @@ test("the whole path on a huddle's board: in from its tile, ⌘K finds a helper 
     await expect(board.getByText('Make the dot 8 px on dark')).toBeVisible();
     await expect.poll(() => level()).toEqual({ huddle: chat.sessionId });
 
-    // ⌘K on the huddle's board finds the helper and ⇧↵ shows it there, where it asks: the board stays in.
+    // ⌘K on the huddle's board finds the helper and ↵ shows it there, where it asks: the board stays in.
     await window.keyboard.press(windowKey('k'));
     await spotlight.getByRole('combobox', { name: 'Jump to a session, zone or setting' }).fill('Build the watch');
     await expect(spotlight.getByTestId('spotlight-row').filter({ hasText: 'Build the watch settings' })).toHaveAttribute('aria-selected', 'true');
-    await window.keyboard.press('Shift+Enter');
+    await window.keyboard.press('Enter');
     await expect(board).toBeVisible();
     await expect.poll(() => level()).toEqual({ huddle: chat.sessionId });
     await expect(member(helper.sessionId)).toHaveClass(/selected/);

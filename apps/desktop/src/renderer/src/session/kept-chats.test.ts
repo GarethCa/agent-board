@@ -36,13 +36,14 @@ describe('kept chat views', () => {
     expect(made).toHaveLength(1);
   });
 
-  it('lets go of the longest unseen past its limit, never one that shows', () => {
+  it('lets go of the longest unseen past its limit, never one that shows', async () => {
     const { keep, made } = chats(2);
     for (const id of ['a', 'b', 'c']) keep.show(id);
     keep.park('a');
     keep.park('b');
     expect(made.map((each) => each.gone)).toEqual([[], [], []]);
     keep.park('c');
+    await Promise.resolve();
     expect(made.map((each) => each.gone)).toEqual([['budget'], [], []]);
     expect(keep.parked()).toBe(2);
   });

@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest';
 import type { Surface } from '@agent-board/daemon/window-layout';
 import type { TabDrag } from './shell-moves';
 import { rowTabSurface } from './dropped-layout';
-import { agentOfDrag, becomesTile, boardDrop, draggedIn, draggedWithin, givesUp, goesBack, rowAgentDrag, rowViewDrag, simulatorDrag, simulatorDrop, surfaceDrag, surfaceMoveInto, viewDrag } from './window-drags';
+import { agentOfDrag, becomesTile, boardDrop, draggedIn, draggedWithin, givesUp, goesBack, rowAgentDrag, rowViewDrag, simulatorDrag, simulatorDrop, surfaceDrag, surfaceMoveInto, viewDrag, whiteboardOfDrag } from './window-drags';
 
 const agent = { kind: 'agent', id: 'a' } as const;
 const tile = { kind: 'shell', id: 't' } as const;
@@ -172,12 +172,21 @@ describe('a tab let go on the board dimmed behind a pop-up', () => {
     ["a shell's", { kind: 'tab', shellId: 'x', from: agent }, true],
     ["a pane of a shell's split", { kind: 'pane', shellId: 'x', sessionId: 'p', from: agent }, true],
     ["a simulator's", simulatorDrag('pro', 'a'), true],
+    ["a whiteboard's", rowViewDrag('a', 'whiteboard:w1'), true],
+    ["a whiteboard's in a side", surfaceDrag({ kind: 'whiteboard', id: 'w1' }, agent, { alone: false, canMove: true }), true],
+    ["a huddle's Board", rowViewDrag('a', 'board'), false],
     ["an agent's", rowAgentDrag('a'), false],
     ["another agent's in a side", { kind: 'surface', surface: known.get('session:agent:b')!, from: agent }, false],
     ["a web page's", { kind: 'surface', surface: known.get('web:w1')!, from: agent }, false],
     ["a pull request's", { kind: 'surface', surface: { kind: 'pr', repo: 'acme/app', number: 1 }, from: agent }, false],
   ])('%s becomes a tile or goes back', (_, drag, tile) => {
     expect(becomesTile(drag)).toBe(tile);
+  });
+
+  it("goes back when it is a whiteboard's and a huddle's own board or a flow board is behind, which takes none", () => {
+    expect(becomesTile(rowViewDrag('a', 'whiteboard:w1'), true)).toBe(false);
+    expect(becomesTile({ kind: 'tab', shellId: 'x', from: agent }, true)).toBe(true);
+    expect(becomesTile(simulatorDrag('pro', 'a'), true)).toBe(true);
   });
 });
 
@@ -240,8 +249,16 @@ describe('a view dragged from the row of tabs', () => {
     expect(draggedWithin(rowViewDrag('a', 'review:a'), agent, none, ['review:a'])).toEqual(review);
   });
 
-  it('goes back over the dimmed board, a tile of its own there never', () => {
-    expect(goesBack(drag, { agentTile: false, dimmed: true, popped: false })).toBe(true);
-    expect(becomesTile(drag)).toBe(false);
+  it("goes back over the dimmed board, but for a whiteboard's, whose frame goes there", () => {
+    const dimmed = { agentTile: false, dimmed: true, popped: false };
+    for (const id of ['board', 'activity', 'review:a']) expect(goesBack(rowViewDrag('a', id), dimmed)).toBe(true);
+    expect(goesBack(drag, dimmed)).toBe(false);
+  });
+
+  it("is a whiteboard's from the row or from a side, and no other tab's", () => {
+    expect(whiteboardOfDrag(drag)).toBe('w1');
+    expect(whiteboardOfDrag(surfaceDrag({ kind: 'whiteboard', id: 'w1' }, agent, { alone: false, canMove: true }))).toBe('w1');
+    expect(whiteboardOfDrag(rowViewDrag('a', 'board'))).toBeUndefined();
+    expect(whiteboardOfDrag({ kind: 'tab', shellId: 'x', from: agent })).toBeUndefined();
   });
 });

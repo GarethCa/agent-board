@@ -2,9 +2,9 @@
 // saved; it is drawn over the items until what it comes to is. No React here, so it is unit-tested.
 import type { NodeChange } from '@xyflow/react';
 import type { WhiteboardItem, WhiteboardOp } from '@agent-board/daemon/protocol';
+import { inSection } from '@agent-board/daemon/whiteboard-scope';
 import { ITEM_NODE_PREFIX } from '../board/items/items';
 import type { Rect } from '../geometry';
-import { inSection } from './sections';
 import { nodeIdOf, type SheetNode } from './sheet-nodes';
 
 interface LiveNode {

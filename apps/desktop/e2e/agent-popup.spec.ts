@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
-import { agents, launch, sessionWindow, spawnAgent, tile, tileAction, TURN_MS, windowKey, zoneNamed } from './agent-helpers.ts';
-import { test, browseForZone, pickFolderNext, removeDataDir, tempDataDir } from './launch.ts';
+import { agents, launch, listFinishedTurns, minimiseWindow, sessionWindow, spawnAgent, tile, tileAction, TURN_MS, windowKey, zoneNamed } from './agent-helpers.ts';
+import { test, browseForZone, pickFolderNext, placeWithTool, removeDataDir, tempDataDir } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { nodeRect, settledBox } from './board-helpers.ts';
 import { addRepoZone, huddlesOpenAs, startAgent } from './huddle-helpers.ts';
@@ -10,6 +10,7 @@ test("a double-click opens the agent's pop-up over the dimmed board; Esc, – an
   const dataDir = tempDataDir();
   // The app's own default, the pop-up, rather than the session window the other specs keep.
   const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: '' });
+  await listFinishedTurns(window);
   try {
     await window.emulateMedia({ reducedMotion: 'reduce' });
     await pickFolderNext(app, repo);
@@ -41,10 +42,24 @@ test("a double-click opens the agent's pop-up over the dimmed board; Esc, – an
     expect(Math.abs(box.y + box.height / 2 - (board.y + pad.top + (board.height - pad.top - pad.bottom) / 2))).toBeLessThan(2);
     expect(await popup.evaluate((element) => element.contains(document.activeElement))).toBe(true);
 
-    // Esc from its header goes back to the tile, selected.
+    // The board's controls have faded, and a sign says who needs you, clear of the pop-up, or not at all with no room above it.
+    const controls = ['board-menu', 'inbox-count', 'master-button'].map((id) => window.getByTestId(id));
+    controls.push(window.getByRole('toolbar', { name: 'Create' }));
+    for (const control of controls) await expect(control).toBeHidden();
+    const sign = window.getByTestId('needs-you-sign');
+    await expect(sign).toHaveText('1 needs you', { timeout: TURN_MS });
+    if (pad.top > pad.bottom) {
+      await expect(sign).toBeVisible();
+      const said = (await sign.boundingBox())!;
+      expect(said.y + said.height).toBeLessThan(box.y);
+    } else await expect(sign).toBeHidden();
+
+    // Esc from its header goes back to the tile, selected, and the controls are back.
     await popup.locator('.session-window-head-fill').click();
     await window.keyboard.press('Escape');
     await expect(popup).toHaveCount(0);
+    for (const control of controls) await expect(control).toBeVisible();
+    await expect(sign).toHaveCount(0);
     await expect(window.locator('.react-flow__node.selected')).toContainText('Pick a database');
 
     // So does –.
@@ -77,6 +92,21 @@ test("a double-click opens the agent's pop-up over the dimmed board; Esc, – an
     await expect(expanded).toHaveAttribute('data-pinned', 'true');
     expect((await agents(window))[0]!.pinnedExpanded).toBe(true);
     await expect.poll(() => nodeRect(expandedNode)).toEqual(at);
+
+    // The dock, here with a shell's window put away, fades under the pop-up with the other controls, and comes back.
+    const size = await window.evaluate(() => ({ width: innerWidth, height: innerHeight }));
+    await placeWithTool(window, 'New shell', { x: size.width - 160, y: size.height - 200 });
+    await expect(sessionWindow(window)).toHaveAttribute('data-state', 'attached');
+    await minimiseWindow(window);
+    const docked = window.getByTestId('dock-item').first();
+    await expect(docked).toBeVisible();
+    await expanded.locator('.session-window-head-fill').dblclick();
+    await expect(popup).toBeVisible();
+    await expect(docked).toBeHidden();
+    await popup.locator('.session-window-head-fill').click();
+    await window.keyboard.press('Escape');
+    await expect(popup).toHaveCount(0);
+    await expect(docked).toBeVisible();
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -602,7 +632,7 @@ test("on a laptop-size board the pop-up opens as wide as the board less its marg
   }
 });
 
-test("a notification's click opens the agent's pop-up; ⌘K on the board pops it up on ↵, ⇧↵ only moving the view, and ⌘K in the pop-up switches it at its size", async () => {
+test("a notification's click opens the agent's pop-up; ⌘K on the board pops it up on ⇧↵, ↵ only moving the view, and ⌘K in the pop-up switches it at its size", async () => {
   const { repo, env } = scratch('orchestrate');
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, { ...env, AGENT_BOARD_CLICK_OPENS: '' });
@@ -630,12 +660,12 @@ test("a notification's click opens the agent's pop-up; ⌘K on the board pops it
     await popup.getByRole('button', { name: 'Back to its tile', exact: true }).click();
     await expect(popup).toHaveCount(0);
 
-    // ⌘K on the board: ⇧↵ only moves the view to Alpha's tile and selects it; ↵ opens it as a double-click does, and so does ⌘↵.
-    await pick('Alpha', 'Shift+Enter');
+    // ⌘K on the board: ↵ only moves the view to Alpha's tile and selects it; ⇧↵ opens it as a double-click does, and so does ⌘↵.
+    await pick('Alpha', 'Enter');
     await expect(window.locator('.react-flow__node.selected')).toContainText('Alpha');
     await expect(popup).toHaveCount(0);
     await expect(sessionWindow(window)).toHaveCount(0);
-    await pick('Alpha', 'Enter');
+    await pick('Alpha', 'Shift+Enter');
     await expect(popup.locator('.session-window-head')).toContainText('Alpha');
     await expect(sessionWindow(window)).toHaveCount(0);
 
@@ -654,10 +684,27 @@ test("a notification's click opens the agent's pop-up; ⌘K on the board pops it
     const size = await settledBox(popup);
     await pick('Bravo', 'Enter');
     await expect(popup.locator('.session-window-head')).toContainText('Bravo');
+    // The board goes to Bravo's tile behind the pop-up, which keeps the keys.
+    await expect(window.locator('.react-flow__node.selected')).toContainText('Bravo');
+    await expect.poll(hasKeys).toBe(true);
     const switched = await settledBox(popup);
     expect(Math.abs(switched.width - size.width)).toBeLessThan(2);
     expect(Math.abs(switched.height - size.height)).toBeLessThan(2);
     await expect(sessionWindow(window)).toHaveCount(0);
+
+    // An agent with a minimised window is viewed in that window, not the pop-up, which closes.
+    await window.evaluate(async () => {
+      const alpha = (await globalThis.window.agentBoard.agents.list()).find((agent) => agent.name === 'Alpha')!;
+      await globalThis.window.agentBoard.view.set('windows', [{ kind: 'session', id: alpha.sessionId, title: 'Alpha', placement: 'docked' }]);
+    });
+    await window.reload();
+    await expect(window.getByTestId('dock-item')).toHaveCount(1);
+    await pick('Bravo', 'Shift+Enter');
+    await expect(popup.locator('.session-window-head')).toContainText('Bravo');
+    await pick('Alpha', 'Enter');
+    await expect(popup).toHaveCount(0);
+    await expect(sessionWindow(window).getByRole('heading')).toHaveText('Alpha');
+    await expect(window.locator('.react-flow__node.selected')).toContainText('Alpha');
   } finally {
     await app.close();
     await removeDataDir(dataDir);

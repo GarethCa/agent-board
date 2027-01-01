@@ -6,7 +6,9 @@ import {
   minutesLeft,
   placeKey,
   placeOf,
+  railOffered,
   railShown,
+  railToggled,
   readingOf,
   severityLine,
   spy,
@@ -132,11 +134,38 @@ describe('spy', () => {
 });
 
 describe('railShown', () => {
-  it('shows the rail when wide, unless told', () => {
-    expect(railShown(900, undefined)).toBe(true);
-    expect(railShown(700, undefined)).toBe(false);
-    expect(railShown(700, true)).toBe(true);
-    expect(railShown(900, false)).toBe(false);
+  const fresh = { kept: true, opened: false };
+
+  it('shows the rail when wide, unless hidden, and when narrow only once opened there', () => {
+    expect(railShown(900, fresh)).toBe(true);
+    expect(railShown(700, fresh)).toBe(false);
+    expect(railShown(700, { kept: true, opened: true })).toBe(true);
+    expect(railShown(900, { kept: false, opened: false })).toBe(false);
+  });
+
+  it('is kept hidden for every document when hidden in a wide view, and shown again there', () => {
+    const hidden = railToggled(900, fresh);
+    expect(hidden).toEqual({ kept: false, opened: false });
+    expect(railToggled(900, hidden)).toEqual(fresh);
+  });
+
+  it('is opened and closed in a narrow view for that view alone, whatever is kept', () => {
+    for (const kept of [true, false]) {
+      const opened = railToggled(700, { kept, opened: false });
+      expect(opened).toEqual({ kept, opened: true });
+      expect(railToggled(700, opened)).toEqual({ kept, opened: false });
+    }
+  });
+
+  it('stays hidden in a wide view after being opened and closed in a narrow one', () => {
+    const after = railToggled(700, railToggled(700, railToggled(900, fresh)));
+    expect(railShown(900, after)).toBe(false);
+  });
+
+  it('has its button where there is room for it, and where it was opened without', () => {
+    expect(railOffered(900, false)).toBe(true);
+    expect(railOffered(700, false)).toBe(false);
+    expect(railOffered(700, true)).toBe(true);
   });
 });
 

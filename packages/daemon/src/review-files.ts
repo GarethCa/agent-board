@@ -75,13 +75,30 @@ export function broughtReviews(worktree: string): string {
 
 const hashOf = (content: Buffer) => createHash('sha256').update(content).digest('hex');
 
-/** The plain files named as reviews in the worktree's own `.agent-board`, newest first. */
-function reviewFiles(worktree: string): { name: string; path: string }[] {
+/**
+ * The pull request each security review in the worktree's own `.agent-board` is of, as its first heading names it
+ * (`# Security review of <issue> (#<number>)`): undefined for one whose first heading names none, or several, or that
+ * can't be read.
+ */
+export function securityReviewsOf(worktree: string): (number | undefined)[] {
+  return reviewFiles(worktree, /^security-review.*\.md$/).map(({ name }) => {
+    try {
+      const heading = /^# .*$/m.exec(readReviewFile(worktree, name).toString('utf8'))?.[0] ?? '';
+      const named = [...heading.matchAll(/\(#(\d+)\)/g)];
+      return named.length === 1 ? Number(named[0]![1]) : undefined;
+    } catch {
+      return undefined;
+    }
+  });
+}
+
+/** The plain files named as reviews (as `named` says) in the worktree's own `.agent-board`, newest first. */
+function reviewFiles(worktree: string, named = /^review.*\.md$/): { name: string; path: string }[] {
   const dir = join(worktree, '.agent-board');
   try {
     if (!lstatSync(dir).isDirectory()) return [];
     return readdirSync(dir)
-      .filter((name) => /^review.*\.md$/.test(name))
+      .filter((name) => named.test(name))
       .map((name) => ({ name, path: join(dir, name), stat: lstatSync(join(dir, name)) }))
       .filter(({ stat }) => stat.isFile())
       .sort((a, b) => b.stat.mtimeMs - a.stat.mtimeMs);

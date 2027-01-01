@@ -107,7 +107,7 @@ function Window({ subagents, caption, testId, style = 'folded', shells = [], wid
       <div className="shells-gallery-window" data-surface="window" style={{ height: tall ? 460 : 300, width }}>
         <div className="session-panes">
           <div className="session-own-view">
-            <div className="session-chat-view" data-chat-theme="match">
+            <div className="session-chat-view" data-page-theme="match">
               <div className="chat-frame" data-style={style}>
                 <div ref={log} className="chat-view" data-style={style}>
                   <ChatSettingContext.Provider value={setting}>

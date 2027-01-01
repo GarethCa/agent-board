@@ -113,14 +113,15 @@ export function StreamItem({ item, last }: { item: ChatItem; last: boolean }) {
 
 const NO_RECORDS: readonly SentRecord[] = [];
 
-/** A message of the user's own: its images and files over its words, as when it was sent. */
-function UserMessage({ text, skill = 0, at }: { text: string; skill?: number; at?: string }) {
+/** A message of the user's own: its images and files over its words, as when it was sent, and the paired `device` it came from, if any. */
+function UserMessage({ text, skill = 0, images, device, at }: { text: string; skill?: number; images?: readonly string[]; device?: string; at?: string }) {
   const { sessionId, harness, sentRecords = NO_RECORDS } = useChatSetting();
-  const { words, attachments } = useMemo(() => attachmentsIn({ session: sessionId, text, at }, sentRecords) ?? { words: text, attachments: [] }, [sessionId, text, at, sentRecords]);
+  const { words, attachments } = useMemo(() => attachmentsIn({ session: sessionId, text, images, at }, sentRecords) ?? { words: text, attachments: [] }, [sessionId, text, images, at, sentRecords]);
   // Claude Code's transcript says which skill a message ran; Codex's has only the words.
   const named = useSkillLength(sessionId, harness, words, harness === 'codex');
   return (
     <div className="chat-user" data-testid="chat-user" data-short={isShort(words)} data-at={at}>
+      {device !== undefined && <span className="chat-user-device">You, from {device}</span>}
       {attachments.length > 0 && <SentAttachments attachments={attachments} />}
       {words !== '' && <OwnWords text={words} skill={skill > 0 && words.startsWith(text.slice(0, skill)) ? skill : named} />}
     </div>
@@ -135,7 +136,7 @@ export function OwnWords({ text, skill }: { text: string; skill?: number }) {
 /** A message the user typed, or one another agent sent, drawn apart. */
 function SaidMessage({ item }: { item: Extract<ChatItem, { kind: 'user' }> }) {
   if (item.from !== undefined) return <AgentMessage text={item.text} from={item.from} at={item.at} />;
-  return item.press === undefined ? <UserMessage text={item.text} skill={item.skill} at={item.at} /> : <PressMessage press={item.press} at={item.at} />;
+  return item.press === undefined ? <UserMessage text={item.text} skill={item.skill} images={item.images} device={item.device} at={item.at} /> : <PressMessage press={item.press} at={item.at} />;
 }
 
 function AssistantMessage({ text, at }: { text: string; at?: string }) {

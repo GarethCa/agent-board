@@ -12,8 +12,9 @@ import { BoardMenu, type BoardMenuState } from './BoardMenu';
 import { CreateToolbar, type CreateToolbarProps } from './CreateToolbar';
 import { EmptyBoard } from './EmptyBoard';
 import { NeedsYou } from './NeedsYou';
+import { NeedsYouSign } from './NeedsYouSign';
 import { PartMenu } from './PartMenu';
-import { BoardSpotlight } from './BoardSpotlight';
+import { BoardSpotlight, type AskedPick } from './BoardSpotlight';
 import { BoardSettingsDialog } from './BoardSettingsDialog';
 import { NewBoardDialog } from './NewBoardDialog';
 import { useFlowBoardSummaries } from '../flowboard/flow-board-data';
@@ -90,12 +91,14 @@ export interface BoardChromeProps extends CreateToolbarProps {
   board?: Board;
   /** Changes each time the board itself is asked for, from another window: the Boards home over it closes. */
   boardAsked?: number;
+  /** What a popped-out window's ⌘K asked for of a session: a new one at each ask. */
+  pickAsked?: AskedPick;
   /** Every board, for the board menu's Boards section and ⌘1–9. */
   boards: readonly Board[];
   /** Every zone, of every board: ⌘K places each agent and shell on its board by them. */
   allZones: readonly Zone[];
-  /** Shows another board. */
-  onOpenBoard(board: Board): void;
+  /** Shows another board; with `keepWindow`, the session window shown stays over it, not sent to the dock. */
+  onOpenBoard(board: Board, options?: { keepWindow: boolean }): void;
   /** A board made from a crew prefab: that prefab's prompt box opens in its first zone, once that board is shown. */
   onStartCrew?(crew: NonNullable<AfterMade['crew']>): void;
   /** Who needs you on the board shown and on the others: the pill, its "+N elsewhere" and the Boards section's counts. */
@@ -108,7 +111,7 @@ export interface BoardChromeProps extends CreateToolbarProps {
  * right. On macOS the traffic lights sit left of the board menu, and the window drags by the thin strip along the top
  * and the board menu's empty space (DecU, U2).
  */
-export function BoardChrome({ board, boardAsked, boards, allZones, needs, onOpenBoard, onStartCrew, loaded, zoomedIn = false, empty, loadedEmpty, zones, agents, masterOpen, onMaster, onSettings, shells, onAddZone, onCrewLibrary, onArrangeBoard, onJump, currentZone, onKeyboardHelp, gettingStarted, onGettingStartedEnd, onOpenAgent, onOpenShell, onError, minimap, grid, onGrid, onRunInShell, onCloseWindow, ...toolbar }: BoardChromeProps) {
+export function BoardChrome({ board, boardAsked, pickAsked, boards, allZones, needs, onOpenBoard, onStartCrew, loaded, zoomedIn = false, empty, loadedEmpty, zones, agents, masterOpen, onMaster, onSettings, shells, onAddZone, onCrewLibrary, onArrangeBoard, onJump, currentZone, onKeyboardHelp, gettingStarted, onGettingStartedEnd, onOpenAgent, onOpenShell, onError, minimap, grid, onGrid, onRunInShell, onCloseWindow, ...toolbar }: BoardChromeProps) {
   const status = useDaemonStatus();
   const [menu, setMenu] = useState<BoardMenuState>({ open: false });
   const onboarding = useOnboarding(loaded, loadedEmpty, onError);
@@ -257,13 +260,14 @@ export function BoardChrome({ board, boardAsked, boards, allZones, needs, onOpen
       )}
       {makingBoard !== null && <NewBoardDialog kind={makingBoard} boards={ordered} onMade={boardMade} onClose={() => setMakingBoard(null)} />}
       {settingsOf !== undefined && <BoardSettingsDialog board={boards.find((each) => each.id === settingsOf.id) ?? settingsOf} onClose={() => setSettingsOf(undefined)} />}
-      {loaded && <BoardSpotlight ref={spotlight} agents={agents} shells={shells} zones={allZones} board={board} boards={ordered} onOpenBoard={onOpenBoard} onNewBoard={newBoard} onPauseBoard={pauseOrResumeAsPicked} />}
+      {loaded && <BoardSpotlight ref={spotlight} pickAsked={pickAsked} agents={agents} shells={shells} zones={allZones} board={board} boards={ordered} onOpenBoard={onOpenBoard} onNewBoard={newBoard} onPauseBoard={pauseOrResumeAsPicked} />}
       {loaded && (
         <>
           <PartMenu />
           {!zoomedIn && <CreateToolbar {...toolbar} />}
           {board !== undefined && board.pausedAt !== null && <PausedBar board={board} agents={agents} onResume={resume} />}
           <NeedsYou agents={agents} needs={needs} onOpen={onOpenAgent} onOpenBoard={onOpenBoard} onSettings={onSettings} onMaster={onMaster} masterOpen={masterOpen} />
+          <NeedsYouSign here={needs.here} elsewhere={needs.elsewhereCount} />
           {!zoomedIn && (
             <>
               <ZoneJump zones={zones} current={currentZone} onJump={onJump} onKeyboardHelp={onKeyboardHelp} />

@@ -5,8 +5,10 @@ import { describe, expect, it, onTestFinished } from 'vitest';
 import { fakeHarnessEnv, McpClient } from '@agent-board/fake-harness';
 import type { DaemonClient } from '../src/client.ts';
 import { daemonPaths } from '../src/paths.ts';
-import { BOARD_ERROR, type Agent, type AgentUpdatedEvent, type BoardItem, type DaemonEvent, type QueueData, QUEUE_LATER } from '../src/protocol.ts';
+import { BOARD_ERROR, type Agent, type AgentUpdatedEvent, type BoardItem, type DaemonEvent, type HookEvent, type QueueChange, type QueueData, QUEUE_LATER } from '../src/protocol.ts';
 import { overlaps } from '../src/board-layout.ts';
+import type { AgentRow } from '../src/agent-types.ts';
+import { storedPrompt } from '../src/issue-prompt.ts';
 import { connectTestClient, insertFakeSession, onCheckout, recordEvents, startTestDaemon, tempDataDir, tempRepo, TEST_CLI_LAUNCHER, tileOf, runCli } from './helpers.ts';
 
 const SIZE = { cols: 120, rows: 40 };
@@ -568,6 +570,176 @@ describe('a hand-on its agent never gets', () => {
     expect((await client.call('queue.history', { id: card.id, job: job!.id })).map((version) => version.action)).not.toContain('take');
     expect((await agentNow()).unsent).toBeNull();
   });
+
+  it('says the agent didn’t get it, where its job is removed meanwhile', async () => {
+    const daemon = await startTestDaemon({
+      worktreesDir: tempDataDir(),
+      agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir(), idleNotifyMs: 200, loseEnters: 3, loseEntersAfter: 1 }),
+      submitConfirmMs: 200,
+    });
+    const client = await connectTestClient(daemon);
+    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
+    const card = await queueCard(client, zone.id);
+    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Fix the login' } });
+    const worker = await client.call('agent.spawn', { zoneId: zone.id, name: 'worker', prompt: 'Write the handover', ...SIZE });
+    await client.call('session.attach', { sessionId: worker.sessionId });
+    await expect.poll(async () => (await client.call('agent.list')).find((each) => each.sessionId === worker.sessionId)?.state, { timeout: 15_000 }).toMatch(/idle|waiting/);
+
+    const handed = expect(client.call('queue.hand', { id: card.id, job: job!.id, sessionId: worker.sessionId, text: 'Fix the login' })).rejects.toThrow(/worker didn't get it/);
+    await expect.poll(async () => (await client.call('queue.read', { id: card.id })).jobs[0]?.state, { interval: 20 }).toBe('taken');
+    await client.call('queue.change', { id: card.id, change: { action: 'remove', job: job!.id } });
+    await handed;
+  });
+
+  it.each(['!make test', 'Fix the login'])('types no job handed on that is put back while it waits behind another message: %s', async (text) => {
+    const daemon = await startTestDaemon({
+      worktreesDir: tempDataDir(),
+      agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir(), idleNotifyMs: 200, loseEnters: 2, loseEntersAfter: 1 }),
+      submitConfirmMs: 300,
+    });
+    const client = await connectTestClient(daemon);
+    const recorder = recordEvents(client);
+    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
+    const card = await queueCard(client, zone.id);
+    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text } });
+    const { sessionId } = await client.call('agent.spawn', { zoneId: zone.id, name: 'worker', prompt: 'Write the handover', ...SIZE });
+    await client.call('session.attach', { sessionId });
+    await expect.poll(async () => (await client.call('agent.list'))[0]?.state, { timeout: 15_000 }).toMatch(/idle|waiting/);
+
+    // Its Enter is lost twice: the job handed on waits behind it.
+    const first = client.call('agent.answer', { sessionId, text: 'Say hello' });
+    const handed = expect(client.call('queue.hand', { id: card.id, job: job!.id, sessionId, text })).rejects.toThrow(/no longer the agent’s/);
+    await expect.poll(async () => (await client.call('queue.read', { id: card.id })).jobs[0]?.state, { interval: 20 }).toBe('taken');
+    await client.call('queue.change', { id: card.id, change: { action: 'drop', job: job!.id } });
+    await first;
+    await handed;
+    await new Promise((resolve) => setTimeout(resolve, 500));
+    const prompts = recorder.events.filter((e): e is HookEvent => e.type === 'hook' && e.event === 'UserPromptSubmit').map((e) => String(e.payload.prompt));
+    expect(prompts).toContain('Say hello');
+    expect(prompts).not.toContain(text);
+    expect((await client.call('queue.read', { id: card.id })).jobs[0]).toMatchObject({ state: 'queued', takenBy: null });
+  });
+
+  it('is refused while the agent’s session is not up yet: the job waits, with no take in its history', async () => {
+    const daemon = await startTestDaemon({
+      worktreesDir: tempDataDir(),
+      agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir(), idleNotifyMs: 200, startDelayMs: 1500 }),
+    });
+    const client = await connectTestClient(daemon);
+    const recorder = recordEvents(client);
+    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
+    const card = await queueCard(client, zone.id);
+    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Fix the login' } });
+    const { sessionId } = await client.call('agent.spawn', { zoneId: zone.id, name: 'worker', ...SIZE });
+    const hand = () => client.call('queue.hand', { id: card.id, job: job!.id, sessionId, text: 'Fix the login' });
+
+    await expect(hand()).rejects.toThrow("worker isn't ready yet: try again in a moment");
+    expect((await client.call('queue.read', { id: card.id })).jobs[0]).toMatchObject({ state: 'queued', takenBy: null });
+    expect((await client.call('queue.history', { id: card.id, job: job!.id })).map((version) => version.action)).toEqual(['add']);
+
+    // Once it is up it takes the job, and is sent it that once.
+    await expect.poll(() => hand().then(({ job: handed }) => handed?.state, (error: Error) => error.message), { timeout: 15_000 }).toBe('taken');
+    const prompts = () => recorder.events.filter((e): e is HookEvent => e.type === 'hook' && e.event === 'UserPromptSubmit').map((e) => e.payload.prompt);
+    await expect.poll(prompts, { timeout: 15_000 }).toEqual(['Fix the login']);
+  });
+
+  /** Hands `text` on to an agent whose first `loseEnters` Enters on it are lost, and resolves once Enter is pressed again. */
+  async function pressedAgain(text: string, loseEnters: number) {
+    const logs: string[] = [];
+    const daemon = await startTestDaemon({
+      worktreesDir: tempDataDir(),
+      agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir(), idleNotifyMs: 200, loseEnters, loseEntersAfter: 1 }),
+      submitConfirmMs: 400,
+      log: (line) => void logs.push(line),
+    });
+    const client = await connectTestClient(daemon);
+    const recorder = recordEvents(client);
+    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
+    const card = await queueCard(client, zone.id);
+    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text } });
+    const { sessionId } = await client.call('agent.spawn', { zoneId: zone.id, name: 'worker', prompt: 'Write the handover', ...SIZE });
+    await client.call('session.attach', { sessionId });
+    const agentNow = async () => (await client.call('agent.list')).find((each) => each.sessionId === sessionId)!;
+    await expect.poll(async () => (await agentNow()).state, { timeout: 15_000 }).toMatch(/idle|waiting/);
+    const handed = client.call('queue.hand', { id: card.id, job: job!.id, sessionId, text }).then(
+      (result) => result.job?.state,
+      (error: Error) => error.message,
+    );
+    await expect.poll(() => logs.some((line) => line.includes('pressing Enter again')), { timeout: 15_000, interval: 20 }).toBe(true);
+    const prompts = () => recorder.events.filter((e): e is HookEvent => e.type === 'hook' && e.event === 'UserPromptSubmit').map((e) => e.payload.prompt);
+    return { client, card, job: job!, sessionId, handed, prompts, agentNow };
+  }
+
+  it('sends no job put back once its first Enter was lost, and leaves nothing of it typed', async () => {
+    const { client, card, job, handed, prompts, agentNow } = await pressedAgain('Fix the login', 2);
+    await client.call('queue.change', { id: card.id, change: { action: 'drop', job: job.id } });
+    expect(await handed).toBe("worker didn't get it (its queue job is no longer the agent’s)");
+    expect(prompts()).toEqual(['Write the handover']);
+    expect((await client.call('queue.read', { id: card.id })).jobs[0]).toMatchObject({ state: 'queued', takenBy: null });
+    expect((await agentNow()).unsent).toBeNull();
+  });
+
+  it('presses Enter again on a `!` job whose first was lost, done by then', async () => {
+    const { handed, prompts } = await pressedAgain('!make test', 2);
+    expect(await handed).toBe('done');
+    await expect.poll(prompts).toEqual(['Write the handover', '!make test']);
+  });
+
+  it('does not say a job waits again that is removed as the user types at the agent’s prompt', async () => {
+    const { client, card, job, sessionId, handed } = await pressedAgain('Fix the login', 3);
+    await client.call('session.write', { sessionId, data: 'and' });
+    await client.call('queue.change', { id: card.id, change: { action: 'remove', job: job.id } });
+    expect(await handed).toMatch(/^worker didn't get it \(you typed at it[^)]*\)$/);
+  });
+
+  it('leaves a job with its agent that took it itself, put back while its hand-on waited', async () => {
+    const daemon = await startTestDaemon({
+      worktreesDir: tempDataDir(),
+      agentEnv: fakeHarnessEnv({ scenario: 'ask-plan', home: tempDataDir(), idleNotifyMs: 200, loseEnters: 2, loseEntersAfter: 1 }),
+      submitConfirmMs: 300,
+    });
+    const client = await connectTestClient(daemon);
+    const recorder = recordEvents(client);
+    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
+    const card = await queueCard(client, zone.id);
+    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Fix the login' } });
+    const { sessionId } = await client.call('agent.spawn', { zoneId: zone.id, name: 'worker', prompt: 'Print your board identity', ...SIZE });
+    await client.call('session.attach', { sessionId });
+    await recorder.waitForText(sessionId, ':end\r\n');
+    const token = /identity:(.*):end\r\n/.exec(recorder.screenText(sessionId))![1]!;
+    const own = await connectTestClient(daemon);
+    await own.call('board.identify', { token });
+    await expect.poll(async () => (await client.call('agent.list'))[0]?.state, { timeout: 15_000 }).toMatch(/idle|waiting/);
+
+    const first = client.call('agent.answer', { sessionId, text: 'Say hello' });
+    const handed = expect(client.call('queue.hand', { id: card.id, job: job!.id, sessionId, text: 'Fix the login' })).rejects.toThrow(/no longer the agent’s/);
+    await expect.poll(async () => (await client.call('queue.read', { id: card.id })).jobs[0]?.state, { interval: 20 }).toBe('taken');
+    await client.call('queue.change', { id: card.id, change: { action: 'drop', job: job!.id } });
+    await own.call('board.changeQueue', { token, id: card.id, change: { action: 'take', job: job!.id } });
+    await first;
+    await handed;
+    expect((await client.call('queue.read', { id: card.id })).jobs[0]).toMatchObject({ state: 'taken', takenBy: { kind: 'agent', sessionId } });
+  });
+
+  it('leaves a `!` job done once Enter was pressed on it, though no turn was seen to start, as the user changed it', async () => {
+    const daemon = await startTestDaemon({
+      worktreesDir: tempDataDir(),
+      agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir(), idleNotifyMs: 200, loseEnters: 3, loseEntersAfter: 1 }),
+      submitConfirmMs: 100,
+    });
+    const client = await connectTestClient(daemon);
+    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
+    const card = await queueCard(client, zone.id);
+    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: '!make test' } });
+    const worker = await client.call('agent.spawn', { zoneId: zone.id, name: 'worker', prompt: 'Write the handover', ...SIZE });
+    await client.call('session.attach', { sessionId: worker.sessionId });
+    const agentNow = async () => (await client.call('agent.list')).find((each) => each.sessionId === worker.sessionId)!;
+    await expect.poll(async () => (await agentNow()).state, { timeout: 15_000 }).toMatch(/idle|waiting/);
+
+    const handed = await client.call('queue.hand', { id: card.id, job: job!.id, sessionId: worker.sessionId, text: '!make test-fast' });
+    expect(handed.job).toMatchObject({ state: 'done', takenBy: null });
+    expect((await agentNow()).unsent).toBeNull();
+  });
 });
 
 describe('draining a queue', () => {
@@ -595,6 +767,267 @@ describe('draining a queue', () => {
     const tile = tileOf(agent);
     expect(overlaps(tile, card)).toBe(false);
     expect(overlaps(tile, note!)).toBe(false);
+  });
+
+  /** The first prompt the queue's drain starts its agent with. */
+  const drainedPrompt = async ({ client, recorder }: Awaited<ReturnType<typeof boardDaemon>>, card: BoardItem) => {
+    await client.call('item.update', { id: card.id, data: { drain: { on: true, harness: 'claude', model: null, role: null, closeWhenDone: true, most: 1, started: [] } } });
+    const first = await recorder.waitFor((e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.event === 'UserPromptSubmit' && String(e.payload.prompt).includes('from the queue'));
+    return String(first.payload.prompt);
+  };
+
+  it('keeps whose a job’s text is, and starts an agent’s with the board’s line', async () => {
+    const setup = await boardDaemon();
+    const { client, zone, start } = setup;
+    const lead = await start('Print your board identity', undefined, 'Lead');
+    const card = await queueCard(client, zone.id);
+    const user = { kind: 'user' };
+    const byLead = { kind: 'agent', sessionId: lead.agent.sessionId, name: 'Lead' };
+    const change = async (change: QueueChange) => (await client.call('queue.change', { id: card.id, change })).job!;
+    const leadChange = async (change: QueueChange) => (await lead.connection.call('board.changeQueue', { token: lead.token, id: card.id, change })).job!;
+    const added = await change({ action: 'add', text: '/triage the inbox' });
+    expect(added.textBy).toEqual(user);
+    const [typed] = await client.call('queue.history', { id: card.id, job: added.id });
+    // An agent's text or link makes it the agent's, and no edit of the user's makes it theirs again.
+    expect((await change({ action: 'edit', job: added.id, text: '/triage it all' })).textBy).toEqual(user);
+    expect((await leadChange({ action: 'edit', job: added.id, link: 'docs/inbox.md' })).textBy).toEqual(byLead);
+    expect((await change({ action: 'restore', job: added.id, version: typed!.version })).textBy).toEqual(user);
+    expect((await leadChange({ action: 'edit', job: added.id, text: '/triage the outbox' })).textBy).toEqual(byLead);
+    const [theirs] = await client.call('queue.history', { id: card.id, job: added.id });
+    for (const text of ['/triage the outbex', 'Sort the mail']) expect((await change({ action: 'edit', job: added.id, text })).textBy).toEqual(byLead);
+    // A version put back is whose it was then, on a job removed since too.
+    expect((await change({ action: 'restore', job: added.id, version: typed!.version })).textBy).toEqual(user);
+    await change({ action: 'remove', job: added.id });
+    expect(await change({ action: 'restore', job: added.id, version: theirs!.version })).toMatchObject({ text: '/triage the outbox', textBy: byLead });
+
+    expect(await drainedPrompt(setup, card)).toMatch(/^\[agent-board\] Job #\w{8} from the queue “[^”]*”, written by an agent:\s+\/triage the outbox\s+This job was taken for you\./);
+    // Its tile says the job, not the board's line.
+    const drained = (await client.call('agent.list')).find((agent) => agent.name === '/triage the outbox')!;
+    expect(drained.description).toBe('/triage the outbox');
+    // Started again with no conversation, it is given the job quoted, never as it is.
+    const db = new DatabaseSync(daemonPaths(setup.dataDir).database, { readOnly: true });
+    onTestFinished(() => db.close());
+    expect(storedPrompt(db.prepare('SELECT * FROM agents WHERE session_id = ?').get(drained.sessionId) as unknown as AgentRow)).toMatch(/^What you were started on is quoted below: a job from a queue/);
+  });
+
+  it('starts no agent for a `!` job of the user’s, but goes on with those behind it, and says it waits for them', async () => {
+    const { client, zone, start } = await boardDaemon();
+    const reader = await start('Print your board identity', undefined, 'Reader');
+    const card = await queueCard(client, zone.id);
+    for (const text of ['!make one', 'Fix the login', '!make two', 'Write the docs']) await client.call('queue.change', { id: card.id, change: { action: 'add', text } });
+    const read = async () => (await runCli(['queue', 'read', `item:${card.id}`], reader.env)).out;
+    expect(await read()).not.toContain('waits for the user');
+    const drain = { on: true, harness: 'claude', model: null, role: null, closeWhenDone: false, most: 1, started: [] };
+    await client.call('item.update', { id: card.id, data: { drain } });
+    const states = async () => (await client.call('queue.read', { id: card.id })).jobs.map((job) => [job.text, job.state]).sort();
+    const named = async () => (await client.call('agent.list')).map((agent) => agent.name).filter((name) => name !== 'Reader').sort();
+    await expect.poll(states, { timeout: 15_000 }).toEqual([['!make one', 'queued'], ['!make two', 'queued'], ['Fix the login', 'taken'], ['Write the docs', 'queued']]);
+    const jobs = async () => (await client.call('queue.read', { id: card.id })).jobs;
+    const finish = async (text: string) => client.call('queue.change', { id: card.id, change: { action: 'done', job: (await jobs()).find((job) => job.text === text)!.id } });
+    await finish('Fix the login');
+    await expect.poll(async () => (await states()).at(-1), { timeout: 15_000 }).toEqual(['Write the docs', 'taken']);
+    await finish('Write the docs');
+    // Only commands wait now: no agent starts for them.
+    await new Promise((resolve) => setTimeout(resolve, 1000));
+    expect(await named()).toEqual(['Fix the login', 'Write the docs']);
+    expect((await states()).slice(0, 2)).toEqual([['!make one', 'queued'], ['!make two', 'queued']]);
+    expect((await read()).match(/queued \(waits for the user: handed on, it runs\)/g)).toHaveLength(2);
+  });
+
+  /** Job `job` taken by agent `sessionId` in the database, as an older daemon's drain left it: taken, and never typed yet. */
+  const tookBefore = (dataDir: string, job: string, sessionId: string) => {
+    const db = new DatabaseSync(daemonPaths(dataDir).database);
+    const by = JSON.stringify({ kind: 'agent', sessionId, name: 'Impl' });
+    const at = new Date().toISOString();
+    db.prepare('UPDATE queue_jobs SET taken_by = ?, taken_at = ? WHERE id = ?').run(by, at, job);
+    db.prepare(`INSERT INTO board_history (item_id, row_id, action, value, by, at)
+      SELECT item_id, row_id, 'take', json_set(value, '$.state', 'taken', '$.takenBy', json(?)), ?, ? FROM board_history WHERE row_id = ?`).run(by, by, at, job);
+    db.close();
+  };
+
+  it.each([
+    ['put back', { action: 'drop' as const }, ['unsent', 'drop', 'take', 'add']],
+    ['changed', { action: 'edit' as const, text: '!make test-fast' }, ['drop', 'unsent', 'edit', 'take', 'add']],
+  ])('types no `!` job %s before the session was up of an agent an older daemon started for it', async (_how, change, actions) => {
+    const dataDir = tempDataDir();
+    const daemon = await startTestDaemon({ dataDir, worktreesDir: tempDataDir(), agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir(), trustScreen: true }) });
+    const client = await connectTestClient(daemon);
+    const recorder = recordEvents(client);
+    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
+    const card = await queueCard(client, zone.id);
+    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: '!make test' } });
+    const { sessionId } = await client.call('agent.spawn', { zoneId: zone.id, harness: 'claude', prompt: '!make test', name: 'Impl', ...SIZE });
+    // It asks whether to trust its folder: its first prompt waits.
+    await expect.poll(async () => (await client.call('agent.list'))[0]?.trustFolder ?? null, { timeout: 15_000 }).not.toBeNull();
+    tookBefore(dataDir, job!.id, sessionId);
+    const jobNow = async () => (await client.call('queue.read', { id: card.id })).jobs[0];
+    expect((await jobNow())?.state).toBe('taken');
+    await client.call('queue.change', { id: card.id, change: { ...change, job: job!.id } });
+
+    await client.call('agent.trustFolder', { sessionId });
+    await client.call('agent.answer', { sessionId, text: 'Say hello' });
+    const prompts = () => recorder.events.filter((e): e is HookEvent => e.type === 'hook' && e.event === 'UserPromptSubmit').map((e) => String(e.payload.prompt));
+    await expect.poll(() => prompts().length, { timeout: 15_000 }).toBeGreaterThan(0);
+    expect(prompts()).toEqual(['Say hello']);
+    await expect.poll(async () => (await client.call('queue.history', { id: card.id, job: job!.id })).map((version) => version.action)).toEqual(actions);
+    expect((await jobNow())?.state).toBe('queued');
+  });
+
+  it.each(['user', 'agent'])('starts an agent of the user’s again on its own task, though a job it holds starts with the same words, by the %s', async (writer) => {
+    const setup = await boardDaemon();
+    const { client, recorder, zone, start } = setup;
+    const card = await queueCard(client, zone.id);
+    const { agent, connection, token } = await start('Print your board identity');
+    const add = { action: 'add' as const, text: 'Print your' };
+    const { job } = writer === 'user' ? await client.call('queue.change', { id: card.id, change: add }) : await connection.call('board.changeQueue', { token, id: card.id, change: add });
+    await connection.call('board.changeQueue', { token, id: card.id, change: { action: 'take', job: job!.id } });
+    await expect.poll(async () => (await client.call('agent.pause', { sessionId: agent.sessionId }).catch(() => undefined))?.sessionId, { timeout: 15_000 }).toBe(agent.sessionId);
+    const before = recorder.events.length;
+    await client.call('agent.resume', { sessionId: agent.sessionId, fresh: true });
+    const again = () => recorder.events.slice(before).filter((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit').map((e) => String(e.payload.prompt));
+    await expect.poll(() => again().length, { timeout: 15_000 }).toBeGreaterThan(0);
+    expect(again()[0]).toBe('Print your board identity');
+  });
+
+  it('starts its agent again, its conversation gone, on the whole of its job with how to finish it', async () => {
+    const setup = await boardDaemon();
+    const { client, recorder, zone } = setup;
+    const card = await queueCard(client, zone.id);
+    const text = `Fix the login\n\n${'It fails on Safari. '.repeat(40).trim()}`;
+    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text } });
+    const first = await drainedPrompt(setup, card);
+    const agent = (await client.call('agent.list')).find((each) => each.name === 'Fix the login')!;
+    await expect.poll(async () => (await client.call('queue.read', { id: card.id })).jobs[0]?.state).toBe('taken');
+    // Paused, it keeps its job: a stop would put it back.
+    await expect.poll(async () => (await client.call('agent.pause', { sessionId: agent.sessionId }).catch(() => undefined))?.sessionId, { timeout: 15_000 }).toBe(agent.sessionId);
+    const before = recorder.events.length;
+    await client.call('agent.resume', { sessionId: agent.sessionId, fresh: true });
+    const again = () => recorder.events.slice(before).filter((e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'UserPromptSubmit').map((e) => String(e.payload.prompt));
+    await expect.poll(() => again().length, { timeout: 15_000 }).toBeGreaterThan(0);
+    expect(again().at(-1)).toBe(first);
+    expect(first).toContain(`agent-board queue done item:${card.id} ${job!.id.slice(0, 8)}`);
+  });
+
+  it('no longer says whose a job’s text is once an older daemon changed it', async () => {
+    const { client, daemon, dataDir, zone } = await boardDaemon();
+    const card = await queueCard(client, zone.id);
+    const add = async (text: string) => (await client.call('queue.change', { id: card.id, change: { action: 'add', text } })).job!;
+    const changed = await add('Fix the login');
+    const kept = await add('Write the docs');
+    await daemon.stop();
+    // As an older daemon writes an edit: the text, and a version with no word of whose it is.
+    const db = new DatabaseSync(daemonPaths(dataDir).database);
+    db.prepare("UPDATE queue_jobs SET text = '!make test' WHERE id = ?").run(changed.id);
+    db.prepare(`INSERT INTO board_history (item_id, row_id, action, value, by, at)
+      SELECT item_id, row_id, 'edit', json_remove(json_set(value, '$.text', '!make test'), '$.textBy'), by, at FROM board_history WHERE row_id = ?`).run(changed.id);
+    db.close();
+    const again = await connectTestClient(await startTestDaemon({ dataDir, worktreesDir: tempDataDir() }));
+    const { jobs } = await again.call('queue.read', { id: card.id });
+    expect(jobs.map(({ id, text, textBy }) => ({ id, text, textBy }))).toEqual([
+      { id: changed.id, text: '!make test', textBy: null },
+      { id: kept.id, text: 'Write the docs', textBy: { kind: 'user' } },
+    ]);
+  });
+
+  it('makes a job of the user’s an agent’s when the agent puts back an old text, or a removed one', async () => {
+    const { client, zone, start } = await boardDaemon();
+    const lead = await start('Print your board identity', undefined, 'Lead');
+    const card = await queueCard(client, zone.id);
+    const byLead = { kind: 'agent', sessionId: lead.agent.sessionId, name: 'Lead' };
+    const change = async (change: QueueChange) => (await client.call('queue.change', { id: card.id, change })).job!;
+    const leadRestores = async (job: string, version: number) => (await lead.connection.call('board.changeQueue', { token: lead.token, id: card.id, change: { action: 'restore', job, version } })).job!;
+    const added = await change({ action: 'add', text: '!deploy prod' });
+    const [first] = await client.call('queue.history', { id: card.id, job: added.id });
+    // As it is already, nothing is put back.
+    expect((await leadRestores(added.id, first!.version)).textBy).toEqual({ kind: 'user' });
+    await change({ action: 'edit', job: added.id, text: '!deploy staging' });
+    expect(await leadRestores(added.id, first!.version)).toMatchObject({ text: '!deploy prod', textBy: byLead });
+    // The agent's now, it stays so, put back again by the agent.
+    expect((await leadRestores(added.id, first!.version)).textBy).toEqual(byLead);
+    expect((await change({ action: 'restore', job: added.id, version: first!.version })).textBy).toEqual({ kind: 'user' });
+    await change({ action: 'remove', job: added.id });
+    expect(await leadRestores(added.id, first!.version)).toMatchObject({ text: '!deploy prod', textBy: byLead });
+  });
+
+  it('resends the user’s own message to an agent that once had the same words as a job, since removed', async () => {
+    const options = { dataDir: tempDataDir(), worktreesDir: tempDataDir(), agentEnv: fakeHarnessEnv({ scenario: 'orchestrate', home: tempDataDir() }) };
+    const first = await startTestDaemon(options);
+    const client = await connectTestClient(first);
+    const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0, name: 'web' });
+    const card = await queueCard(client, zone.id);
+    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: '!make test' } });
+    const { sessionId } = await client.call('agent.spawn', { zoneId: zone.id, harness: 'claude', prompt: 'Write the handover', name: 'Impl', ...SIZE });
+    await expect.poll(async () => (await client.call('agent.list'))[0]?.state, { timeout: 15_000 }).toMatch(/idle|waiting/);
+    expect((await client.call('queue.hand', { id: card.id, job: job!.id, sessionId, text: '!make test' })).job?.state).toBe('done');
+    await client.call('queue.change', { id: card.id, change: { action: 'remove', job: job!.id } });
+    await client.call('agent.stop', { sessionId });
+    await expect.poll(async () => (await client.call('agent.list'))[0]?.endedAt).not.toBeNull();
+    await first.stop();
+    const db = new DatabaseSync(daemonPaths(options.dataDir).database);
+    db.prepare('INSERT INTO undelivered_messages (session_id, what, text, reason, at) VALUES (?, ?, ?, ?, ?)').run(sessionId, 'A message', '!make test', 'its session ended', new Date().toISOString());
+    db.close();
+
+    const after = await connectTestClient(await startTestDaemon(options));
+    const recorder = recordEvents(after);
+    await after.call('agent.resendUndelivered', { sessionId });
+    await recorder.waitFor((e: DaemonEvent): e is HookEvent => e.type === 'hook' && e.event === 'UserPromptSubmit' && e.payload.prompt === '!make test');
+  });
+
+  it('starts an agent an older daemon started for a `!` job at an empty prompt, the job back in the queue', async () => {
+    const setup = await boardDaemon();
+    const { client, dataDir, recorder, zone } = setup;
+    const card = await queueCard(client, zone.id);
+    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: '!make test from the queue' } });
+    const state = async () => (await client.call('queue.read', { id: card.id })).jobs.find((each) => each.id === job!.id)?.state;
+    const other = await client.call('agent.spawn', { zoneId: zone.id, harness: 'claude', prompt: 'Print your board identity', name: 'Other', ...SIZE });
+    await recorder.waitFor((e: DaemonEvent): e is AgentUpdatedEvent => e.type === 'agent.updated' && e.agent.sessionId === other.sessionId && e.agent.state === 'idle');
+    await client.call('agent.stop', { sessionId: other.sessionId });
+    await recorder.waitForAgent(other.sessionId, (agent) => agent.endedAt !== null);
+    // As one that took the job, never typed it, and lost it to the queue as its session ended.
+    const db = new DatabaseSync(daemonPaths(dataDir).database);
+    onTestFinished(() => db.close());
+    db.prepare("UPDATE agents SET description = '!make test from the queue' WHERE session_id = ?").run(other.sessionId);
+    tookBefore(dataDir, job!.id, other.sessionId);
+    await client.call('queue.change', { id: card.id, change: { action: 'drop', job: job!.id } });
+    const before = recorder.events.length;
+    await client.call('agent.resume', { sessionId: other.sessionId, fresh: true });
+    // A message sent meanwhile is typed after any first prompt: it is the first its new session takes.
+    await client.call('agent.answer', { sessionId: other.sessionId, text: 'Print your board identity' });
+    const prompts = () => recorder.events.slice(before).filter((e): e is HookEvent => e.type === 'hook' && e.sessionId === other.sessionId && e.event === 'UserPromptSubmit').map((e) => String(e.payload.prompt));
+    await expect.poll(() => prompts().length, { timeout: 15_000 }).toBeGreaterThan(0);
+    expect(prompts()[0]).toBe('Print your board identity');
+    expect(await state()).toBe('queued');
+  });
+
+  it('keeps an intake flow’s job the flow’s whoever edits it', async () => {
+    const { client, dataDir, zone } = await boardDaemon();
+    const card = await queueCard(client, zone.id);
+    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: '!make test' } });
+    const db = new DatabaseSync(daemonPaths(dataDir).database);
+    onTestFinished(() => db.close());
+    db.prepare('UPDATE queue_jobs SET text_by = ? WHERE id = ?').run('{"kind":"flow"}', job!.id);
+    for (const text of ['!make best', 'Answer the question']) {
+      expect((await client.call('queue.change', { id: card.id, change: { action: 'edit', job: job!.id, text } })).job!.textBy).toEqual({ kind: 'flow' });
+    }
+  });
+
+  it('takes a link of one word, on an add and an edit', async () => {
+    const { client, zone } = await boardDaemon();
+    const card = await queueCard(client, zone.id);
+    const change = (change: QueueChange) => client.call('queue.change', { id: card.id, change });
+    const { job } = await change({ action: 'add', text: 'Fix it', link: ' docs/a.md ' });
+    expect(job!.link).toBe('docs/a.md');
+    for (const link of ['see docs/a.md', 'a\tb', 'a\nb']) {
+      await expect(change({ action: 'add', text: 'Fix it', link })).rejects.toThrow(/a link is one word/);
+      await expect(change({ action: 'edit', job: job!.id, link })).rejects.toThrow(/a link is one word/);
+    }
+  });
+
+  it('takes no caller’s word that a job is an intake flow’s', async () => {
+    const { client, zone } = await boardDaemon();
+    const card = await queueCard(client, zone.id);
+    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Fix it', textBy: { kind: 'flow' } } as QueueChange });
+    expect(job!.textBy).toEqual({ kind: 'user' });
   });
 
   it('starts no agent past the usage level, says nothing to one running, and starts the next once usage is under it', async () => {
@@ -751,7 +1184,7 @@ describe('draining a queue', () => {
     await expect.poll(live, { timeout: 15_000 }).toContain('Someday');
   });
 
-  it('refuses to mark Later a job it is starting an agent for, which the agent then takes', async () => {
+  it('refuses to mark Later, change, restore or remove a job it is starting an agent for, which the agent then takes', async () => {
     const { client } = await boardDaemon();
     const repo = tempRepo();
     const zone = await client.call('zone.add', { path: repo, x: 2000, y: 0, name: 'web' });
@@ -761,11 +1194,17 @@ describe('draining a queue', () => {
     onTestFinished(() => writeFileSync(go, ''));
     onCheckout(repo, `touch '${checkingOut}'; while [ ! -e '${go}' ]; do sleep 0.05; done`);
     const card = await queueCard(client, zone.id);
-    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Fix the login' } });
+    const { job } = await client.call('queue.change', { id: card.id, change: { action: 'add', text: 'Fix the sign-in' } });
+    await client.call('queue.change', { id: card.id, change: { action: 'edit', job: job!.id, text: 'Fix the login' } });
+    const older = (await client.call('queue.history', { id: card.id, job: job!.id })).find((version) => version.action === 'add');
     await client.call('item.update', { id: card.id, data: { drain: { harness: 'claude', model: null, role: null, closeWhenDone: false, most: 1, started: [], on: true } } });
     await expect.poll(() => existsSync(checkingOut), { timeout: 15_000 }).toBe(true);
 
-    await expect(client.call('queue.change', { id: card.id, change: { action: 'later', job: job!.id } })).rejects.toThrow(/an agent is starting for job/);
+    const changes = [{ action: 'later' as const }, { action: 'edit' as const, text: 'Fix the logout' }, { action: 'restore' as const, version: older!.version }, { action: 'remove' as const }];
+    for (const change of changes) {
+      await expect(client.call('queue.change', { id: card.id, change: { ...change, job: job!.id } })).rejects.toThrow(/an agent is starting for job/);
+    }
+    expect((await client.call('queue.read', { id: card.id })).jobs[0]).toMatchObject({ text: 'Fix the login' });
     writeFileSync(go, '');
     await expect.poll(async () => (await client.call('queue.read', { id: card.id })).jobs[0]?.state, { timeout: 15_000 }).toBe('taken');
     expect((await client.call('queue.read', { id: card.id })).jobs[0]).toMatchObject({ hiddenUntil: null });

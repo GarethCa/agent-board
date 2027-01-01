@@ -1,11 +1,12 @@
 import { HAND_OFF_HEAD, type AgentMessageKind, type MessageKind, type MessageSender, type PressMessage } from './protocol.ts';
 import { readPress } from './press-message.ts';
 import { cutText } from './text-words.ts';
+import { readTypedName, typedName } from './typed-name.ts';
 
 /**
  * The sender mark (ADR-0023): what heads every message the board types at an agent's prompt for another agent (a
  * send, a reply, a hand-off), so its transcript, which records every message as the user's, still says who sent it.
- * `⟨send from Captain · agent:944e1234⟩ Fix the login test`: on the message's first line, so a short message is still
+ * `⟨send from “Captain” · agent:944e1234⟩ Fix the login test`: on the message's first line, so a short message is still
  * typed as one line and a long one pasted with it (in its first piece if in several), and read back from the
  * transcript (`readSender`) for the chat.
  * The angle brackets are U+27E8 and U+27E9, which no harness reads as markup and nothing typed strips.
@@ -16,7 +17,7 @@ import { cutText } from './text-words.ts';
  * (`⟨intake from Slack #bugs · flow:…⟩ …`, `markIntake`): text from outside, never the user's words.
  */
 
-/** The longest sender name a mark carries. */
+/** The longest name a clock's, a flow's or a device's mark carries. An agent's is typed as `typedName` has it. */
 const MAX_MARK_NAME = 80;
 
 /** The most characters of its prompt's first line a clock is named by in its mark. */
@@ -52,14 +53,24 @@ export function onlyPasted(text: string): string | undefined {
   return only !== undefined && more.length === 0 && text.replace(only[0], '').trim() === '' ? only[2] : undefined;
 }
 
-/** A name as a mark carries it: printable, on one line, with no angle bracket to end the mark early. */
-const markName = (name: string, none = 'an agent') =>
+/** A clock's, a source's or a device's name as a mark carries it: printable, on one line, with no angle bracket to end the mark early. */
+const markName = (name: string, none: string) =>
   // eslint-disable-next-line no-control-regex -- dropping control characters is the point
   name.replace(/[\x00-\x1f\x7f-\x9f⟨⟩]/g, ' ').replace(/\s+/g, ' ').trim().slice(0, MAX_MARK_NAME).trim() || none;
 
+/**
+ * `text`, which the user didn't send from a paired device, with its brackets made plain ones if it holds a device's mark,
+ * so neither the chat nor the agent that reads it takes it for the user's own message. An agent writes start prompts,
+ * clocks and queue jobs, which reach another agent with no mark of their own. Found with its spaces, control characters
+ * and Claude's paste tags left out, as typing and reading (`readSender`) drop those and could join a mark split by them.
+ */
+export function breakDeviceMark(text: string): string {
+  return text;
+}
+
 /** `text` headed with the mark of `kind` from the agent `name`, ref `ref` (`agent:944e1234`). */
 export function markSender(kind: AgentMessageKind, name: string, ref: string, text: string, key?: string): string {
-  return `⟨${kind} from ${markName(name)} · ${ref}${markKey(key)}⟩ ${text}`;
+  return `⟨${kind} from ${typedName(name)} · ${ref}${markKey(key)}⟩ ${breakDeviceMark(text)}`;
 }
 
 /** What a clock is called where no name is given it: its prompt's first words, as its mark carries them. */
@@ -72,7 +83,7 @@ export const startsAsCommand = (text: string): boolean => /^\s*[/!]/.test(text);
 export function markClock(name: string, itemId: string, text: string): string {
   // A prompt that is a command is the user's own, typed to run: a mark first would make it text.
   if (startsAsCommand(text)) return text;
-  return `⟨clock from ${markName(name, 'a clock')} · item:${itemId}⟩ ${text}`;
+  return `⟨clock from ${markName(name, 'a clock')} · item:${itemId}⟩ ${breakDeviceMark(text)}`;
 }
 
 /**
@@ -80,12 +91,12 @@ export function markClock(name: string, itemId: string, text: string): string {
  * mark.
  */
 export function markIntake(sourceName: string, flowId: string, text: string): string {
-  return `⟨intake from ${markName(sourceName, 'an intake source')} · flow:${flowId.replace(/^intake:/, '').replace(/[^A-Za-z0-9_-]/g, '')}⟩ ${text}`;
+  return `⟨intake from ${markName(sourceName, 'an intake source')} · flow:${flowId.replace(/^intake:/, '').replace(/[^A-Za-z0-9_-]/g, '')}⟩ ${breakDeviceMark(text)}`;
 }
 
 /**
  * Set on a start's params by the daemon alone: the mark its prompt starts with is the daemon's own (an intake flow's
- * item, a clock's run). A symbol, which no params read from JSON can carry, so no caller over the socket or the door
+ * item, a clock's run). On a queue's added job, the same: it is an intake flow's. A symbol, which no params read from JSON can carry, so no caller over the socket or the door
  * sets it.
  */
 export const OWN_MARK: unique symbol = Symbol('the daemon’s own sender mark');
@@ -116,13 +127,13 @@ export function leadingRunMark(text: string): string {
 
 /**
  * The sender a user message's mark names, and its text without the mark. A hand-off's payload is read from its head
- * (`Hand-off from impl (its plan.md): `) as `payload`; the head, and a send's closing line on who it is from
+ * (`Hand-off from “impl” (its plan.md): `) as `payload`; the head, and a send's closing line on who it is from
  * (`[agent-board] From …`), stay in the text until the chat says so itself. A clock's mark names it, and a message led
  * by `[agent-board]` is the board's, without its lead, unless it is a press of a review page's button (`readPress`):
- * the user's, with `press`. A message with neither is the user's, as it was. The mark may lie inside a block Claude folded, of all or the start of a long message: an agent's message is
+ * the user's, with `press`. One the user sent from a paired device is theirs too, with the device's name (`device`). A message with neither is the user's, as it was. The mark may lie inside a block Claude folded, of all or the start of a long message: an agent's message is
  * read whole, with no wrapper left in it, however Claude took it in.
  */
-export function readSender(text: string): { text: string; from?: MessageSender; key?: string; press?: PressMessage } {
+export function readSender(text: string): { text: string; from?: MessageSender; key?: string; press?: PressMessage; device?: string } {
   const unwrapped = text.replace(PASTED_BLOCK, '$2');
   const plain = unwrapped === text ? text : unwrapped.trimStart();
   const mark = MARK.exec(plain);
@@ -132,11 +143,12 @@ export function readSender(text: string): { text: string; from?: MessageSender; 
     if (press !== undefined) return { text: plain, press };
     return plain.startsWith(BOARD_LEAD) ? { text: plain.slice(BOARD_LEAD.length), from: BOARD } : { text };
   }
-  const [whole, kind, name, ref, refKind, key] = mark as unknown as [string, MessageKind, string, string, string, string | undefined];
+  const [whole, kind, typed, ref, refKind, key] = mark as unknown as [string, MessageKind, string, string, string, string | undefined];
   // A clock's ref is its item's, a flow's its flow's, an agent's message an agent's: a mark that mixes them is no one's.
   if (REF_KINDS[kind] !== refKind) return { text };
   const body = plain.slice(whole.length);
-  const from: MessageSender = { ref, name, kind };
+  // An agent's name without its quotation marks; a message typed before names had them, which transcripts keep, as it is.
+  const from: MessageSender = { ref, name: refKind === 'agent' ? readTypedName(typed) : typed, kind };
   // Found by its shape, not the mark's name: a name the mark had to clean (brackets, a long one) is the head's as it was.
   const head = kind === 'hand-off' ? HAND_OFF_HEAD.exec(body) : null;
   if (head !== null) from.payload = head[1];
@@ -148,5 +160,5 @@ export function readSender(text: string): { text: string; from?: MessageSender; 
  * reads it back with.
  */
 export function sendTrailer(name: string, ref: string): string {
-  return `\n\n[agent-board] From ${name} (${ref}).`;
+  return `\n\n[agent-board] From ${typedName(name)} (${ref}).`;
 }

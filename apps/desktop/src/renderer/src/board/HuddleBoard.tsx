@@ -413,7 +413,7 @@ function HuddleBoardShown({ chatId, boardName, agents, onLeave, onOpenAgent, onE
         expandMember(node.id);
       }}
     >
-      <div className="island-top-centre huddle-board-bar">
+      <div className="island-top-centre huddle-board-bar view-control">
         {!inPopUp && (
         <Island className="huddle-board-crumb" data-testid="huddle-board-crumb" role="navigation" aria-label="Board level">
           <button type="button" className="huddle-board-crumb-back" data-testid="huddle-board-back" title="Back to the board (Esc)" onClick={onLeave}>

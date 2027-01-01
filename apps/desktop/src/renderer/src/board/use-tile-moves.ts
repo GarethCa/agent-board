@@ -7,7 +7,7 @@ import { isSessionTile, savedMove, subjectOf, type BoardNode } from './tiles';
 import { laidOutTile } from './shelves';
 import { nudgeMove } from './hand-moves';
 import { OVERLAYS } from '../keys';
-import { boardKeysBlocked } from './board-shortcuts';
+import { boardKeysBlocked, carryingTile } from './board-shortcuts';
 import { isTyping } from '../keys/typing';
 import { leavesArrowToGoingThrough } from './items/go-through';
 import { goingThroughNow } from './items/queue-board';
@@ -74,6 +74,16 @@ interface TileMovesOptions {
   nudgeItem(node: ItemNodeType, to: { x: number; y: number }): void;
   /** Hears of every move of the tile `nodeId`, however made: dropped, nudged, undone or put somewhere from a menu. */
   onMove(nodeId: string): void;
+}
+
+/**
+ * What an arrow pressed with the focus on `active` moves: what is focused, by its own keys; nothing, while a dialog or
+ * a window is open over the board; the tile the Agent or Shell tool carries, whatever is selected; or the selection.
+ */
+export function arrowTaker(active: Parameters<typeof arrowsReachBoard>[0], { blocked, carrying }: { blocked: boolean; carrying: boolean }): 'focused' | 'nothing' | 'carried' | 'selection' {
+  if (!arrowsReachBoard(active)) return 'focused';
+  if (blocked) return 'nothing';
+  return carrying ? 'carried' : 'selection';
 }
 
 /**
@@ -171,8 +181,9 @@ export function useTileMoves({
       const direction = ARROWS[event.key];
       if (direction === undefined || event.metaKey || event.ctrlKey || event.altKey || isTyping(event)) return;
       const active = document.activeElement;
-      if (!arrowsReachBoard(active)) return;
-      if (boardKeysBlocked()) {
+      const taker = arrowTaker(active, { blocked: boardKeysBlocked(), carrying: carryingTile() });
+      if (taker === 'focused' || taker === 'carried') return;
+      if (taker === 'nothing') {
         // A dialog is open with the focus still on a tile: React Flow's own arrows must not move it either.
         if (active?.closest('.react-flow__node') != null) event.stopPropagation();
         return;

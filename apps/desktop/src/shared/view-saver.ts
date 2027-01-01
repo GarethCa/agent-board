@@ -1,4 +1,5 @@
 // How the app keeps where it left the board (its viewport, its windows, pop-outs' places) in the daemon's view state.
+import { BOARD_LOOK_VIEW_KEY } from '@agent-board/daemon/board-look';
 import { EXPANDED_HIDDEN_VIEW_KEY, EXPANDED_SIZES_VIEW_KEY, EXPANDED_VIEW_KEY, OVERLAPS_VIEW_KEY, PUT_DOWN_VIEW_KEY, TILE_SIZES_VIEW_KEY, UNFOLDED_VIEW_KEY } from '@agent-board/daemon/board-layout';
 
 /** The view state keys the app uses (`view.get`/`view.set`). */
@@ -17,14 +18,16 @@ export const VIEW_KEYS = {
    * reads it too, to lay tiles out at their size.
    */
   tileSizes: TILE_SIZES_VIEW_KEY,
+  /** The tile design, characters and appearance picked, kept here as well for the daemon to tell its other clients (`look.get`). */
+  boardLook: BOARD_LOOK_VIEW_KEY,
   /** The closed agents the user unfolded from their chips, by node id; the rest of the closed ones are chips. The daemon reads it too. */
   unfolded: UNFOLDED_VIEW_KEY,
   /**
    * The tiles dragged onto another, one of them expanded, by node id: left there, over it, not moved clear.
-   * The daemon's arrange of the board ends those of the tiles it moves too.
+   * The daemon ends those of the tiles an agent moves or arranges too.
    */
   expandedOverlaps: OVERLAPS_VIEW_KEY,
-  /** The tiles put down while tiles were expanded, by node id, with those tiles: not pushed with their rows again. The daemon's arrange ends them too. */
+  /** The tiles put down while tiles were expanded, by node id, with those tiles: not pushed with their rows again. The daemon ends them for the tiles an agent moves or arranges too. */
   putDown: PUT_DOWN_VIEW_KEY,
   /** Whether onboarding was finished or skipped, and whether the board menu offers it again. */
   onboarding: 'onboarding',
@@ -64,6 +67,8 @@ export const VIEW_KEYS = {
   huddlesOpenAs: 'huddles.openAs',
   /** How wide a Markdown document's text reads: in its column unless set to full width. */
   readingWidth: 'reading.width',
+  /** Whether a Markdown document shows its contents beside it, where there is room: on unless hidden. */
+  readingContents: 'reading.contents',
   /** The huddles switched by hand to the card or the terminal, by node id: each keeps its own view. */
   huddleViews: 'huddles.views',
   /** Which board the window shows: a huddle's own board, zoomed into from its tile (`{ huddle }`, its chat's session id), else the main board. */

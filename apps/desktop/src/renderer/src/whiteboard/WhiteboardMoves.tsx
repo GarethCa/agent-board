@@ -1,5 +1,5 @@
 import { useCallback, useContext, useSyncExternalStore } from 'react';
-import { Check, LogOut, MessagesSquare, PanelTop, Pencil, Presentation, SquareMinus } from 'lucide-react';
+import { Check, Download, LogOut, MessagesSquare, PanelTop, Pencil, Presentation, SquareMinus } from 'lucide-react';
 import { MAX_WHITEBOARD_TITLE, type Agent, type Whiteboard } from '@agent-board/daemon/protocol';
 import { errorMessage } from '../../../shared/errors';
 import { MoreMenu } from '../board/MoreMenu';
@@ -7,6 +7,7 @@ import { useSideEntries } from '../session/side-entries';
 import { aboveLastGroup, useReopenEntry } from '../session/reopen-entry';
 import { TabNameField } from '../session/TabRename';
 import { ContextMenu, Hint, IconButton, Menu, Segmented, useToast, type MenuEntry } from '../ui';
+import { useExportEntries } from './export/ExportMenu';
 import { huddlesFor, leftBehindLine, tabMoves, type WhiteboardMove } from './whiteboard-moves';
 import { WhiteboardStoreContext } from './whiteboards';
 
@@ -32,9 +33,10 @@ function useMoveWhiteboard(id: string) {
 function useTabEntries(id: string, onRename: () => void): MenuEntry[] {
   const whiteboard = useWhiteboard(id);
   const move = useMoveWhiteboard(id);
+  const exports = useExportEntries(id, true);
   if (whiteboard === undefined) return [];
   const icons = whiteboard.itemId === null ? [<Presentation />, <LogOut />] : [<SquareMinus />, <LogOut />];
-  return [{ label: 'Rename', icon: <Pencil />, onSelect: onRename }, 'separator', ...tabMoves(whiteboard).map(({ label, hint, to }, index) => ({ label, hint, icon: icons[index], onSelect: () => move(to) }))];
+  return [{ label: 'Rename', icon: <Pencil />, onSelect: onRename }, { label: 'Export', icon: <Download />, entries: exports }, 'separator', ...tabMoves(whiteboard).map(({ label, hint, to }, index) => ({ label, hint, icon: icons[index], onSelect: () => move(to) }))];
 }
 
 /** ⋯ on a huddle's whiteboard's tab that is on: the same menu as a right-click on its tab. */

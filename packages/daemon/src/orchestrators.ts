@@ -4,6 +4,7 @@
 import { closeSync, openSync, readSync, realpathSync, statSync } from 'node:fs';
 import { isAbsolute, relative, resolve, sep } from 'node:path';
 import type { DatabaseSync } from 'node:sqlite';
+import { UnsavedWorkError } from './agent-close.ts';
 import { agentNamed } from './agent-records.ts';
 import type { AgentHost } from './agents.ts';
 import { transaction } from './db-transaction.ts';
@@ -93,6 +94,7 @@ import { keptAll, type RemoveAskEnd, type RemoveAskStore } from './remove-asks.t
 import { flagLeadOf, helpersOf } from './huddles.ts';
 import { isWorking } from './turn-status.ts';
 import { NO_PROCESS_LIST, unfinishedWhy } from './remove-unasked.ts';
+import type { SecurityReviewHold } from './security-reviews.ts';
 import { checkAgentLaunchSettings } from './launch-settings.ts';
 
 /** Launch settings an agent gave, refused if they hold any an agent may not set; their shape is checked as it starts. */
@@ -258,6 +260,8 @@ export interface OrchestratorHostOptions extends BoardCallerSources {
   unsavedWork(agent: Agent): Promise<string | undefined>;
   /** Whether the agent reviews a round that has no review from it yet: removing it loses that review. */
   inReview(sessionId: string): boolean;
+  /** Why a security review in the agent's worktree must stay, its pull request open or not to be told, or undefined (`security-reviews.ts`). */
+  securityReviewHeld(agent: Agent): Promise<SecurityReviewHold | undefined>;
   /** The remove asks orchestrators wait on the user for. */
   removeAsks: Pick<RemoveAskStore, 'ask'>;
   /** The huddles' watches on their pull requests, which `orchestrator.setWatches` changes. */
@@ -720,14 +724,42 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
   };
 
   /**
+   * Refuses an agent's close or remove of `agent` while it, or one that goes with it, whoever started each, holds the
+   * security review of a pull request that is open, or can't be told: the merge needs that file, and it goes with its worktree.
+   */
+  const keepSecurityReviews = async (agent: Agent, doing: 'closing' | 'removing') => {
+    for (const { agent: holder, as } of takenByRemove(agent, agents.list())) {
+      const held = await options.securityReviewHeld(holder);
+      if (held === undefined) continue;
+      const along = as === 'self' ? '' : `${doing} it would take ${holder.name} too, and `;
+      throw outOfScope(
+        `${agent.name} can't go yet: ${along}${held.why}. ${held.isOpen ? 'Wait until that pull request is merged or closed, or ask' : 'Ask'} ` +
+          'the user to remove it instead (agent-board close <ref…> --remove --ask, or ask_to_remove): they allow or deny it.',
+      );
+    }
+  };
+
+  /** Why a tile stays, and the other agent the reason names, if it does. */
+  type StaysWhy = Pick<RemoveAskResult['kept'][number], 'why' | 'names'>;
+  const naming = (before: string, { name }: Pick<Agent, 'name'>, after: string): StaysWhy => ({ why: `${before}${name}${after}`, names: { name, at: before.length } });
+  const ledBy = (lead: string, { why, names }: StaysWhy): StaysWhy => ({ why: `${lead}${why}`, ...(names === undefined ? {} : { names: { ...names, at: names.at + lead.length } }) });
+
+  /** Why a Delete of `agent` the user allowed failed: its own unsaved work, say, or that of another that goes with it, named. */
+  const failedWhy = (agent: Agent, error: unknown): StaysWhy => {
+    if (!(error instanceof UnsavedWorkError) || error.reason === undefined) return { why: (error as Error).message };
+    const holder = error.sessionId === agent.sessionId ? undefined : agents.get(error.sessionId);
+    return holder === undefined ? { why: error.reason } : naming('', holder, `: ${error.reason}`);
+  };
+
+  /**
    * Why a remove ask holds `agent` back for itself, or null: it is still running, or an agent it started that `batch`
    * leaves out is. `all` is the board's agents, listed once per ask or decision.
    */
-  const ownHold = (agent: Agent, batch: ReadonlySet<string>, all: readonly Agent[]): string | null => {
+  const ownHold = (agent: Agent, batch: ReadonlySet<string>, all: readonly Agent[]): StaysWhy | null => {
     const running = stillRunning(agent);
-    if (running !== null) return running;
+    if (running !== null) return { why: running };
     const child = all.find((each) => each.spawnedBy === agent.sessionId && each.endedAt === null && !batch.has(each.sessionId));
-    return child === undefined ? null : `${child.name}, an agent it started, is still running`;
+    return child === undefined ? null : naming('', child, ', an agent it started, is still running');
   };
 
   /**
@@ -744,12 +776,12 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
    * or one that goes with it (a reviewer of it, a helper of its huddle) is. A Delete takes those first, so one `batch`
    * leaves out would go with it, and one in `batch` held back may stay, which keeps `agent` too.
    */
-  const heldBack = (agent: Agent, batch: ReadonlySet<string>, all: readonly Agent[]): string | null => {
+  const heldBack = (agent: Agent, batch: ReadonlySet<string>, all: readonly Agent[]): StaysWhy | null => {
     const own = ownHold(agent, batch, all);
     if (own !== null) return own;
     for (const { agent: other, as } of goesWith(agent, all)) {
-      if (!batch.has(other.sessionId)) return `its ${as} ${other.name} would go with it`;
-      if (ownHold(other, batch, all) !== null) return `its ${as} ${other.name} is held back`;
+      if (!batch.has(other.sessionId)) return naming(`its ${as} `, other, ' would go with it');
+      if (ownHold(other, batch, all) !== null) return naming(`its ${as} `, other, ' is held back');
     }
     return null;
   };
@@ -789,15 +821,15 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
         try {
           checkAskable(me, agent);
         } catch (error) {
-          return (error as Error).message;
+          return { why: (error as Error).message };
         }
         const held = heldBack(agent, batch, all);
-        if (held !== null && !ticked.has(agent.sessionId)) return `held back: ${held}`;
+        if (held !== null && !ticked.has(agent.sessionId)) return ledBy('held back: ', held);
         const stays = taken.find((each) => batch.has(each.agent.sessionId));
-        return stays === undefined ? undefined : `its ${stays.as} ${stays.agent.name} stays, and its Delete would take it`;
+        return stays === undefined ? undefined : naming(`its ${stays.as} `, stays.agent, ' stays, and its Delete would take it');
       })();
       if (why !== undefined) {
-        result.kept.push({ sessionId: agent.sessionId, name: agent.name, why });
+        result.kept.push({ sessionId: agent.sessionId, name: agent.name, ...why });
         continue;
       }
       try {
@@ -806,7 +838,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
         result.removed.push({ sessionId: agent.sessionId, name: agent.name });
         record(me, 'remove', { on: agentTarget(agent), detail: 'the user allowed it' });
       } catch (error) {
-        result.kept.push({ sessionId: agent.sessionId, name: agent.name, why: (error as Error).message });
+        result.kept.push({ sessionId: agent.sessionId, name: agent.name, ...failedWhy(agent, error) });
       }
       // One the ask left out goes first, so it may be gone even if the tile it goes with refused: say so either way.
       for (const { agent: other } of taken) if (agents.get(other.sessionId) === undefined) result.removed.push({ sessionId: other.sessionId, name: other.name });
@@ -1088,9 +1120,10 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             // A base named here is checked whoever names it, the user's own command too. So is a repo the daemon names in a
             // start of its own (a flow's, a review round's): it is the one an agent works in.
             // With a base agent, `new` may have filled in the repo that agent works in: not one the user named.
-            const byUser = me.agent === null && connection.daemonItself !== true && p.baseAgent === undefined;
+            const usersStart = me.agent === null && connection.daemonItself !== true;
+            const byUser = usersStart && p.baseAgent === undefined;
             const agentsRepo = connection.daemonItself === true && repo !== undefined;
-            const used: SpawnUsed = { template: null, sessionId: startsAs(p), byUser, agentsRepo, ...(askedBase === undefined && !agentsRepo ? {} : { repoConfig: true }) };
+            const used: SpawnUsed = { template: null, sessionId: startsAs(p), byUser, usersStart, agentsRepo, ...(askedBase === undefined && !agentsRepo ? {} : { repoConfig: true }) };
             const asked: SpawnAgentParams = {
               zoneId,
               harness: harness as Harness,
@@ -1286,7 +1319,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             // Only its own crew's line (the agents it started, and theirs): every other agent's status is its own.
             if (me.agent !== null && !inCrewOf(me.agent, agent.spawnedBy)) {
               throw outOfScope(
-                `${agent.name} is not in your crew, and you did not start it: only its own agent, or the orchestrator that started it, sets its status. Its description alone any agent may set (\`agent-board rename ${agent.name} --description …\`)`,
+                `${agent.name} is not in your crew, and you did not start it: only its own agent, or the orchestrator that started it, sets its status. Its description alone any agent may set (\`agent-board rename ${refOf(agent)} --description …\`)`,
               );
             }
             // Its description with the rest, in one write once every check has passed: a refused line sets none of it.
@@ -1571,6 +1604,8 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             const agent = agentNamed(agents, stringParam(p, 'sessionId'));
             entry.on = agentTarget(agent);
             checkSteerable(me, agent);
+            // First, as it may wait on GitHub: who goes along, and whether each may, is looked at after.
+            if (me.agent !== null) await keepSecurityReviews(agent, remove ? 'removing' : 'closing');
             if (!remove) {
               // Closing takes the tile off the board: one the user started by hand goes only if they say so.
               if (me.agent !== null && startedByHand(agent)) {
@@ -1657,7 +1692,7 @@ export function createOrchestratorHost(options: OrchestratorHostOptions): Orches
             entry.detail = `${asked.map((agent) => agent.name).join(', ')}`;
             const batch = new Set(asked.map((agent) => agent.sessionId));
             const all = agents.list();
-            const tiles = asked.map((agent) => ({ sessionId: agent.sessionId, name: agent.name, held: heldBack(agent, batch, all) }));
+            const tiles = asked.map((agent) => ({ sessionId: agent.sessionId, name: agent.name, held: heldBack(agent, batch, all)?.why ?? null }));
             const requester = me.agent;
             const ms = Math.min(timeoutMs ?? DEFAULT_ASK_WAIT_MS, MAX_ASK_WAIT_MS);
             // Without waiting, or once the call stops waiting, the ask stays up and its answer is told as a message.

@@ -106,6 +106,8 @@ for (const { theme, suffix } of THEMES) {
         await expect(robot.locator(`[data-style="${style}"]`)).toBeVisible();
         await expect(robot.locator('.figure-prop')).toBeHidden();
         await pinFonts(window);
+        // The chat's scrollbar shows for a moment as it opens at its end, then fades.
+        await window.addStyleTag({ content: '.chat-view { scrollbar-width: none; }' });
         await ignorePointer(window);
         await settle(window);
         await expect.soft(needs).toHaveScreenshot(`${shotOf(`needs-${style}`)}.png`, SHOT);

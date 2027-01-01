@@ -310,7 +310,7 @@ function Window({ said, caption, testId, style, runs, card = CLOSED_CARD, agent 
     <div className="shells-gallery-window" data-surface="window" style={{ height }}>
       <div className="session-panes">
         <div className="session-own-view">
-          <div className="session-chat-view" data-chat-theme="match">
+          <div className="session-chat-view" data-page-theme="match">
             <div className="chat-frame" data-style={style}>
               <div ref={log} className="chat-view" data-style={style}>
                 <ChatSettingContext.Provider value={setting}><LookStream work={CHAT_LOOKS[style].work} items={items} /></ChatSettingContext.Provider>

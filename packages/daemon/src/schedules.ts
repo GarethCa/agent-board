@@ -92,7 +92,7 @@ export interface ScheduleHost {
   /** Every run still going: a fresh agent's `running`, or one waiting for its turn to end, as left by a daemon that stopped during it too. */
   running(): (OpenRun & { sessionId: string | null; result: string | null })[];
   /** Changes a run, and tells clients. */
-  updateRun(runId: number, patch: RunPatch): void;
+  updateRun(runId: number, patch: RunPatch, closing?: boolean): void;
   /** Keeps a change an agent made to its own clock, and tells clients. */
   recordChange(clockId: string, change: Omit<ClockChange, 'id'>): void;
   /** The changes kept for the run. */
@@ -445,9 +445,9 @@ export function createScheduleHost(options: ScheduleHostOptions): ScheduleHost {
 
     running: () => (selectRunning.all() as unknown as RunRow[]).map((row) => ({ ...openRun(row), sessionId: row.session_id, result: row.result })),
 
-    updateRun(runId, patch) {
-      // A run settling as the daemon shuts down is settled once it starts again.
-      if (closed) return;
+    updateRun(runId, patch, closing = false) {
+      // A run settling as the daemon shuts down is settled once it starts again. `closing` is for one already settled.
+      if (closed && !closing) return;
       updateRun(runId, patch);
       const row = selectRun.get(runId) as RunRow | undefined;
       if (row !== undefined) options.onChange(row.clock_id);

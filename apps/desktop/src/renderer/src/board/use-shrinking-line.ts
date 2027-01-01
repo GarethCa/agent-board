@@ -53,11 +53,42 @@ export function fitLine(box: number, steps: number, measureAt: (step: number) =>
   return { step: last.step, clamp: Math.max(1, Math.floor(box / last.measure.lineHeight)) };
 }
 
+/** Draws a line in its box as it is now: at the first step that holds the whole of it, or the last one's whole lines. */
+export function fitElement(element: HTMLElement): void {
+  const steps = LINE_STEPS[element.hasAttribute('data-command') ? 'command' : 'sans'];
+  element.removeAttribute('data-over');
+  element.style.removeProperty('-webkit-line-clamp');
+  element.style.removeProperty('clip-path');
+  const box = element.clientHeight;
+  if (!(box > 0)) return;
+  const draw = (at: number) => {
+    const [size, line] = steps[at]!;
+    element.style.fontSize = `var(${size})`;
+    element.style.lineHeight = `var(${line})`;
+    element.dataset.step = String(at + 1);
+  };
+  const { step, clamp } = fitLine(box, steps.length, (at) => {
+    draw(at);
+    const style = getComputedStyle(element);
+    return { fontSize: style.fontSize, lineHeight: parseFloat(style.lineHeight), textHeight: element.scrollHeight };
+  });
+  // A step skipped for its size may have been drawn last.
+  draw(step);
+  if (clamp === undefined) return;
+  element.setAttribute('data-over', '');
+  element.style.setProperty('-webkit-line-clamp', String(clamp));
+  // The lines past the clamp are still painted, and a box not a whole number of lines tall would show part of one.
+  // Clipped, not made shorter: its own height is what tells this to fit again when the tile grows.
+  const lines = clamp * parseFloat(getComputedStyle(element).lineHeight);
+  element.style.setProperty('clip-path', `inset(0 0 calc(100% - ${lines}px) 0)`);
+}
+
 /**
  * A ref for a glance tile's line (what it is doing, asks or was told) in its fixed box: it draws the line at the first
  * of `LINE_STEPS` at which the whole of it fits, and past the last clamps it to the lines that fit with an ellipsis
- * (`data-over`; the full text is in its tooltip). It fits again when the box changes size, when the fonts load, when
- * the text changes, and when the page's styles change (a design, theme or font swapped without resizing the box).
+ * (`data-over`; the full text is in its tooltip), with nothing of the next line under them. It fits again when the box
+ * changes size, when the fonts load, when the text changes, and when the page's styles change (a design, theme or font
+ * swapped without resizing the box).
  */
 export function useShrinkingLine(): RefCallback<HTMLElement> {
   const watchers = useRef<(() => void) | undefined>(undefined);
@@ -65,29 +96,7 @@ export function useShrinkingLine(): RefCallback<HTMLElement> {
     watchers.current?.();
     watchers.current = undefined;
     if (element === null) return;
-    const fit = () => {
-      const steps = LINE_STEPS[element.hasAttribute('data-command') ? 'command' : 'sans'];
-      element.removeAttribute('data-over');
-      element.style.removeProperty('-webkit-line-clamp');
-      const box = element.clientHeight;
-      if (!(box > 0)) return;
-      const draw = (at: number) => {
-        const [size, line] = steps[at]!;
-        element.style.fontSize = `var(${size})`;
-        element.style.lineHeight = `var(${line})`;
-        element.dataset.step = String(at + 1);
-      };
-      const { step, clamp } = fitLine(box, steps.length, (at) => {
-        draw(at);
-        const style = getComputedStyle(element);
-        return { fontSize: style.fontSize, lineHeight: parseFloat(style.lineHeight), textHeight: element.scrollHeight };
-      });
-      // A step skipped for its size may have been drawn last.
-      draw(step);
-      if (clamp === undefined) return;
-      element.setAttribute('data-over', '');
-      element.style.setProperty('-webkit-line-clamp', String(clamp));
-    };
+    const fit = () => fitElement(element);
     fit();
     const resized = new ResizeObserver(fit);
     resized.observe(element);

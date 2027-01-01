@@ -1,4 +1,4 @@
-// Opening a tab beside the focused pane (⇧↵ in ⌘K): in a pane of its own on the right, or below where there is no room
+// Opening a tab beside the focused pane (⌘↵ in ⌘K): in a pane of its own on the right, or below where there is no room
 // for two side by side, the divider between them where what each side shows wants it. Pure, so it is unit-tested.
 import { setSplitRatio } from '@agent-board/daemon/pane-layout';
 import { OWN_SURFACE, paneOfSurface, placeSurface, selectSurface, surfaceKey, windowPanes, type Surface, type WindowLayout, type WindowPane } from '@agent-board/daemon/window-layout';

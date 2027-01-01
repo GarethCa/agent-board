@@ -32,7 +32,7 @@ async function ownersDaemon() {
   const note = (me: Awaited<ReturnType<typeof agent>>, text: string) => me.connection.call('orchestrator.addNote', { token: me.token, text, zoneId: zone.id });
   const items = async () => (await client.call('item.list')).map((item) => item.id).sort();
   const item = async (id: string) => (await client.call('item.list')).find((each) => each.id === id);
-  return { daemon, client, zone, agent, note, items, item };
+  return { daemon, client, recorder, zone, agent, note, items, item };
 }
 
 const noteData = (item: BoardItem | undefined) => item?.data as unknown as AgentNoteData & { passedFrom?: AgentNoteData['agent'] };
@@ -54,9 +54,10 @@ describe("an agent's notes", () => {
   });
 
   it('can be passed to another agent, which then owns it: it stays when its writer goes, and goes with its new owner', async () => {
-    const { client, agent, note, items, item } = await ownersDaemon();
+    const { client, recorder, agent, note, items, item } = await ownersDaemon();
     const lead = await agent('lead');
     const impl = await lead.connection.call('orchestrator.spawn', { token: lead.token, name: 'impl' });
+    await client.call('session.attach', { sessionId: impl.sessionId });
     const kept = await note(lead, 'The flake is in the retry loop');
 
     const passed = await lead.connection.call('orchestrator.passItem', { token: lead.token, id: kept.id, to: impl.sessionId });
@@ -67,6 +68,7 @@ describe("an agent's notes", () => {
     });
     const [line] = await client.call('orchestrator.activity', { limit: 1 });
     expect(line).toMatchObject({ action: 'pass', outcome: 'done', detail: expect.stringContaining('to impl') });
+    await recorder.waitForText(impl.sessionId, '[agent-board] “lead” passed you a note on the board');
 
     await client.call('agent.delete', { sessionId: lead.agent.sessionId, force: true });
     expect(noteData(await item(kept.id))?.agent.sessionId).toBe(impl.sessionId);

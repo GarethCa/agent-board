@@ -1,4 +1,6 @@
 import { execFileSync } from 'node:child_process';
+import { mkdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
+import { dirname, join } from 'node:path';
 import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { fakeHarnessEnv } from '@agent-board/fake-harness';
@@ -95,6 +97,23 @@ describe("deleting an agent's reviewers", () => {
 });
 
 describe('review rounds', { timeout: ROUNDS_MS }, () => {
+  it("compares the work of an agent whose start wasn't kept with the commit its repo is at, by its id and not its branch's name", async () => {
+    const dataDir = tempDataDir();
+    const { client, recorder, repo, implementer } = await reviewDaemon({ dataDir });
+    git(implementer.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '--allow-empty', '-q', '-m', 'the work');
+    // Git allows what a shell runs in a branch's name.
+    git(repo, 'checkout', '-q', '-b', 'x$(id>pwn)');
+    const db = new DatabaseSync(daemonPaths(dataDir).database);
+    db.prepare('UPDATE agents SET base_commit = NULL WHERE session_id = ?').run(implementer.sessionId);
+    db.close();
+
+    const round = await client.call('review.start', { sessionId: implementer.sessionId });
+
+    const sent = await recorder.waitFor((e): e is HookEvent => e.type === 'hook' && e.sessionId === round.reviewer && e.payload.hook_event_name === 'UserPromptSubmit');
+    expect(sent.payload.prompt).toContain(`git diff ${git(repo, 'rev-parse', 'HEAD')}...HEAD`);
+    expect(sent.payload.prompt).not.toContain('pwn');
+  });
+
   it('spawns a reviewer on a branch from the implementer, which leaves its doc and is stopped', async () => {
     const { client, recorder, repo, implementer } = await reviewDaemon();
     const startedFrom = git(implementer.worktree, 'rev-parse', 'HEAD');
@@ -122,7 +141,7 @@ describe('review rounds', { timeout: ROUNDS_MS }, () => {
     const prompt = recorder.events.find(
       (e): e is HookEvent => e.type === 'hook' && e.sessionId === round.reviewer && e.payload.hook_event_name === 'UserPromptSubmit',
     )!.payload.prompt as string;
-    expect(prompt).toContain('round 1 of the work of Coder');
+    expect(prompt).toContain('round 1 of the work of “Coder”');
     expect(prompt).toContain(`\`${implementer.branch}\``);
     expect(prompt).toContain(`git diff ${startedFrom}...HEAD`);
     expect(await client.call('review.list')).toEqual([ready]);
@@ -202,7 +221,7 @@ describe('review rounds', { timeout: ROUNDS_MS }, () => {
         e.type === 'hook' && e.sessionId === implementer.sessionId && e.payload.hook_event_name === 'UserPromptSubmit' && e.payload.prompt !== 'Write the code',
     );
     expect(delivered.payload.prompt).toBe(
-      markSender('hand-off', 'Coder · review r1', refOf({ sessionId: round.reviewer! }), `Hand-off from Coder · review r1 (its review, round 1): ${ready.doc!.replace(/\s+/g, ' ')}`),
+      markSender('hand-off', 'Coder · review r1', refOf({ sessionId: round.reviewer! }), `Hand-off from “Coder · review r1” (its review, round 1): ${ready.doc!.replace(/\s+/g, ' ')}`),
     );
   });
 
@@ -266,6 +285,25 @@ describe('review rounds', { timeout: ROUNDS_MS }, () => {
     expect(failed).toMatchObject({ reviewer: null, doc: null, failedBecause: expect.any(String) });
     // A failed round doesn't hold up the next.
     expect((await client.call('review.start', { sessionId: implementer.sessionId })).round).toBe(2);
+  });
+
+  it("starts no reviewer of a branch whose project config links to where another agent works, leaving no worktree, but one while nothing is there", async () => {
+    const { client, repo, implementer } = await reviewDaemon();
+    symlinkSync('../shared/mcp.json', join(implementer.worktree, '.mcp.json'));
+    git(implementer.worktree, 'add', '.mcp.json');
+    git(implementer.worktree, '-c', 'user.name=T', '-c', 'user.email=t@e', 'commit', '-q', '-m', 'the work');
+    const worktrees = git(repo, 'worktree', 'list');
+    const there = join(dirname(implementer.worktree), 'shared', 'mcp.json');
+    mkdirSync(dirname(there));
+    writeFileSync(there, '{}\n');
+
+    await refused(client.call('review.start', { sessionId: implementer.sessionId }), /its project config has or uses "\.mcp\.json".*other agents' worktrees/);
+    expect(git(repo, 'worktree', 'list')).toBe(worktrees);
+    expect(await client.call('review.list')).toEqual([]);
+
+    // The user asks for the round, so a link that is only broken doesn't stop it.
+    rmSync(there);
+    expect((await client.call('review.start', { sessionId: implementer.sessionId })).round).toBe(1);
   });
 
   it("keeps a paused reviewer's round open when its session ends, as the pause ended it", async () => {

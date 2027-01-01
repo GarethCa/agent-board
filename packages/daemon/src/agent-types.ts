@@ -18,6 +18,7 @@ import type { TrackerHost } from './trackers.ts';
 import type { SubagentRef } from './transcripts.ts';
 import type { PositionColumns } from './tile-position.ts';
 import type { RoleTemplates } from './role-templates.ts';
+import type { BackgroundCommandsOptions } from './background-commands.ts';
 import type { UsageTaken } from './usage.ts';
 
 export interface AgentHostOptions {
@@ -101,6 +102,8 @@ export interface AgentHostOptions {
   startStepTimeoutMs?: number;
   /** How long Enter first gets to start a turn of a message typed at an agent's prompt before it is pressed again. */
   submitConfirmMs?: number;
+  /** How long a resumed Claude may compact its conversation before the user is told a message waits on it: a minute by default. */
+  resumeCompactMs?: number;
   /** How long after the user's last key in an agent's terminal nothing is typed there for the board: `USER_IDLE_MS`. */
   userIdleMs?: number;
   /** The zones' trackers, where agents started from or linked to an issue get it. */
@@ -119,6 +122,18 @@ export interface AgentHostOptions {
   onHandoff(sessionId: string): void;
   /** Hears an agent's turn end (its Stop hook), after its hand-off and its own rest: its board's pause may pause it then. */
   onTurnEnded?(sessionId: string): void;
+  /**
+   * For an agent a queue started on the job its `description` is: that job's brief, to start it again with; null when the
+   * job is a `!` command of the user's that it no longer holds, typed already or back in its queue; undefined for any other agent
+   * or job.
+   */
+  startedOn?(sessionId: string, description: string): string | null | undefined;
+  /** Told as Enter is first pressed on `text`, typed at the agent's prompt. */
+  onPressing?(sessionId: string, text: string): void;
+  /** Whether `text` is a queue's `!` job the agent was given and has no more, never typed there: put back, changed, removed. */
+  jobGone?(sessionId: string, text: string): boolean;
+  /** Told that the agent's kept first prompt `text` was dropped, as `startedOn` says it holds that job no more. */
+  onFirstPromptDropped?(sessionId: string, text: string): void;
   /**
    * Hears an agent's own turn begin (`UserPromptSubmit`) or end without a `Stop` (`StopFailure`, Codex's `Interrupt`,
    * `SessionEnd`): what it handed off explicitly belongs to the turn it did it in.
@@ -163,6 +178,8 @@ export interface AgentHostOptions {
    * `ownToo`, its tile staying, what is kept for itself.
    */
   beforeWorktreeRemoved?(sessionId: string, worktree: string, ownToo?: boolean): void;
+  /** The process table, for the commands agents left running: `ps` by default. Tests give their own. */
+  processes?: BackgroundCommandsOptions['list'] | undefined;
   /** Whether the shell `pid` is running something: `isRunningSomething` by default. */
   isRunningSomething?(pid: number): Promise<boolean>;
   broadcast(event: DaemonEvent): void;
@@ -392,9 +409,10 @@ export interface AgentHost {
   repoZoneId(sessionId: string): string | undefined;
   /**
    * Sends `text` to the agent as the user's next message, after any answer to it still being typed: its line breaks
-   * kept, pasted as a terminal pastes them, and pasted even as one line with `paste`. Resolves with how it went.
+   * kept, pasted as a terminal pastes them, and pasted even as one line with `paste`. Resolves with how it went. With
+   * `onlyWhile`, it goes only while that holds, and is refused where it would wait for the agent's session.
    */
-  answer(sessionId: string, text: string, paste?: boolean, trail?: SendTrail, from?: string, key?: string): Promise<Answered>;
+  answer(sessionId: string, text: string, paste?: boolean, trail?: SendTrail, from?: string, key?: string, onlyWhile?: (pressed: boolean) => boolean): Promise<Answered>;
   /** How the delivery sent under `key` stands in the outbox: still waiting, delivered, or not known. */
   deliveryOf(key: string, sessionId: string): 'waiting' | 'delivered' | 'elsewhere' | undefined;
   /** A trail for the daemon log of one message of `chars` characters sent to the agent (`sendTrail`). */
@@ -412,6 +430,10 @@ export interface AgentHost {
   dropNotices(sessionId: string, about: string): number;
   /** Types the next message kept for the agent's turn to end, if it is ready for it now (call on each change of it). */
   deliverAfterTurn(sessionId: string): void;
+  /** Tries what waits for the agent now, not when its next try is due. */
+  deliverNow(sessionId: string): void;
+  /** Takes back the message kept for the agent under `key`, if its text has not gone in yet. Whether it was taken back. */
+  withdraw(sessionId: string, key: string): boolean;
   /** Tries again now each kept run held for an ended agent (`AgentHostOptions.wakeHeld`): what held it may be over. */
   retryHeld(): void;
   /**
@@ -654,7 +676,7 @@ export interface AgentRow extends PositionColumns {
   issue_url: string | null;
   /**
    * 1 when `description` is its issue's own text, 0 when not. Null for one an older daemon started: with an issue, it may
-   * be either (migration 0146), and becomes `KEPT_WORDS` as that issue is changed or unlinked.
+   * be either (migration 0146), and becomes `KEPT_WORDS` as that issue is changed or unlinked. `JOB_WORDS` when it is a queue's job the user didn't write.
    */
   issue_words: number | null;
   /** Codex's own id for its conversation; null until its first hook says. */
@@ -822,6 +844,8 @@ export interface SpawnUsed {
   agentsRepo?: boolean;
   /** The user asked for it themselves, so a repo it names is their choice (`createChosenRepos`): no agent, and not the daemon. */
   byUser?: boolean;
+  /** The user asked for it, whatever names its repo (`byUser` is narrower): not an agent, a clock, a queue or a flow. */
+  usersStart?: boolean;
   /** The session id it is to have, where the daemon chose one (`startingAs`); else it gets a new one. */
   sessionId?: string;
 }

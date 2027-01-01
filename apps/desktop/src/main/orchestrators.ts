@@ -1,4 +1,4 @@
-import { BrowserWindow, dialog, ipcMain } from 'electron';
+import { ipcMain } from 'electron';
 import { readFile, writeFile } from 'node:fs/promises';
 import type { DaemonLink } from '@agent-board/daemon/client';
 import { parsePrefab, prefabFile, prefabFileName } from '@agent-board/daemon/crew-prefabs';
@@ -6,7 +6,7 @@ import { DEFAULT_ACTIVITY_LIMIT, type CrewPrefab, type PrefabPlaces, type Huddle
 import { ORCHESTRATOR_IPC, type DescribeCrewParams, type StartPrefabParams } from '../preload/api';
 import { forwardEvents } from './broadcast';
 import { passthrough, passthroughVoid } from './passthrough';
-import { pickPath } from './pick-path';
+import { pickPath, pickSavePath } from './pick-path';
 
 /** A prefab's name as the library matches it: trimmed, its ASCII letters in either case. */
 const asciiFolded = (name: string) => name.trim().replace(/[A-Z]/g, (letter) => letter.toLowerCase());
@@ -62,11 +62,9 @@ export function registerOrchestratorIpc(daemon: DaemonLink): void {
   // it, so the app never writes a file it would refuse.
   ipcMain.handle(ORCHESTRATOR_IPC.exportPrefab, async (event, prefab: CrewPrefab) => {
     const file = prefabFile(parsePrefab(prefabFile(prefab)));
-    const options = { title: 'Export a crew prefab', defaultPath: prefabFileName(prefab), filters: [{ name: 'Crew prefab', extensions: ['json'] }] };
-    const window = BrowserWindow.fromWebContents(event.sender);
-    const picked = await (window ? dialog.showSaveDialog(window, options) : dialog.showSaveDialog(options));
-    if (picked.canceled || picked.filePath === undefined) return false;
-    await writeFile(picked.filePath, file, 'utf8');
+    const path = await pickSavePath(event, { title: 'Export a crew prefab', defaultPath: prefabFileName(prefab), filters: [{ name: 'Crew prefab', extensions: ['json'] }] });
+    if (path === undefined) return false;
+    await writeFile(path, file, 'utf8');
     return true;
   });
   passthroughVoid(daemon, ORCHESTRATOR_IPC.removePrefab, 'orchestrator.removePrefab', (name: string) => ({ name }));

@@ -1,4 +1,6 @@
-import { themeFor, type Appearance } from '../../shared/appearance';
+import { WINDOW_QUERY } from '../../preload/api';
+import { appearanceQuery, themeFor, type Appearance } from '../../shared/appearance';
+import { followSetting, keepInAddress, type FollowedSetting } from './follow-setting';
 
 // Which theme a window shows (the registry is shared/themes.ts): the Appearance setting's choice's theme for its mode,
 // under System the window's light or dark mode. The main process points Electron's `nativeTheme.themeSource` at the
@@ -14,10 +16,9 @@ interface DarkQuery {
   removeEventListener(type: 'change', listener: () => void): void;
 }
 
-/** What `followTheme` needs of the Appearance setting: its value as the window opened, and its changes. */
-interface AppearanceSource {
+/** What `followTheme` needs of the Appearance setting: its value as the window opened, its value now, and its changes. */
+interface AppearanceSource extends FollowedSetting<Appearance> {
   initial: Appearance;
-  onChanged(listener: (appearance: Appearance) => void): () => void;
 }
 
 /**
@@ -33,13 +34,16 @@ export function followTheme(
   let picked = appearance.initial;
   const show = () => {
     const theme = themeFor(picked, dark.matches);
+    // Set again, even to the same, it has the terminals and the board drawn again.
+    if (root.dataset.theme === theme.id && root.dataset.scheme === theme.scheme) return;
     root.dataset.theme = theme.id;
     root.dataset.scheme = theme.scheme;
   };
   show();
   dark.addEventListener('change', show);
-  const stopAppearance = appearance.onChanged((next) => {
+  const stopAppearance = followSetting(appearance, (next) => {
     picked = next;
+    keepInAddress(WINDOW_QUERY.appearance, appearanceQuery(next));
     show();
   });
   return () => {

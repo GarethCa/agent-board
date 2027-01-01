@@ -1,8 +1,8 @@
 import { readFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { describe, expect, it } from 'vitest';
+import { afterEach, describe, expect, it, vi } from 'vitest';
 import { AT_THE_CAP } from './PortholeTileGallery';
-import { fitLine, LINE_STEPS, type LineMeasure } from './use-shrinking-line';
+import { fitElement, fitLine, LINE_STEPS, type LineMeasure } from './use-shrinking-line';
 
 const tokensCss = readFileSync(join(import.meta.dirname, '..', 'tokens.css'), 'utf8');
 
@@ -91,5 +91,59 @@ describe("a glance tile's line in its fixed box", () => {
 
   it("steps a command's mono text 12, 11.5 then 11", () => {
     expect(fit(words(40, 'pnpm'), { command: true })).toMatchObject({ step: 2, tried: ['12px', '11.5px', '11px'] });
+  });
+});
+
+describe("a glance tile's line as drawn", () => {
+  afterEach(() => vi.unstubAllGlobals());
+
+  /** A line of `text` in a box `box` px tall: what `fitElement` reads of an element, laid out as `wrapped` does. */
+  function lineIn(box: number, text: string) {
+    const styles = new Map<string, string>();
+    const flags = new Set<string>();
+    const sizes = { fontSize: '', lineHeight: '' };
+    const drawn = (key: keyof typeof sizes) => tokenOf(sizes[key].slice(4, -1));
+    const line = {
+      text,
+      clientHeight: box,
+      get scrollHeight() {
+        return wrapped(line.text, parseFloat(drawn('fontSize')), parseFloat(drawn('lineHeight')));
+      },
+      dataset: {},
+      hasAttribute: (name: string) => flags.has(name),
+      setAttribute: (name: string) => flags.add(name),
+      removeAttribute: (name: string) => flags.delete(name),
+      style: Object.assign(sizes, {
+        setProperty: (name: string, value: string) => styles.set(name, value),
+        removeProperty: (name: string) => styles.delete(name),
+      }),
+    };
+    vi.stubGlobal('getComputedStyle', () => ({ fontSize: drawn('fontSize'), lineHeight: drawn('lineHeight') }));
+    return { line, styles, flags, fit: () => fitElement(line as unknown as HTMLElement) };
+  }
+
+  it.each([
+    [45, 3],
+    [46, 3],
+    [50, 3],
+    [53, 3],
+    [59, 3],
+    [60, 4],
+    [72, 4],
+  ])('in a box %i px tall paints %i whole lines and nothing of the next', (box, lines) => {
+    const { styles, flags, fit } = lineIn(box, words(40, 'question'));
+    fit();
+    expect(flags).toContain('data-over');
+    expect(styles.get('-webkit-line-clamp')).toBe(String(lines));
+    expect(styles.get('clip-path')).toBe(`inset(0 0 calc(100% - ${lines * 15}px) 0)`);
+  });
+
+  it('is clipped no more once the whole of it fits', () => {
+    const { line, styles, flags, fit } = lineIn(53, words(40, 'question'));
+    fit();
+    line.text = 'Running checks';
+    fit();
+    expect(flags).not.toContain('data-over');
+    expect([...styles.keys()]).toEqual([]);
   });
 });

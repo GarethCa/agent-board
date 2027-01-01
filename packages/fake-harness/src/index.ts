@@ -9,7 +9,7 @@ export { fakeBinDir } from './paths.ts';
 export { setFakeAccount, type FakeAccount, type SignInOutcome } from './accounts.ts';
 export { SCENARIOS, type FakeScenario } from './scenarios.ts';
 export { installHarnessGuard, harnessGuardGlobalSetup, guardChildProcess, realHarnessFor, type HarnessGuard } from './guard.ts';
-export { BOARD_SESSION_VARS, RUN_KNOBS, scrubBoardSessionEnv, scrubBoardEnv } from './board-guard.ts';
+export { BOARD_SESSION_VARS, RUN_KNOBS, scrubBoardSessionEnv, scrubBoardEnv, scrubPlaywrightEnv } from './board-guard.ts';
 export { compileCacheGlobalSetup } from './compile-cache.ts';
 export { REPO_GIT_VARS, leakedGitVars, scrubGitEnv, gitGuardGlobalSetup, assertCoreConfigUnchanged, coreConfigOf } from './git-guard.ts';
 export { assertLaunchersUntouched, shimGuardGlobalSetup, snapshotLaunchers } from './shim-guard.ts';
@@ -26,6 +26,7 @@ export {
   drawRateLimitMenu,
   rateLimitMenuRows,
 } from './rate-limit-menu.ts';
+export { RESUME_FULL_ROW, RESUME_SUMMARY_ROW, drawResumeMenu } from './resume-menu.ts';
 export { SPINNER_LINE, TRUST_NO_ROW, TRUST_YES_ROW, drawPromptBox, drawTrustScreen } from './trust-screen.ts';
 
 export interface FakeHarnessEnvOptions {
@@ -158,6 +159,13 @@ export interface FakeHarnessEnvOptions {
    */
   trustScreen?: boolean | 'late-start' | 'slow-prompt' | 'slow-redraw' | 'stuck-pointer';
   /**
+   * Open Claude's resume menu as a session resumes (`resume-menu.ts`), up before its `SessionStart`; with `late`, drawn a
+   * moment after it, though what is typed meanwhile goes to it all the same; with `other`, a menu in words no Claude
+   * has. With `slow`, its summary takes a few seconds, and with `cut-short` it begins and never says it ended. Defaults
+   * to false.
+   */
+  resumeMenu?: boolean | 'late' | 'other' | 'slow' | 'cut-short';
+  /**
    * A file of raw terminal bytes a Claude session writes to its terminal as it starts, before anything of its own: a
    * start-up screen recorded from the real Claude Code (`fixtures/claude/tui/`), so what reads its screen reads what the
    * real TUI draws, at the pace its `.json` beside it recorded. Nothing of its own is drawn over it until a prompt is
@@ -242,6 +250,7 @@ export function fakeHarnessEnv(options: FakeHarnessEnvOptions): NodeJS.ProcessEn
     FAKE_HARNESS_BACKLOG_LINES: String(options.backlogLines ?? 0),
     FAKE_HARNESS_WRITE_ON_STOP: options.writeOnStop ?? '',
     FAKE_HARNESS_STARTUP_SCREEN: options.startupScreen ?? '',
+    FAKE_HARNESS_RESUME_MENU: typeof options.resumeMenu === 'string' ? options.resumeMenu : options.resumeMenu ? '1' : '0',
     FAKE_HARNESS_TRUST_SCREEN: typeof options.trustScreen === 'string' ? options.trustScreen : options.trustScreen ? '1' : '0',
   };
 }

@@ -37,11 +37,11 @@ export interface BoardCommands {
   uncover(): void;
   /**
    * Opens a pull request, page or session picked in ⌘K on the board, with nothing open: in the window of the agent whose
-   * pull request it is, or `beside` (⇧↵) the agent selected, in a pane of its own there; else a pull request or page in
-   * a window of its own. False for a session with nothing to be beside, for the caller to open as ↵ does.
+   * pull request it is, or `beside` (⌘↵) the agent selected, in a pane of its own there; else a pull request or page in
+   * a window of its own. False for a session with nothing to be beside, for the caller to open on its own.
    */
   openSurface(surface: Surface, beside: boolean): boolean;
-  /** Whether ⇧↵ on the board opens the surface beside an agent's session, in a pane of its own, rather than as ↵ does. */
+  /** Whether ⌘↵ on the board opens the surface beside an agent's session, in a pane of its own, rather than as ↵ does. */
   opensBeside(surface: Surface): boolean;
   /** Brings the zone into view. */
   showZone(zoneId: string): boolean;

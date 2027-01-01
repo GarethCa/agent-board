@@ -28,7 +28,7 @@ import { test, BACKGROUND_ENV, connectedDaemonPid, launchApp, tempDataDir, track
  * From the environment: `BENCH_EXECUTABLE`, an installed app's executable to profile in place of this checkout's
  * build (`~/Applications/agent-board.app/Contents/MacOS/agent-board`); `BENCH_AGENTS` (72), `BENCH_PAUSED` of them
  * (48), `BENCH_BUSY` (8), `BENCH_EXPANDED` (8; a comma list profiles each count in turn, `1,8`), `BENCH_NOTES` a zone (14); `BENCH_WHITEBOARDS`, how many whiteboards stand on the board beside the biggest zone, each with 30 things on it (0; a comma list profiles each count in turn, `0,24`); `BENCH_VARIANTS`, a comma list of
- * `baseline`, `moving-layer`, `no-shadows`, `no-minimap` (all four); `BENCH_KEEP_TERMINALS=1` turns on the setting that keeps an
+ * `baseline`, `moving-layer`, `no-shadows`, `no-minimap` (all four); `BENCH_KEEP_TERMINALS=0` turns off the setting that keeps an
  * expanded tile's terminal alive off screen, and its chat view too; `BENCH_CHAT=1` opens the expanded tiles on their chat
  * view in place of their terminal; `BENCH_TURNS` gives each expanded agent's transcript that many earlier turns (0), so its
  * chat view is a long one; `BENCH_PHASES`, a comma list of gesture names, runs only those; `BENCH_TRACE=0` records no traces.
@@ -43,7 +43,7 @@ const EXPANDED_COUNTS = (process.env.BENCH_EXPANDED ?? '8').split(',').map(Numbe
 const WHITEBOARD_COUNTS = (process.env.BENCH_WHITEBOARDS ?? '0').split(',').map(Number);
 const EXECUTABLE = process.env.BENCH_EXECUTABLE;
 const TRACE = process.env.BENCH_TRACE !== '0';
-const KEEP_TERMINALS = process.env.BENCH_KEEP_TERMINALS === '1';
+const KEEP_TERMINALS = process.env.BENCH_KEEP_TERMINALS !== '0';
 const CHAT = process.env.BENCH_CHAT === '1';
 const VARIANTS = (process.env.BENCH_VARIANTS ?? 'baseline,moving-layer,no-shadows,no-minimap').split(',') as Variant[];
 /** How many earlier turns each expanded agent's transcript gets before the board opens, so its chat view is a long one. */
@@ -436,7 +436,7 @@ for (const expanded of EXPANDED_COUNTS) for (const whiteboards of WHITEBOARD_COU
     first = undefined;
     await withDaemon(dataDir, async (client) => {
       await client.call('view.set', { key: EXPANDED_VIEW_KEY, value: expand.map((agent) => ({ id: tileSizeKey('agent', agent.sessionId), ...EXPANDED })) });
-      if (KEEP_TERMINALS) await client.call('view.set', { key: 'keepTerminals', value: true });
+      await client.call('view.set', { key: 'keepTerminals', value: KEEP_TERMINALS });
       if (TURNS > 0) {
         const expandedIds = new Set(expand.map((agent) => agent.sessionId));
         for (const agent of await client.call('agent.list')) {

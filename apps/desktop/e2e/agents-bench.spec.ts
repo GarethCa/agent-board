@@ -22,7 +22,7 @@ import { test, connectedDaemonPid, launchApp, removeDataDir, tempDataDir } from 
  * From the environment: `BENCH_AGENTS` (40), `BENCH_PAUSED` of them (20), `BENCH_BUSY` of the live ones streaming
  * (10), `BENCH_EXPANDED` live ones expanded in place (6, half of them busy, in the biggest zone while it has enough), `BENCH_STEP_MS` between a busy agent's
  * redraws (100), `BENCH_LINES` of an earlier conversation each agent prints first, as scrollback (8000), and as the rendering benchmark has: `BENCH_CPU_SLOWDOWN`, `BENCH_TRACE=1`, `BENCH_APP_ENV` (JSON) and
- * `AGENT_BOARD_HEADED=1`; `BENCH_SHOTS=1` too.
+ * `AGENT_BOARD_HEADED=1`; `BENCH_SHOTS=1` too. `BENCH_KEEP_TERMINALS=0` turns off keeping sessions while they are off screen.
  */
 const SIZE = {
   agents: Number(process.env.BENCH_AGENTS ?? 40),
@@ -38,6 +38,7 @@ const SHOTS = process.env.BENCH_SHOTS === '1';
 const CPU_SLOWDOWN = Number(process.env.BENCH_CPU_SLOWDOWN ?? 1);
 /** `BENCH_SOAK_MS` stays that long in the third zone at the end, with the first's panes off screen, reading memory every 30 s. */
 const SOAK_MS = Number(process.env.BENCH_SOAK_MS ?? 0);
+const KEEP_TERMINALS = process.env.BENCH_KEEP_TERMINALS !== '0';
 const APP_ENV = JSON.parse(process.env.BENCH_APP_ENV ?? '{}') as Record<string, string>;
 
 /** The share of the agents each zone holds, largest first, as on a busy real board: 16, 13, 7, 2, 1 and 1 of 40. */
@@ -163,7 +164,10 @@ test('many-agents benchmark: paused, idle and busy agents across zones, panes ex
     // Past the biggest zone's live agents, the others' open too, for the most the parked terminals can hold.
     const others = [...busy, ...idle].filter((agent) => !inBig(agent));
     const expanded = [...bigOpen, ...others.slice(0, SIZE.expanded - bigOpen.length)];
-    await withDaemon(dataDir, (client) => client.call('view.set', { key: EXPANDED_VIEW_KEY, value: expanded.map((agent) => ({ id: tileSizeKey('agent', agent.sessionId), ...EXPANDED })) }));
+    await withDaemon(dataDir, async (client) => {
+      await client.call('view.set', { key: EXPANDED_VIEW_KEY, value: expanded.map((agent) => ({ id: tileSizeKey('agent', agent.sessionId), ...EXPANDED })) });
+      await client.call('view.set', { key: 'keepTerminals', value: KEEP_TERMINALS });
+    });
     // The daemon alone: its agents' output parsed and kept, with no board drawing it. With no live session it has ended
     // with the app, and the next app starts another.
     const daemonAlone = await (async () => {

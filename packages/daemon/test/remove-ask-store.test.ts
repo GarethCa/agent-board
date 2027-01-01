@@ -76,7 +76,7 @@ describe('a remove ask a call waits on', () => {
       void asks.ask('m', tiles, 60_000, finish, controller.signal);
       controller.abort();
       await vi.advanceTimersByTimeAsync(60_000);
-      expect(told.map(([, text]) => text)).toEqual(['The answer to your ask to remove old-a: The user did not answer, so nothing was removed: ask again later, or tell them why.']);
+      expect(told.map(([, text]) => text)).toEqual(['The answer to your ask to remove “old-a”: The user did not answer, so nothing was removed: ask again later, or tell them why.']);
       expect(asks.pending('m')).toBeNull();
     } finally {
       vi.useRealTimers();
@@ -104,7 +104,7 @@ describe('a remove ask asked without waiting', () => {
     const ask = asks.pending('m')!;
     await asks.decide('m', ask.id, true, []);
     await flush();
-    expect(told.map(([, text]) => text)).toEqual(['The answer to your ask to remove old-a: The user allowed it. Removed old-a, with their worktrees and branches.']);
+    expect(told.map(([, text]) => text)).toEqual(['The answer to your ask to remove “old-a”: The user allowed it. Removed “old-a”, with their worktrees and branches.']);
   });
 
   it('tells the orchestrator when removing what the user allowed fails', async () => {
@@ -112,7 +112,7 @@ describe('a remove ask asked without waiting', () => {
     await asks.ask('m', tiles, 60_000, () => Promise.reject(new Error('the board is gone')));
     await expect(asks.decide('m', asks.pending('m')!.id, true, [])).rejects.toThrow('the board is gone');
     await flush();
-    expect(told).toEqual([['m', 'The user answered your ask to remove old-a, but removing failed: the board is gone']]);
+    expect(told).toEqual([['m', 'The user answered your ask to remove “old-a”, but removing failed: the board is gone']]);
   });
 });
 
@@ -127,7 +127,7 @@ describe("a remove ask whose orchestrator's session ends", () => {
     await flush();
     expect(ends).toEqual([null]);
     expect(told).toEqual([['m', removeAskEndedText({ ...ask, left: true })]]);
-    expect(told[0]![1]).toBe('Your ask to remove old-a ended when your session did, unanswered: nothing was removed. Ask again if they should still go.');
+    expect(told[0]![1]).toBe('Your ask to remove “old-a” ended when your session did, unanswered: nothing was removed. Ask again if they should still go.');
     expect(asks.pending('m')).toBeNull();
   });
 });

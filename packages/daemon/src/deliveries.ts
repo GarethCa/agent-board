@@ -1,5 +1,5 @@
 import { systemClock, type Clock } from './clock.ts';
-import { codexAsksAnything, codexHolds } from './codex-screen.ts';
+import { codexAsksAnything, codexHolds, codexNoEndsTurn } from './codex-screen.ts';
 import { recount } from './counts.ts';
 import { handOffMessage } from './handoff-text.ts';
 import { refOf } from './crew-flags.ts';
@@ -74,6 +74,9 @@ const CLOSED_REASON = 'the daemon shut down before it was up';
 /** Why what waited for an agent's turn to end is handed back as the daemon closes, with no store to keep it (`handBackQueued`). */
 const CLOSED_IN_TURN_REASON = 'the daemon shut down before its turn ended';
 
+/** Why a message taken back before it was typed never was (`withdraw`). */
+const WITHDRAWN_REASON = 'it was withdrawn';
+
 /** How many more times Enter is pressed before what was typed is called not sent. */
 const SUBMIT_RETRIES = 2;
 
@@ -125,9 +128,10 @@ export interface AfterTurn extends WaitingMessage {
 /**
  * A message waiting for its agent, as the delivery driver holds it: its id in the outbox (`keptAs`), if kept there;
  * where the agent's transcript stood as it was typed before the daemon last stopped (`typedBefore`, null if it could not
- * be read), read before it is typed again; and when it was kept (`since`, in ms).
+ * be read), read before it is typed again; whether another typed then would read the same there, their images aside
+ * (`alike`); and when it was kept (`since`, in ms).
  */
-type Waiting = AfterTurn & { keptAs?: number; typedBefore?: TranscriptMark | null; since: number };
+type Waiting = AfterTurn & { keptAs?: number; typedBefore?: TranscriptMark | null; alike?: true; since: number };
 
 /** How queueing a message went: `duplicate` if its key was queued already, still waiting or delivered, and nothing was added. */
 export interface QueuedAfterTurn {
@@ -167,6 +171,20 @@ const FOLDED_TAG = /<\/?pasted_content id="[^"<>]*">/g;
  * one, so a short message is not in any prompt with its word in.
  */
 const promptHolds = (prompt: string, submits: string) => submits !== '' && ` ${withoutTabs(promptLine(prompt.replace(FOLDED_TAG, '\n')))} `.includes(` ${submits} `);
+
+/** An image's path as a word of its own, its spaces escaped, and what Claude writes in its place once it has the image. */
+const IMAGE_PATH = /(?<!\S)\/(?:\\.|[^\s\\])+\.(?:png|jpe?g|gif|webp)(?!\S)/gi;
+const IMAGE_TAKEN = /\[Image #\d+\]/g;
+
+/**
+ * `text` with a mark where each `image` is, for a message to be compared with the prompt Claude made of it: undefined
+ * with no image in it, or no words beside them, as nothing then says which message it is. Claude may drop the space
+ * beside an image.
+ */
+const aroundImages = (text: string, image: RegExp): string | undefined => {
+  const marked = text.replace(image, '\0').replace(/\s+/g, ' ').replace(/ ?\0 ?/g, '\0').trim();
+  return marked.includes('\0') && marked.replaceAll('\0', '') !== '' ? marked : undefined;
+};
 
 /** What a message waiting for an agent's turn to end is, as its store keeps it. */
 export interface WaitingMessage {
@@ -212,6 +230,8 @@ export interface KeptWaiting extends WaitingMessage {
   /** When it was kept, in ms. */
   since: number;
   typed?: TranscriptMark | null;
+  /** It was withdrawn once its text had gone in (`OutboxStore.withdrawn`). */
+  withdrawn?: true;
 }
 
 /**
@@ -226,7 +246,7 @@ export const OUTBOX_CAP = 200;
 
 /** The first wait before a waiting message is tried again with no word from its agent, doubled each try to the most. */
 export const RETRY_FIRST_MS = 2_000;
-export const RETRY_MOST_MS = 60_000;
+export const RETRY_MOST_MS = 30_000;
 
 /**
  * The daemon's outbox: every message it delivers is added before it is typed, marked typed as its text goes in (with
@@ -241,10 +261,12 @@ export interface OutboxStore {
   add(sessionId: string, message: WaitingMessage, key?: string): { id: number; key: string; duplicate?: 'waiting' | 'delivered' };
   /** Its text is being typed, the agent's transcript standing at `mark`. */
   typed(id: number, mark: TranscriptMark | undefined): void;
-  /** Its turn started on it, or its transcript shows it taken up. */
-  delivered(id: number): void;
+  /** Done with: its turn started on it, or its transcript shows it taken up; or, `sent` false, it was left at the prompt unsent, the user's to send or clear. */
+  delivered(id: number, sent?: boolean): void;
   /** Typed, but not taken up after all: to be typed again. */
   untyped(id: number): void;
+  /** Withdrawn once its text had gone in: if it turns out not to have been taken up, it is dropped, by a later daemon too. */
+  withdrawn(id: number): void;
   /** Gives the message, still to be typed, `text` in place of its own; whether it was still to be typed, so it did. */
   retext(id: number, text: string): boolean;
   remove(id: number): void;
@@ -268,6 +290,12 @@ const RATE_LIMITED_REASON = 'its turn hit a rate limit';
 /** `text` as Claude submits it, a tab made four spaces, to compare what was typed with what it submitted. */
 const withoutTabs = (text: string) => text.replaceAll('\t', '    ');
 
+/** What a crew's send is typed as, if nothing else is said (`tell`). */
+const CREW_SEND = 'A crew flag';
+
+/** Why a queue's job isn't typed, nor sent where it was. */
+const JOB_GONE_REASON = 'its queue job is no longer the agent’s';
+
 /** Why nothing is typed at a Codex agent, after its name, while a prompt of its own is up. */
 const ASKING_REASON = 'has a prompt up in its terminal, to be answered there first';
 
@@ -282,6 +310,10 @@ interface Unsent {
   what: string;
   lines: number;
   heldUp?: string;
+  /** The message itself, for `pressing` to hear of when Send presses Enter on it. */
+  text?: string;
+  /** It may be a queue's job (`jobGone`). */
+  ofQueue?: boolean;
 }
 
 /** A message of no more characters than this says too little to be known inside a longer prompt. */
@@ -310,7 +342,7 @@ const clearKeys = (lines: number) => `\x15${'\x7f\x15'.repeat(lines - 1)}`;
  * How typing at an agent went: typed, and whether its turn started (or, `inTurn`, its one Enter queued it in the turn
  * under way), or else why it was given up on, left unsent; or not typed, and why.
  */
-type Typed = { typed: true; sent: boolean; inTurn?: boolean; why?: string } | { typed: false; reason: string };
+type Typed = { typed: true; sent: boolean; inTurn?: boolean; why?: string; lost?: true } | { typed: false; reason: string };
 
 /**
  * How a message sent as the agent's next went (`answer`), once handed to it: typed and its turn started; queued until
@@ -393,9 +425,10 @@ interface DeliveryOptions<Row extends DeliveryRow> {
   codexScreen?(sessionId: string): Promise<string[] | null> | undefined;
   /**
    * The screen is being read as the user's latest keys go in: called back once it is, with whether a prompt of Codex's
-   * took them, so they changed no draft at the agent's own (`promptNow` typing).
+   * took them, so they changed no draft at the agent's own (`promptNow` typing), and whether they said no to it and
+   * ended the turn (`codexNoEndsTurn`).
    */
-  lookedAtKeys?(sessionId: string): (byPrompt: boolean) => void;
+  lookedAtKeys?(sessionId: string): (byPrompt: boolean, endedTurn?: boolean) => void;
   /**
    * How much longer the user's draft at the agent's prompt holds back what others send it, in ms (`DRAFT_HOLD_MS` after
    * their last key); undefined with none there. Without it, any draft (`promptNow` typing) holds them back.
@@ -421,6 +454,26 @@ interface DeliveryOptions<Row extends DeliveryRow> {
    * a message held in its turn then can't be seen taken up at a step of it, only by its `UserPromptSubmit`.
    */
   promptsFromNow?(sessionId: string): (() => string[]) | undefined;
+  /** Told as Enter is first pressed on `text`, typed at the agent's prompt: from here on it may have been taken up, whatever is seen of it. */
+  pressing?(sessionId: string, text: string): void;
+  /**
+   * Whether `text`, a start's prompt or a crew's send, is a queue's `!` job that has left the agent without being typed
+   * there: put back, changed, removed. Asked just before it is typed, and again just before Enter.
+   */
+  jobGone?(sessionId: string, text: string): boolean;
+  /** Whether `text`, a first prompt never typed and kept, is not to be typed any more: a queue's `!` job the agent no longer holds. */
+  firstPromptOver?(sessionId: string, text: string): boolean;
+  /** Told that one was dropped for that. */
+  firstPromptDropped?(sessionId: string, text: string): void;
+  /** How many times the agent's conversation has begun to be compacted by hand, which Claude's resume menu does too. */
+  compactions?(sessionId: string): number;
+  /** Once such a compaction is over, whether the agent's prompt is seen empty, so what was typed as it began is gone. */
+  emptyAfterCompaction?(sessionId: string): Promise<boolean>;
+  /**
+   * Reads the screen of a resumed agent that has begun no turn since: false if a menu came up, and it counts as not up
+   * again until that is gone. Undefined for any other agent, with nothing to wait for.
+   */
+  stillUp?(sessionId: string): Promise<boolean> | undefined;
   /** Where the agent's transcript stands now, kept with a message as its text is typed; undefined with none to mark. */
   transcriptMark?(sessionId: string): TranscriptMark | undefined;
   /**
@@ -487,22 +540,30 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
   const retryLater = (sessionId: string) => {
     if (retries.has(sessionId)) return;
     const wait = retryWaits.get(sessionId) ?? RETRY_FIRST_MS;
-    retryWaits.set(sessionId, Math.min(wait * 2, RETRY_MOST_MS));
     retries.set(
       sessionId,
       setTimer(() => {
         retries.delete(sessionId);
+        // Longer only once it comes, no wake under way: one cancelled before (`tryingNow`), or that finds one, was no try.
+        if (!wakingWith.has(sessionId)) retryWaits.set(sessionId, Math.min(wait * 2, RETRY_MOST_MS));
         deliverAfterTurn(sessionId);
       }, wait),
     );
   };
   /** The ended agents whose kept run waits only for what holds it (`wakeHeld`): tried again at once by `retryHeld`. */
   const holding = new Set<string>();
-  /** No try again for the agent: its messages are on their way, or none wait. */
-  const noRetry = (sessionId: string) => {
+  /** The agents whose message could not be typed when last tried, an error: tried again in its time, not on each change. */
+  const threw = new Set<string>();
+  /** The agent is tried now, not later: no try is pending, but the wait before the next, if this one fails, stays as long. */
+  const tryingNow = (sessionId: string) => {
     holding.delete(sessionId);
+    threw.delete(sessionId);
     retries.get(sessionId)?.();
     retries.delete(sessionId);
+  };
+  /** No try again for the agent, and the next wait is the first again: a message of its got through, or none wait. */
+  const noRetry = (sessionId: string) => {
+    tryingNow(sessionId);
     retryWaits.delete(sessionId);
   };
   const confirmMs = options.submitConfirmMs ?? DEFAULT_SUBMIT_CONFIRM_MS;
@@ -577,6 +638,8 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
    * seen on its screen typed it first) still leaves it at its prompt for that prompt's Enter.
    */
   const typingFirst = new Set<string>();
+  /** Agents not up yet that something was to be typed at, refused for now and to be tried again, or waited for (`awaitsUp`). */
+  const wantedUp = new Set<string>();
   /** Per agent not up when they came, how many messages wait to be typed after its first prompt (`queueUntilUp`). */
   const waitingUp = new Map<string, number>();
   /**
@@ -617,10 +680,17 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     options.waiting?.remove(item.keptAs);
     delete item.keptAs;
   };
+  /** Messages asked to be withdrawn once their text had gone in: dropped, not typed again, if they were not taken up. */
+  const withdrawnLate = new WeakSet<Waiting>();
   // What the daemon before this one kept waiting: typed once each agent is ready again. Its store forgets what was kept
   // for an agent as it is deleted, so no agent is looked up here, before the host that finds them is up.
   for (const kept of options.waiting?.all() ?? []) {
-    const { id, sessionId, typed, ...message } = kept;
+    const { id, sessionId, typed, withdrawn, ...message } = kept;
+    // Found not taken up, and the daemon stopped before it was dropped.
+    if (withdrawn === true && typed === undefined) {
+      options.waiting?.remove(id);
+      continue;
+    }
     const restored: Waiting = {
       ...message,
       keptAs: id,
@@ -629,12 +699,27 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
       settled: (started: boolean, why?: string) =>
         options.log(`a message kept for ${sessionId} over a restart: ${started ? 'turn started on it' : (why ?? 'no turn started on it')}`),
     };
+    if (withdrawn === true) withdrawnLate.add(restored);
     afterTurn.set(sessionId, [...(afterTurn.get(sessionId) ?? []), restored]);
   }
   // Tried soon after the daemon starts, as no agent's state may change to say it is ready.
   for (const sessionId of afterTurn.keys()) retryLater(sessionId);
-  /** Agents one of whose messages waiting for its turn to end is being typed now. */
-  const typingAfterTurn = new Set<string>();
+  /** Whether `item` is still in the agent's line: not taken off it, as a message withdrawn is (`withdraw`). */
+  const inLine = (sessionId: string, item: Waiting) => afterTurn.get(sessionId)?.includes(item) === true;
+  /** The messages whose text has gone in at a prompt, until how they went is seen: too late to withdraw. */
+  const goneIn = new Set<Waiting>();
+  /** Takes `item` off the agent's line and out of the outbox, as withdrawn; false if it had left the line. */
+  const takeBack = (sessionId: string, item: Waiting): boolean => {
+    if (!takeItem(sessionId, item)) return false;
+    unkeep(item);
+    item.settled(false, WITHDRAWN_REASON);
+    announce(sessionId);
+    return true;
+  };
+  /** Drops `item`, about to wait again after its text went in for nothing, if it was asked to be withdrawn meanwhile. */
+  const droppedLate = (sessionId: string, item: Waiting): boolean => withdrawnLate.has(item) && takeBack(sessionId, item);
+  /** Per agent one of whose messages waiting for its turn to end is being typed now, that message. */
+  const typingAfterTurn = new Map<string, Waiting>();
 
   /** Takes `item` off the agent's line, wherever it is in it; false if it was not there (a hand-back took it first). */
   const takeItem = (sessionId: string, item: Waiting) => {
@@ -646,6 +731,13 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
       waitWhy.delete(sessionId);
     } else afterTurn.set(sessionId, left);
     return true;
+  };
+
+  /** Puts `item`, in the outbox since it was sent, in the agent's line where it was sent: before those sent after it. */
+  const putInPlace = (sessionId: string, item: Waiting) => {
+    const line = afterTurn.get(sessionId) ?? [];
+    const later = line.findIndex((each) => each.keptAs !== undefined && item.keptAs !== undefined && each.keptAs > item.keptAs);
+    afterTurn.set(sessionId, later === -1 ? [...line, item] : [...line.slice(0, later), item, ...line.slice(later)]);
   };
 
   /**
@@ -674,30 +766,31 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
   };
 
   /**
-   * Wakes the paused agent with `item`, the first message waiting for it that wakes it (`WaitingMessage.wakes`), as its
-   * first prompt: `firstPrompt` types it, from the outbox, as its session comes up. A wake refused for now (`wakeAgain`)
-   * is tried again later, the message kept, and why shows on its tile; one refused for good is handed back
-   * (`handBackOne`), never tried again for as long as the daemon runs.
+   * Wakes the paused agent for `item`, a message waiting for it that wakes it (`WaitingMessage.wakes`), with `first`,
+   * the oldest that waits, as its first prompt: `firstPrompt` types it, from the outbox, as its
+   * session comes up. A wake refused for now (`wakeAgain`) is tried again later, both kept, and why shows on its tile;
+   * one refused for good hands back `item` (`handBackOne`), never tried again for as long as the daemon runs.
    */
-  const wakeWith = (sessionId: string, row: Row, item: Waiting) => {
-    noRetry(sessionId);
-    wakingWith.set(sessionId, item);
+  const wakeWith = (sessionId: string, row: Row, item: Waiting, first: Waiting) => {
+    tryingNow(sessionId);
+    wakingWith.set(sessionId, first);
     waitingBecause(sessionId, 'it is being woken for it');
     const refused = (reason: string, forNow: boolean) => {
-      if (wakingWith.get(sessionId) === item) wakingWith.delete(sessionId);
-      if (closed || !afterTurn.get(sessionId)?.includes(item)) return;
+      if (wakingWith.get(sessionId) === first) wakingWith.delete(sessionId);
+      if (closed || !afterTurn.has(sessionId)) return;
       if (!forNow) {
         handBackOne(sessionId, item, `it can't be woken: ${reason}`);
         return;
       }
       options.log(`could not wake ${sessionId} for ${item.what ?? 'a message'} waiting for it: ${reason}`);
-      waitingBecause(sessionId, `it can't be woken: ${reason}`);
+      // Before its change is told, which would else wake it again at once (`deliverAfterTurn`).
       retryLater(sessionId);
+      waitingBecause(sessionId, `it can't be woken: ${reason}`);
       announce(sessionId);
     };
     void Promise.resolve()
       // A paused agent carries on its conversation; an ended one starts Codex on a new one, as a scheduled run's wake does.
-      .then(() => wake(row, item.text, `to wake it for ${(item.what ?? 'a message').toLowerCase()}`, row.hibernated_at === null ? undefined : row.harness_session_id))
+      .then(() => wake(row, first.text, `to wake it for ${(item.what ?? 'a message').toLowerCase()}`, row.hibernated_at === null ? undefined : row.harness_session_id))
       .then(
         (woken) => {
           if (!woken.started) refused(woken.reason, wakeAgain(woken));
@@ -768,28 +861,33 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
    * says what then: after the last press, or on finding the prompt typed at, or moved on (or working, without `queue`)
    * before the first (nothing was submitted), or, `pressed` or not, on finding a prompt of Codex's up (`asking`):
    * another thread's may come up over an Enter that was lost. It presses `retries` more times after the first, the wait
-   * doubling up to `MAX_SUBMIT_WAITS` confirm times.
+   * doubling up to `MAX_SUBMIT_WAITS` confirm times, and stops at once, false, when `lost` says a menu took what was typed.
+   * `pressing` hears just before the first press. `gone`, asked before each press and told whether one came before it,
+   * stops it there: false then, pressed no more.
    */
   const pressEnter = async (
     sessionId: string,
     gaveUp: (now: PressedAt, pressed: boolean) => boolean,
-    { queue, retries = SUBMIT_RETRIES }: { queue?: () => void; retries?: number } = {},
+    { queue, retries = SUBMIT_RETRIES, lost, gone, pressing }: { queue?: () => void; retries?: number; lost?: () => boolean; gone?: (pressed: boolean) => boolean; pressing?: () => void } = {},
   ): Promise<boolean> => {
     for (let attempt = 0; ; attempt += 1) {
       const look = options.codexScreen?.(sessionId);
       const asks = look !== undefined && codexAsksAnything((await look) ?? []);
       // The daemon closed meanwhile: its database with it.
-      if (closed) return false;
+      if (closed || (attempt > 0 && lost?.() === true)) return false;
       const now = asks ? 'asking' : options.promptNow(sessionId);
       // Moved on after a press: its turn started though no hook said so, or its session is gone.
       if ((now === 'moved-on' || now === 'working') && attempt > 0) return true;
+      if ((now === 'at-prompt' || now === 'working') && gone?.(attempt > 0) === true) return false;
       if (now === 'working' && queue !== undefined) {
+        pressing?.();
         options.write(sessionId, '\r');
         queue();
         return true;
       }
       if (now !== 'at-prompt' || attempt > retries) return gaveUp(now, attempt > 0);
-      if (attempt > 0) options.log(`pressing Enter again at ${sessionId}'s prompt: no turn started`);
+      if (attempt === 0) pressing?.();
+      else options.log(`pressing Enter again at ${sessionId}'s prompt: no turn started`);
       if (await enterSubmits(sessionId, confirmMs * Math.min(2 ** attempt, MAX_SUBMIT_WAITS))) return true;
     }
   };
@@ -834,7 +932,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
    * sent, or `stillReady` says why not now (the agent went to work meanwhile): it says why instead, never losing the
    * line by throwing. With `midTurn`, as for the user's answers, a turn under way takes it as queued (`pressEnter`):
    * given as the message it is, it is held until its harness takes it up (`held`), and handed back if its session ends
-   * first.
+   * first. Once `over` says so, told whether Enter was pressed on it already, it is not typed, nor Enter pressed on it.
    */
   const typeInput = (
     sessionId: string,
@@ -842,8 +940,9 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     what: string,
     stillReady: () => string | undefined = () => undefined,
     midTurn: boolean | InTurnMessage = false,
+    over?: (pressed: boolean) => boolean,
   ) =>
-    inTurn(sessionId, () => typeNow(sessionId, line, what, stillReady, { midTurn }));
+    inTurn(sessionId, () => typeNow(sessionId, line, what, stillReady, { midTurn, over }));
 
   /**
    * Types `line` at the agent's prompt now and submits it, as `typeInput` does once its turn in the queue comes,
@@ -854,10 +953,16 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     line: string,
     what: string,
     stillReady: () => string | undefined,
-    { midTurn = false, retries = SUBMIT_RETRIES }: { midTurn?: boolean | InTurnMessage; retries?: number } = {},
+    { midTurn = false, retries = SUBMIT_RETRIES, lost, ofQueue = what === CREW_SEND || what === FIRST_PROMPT, over }: { midTurn?: boolean | InTurnMessage; retries?: number; lost?: () => boolean; ofQueue?: boolean; over?: (pressed: boolean) => boolean } = {},
   ): Promise<Typed> => {
     const look = options.codexScreen?.(sessionId);
     const asks = look !== undefined && codexAsksAnything((await look) ?? []);
+    const up = options.stillUp?.(sessionId);
+    if (up !== undefined && !(await up)) return { typed: false, reason: NOT_UP_REASON };
+    let left = false;
+    // A `!` job is done at the first press (`pressing`): `jobGone` is asked only until then.
+    const gone = (pressed = false) => (left = over?.(pressed) === true || (!pressed && ofQueue && options.jobGone?.(sessionId, submittedText(line)) === true));
+    if (gone()) return { typed: false, reason: JOB_GONE_REASON };
     const reason = unsent.has(sessionId) ? UNSENT_REASON : asks ? `${getRow(sessionId)?.name ?? 'the agent'} ${ASKING_REASON}` : stillReady();
     if (reason !== undefined) return { typed: false, reason };
     // Marked before it is typed: a harness may take it up as soon as it is submitted.
@@ -891,12 +996,49 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
         why = whyGaveUp(now, retries);
         options.log(`${what} to ${sessionId} was typed at its prompt but not sent: ${why}`);
         // A session that has ended has no prompt to hold it: kept, it would stop whatever its next session is sent.
-        if (getRow(sessionId)?.ended_at === null) setUnsent(sessionId, { what, lines, ...(now === 'asking' && !pressed && { heldUp: line }) }, why);
+        if (getRow(sessionId)?.ended_at === null) setUnsent(sessionId, { what, lines, text: submittedText(line), ofQueue, ...(now === 'asking' && !pressed && { heldUp: line }) }, why);
         return false;
       },
-      { ...(midTurn ? { queue } : {}), retries },
+      { ...(midTurn ? { queue } : {}), retries, lost, gone, pressing: () => options.pressing?.(sessionId, submittedText(line)) },
     );
+    if (left) {
+      options.write(sessionId, clearKeys(lines));
+      return { typed: false, reason: JOB_GONE_REASON };
+    }
+    if (!sent && why === undefined && !closed && lost?.() === true) return { typed: true, sent, lost: true };
     return { typed: true, sent, ...(inTurn ? { inTurn } : {}), ...(why === undefined ? {} : { why }) };
+  };
+
+  /**
+   * Types a first prompt (`line`) and submits it. Claude's resume menu may open just as it is typed: it loses the text,
+   * and the Enter picks a row, which compacts the conversation. The prompt is then typed once more, but only where the
+   * agent's transcript was read and doesn't have it, and Claude's prompt is seen empty; else it is left as unsent.
+   */
+  const typeFirst = async (sessionId: string, line: string, stillUp: () => string | undefined, ofQueue: boolean): Promise<Typed> => {
+    const compacted = options.compactions?.(sessionId);
+    const taken = options.promptsFromNow?.(sessionId);
+    const retries = FIRST_PROMPT_SUBMIT_RETRIES;
+    const typed = await typeNow(sessionId, line, FIRST_PROMPT, stillUp, { retries, ofQueue, lost: () => options.compactions?.(sessionId) !== compacted });
+    if (!typed.typed || typed.lost !== true) return typed;
+    const empty = (await options.emptyAfterCompaction?.(sessionId)) === true;
+    if (closed) return { typed: true, sent: false };
+    const submits = withoutTabs(promptLine(submittedText(line)));
+    let prompts: string[] | undefined;
+    try {
+      prompts = taken?.();
+    } catch (error) {
+      options.log(`could not read ${sessionId}'s transcript for its first prompt: ${(error as Error).message}`);
+    }
+    if (prompts?.some((prompt) => promptHolds(prompt, submits)) === true) return { typed: true, sent: true };
+    if (empty && prompts !== undefined && options.promptNow(sessionId) === 'at-prompt') {
+      options.log(`${sessionId}'s first prompt was lost to a menu of Claude's: typing it once more`);
+      return typeNow(sessionId, line, FIRST_PROMPT, stillUp, { retries, ofQueue });
+    }
+    if (getRow(sessionId)?.ended_at !== null) return { typed: true, sent: false, why: 'its session has ended' };
+    const why = "a menu of Claude's came up as it was typed, and it may be lost: look in its terminal";
+    options.log(`${FIRST_PROMPT} to ${sessionId} was typed but not sent: ${why}`);
+    setUnsent(sessionId, { what: FIRST_PROMPT, lines: promptRows(line) }, why);
+    return { typed: true, sent: false, why };
   };
 
   /**
@@ -926,6 +1068,8 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     if (endedAt !== null) return `${name} has ended`;
     if (!unsent.has(sessionId)) return `${name} has no unsent message at its prompt`;
     if (sending.has(sessionId)) return `${name}'s unsent message is being sent`;
+    const { text, ofQueue } = unsent.get(sessionId)!;
+    if (!clearing && ofQueue === true && text !== undefined && options.jobGone?.(sessionId, text) === true) return `${JOB_GONE_REASON}: clear it`;
     const now = options.promptNow(sessionId);
     if (now === 'typing' && !(clearing && byUser)) return `${byUser ? 'you are' : 'the user is'} typing in ${name}'s terminal`;
     if (now === 'moved-on' || now === 'working') return `${name} is not at its prompt`;
@@ -985,9 +1129,11 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
 
   /**
    * Keeps `item` until the agent's turn ends, or the user at its prompt stops typing (`deliverAfterTurn`), in the store
-   * too (`waiting`), so it outlives the daemon.
+   * too (`waiting`), so it outlives the daemon. With `waking`, its caller wakes the paused agent for it, with the
+   * message that names (`wakingWith`), given this one as it is kept: said before the agent's change is told, as that tries
+   * what waits for it, which would wake it as well.
    */
-  const queueAfterTurn = (sessionId: string, item: AfterTurn): QueuedAfterTurn => {
+  const queueAfterTurn = (sessionId: string, item: AfterTurn, waking?: (added: Waiting) => Waiting): QueuedAfterTurn => {
     const { about, key } = item;
     // Sent again under the same key (its caller's connection dropped as it was answered): the first stands, cap or not.
     const before = key === undefined ? undefined : options.waiting?.state(key, sessionId);
@@ -1003,7 +1149,9 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     const kept = options.waiting?.add(sessionId, item, key);
     // Sent again under the same key (its caller's connection dropped as it was answered): the first stands.
     if (kept?.duplicate !== undefined) return { duplicate: kept.duplicate };
-    afterTurn.set(sessionId, [...(afterTurn.get(sessionId) ?? []), { ...item, since: clock.now(), keptAs: kept?.id }]);
+    const waits: Waiting = { ...item, since: clock.now(), keptAs: kept?.id };
+    afterTurn.set(sessionId, [...(afterTurn.get(sessionId) ?? []), waits]);
+    if (waking !== undefined) wakingWith.set(sessionId, waking(waits));
     announce(sessionId);
     return {};
   };
@@ -1012,15 +1160,18 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
   const submitsOf = (sessionId: string, text: string) => withoutTabs(promptLine(submittedText(inputFor(sessionId, answerInput(text)))));
 
   /**
-   * Whether the agent's transcript shows its harness took up `text`, typed before the daemon last stopped with its
-   * transcript standing at `mark`; false if it can't be read, so a message is typed again rather than lost.
+   * Whether the agent's transcript shows its harness took up `item`, typed before the daemon last stopped with its
+   * transcript standing at `mark`; false if it can't be read, so a message is typed again rather than lost. One whose
+   * images Claude took is known by its words round them, when it is the whole prompt and no other could be it (`alike`).
    */
-  const takenSince = (sessionId: string, mark: TranscriptMark | null, text: string): boolean => {
+  const takenSince = (sessionId: string, mark: TranscriptMark | null, { text, alike }: Waiting): boolean => {
     if (mark === null) return false;
     try {
       const prompts = options.promptsSince?.(sessionId, mark);
       if (prompts === undefined) options.log(`could not read ${sessionId}'s transcript for a message typed before a restart: typed again`);
-      return prompts?.some((prompt) => promptHolds(prompt, submitsOf(sessionId, text))) ?? false;
+      const submits = submitsOf(sessionId, text);
+      const around = alike === true ? undefined : aroundImages(submits, IMAGE_PATH);
+      return prompts?.some((prompt) => promptHolds(prompt, submits) || (around !== undefined && aroundImages(prompt.replace(FOLDED_TAG, '\n'), IMAGE_TAKEN) === around)) ?? false;
     } catch (error) {
       options.log(`could not read ${sessionId}'s transcript for a message typed before a restart: ${(error as Error).message}`);
       return false;
@@ -1150,7 +1301,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
       };
       if (kept === undefined) return void queueAfterTurn(sessionId, waiting);
       options.waiting?.untyped(kept.id);
-      afterTurn.set(sessionId, [...(afterTurn.get(sessionId) ?? []), { ...waiting, keptAs: kept.id }]);
+      putInPlace(sessionId, { ...waiting, keptAs: kept.id });
       announce(sessionId);
       deliverAfterTurn(sessionId);
     };
@@ -1338,10 +1489,17 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
    * Wakes the paused agent with `text` as its first prompt, kept in the outbox first (`wakes`), so a daemon stopped
    * mid-wake wakes it with it again, and its transcript is read before it is typed twice. A wake refused for now
    * (`wakeAgain`) keeps it, queued, and tries again later; one refused for good is refused, saying why, and nothing is
-   * kept, as its caller has it.
+   * kept, as its caller has it. One sent while another message is waking the agent is queued, and typed after that one.
+   * So is one sent while older ones wait: it wakes the agent, which is given the oldest first.
    */
   const wakeKept = async (sessionId: string, name: string, text: string, trail: SendTrail | undefined, from?: string, key?: string, what?: string): Promise<Answered> => {
-    const queued = queueAfterTurn(sessionId, {
+    /** Those waiting already, oldest first, but a scheduled run held or gone (`wakeHeld`), which wakes nothing yet. */
+    dropFirstOver(sessionId);
+    const older = () => (afterTurn.get(sessionId) ?? []).filter((each) => each.wakesEnded !== true || options.wakeHeld?.(sessionId, each.key) === undefined);
+    // One typed before the daemon last stopped may be in the agent's transcript already: seen to first, as that may wake it.
+    for (let next = older()[0]; next !== undefined && !wakingWith.has(sessionId) && wentInBefore(sessionId, next); ) next = older()[0];
+    const beingWoken = wakingWith.has(sessionId);
+    const waits: AfterTurn = {
       text,
       wakes: true,
       what,
@@ -1349,38 +1507,64 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
       from,
       typing: () => trail?.('typing at its prompt, its session up'),
       settled: (started, why) => trail?.(started ? 'turn started on it' : (why ?? 'no turn started on it')),
-    });
+    };
+    /** This message, as it is kept, and the one the agent is woken with: this one, unless an older one goes first. */
+    let item!: Waiting;
+    let first!: Waiting;
+    const oldest = older()[0];
+    const wakingFirst = (added: Waiting) => {
+      item = added;
+      first = oldest ?? added;
+      return first;
+    };
+    const queued = queueAfterTurn(sessionId, waits, beingWoken ? undefined : wakingFirst);
     if (queued.duplicate !== undefined) return { queued: false, duplicate: queued.duplicate };
-    const item = afterTurn.get(sessionId)!.at(-1)!;
+    if (beingWoken) {
+      trail?.('kept, to be typed after the message it is being woken with');
+      return { queued: true };
+    }
+    const wakingOver = () => {
+      if (wakingWith.get(sessionId) === first) wakingWith.delete(sessionId);
+    };
     const giveUp = () => {
-      if (wakingWith.get(sessionId) === item) wakingWith.delete(sessionId);
+      wakingOver();
       takeItem(sessionId, item);
       unkeep(item);
       announce(sessionId);
     };
-    noRetry(sessionId);
-    wakingWith.set(sessionId, item);
-    let woken: RunStart;
-    try {
-      woken = await wake(getRow(sessionId)!, text, `to wake it for ${(what ?? 'a message').toLowerCase()}`, getRow(sessionId)!.harness_session_id);
-    } catch (error) {
-      giveUp();
-      throw error;
-    }
-    if (!woken.started && wakeAgain(woken)) {
-      // Refused for now: kept, and tried again, as after a restart (`wakeWith`).
-      if (wakingWith.get(sessionId) === item) wakingWith.delete(sessionId);
-      if (closed || !afterTurn.get(sessionId)?.includes(item)) return { queued: true };
-      options.log(`could not wake ${sessionId} for ${what ?? 'a message'} yet, kept: ${woken.reason}`);
-      waitingBecause(sessionId, `it can't be woken: ${woken.reason}`);
-      trail?.(`kept, to wake it once it can be: ${woken.reason}`);
+    tryingNow(sessionId);
+    waitingBecause(sessionId, 'it is being woken for it');
+    /** Kept with the others, the wake tried again later. */
+    const keepOn = (reason: string): Answered => {
+      wakingOver();
+      if (closed || !afterTurn.has(sessionId)) return { queued: true };
+      options.log(`could not wake ${sessionId} for ${what ?? 'a message'} yet, kept: ${reason}`);
       retryLater(sessionId);
+      waitingBecause(sessionId, `it can't be woken: ${reason}`);
+      trail?.(`kept, to wake it once it can be: ${reason}`);
       announce(sessionId);
       return { queued: true };
+    };
+    let woken: RunStart;
+    try {
+      woken = await wake(getRow(sessionId)!, first.text, `to wake it for ${(what ?? 'a message').toLowerCase()}`, getRow(sessionId)!.harness_session_id);
+    } catch (error) {
+      if (first === item) {
+        giveUp();
+        throw error;
+      }
+      // Thrown with an older one's text: no word of this one, which waits behind it.
+      return keepOn((error as Error).message);
     }
+    // Refused for now: kept, and tried again, as after a restart (`wakeWith`).
+    if (!woken.started && wakeAgain(woken)) return keepOn(woken.reason);
     if (!woken.started) {
       giveUp();
       throw invalidParams(`${name} can't be woken: ${woken.reason}`);
+    }
+    if (first !== item) {
+      trail?.('waking it, to be typed after the older messages that wait for it');
+      return { queued: true };
     }
     trail?.('waking it with it, to be typed once its session is up');
     return { queued: false, woken: true };
@@ -1394,6 +1578,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     trail: SendTrail | undefined,
     from?: string,
     key?: string,
+    onlyWhile?: (pressed: boolean) => boolean,
   ): Promise<Answered> => {
     // A pause under way ends first: the message then wakes the agent, never typed into a terminal that is going.
     const pausing = options.pausing(sessionId);
@@ -1414,6 +1599,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     );
     if (plan.do === 'refuse') throw invalidParams(plan.reason);
     if (promptLine(text) === '') throw invalidParams('the answer must not be empty');
+    if (onlyWhile !== undefined && plan.do !== 'now') throw invalidParams(`${agent.name} isn't ready yet: try again in a moment`);
     if (plan.do === 'wake' && options.waiting !== undefined) return wakeKept(sessionId, agent.name, text, trail, from, key);
     if (plan.do === 'wake') {
       const row = getRow(sessionId)!;
@@ -1431,6 +1617,21 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     }
     // One with an image goes whole: a cut through its path would keep the harness from taking it as a dropped file.
     const line = paste ? answerInput(text, true) : inputFor(sessionId, answerInput(text));
+    // Others wait behind its first prompt already: it goes behind them.
+    if (plan.do === 'until-up' && options.waiting !== undefined && afterTurn.get(sessionId)?.some((each) => each !== wakingWith.get(sessionId)) === true) {
+      const waits: AfterTurn = {
+        text,
+        key,
+        from,
+        typing: () => trail?.('typing at its prompt, those before it done'),
+        settled: (started, why) => trail?.(started ? 'turn started on it' : (why ?? 'no turn started on it')),
+      };
+      const { duplicate } = queueAfterTurn(sessionId, waits);
+      if (duplicate !== undefined) return { queued: false, duplicate };
+      trail?.('queued behind the messages that wait for its session to be up');
+      retryLater(sessionId);
+      return { queued: true };
+    }
     if (plan.do === 'until-up') {
       const duplicate = queueOrHandBack(sessionId, line, 'A message', text, trail, undefined, from, { key });
       if (duplicate !== undefined) return { queued: false, duplicate };
@@ -1457,7 +1658,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     };
     let typed: Typed;
     try {
-      typed = await typeInput(sessionId, line, 'A message', whyNot, { text, ...(from === undefined ? {} : { from }) });
+      typed = await typeInput(sessionId, line, 'A message', whyNot, { text, ...(from === undefined ? {} : { from }) }, onlyWhile && ((pressed) => !onlyWhile(pressed)));
     } catch (error) {
       if (kept !== undefined) options.waiting?.remove(kept.id);
       throw error;
@@ -1484,19 +1685,33 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
   /**
    * How the first prompt a paused agent was woken with, kept in the outbox (`wakeWith`), went: its turn started on it,
    * or it was left at its prompt unsent (the user's to send or clear), and it is delivered either way; or it was not
-   * typed, and it waits on, first of what wakes the agent.
+   * typed, or its session ended before its turn started, and it waits on, first of what wakes the agent. A scheduled
+   * run's (`wakesEnded`) is done with then: kept, it would start an agent that ends at once again and again.
    */
   const firstSettled = (sessionId: string, item: Waiting, typed: Typed) => {
     // The daemon closed before its turn was seen: it stays as it is in the outbox, for the next daemon.
     if (closed) return;
     if (!typed.typed) {
+      // Withdrawn as the agent was woken with it: nothing of it waits.
+      if (!inLine(sessionId, item)) return;
       if (item.keptAs !== undefined) options.waiting?.untyped(item.keptAs);
+      if (droppedLate(sessionId, item)) return;
+      if (typed.reason === TYPING_FAILED_REASON) threw.add(sessionId);
       waitingBecause(sessionId, typed.reason);
       item.settled(false, `not typed, still waiting: ${typed.reason}`, true);
       return;
     }
+    // Its session ended as it was typed, its prompt with it: typed again in its next session, as in `deliverAfterTurn`.
+    const row = getRow(sessionId);
+    if (!typed.sent && item.keptAs !== undefined && item.wakesEnded !== true && row !== undefined && row.ended_at !== null) {
+      options.waiting?.untyped(item.keptAs);
+      if (droppedLate(sessionId, item)) return;
+      waitingBecause(sessionId, endedWhy(row));
+      item.settled(false, 'its session ended before its turn started, still waiting', true);
+      return;
+    }
     if (!takeItem(sessionId, item)) return;
-    if (item.keptAs !== undefined) options.waiting?.delivered(item.keptAs);
+    if (item.keptAs !== undefined) options.waiting?.delivered(item.keptAs, typed.sent);
     item.settled(typed.sent, typed.why ?? 'no turn started on it');
     announce(sessionId);
   };
@@ -1506,6 +1721,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
 
   /** Where the agent `sessionId` (`row`) stands for a message to it (`planMessage`), with what stands in its way on this path. */
   const targetOf = (sessionId: string, row: Row, inWay: Pick<MessageTarget, 'blocked' | 'notUp' | 'busy'>): MessageTarget => {
+    if (inWay.notUp !== undefined) wantedUp.add(sessionId);
     // Being started fresh, ended or not: neither woken in its old conversation nor typed at as it goes.
     if (options.startingFresh?.(sessionId) === true) return { name: row.name, ended: false, paused: false, blocked: 'it is being started fresh' };
     return { name: row.name, ended: row.ended_at !== null, paused: row.ended_at !== null && row.hibernated_at !== null, ...inWay };
@@ -1595,6 +1811,15 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     announce(sessionId);
   };
 
+  /** Drops a first prompt kept for the agent that is not to be typed any more (`firstPromptOver`). */
+  const dropFirstOver = (sessionId: string): void => {
+    for (const each of afterTurn.get(sessionId) ?? []) {
+      if (each.what !== FIRST_PROMPT || options.firstPromptOver?.(sessionId, each.text) !== true) continue;
+      dropKept(sessionId, each, JOB_GONE_REASON);
+      options.firstPromptDropped?.(sessionId, each.text);
+    }
+  };
+
   /** `item`, typed before the daemon last stopped, is in the agent's transcript, taken up: delivered, never typed again. */
   const delivered = (sessionId: string, item: Waiting): void => {
     options.log(`a message typed at ${sessionId} before a restart is in its transcript, taken up: delivered, not typed again`);
@@ -1606,16 +1831,25 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     deliverAfterTurn(sessionId);
   };
 
-  /** Whether `item` was typed and taken up before the daemon last stopped, and so is `delivered`; if not, it is to be typed. */
+  /**
+   * Whether `item`, typed before the daemon last stopped, is done with: taken up, and so `delivered`, or not, and dropped as
+   * it was withdrawn. If neither, it is to be typed.
+   */
   const wentInBefore = (sessionId: string, item: Waiting): boolean => {
     if (item.typedBefore === undefined) return false;
-    if (takenSince(sessionId, item.typedBefore, item.text)) {
+    // One copy of two that differ in their images alone doesn't say which went in: both are typed again, unless named.
+    const around = aroundImages(submitsOf(sessionId, item.text), IMAGE_PATH);
+    const same = (afterTurn.get(sessionId) ?? []).filter((each) => each.typedBefore !== undefined && around !== undefined && aroundImages(submitsOf(sessionId, each.text), IMAGE_PATH) === around);
+    if (same.length > 1) for (const each of same) each.alike = true;
+    if (takenSince(sessionId, item.typedBefore, item)) {
       delivered(sessionId, item);
       return true;
     }
     if (item.keptAs !== undefined) options.waiting?.untyped(item.keptAs);
     delete item.typedBefore;
-    return false;
+    if (!droppedLate(sessionId, item)) return false;
+    deliverAfterTurn(sessionId);
+    return true;
   };
 
   /**
@@ -1624,6 +1858,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
    * before the daemon last stopped is first looked for in its transcript: taken up, it is delivered, never typed twice.
    */
   const deliverAfterTurn = (sessionId: string): void => {
+    if (!typingAfterTurn.has(sessionId) && !wakingWith.has(sessionId)) dropFirstOver(sessionId);
     const items = afterTurn.get(sessionId);
     if (items === undefined) return noRetry(sessionId);
     if (typingAfterTurn.has(sessionId)) return;
@@ -1646,12 +1881,15 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
       if (left === undefined) return noRetry(sessionId);
       // A paused agent is woken by a message that wakes it (a send, a hand-off), as it would have been as it was sent; an
       // ended one only by a scheduled run whose wake was turned away (`wakesEnded`). Nothing else starts it again.
-      const wakes = left.find((each) => each.wakes === true && !holds.has(each) && (row.hibernated_at !== null || each.wakesEnded === true));
+      const free = left.filter((each) => !holds.has(each));
+      const wakes = free.find((each) => each.wakes === true && (row.hibernated_at !== null || each.wakesEnded === true));
+      // What waited before it is typed before it, though it would wake nothing itself; a scheduled run goes as its clock's does.
+      const first = wakes === undefined || wakes.wakesEnded === true ? wakes : free[0];
       // Typed as its first prompt before the daemon last stopped: woken with it again only if it never went in.
-      if (wakes !== undefined && wentInBefore(sessionId, wakes)) return;
+      if (first !== undefined && wentInBefore(sessionId, first)) return;
       // A wake turned away is tried again in its time (`retryLater`), not on each update of its tile, which turning it
       // away makes: else a busy shell would be looked at over and over.
-      if (wakes !== undefined) return retries.has(sessionId) ? undefined : wakeWith(sessionId, row, wakes);
+      if (wakes !== undefined && first !== undefined) return retries.has(sessionId) ? undefined : wakeWith(sessionId, row, wakes, first);
       const held = left.find((each) => holds.has(each));
       if (held !== undefined) {
         waitingBecause(sessionId, `it can't be woken: ${holds.get(held)!}`);
@@ -1667,15 +1905,17 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
       waitingBecause(sessionId, 'it is being paused');
       return noRetry(sessionId);
     }
+    // One that threw is tried again in its time: the change its failing makes would else try it at once, over and over.
+    if (threw.has(sessionId) && retries.has(sessionId)) return;
     // A draft held past its time (`draftHeldFor`) holds a waiting message no longer: the board may have it wrong.
     const notNow = unsent.has(sessionId) ? UNSENT_REASON : whyNotReadyNow(sessionId, row, true, false);
     if (notNow !== undefined) {
       waitingBecause(sessionId, notNow);
       return retryLater(sessionId);
     }
-    noRetry(sessionId);
-    // Kept first in line while it is typed, so it is counted, a send meanwhile goes behind it, and a hand-back (its
-    // session ending, the daemon closing) takes it too.
+    tryingNow(sessionId);
+    // Kept in line while it is typed, so it is counted, a send meanwhile goes behind it, and a hand-back (its session
+    // ending, the daemon closing) takes it too.
     const item = items[0]!;
     /** Takes `item` off the line once typed or given up on; false if a hand-back took it first, and settled it. */
     const take = () => takeItem(sessionId, item);
@@ -1685,19 +1925,22 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
      * stands, so a restart before its turn is seen reads whether it was taken up before it types it again.
      */
     const ready = () => {
+      if (!inLine(sessionId, item) || withdrawnLate.has(item)) return WITHDRAWN_REASON;
       const reason = stillReady(sessionId, true, false);
-      if (reason === undefined && item.keptAs !== undefined) options.waiting?.typed(item.keptAs, options.transcriptMark?.(sessionId));
-      return reason;
+      if (reason !== undefined) return reason;
+      goneIn.add(item);
+      if (item.keptAs !== undefined) options.waiting?.typed(item.keptAs, options.transcriptMark?.(sessionId));
+      return undefined;
     };
-    typingAfterTurn.add(sessionId);
+    typingAfterTurn.set(sessionId, item);
     item.typing();
     void typeInput(sessionId, inputFor(sessionId, answerInput(item.text)), item.what ?? 'A message', ready)
       .then(
         (typed) => {
           if (!typed.typed) {
-            // It went to work or asked before it was typed: still first in line, for its next turn's end. One whose
-            // session ended meanwhile is handed back as it ends, or was already.
-            if (afterTurn.get(sessionId)?.[0] === item) {
+            // It went to work or asked before it was typed: still in its place in line, for its next turn's end. One
+            // whose session ended meanwhile is handed back as it ends, or was already.
+            if (afterTurn.get(sessionId)?.includes(item) === true) {
               // Its session ended meanwhile: it waits for the next, unless a try below wakes it for it.
               const now = getRow(sessionId);
               waitingBecause(sessionId, now !== undefined && now.ended_at !== null ? endedWhy(now) : typed.reason);
@@ -1712,18 +1955,22 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
           if (closed && keeping) return;
           // Its session ended as it was typed, its prompt with it: typed again in its next session, first in line.
           if (!typed.sent && keeping && item.keptAs !== undefined && getRow(sessionId)?.ended_at !== null) {
-            return void options.waiting?.untyped(item.keptAs);
+            options.waiting?.untyped(item.keptAs);
+            return void droppedLate(sessionId, item);
           }
+          retryWaits.delete(sessionId);
           if (!take()) return;
           // Its turn started on it, or it was left at the prompt unsent, the user's to send or clear: done with either way.
-          if (item.keptAs !== undefined) options.waiting?.delivered(item.keptAs);
+          if (item.keptAs !== undefined) options.waiting?.delivered(item.keptAs, typed.sent);
           item.settled(typed.sent, typed.why ?? 'no turn started on it');
         },
         (error: Error) => {
           options.log(`could not type a waiting message at ${sessionId}: ${error.message}`);
-          // Kept, it stays first in line and is tried again, as any other wait is: no turn started on it.
-          if (keeping && getRow(sessionId) !== undefined && afterTurn.get(sessionId)?.[0] === item) {
+          // Kept, it stays in its place in line and is tried again, as any other wait is: no turn started on it.
+          if (keeping && getRow(sessionId) !== undefined && afterTurn.get(sessionId)?.includes(item) === true) {
             if (item.keptAs !== undefined) options.waiting?.untyped(item.keptAs);
+            if (droppedLate(sessionId, item)) return;
+            threw.add(sessionId);
             waitingBecause(sessionId, TYPING_FAILED_REASON);
             item.settled(false, 'not typed, still waiting: it could not be typed', true);
             retryLater(sessionId);
@@ -1738,6 +1985,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
       )
       .catch((error: Error) => options.log(`could not keep a message for ${sessionId}, never delivered: ${error.message}`))
       .finally(() => {
+        goneIn.delete(item);
         typingAfterTurn.delete(sessionId);
         // Its daemon closed meanwhile: nothing is told.
         try {
@@ -1935,7 +2183,8 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     },
 
     /**
-     * The user typed `data` at the agent's terminal: Enter, Ctrl-C or Ctrl-U there sends or clears its unsent message.
+     * The user typed `data` at the agent's terminal: Enter, Ctrl-C or Ctrl-U there sends or clears its unsent message;
+     * `pressing` hears of one sent.
      * Escape or Ctrl-C mid-turn interrupts the turn a message was queued in, as `agent.interrupt` does; Enter or
      * Ctrl-U there is the user's own say over what is at the prompt. Any key starts their idle wait again
      * (`userIdleMs`), a terminal's own reports (focus, the mouse) none.
@@ -1967,24 +2216,42 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
       }
       const kept = unsent.get(sessionId);
       const look = pressesKeys(data) ? options.codexScreen?.(sessionId) : undefined;
-      if (kept !== undefined && kept.heldUp === undefined && !sending.has(sessionId) && !draftAfterInput(true, data)) setUnsent(sessionId, undefined);
+      /** The unsent message goes from the prompt, sent by these keys or cleared. */
+      const leaves = () => {
+        if (kept?.text !== undefined && endsInEnter(data) && !data.includes('\x03') && !data.includes('\x15')) options.pressing?.(sessionId, kept.text);
+        setUnsent(sessionId, undefined);
+      };
+      if (kept !== undefined && kept.heldUp === undefined && !sending.has(sessionId) && !draftAfterInput(true, data)) leaves();
       // Read as the key goes in, the screen says what took it: a prompt of Codex's, or its composer.
       const looked = look && options.lookedAtKeys?.(sessionId);
-      void look?.then(
-        (lines) => looked?.(codexAsksAnything(lines ?? [])),
-        () => looked?.(false),
-      );
+      const inTurn = queued.get(sessionId);
+      const cuts = data === '\x1b' || data.includes('\x03');
+      const ownSay = !cuts && !draftAfterInput(true, data);
+      /** The turn's queued message, after keys that went to the agent's own prompt: cut short with it, or let go. */
+      const atPrompt = () => {
+        if (inTurn === undefined || queued.get(sessionId) !== inTurn) return;
+        if (cuts) cutShort(sessionId, 'interrupted');
+        else if (ownSay) queued.delete(sessionId);
+      };
+      // At Codex, the screen says first whether a prompt took them.
+      if (look === undefined) return atPrompt();
       void look
-        ?.then((lines) => {
-          if (codexAsksAnything(lines ?? [])) return;
+        .then((lines) => {
+          const asks = codexAsksAnything(lines ?? []);
+          const endedTurn = asks && codexNoEndsTurn(lines ?? [], data);
+          looked?.(asks, endedTurn);
+          if (!asks) atPrompt();
+          else if (endedTurn && inTurn !== undefined && queued.get(sessionId) === inTurn) cutShort(sessionId, 'interrupted');
+          if (asks) return;
           // Sent or cleared there. One sent with words of theirs, its prompt tells (`promptSubmitted`).
           const ends = kept?.heldUp !== undefined && !draftAfterInput(true, data) && codexHolds(lines ?? [], submittedText(kept.heldUp)) === true;
-          if (ends && unsent.get(sessionId) === kept) setUnsent(sessionId, undefined);
+          if (ends && unsent.get(sessionId) === kept) leaves();
+        }, (error: unknown) => {
+          looked?.(false);
+          atPrompt();
+          throw error;
         })
         .catch((error: unknown) => options.log(`could not read ${sessionId}'s screen: ${(error as Error).message}`));
-      if (!queued.has(sessionId)) return;
-      if (data === '\x1b' || data.includes('\x03')) cutShort(sessionId, 'interrupted');
-      else if (!draftAfterInput(true, data)) queued.delete(sessionId);
     },
 
     /**
@@ -2040,7 +2307,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
             if (now !== 'at-prompt' || !byUser) return false;
             options.log(`no turn started at ${sessionId}'s prompt on Send: it holds nothing to send`);
             return true;
-          });
+          }, { pressing: () => kept?.text !== undefined && options.pressing?.(sessionId, kept.text) });
           // Settled in its own step, so what waits behind it in the queue finds the prompt as it is now.
           if (gone) setUnsent(sessionId, undefined);
           return why === undefined ? { started: true } : { started: false, why };
@@ -2157,9 +2424,10 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
      * ended first). Kept as its unsent message if no turn starts on it. With no `prompt` (an agent started with no task,
      * or relaunched with no new one), only what was sent to it meanwhile waits for `ready`: a message typed into a
      * harness still loading would sit at its prompt, unsent. A new session's prompt holds nothing, so what the last one
-     * left there is forgotten; a first prompt refused once its session is up is handed back (`undelivered`).
+     * left there is forgotten; a first prompt refused once its session is up is handed back (`undelivered`). `starts` is
+     * false for a message that wakes the agent, which is no queue's job, whatever its words.
      */
-    firstPrompt(sessionId: string, prompt: string | undefined, ready: Promise<boolean>) {
+    firstPrompt(sessionId: string, prompt: string | undefined, ready: Promise<boolean>, starts = true) {
       setUnsent(sessionId, undefined);
       const trail = wakeTrails.get(sessionId);
       wakeTrails.delete(sessionId);
@@ -2174,12 +2442,17 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
       );
       const entry = { settled, reason: prompt === undefined ? NOT_UP_REASON : NOT_UP_FIRST_REASON };
       notUp.set(sessionId, entry);
-      void settled.then(() => notUp.get(sessionId) === entry && notUp.delete(sessionId));
+      void settled.then(() => {
+        if (notUp.get(sessionId) !== entry) return;
+        notUp.delete(sessionId);
+        wantedUp.delete(sessionId);
+      });
       const ended = () => (getRow(sessionId)?.ended_at === null ? undefined : 'its session has ended');
       inTurn(sessionId, async () => {
         const up = await settled;
-        // Up with no first prompt, a session the user started: what was kept for it waits no longer for its next session.
-        if (up && prompt === undefined && afterTurn.has(sessionId)) retryLater(sessionId);
+        // Up, whoever started it: what waits for it is tried soon, not after the long wait of the wakes refused before.
+        if (up) noRetry(sessionId);
+        if (up && afterTurn.has(sessionId)) retryLater(sessionId);
         if (!up || prompt === undefined) {
           if (!up) trail?.('not typed: its session ended before it was up');
           // Still in the outbox, for its next wake or session.
@@ -2189,9 +2462,12 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
         }
         typingFirst.add(sessionId);
         try {
+          const isStart = keptNow === undefined ? starts : keptNow.what === FIRST_PROMPT;
           const stillUp = () => {
-            const reason = ended();
+            const over = isStart && options.jobGone?.(sessionId, prompt) === true ? JOB_GONE_REASON : undefined;
+            const reason = ended() ?? over ?? (keptNow !== undefined && (!inLine(sessionId, keptNow) || withdrawnLate.has(keptNow)) ? WITHDRAWN_REASON : undefined);
             if (reason === undefined) {
+              if (keptNow !== undefined) goneIn.add(keptNow);
               trail?.('typing at its prompt, its session up');
               if (keptNow?.keptAs !== undefined) options.waiting?.typed(keptNow.keptAs, options.transcriptMark?.(sessionId));
               keptNow?.typing();
@@ -2199,7 +2475,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
             return reason;
           };
           // Its typing throwing (its terminal refusing the write) is a first prompt not typed: kept, or handed back, as below.
-          const typed = await typeNow(sessionId, inputFor(sessionId, answerInput(prompt, true)), FIRST_PROMPT, stillUp, { retries: FIRST_PROMPT_SUBMIT_RETRIES }).catch(
+          const typed = await typeFirst(sessionId, inputFor(sessionId, answerInput(prompt, true)), stillUp, isStart).catch(
             (error: unknown) => {
               options.log(`typing ${sessionId}'s first prompt failed: ${(error as Error).message}`);
               return { typed: false as const, reason: TYPING_FAILED_REASON };
@@ -2210,7 +2486,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
           if (typed.typed) return;
           // Never in: kept in the outbox, typed once the agent is ready for it, rather than handed back.
           if (options.waiting !== undefined && getRow(sessionId) !== undefined) {
-            queueAfterTurn(sessionId, { text: prompt, what: FIRST_PROMPT, from, typing: () => {}, settled: () => {} });
+            queueAfterTurn(sessionId, { text: prompt, what: isStart ? FIRST_PROMPT : 'A message', from, typing: () => {}, settled: () => {} });
             deliverAfterTurn(sessionId);
           } else options.undelivered(sessionId, FIRST_PROMPT, prompt, typed.reason, from);
         } finally {
@@ -2219,6 +2495,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
       })
         .catch((error: unknown) => options.log(`typing ${sessionId}'s first prompt failed: ${(error as Error).message}`))
         .finally(() => {
+          if (keptNow !== undefined) goneIn.delete(keptNow);
           if (keptNow === undefined || wakingWith.get(sessionId) !== keptNow) return;
           wakingWith.delete(sessionId);
           // What waits behind it: tried as the agent's next change comes, or soon after.
@@ -2227,7 +2504,15 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     },
 
     /** Resolves once the agent's session is up (true) or ended before it was (false); at once, true, if it is up now. */
-    untilUp: (sessionId: string): Promise<boolean> => notUp.get(sessionId)?.settled ?? Promise.resolve(true),
+    untilUp(sessionId: string): Promise<boolean> {
+      const waits = notUp.get(sessionId);
+      if (waits === undefined) return Promise.resolve(true);
+      wantedUp.add(sessionId);
+      return waits.settled;
+    },
+
+    /** Whether anything waits for the agent's session to be up, to be typed at it: queued, kept in the outbox, or to be tried again. */
+    awaitsUp: (sessionId: string): boolean => wantedUp.has(sessionId) || (waitingUp.get(sessionId) ?? 0) > 0 || afterTurn.has(sessionId),
 
     /** Why nothing is typed at the agent yet, its session not up (`NOT_UP_REASON`), or undefined once it is. */
     whyNotUp: (sessionId: string): string | undefined => notUp.get(sessionId)?.reason,
@@ -2277,14 +2562,14 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
 
     /**
      * Drops the board notices waiting for the agent that are `about` another (`AfterTurn.about`), but one being typed
-     * now: a newer one, or the agent's own new message to it, says what they said. Resolves with how many messages the
-     * notices that went said were not delivered (`lost`).
+     * now or that the agent is being woken with: a newer one, or the agent's own new message to it, says what they said.
+     * Resolves with how many messages the notices that went said were not delivered (`lost`).
      */
     dropNotices(sessionId: string, about: string): number {
       const items = afterTurn.get(sessionId);
       if (items === undefined) return 0;
-      const typingNow = typingAfterTurn.has(sessionId) ? items[0] : undefined;
-      const dropped = items.filter((item) => item.about === about && item !== typingNow);
+      const typingNow = typingAfterTurn.get(sessionId);
+      const dropped = items.filter((item) => item.about === about && item !== typingNow && item !== wakingWith.get(sessionId));
       if (dropped.length === 0) return 0;
       let lost = 0;
       for (const item of dropped) {
@@ -2308,6 +2593,31 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
     deliverAfterTurn,
 
     /**
+     * Tries what waits for the agent now, not when its next try is due: for a new message from the user, who may have
+     * cleared what turned the last one away (a busy shell).
+     */
+    deliverNow(sessionId: string) {
+      tryingNow(sessionId);
+      deliverAfterTurn(sessionId);
+    },
+
+    /**
+     * Takes back the message kept for the agent under `key`, if its text has not gone in yet: it is never typed, and its
+     * row leaves the outbox. An agent being woken with it comes up all the same, with nothing typed at it. One whose text
+     * has gone in runs if it is taken up, and is never typed again if not, by a later daemon either. Whether it was taken back now.
+     */
+    withdraw(sessionId: string, key: string): boolean {
+      const item = afterTurn.get(sessionId)?.find((each) => each.key === key);
+      if (item === undefined) return false;
+      if (goneIn.has(item)) {
+        withdrawnLate.add(item);
+        if (item.keptAs !== undefined) options.waiting?.withdrawn(item.keptAs);
+        return false;
+      }
+      return !wentInBefore(sessionId, item) && takeBack(sessionId, item);
+    },
+
+    /**
      * What held a kept run may be over (its board resumed): each agent one was held for is tried again now, not after
      * the wait its retries have grown to while it was held.
      */
@@ -2323,11 +2633,13 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
      * harness starts, never typed into a terminal still starting), carrying on its conversation. One whose session isn't
      * up yet gets it once it is, after its first prompt (`queueUntilUp`): resolves at once, `queued`. Resolves with how
      * it went (`Answered`): one typed whose Enter started no turn is the agent's unsent message, and says why. `from`,
-     * the agent that sent it, is told instead of the user if one queued is never typed.
+     * the agent that sent it, is told instead of the user if one queued is never typed. With `onlyWhile`, it goes only
+     * while that holds, asked as its turn to be typed comes and just before each Enter, told whether one was pressed
+     * already; and it is refused where it would wait for the agent's session.
      */
-    async answer(sessionId: string, text: string, paste = false, trail?: SendTrail, from?: string, key?: string): Promise<Answered> {
+    async answer(sessionId: string, text: string, paste = false, trail?: SendTrail, from?: string, key?: string, onlyWhile?: (pressed: boolean) => boolean): Promise<Answered> {
       try {
-        return await answerWith(sessionId, text, paste, trail, from, key);
+        return await answerWith(sessionId, text, paste, trail, from, key, onlyWhile);
       } catch (error) {
         trail?.(`not typed: ${(error as Error).message}`);
         throw error;
@@ -2388,7 +2700,7 @@ export function createDeliveries<Row extends DeliveryRow>(options: DeliveryOptio
      * agent's outbox instead (`post`), typed once it is ready, after a restart too; never waking a paused agent, it waits
      * for its next session.
      */
-    async tell(to: string, text: string, what = 'A crew flag', keep = false): Promise<RunStart> {
+    async tell(to: string, text: string, what = CREW_SEND, keep = false): Promise<RunStart> {
       const row = getRow(to);
       if (row === undefined) return { started: false, reason: 'the agent has been deleted' };
       const plan = planMessage(

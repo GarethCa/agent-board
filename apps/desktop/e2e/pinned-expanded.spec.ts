@@ -183,7 +183,7 @@ test('a pinned tile is back at its place and size however its full screen is lef
     await goIn();
     await window.keyboard.press(windowKey('k'));
     await window.keyboard.type('tidy');
-    await window.keyboard.press(windowKey('Enter'));
+    await window.keyboard.press('Enter');
     await expect(sessionWindow(window).getByRole('heading')).toHaveText('Tidy the docs');
     await isBack();
     await window.getByTestId('session-window').getByRole('button', { name: 'Back to its tile' }).click();
@@ -245,7 +245,7 @@ test('⌘K to a pinned agent from another agent\'s full screen or pop-up, then a
     const popup = () => window.getByTestId('agent-popup');
     const popupOf = (name: string) => window.getByRole('dialog', { name: `${name}, pop-up` });
 
-    // ⌘K, the pinned agent's row picked, and plain ↵: "switch here", in the full screen or the pop-up it was pressed in.
+    // ⌘K, the pinned agent's row picked, and plain ↵: "switch", in the full screen or the pop-up it was pressed in.
     const toPinned = async () => {
       await window.keyboard.press(windowKey('k'));
       await expect(window.getByRole('combobox', { name: 'Jump to a session, zone or setting' })).toBeFocused();
@@ -261,6 +261,16 @@ test('⌘K to a pinned agent from another agent\'s full screen or pop-up, then a
       await expect(pinnedTile).toHaveCount(0);
     };
 
+    // From the other agent's pop-up, the pinned agent with no window of its own: the pop-up switches to it.
+    await setClickOpens(window, 'Pop-up');
+    await otherTile.dblclick();
+    await expect(popupOf('Tidy the docs')).toBeVisible();
+    await toPinned();
+    await expect(popupOf('Pick a database')).toBeVisible();
+    await settledBox(popup());
+    await clickOut(window);
+    await isBack();
+
     // From the other agent's full screen: the full screen switches to the pinned agent, and a click out docks it.
     await setClickOpens(window, 'Maximised session window');
     await otherTile.dblclick();
@@ -271,14 +281,14 @@ test('⌘K to a pinned agent from another agent\'s full screen or pop-up, then a
     await clickOut(window);
     await isBack();
 
-    // From the other agent's pop-up, as the user goes on: the pinned agent's window is still docked from the full
-    // screen, and the pop-up, switched to the pinned agent and left with a click out, must not keep its tile compact.
+    // From the pop-up again, the pinned agent's window docked now: that window comes back, and the pop-up closes.
     await setClickOpens(window, 'Pop-up');
     await otherTile.dblclick();
     await expect(popupOf('Tidy the docs')).toBeVisible();
     await toPinned();
-    await expect(popupOf('Pick a database')).toBeVisible();
-    await settledBox(popup());
+    await expect(popup()).toHaveCount(0);
+    await expect(sessionWindow(window).getByRole('heading')).toHaveText('Pick a database');
+    await settledBox(sessionWindow(window));
     await clickOut(window);
     await isBack();
     await expect.poll(async () => (await agents(window)).filter((agent) => agent.pinnedExpanded).map((agent) => agent.sessionId)).toEqual([pinnedId]);

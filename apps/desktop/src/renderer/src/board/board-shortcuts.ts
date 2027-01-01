@@ -1,7 +1,7 @@
 // The board's keys: which single keys are shortcuts, and where on the page a key or click belongs to something else.
 import type { PointerMode } from '../chrome/toolbar-parts';
 import { centreOf, type Point, type Rect } from '../geometry';
-import { pressed, type KeyId } from '../keys/registry';
+import { binding, isActive, pressed, type KeyId } from '../keys/registry';
 import type { ArmedTool } from './ToolOverlay';
 import { isTyping } from '../keys/typing';
 import { inOverlay, OVERLAYS } from '../keys';
@@ -28,6 +28,17 @@ const KEY_BLOCKERS = '[role="dialog"], [role="alertdialog"], [data-testid="sessi
  */
 export function boardKeysBlocked(): boolean {
   return inOverlay() || document.querySelector(KEY_BLOCKERS) !== null;
+}
+
+/** Whether the Agent or Shell tool's tile takes the arrows and ↵ (`ToolOverlay`): it is armed, and those keys are on. */
+export const carryingTile = (keysOn = isActive(binding('make.moveTile'))): boolean => keysOn && document.querySelector('.board-tool[data-places]') !== null;
+
+/**
+ * Takes the focus off a control on an island as a key arms a tool: a click left it there, and its own ↵ and arrows
+ * would come before the tile's. Tab goes on from where it was.
+ */
+export function leaveIslands(active: Element | null = document.activeElement): void {
+  if (active instanceof HTMLElement && active.closest('.ui-island') !== null) active.blur();
 }
 
 /** What a click on a node presses rather than the node itself: its buttons, fields and links, and what takes input. */

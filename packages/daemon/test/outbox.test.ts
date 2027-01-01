@@ -54,6 +54,15 @@ describe('the outbox', () => {
     ]);
   });
 
+  it('keeps that a message was withdrawn once its text went in, for the next daemon', () => {
+    const { db, now } = database();
+    const before = createOutbox(db, now);
+    const { id } = before.add('a', { text: 'Typed' });
+    before.typed(id, undefined);
+    before.withdrawn(id);
+    expect(createOutbox(db, now).all()).toMatchObject([{ text: 'Typed', typed: null, withdrawn: true }]);
+  });
+
   it('adds nothing for a key it has: says whether that one still waits or was delivered', () => {
     const { db, now } = database();
     const outbox = createOutbox(db, now);

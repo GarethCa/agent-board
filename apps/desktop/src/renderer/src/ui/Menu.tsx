@@ -4,6 +4,7 @@ import * as RadixMenu from '@radix-ui/react-dropdown-menu';
 import { ChevronRight, Circle, CircleDot, GripHorizontal } from 'lucide-react';
 import { Swatch } from './Field';
 import { Kbd } from './Label';
+import { rowAt, rowTyped } from './menu-keys';
 import { placementProps } from './placement';
 import { useScrollFade } from './scroll-fade';
 import { Truncate } from './Truncate';
@@ -26,6 +27,8 @@ export interface MenuAction {
   hint?: string;
   /** One choice of the rows beside it: drawn as a radio button, picked when true, in place of an icon. */
   checked?: boolean;
+  /** Leaves the menu open as it is picked, for a choice the rows below it follow. */
+  keepsOpen?: boolean;
   /** A few muted words at the row's end, such as the gaps a spacing keeps. */
   detail?: string;
   /** A word marked beside the label, such as "new". */
@@ -254,7 +257,10 @@ function Entries({ entries }: { entries: MenuEntry[] }) {
         data-danger={entry.danger || undefined}
         data-hinted={entry.hint === undefined ? undefined : true}
         disabled={entry.disabled}
-        onSelect={entry.onSelect}
+        onSelect={(event) => {
+          if (entry.keepsOpen === true) event.preventDefault();
+          entry.onSelect();
+        }}
         {...(entry.checked === undefined ? {} : { role: 'menuitemradio', 'aria-checked': entry.checked })}
       >
         {entry.icon ?? radioOf(entry.checked)}
@@ -322,12 +328,63 @@ function Rows({ entries, foot }: { entries: MenuEntry[]; foot?: MenuEntry[] | un
   );
 }
 
+/** The rows of a menu the keys go to: not a disabled one, nor a submenu's, which is a card of its own. */
+const KEYED_ROWS = ':is([role^="menuitem"], [role="slider"]):not([data-disabled])';
+
+/** How long after a letter the next one still adds to it, as Radix has it. */
+const TYPING_MS = 1000;
+/** What was last typed in each card, and when. */
+const typing = new WeakMap<Element, { text: string; at: number }>();
+
+/** What `event` makes the text typed in its card, or undefined for a key that types nothing: a Space does only after a letter, and else picks the row. */
+function typedWith({ key, timeStamp, currentTarget: card }: KeyboardEvent<HTMLElement>): string | undefined {
+  if (key.length !== 1) return undefined;
+  const last = typing.get(card);
+  const before = last !== undefined && timeStamp - last.at < TYPING_MS ? last.text : '';
+  if (key === ' ' && before === '') return undefined;
+  typing.set(card, { text: before + key, at: timeStamp });
+  return before + key;
+}
+
+/**
+ * Moves the focus as an arrow key, or a letter of a row's name, is pressed. Radix moves it a moment later, by a timer, and
+ * a key that gets in before that acts on the row it was on: Enter picks it, and a second letter looks on from it. Taken
+ * first, as the event comes down, so Radix leaves the key alone.
+ */
+function moveAtOnce(event: KeyboardEvent<HTMLElement>): void {
+  if (event.metaKey || event.ctrlKey || event.altKey) return;
+  const target = event.target as Element;
+  // A submenu's keys come through here too, for its own card to take. What was typed before it opened is over.
+  if (target.closest('[role="menu"]') !== event.currentTarget) return void typing.delete(event.currentTarget);
+  const row = target.closest<HTMLElement>(KEYED_ROWS);
+  const rows = [...event.currentTarget.querySelectorAll<HTMLElement>(KEYED_ROWS)];
+  const at = row === null ? -1 : rows.indexOf(row);
+  const typed = typedWith(event);
+  if (typed !== undefined) {
+    event.preventDefault();
+    const to = rowTyped(typed, at, rows.map((each) => each.textContent.trim()));
+    if (to !== undefined) rows[to]!.focus();
+    return;
+  }
+  // On the card itself Radix moves it at once.
+  if (row === null || event.shiftKey) return;
+  // They are the slider's own.
+  if (row.role === 'slider' && (event.key === 'Home' || event.key === 'End')) return;
+  const to = rowAt(event.key, at, rows.length);
+  if (to === undefined) return;
+  event.preventDefault();
+  rows[to]!.focus();
+}
+
+/** Keeps a card's keys from what drew it. */
+const keepKeys = (event: KeyboardEvent<HTMLElement>): void => event.stopPropagation();
+
 /** An open submenu's card, kept inside the window as a menu's is. */
 function SubCard({ entries }: { entries: MenuEntry[] }) {
   const content = useRef<HTMLDivElement>(null);
   const fit = useFitInWindow(content);
   return (
-    <RadixMenu.SubContent className="ui-card ui-menu" sideOffset={6} {...placementProps({ fitted: true })} loop onKeyDown={(event) => event.stopPropagation()} ref={content} style={fit.style}>
+    <RadixMenu.SubContent className="ui-card ui-menu" sideOffset={6} {...placementProps({ fitted: true })} loop onKeyDownCapture={moveAtOnce} onKeyDown={keepKeys} ref={content} style={fit.style}>
       <Rows entries={entries} />
     </RadixMenu.SubContent>
   );
@@ -338,8 +395,9 @@ const contentProps = {
   sideOffset: 6,
   // The arrow keys wrap round from the last row to the first.
   loop: true,
+  onKeyDownCapture: moveAtOnce,
   // The board must not see the menu's keys as its own.
-  onKeyDown: (event: { stopPropagation(): void }) => event.stopPropagation(),
+  onKeyDown: keepKeys,
   // Nor a right-click in it, which React hands on through the portal to whatever drew the menu: it does nothing.
   onContextMenu: (event: { preventDefault(): void; stopPropagation(): void }) => {
     event.preventDefault();

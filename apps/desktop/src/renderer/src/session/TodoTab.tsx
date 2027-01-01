@@ -65,7 +65,7 @@ export function TodoTab({ agent }: { agent: Agent }) {
   // Its keys are the window's: nothing here steps in, so there is nothing to give back.
   const actions = useMemo<TodoCardActions>(() => ({ ...changes, leave: () => {} }), [changes]);
   return (
-    <div className="todo-tab" data-testid="todo-tab">
+    <div className="todo-tab" data-page-theme="match" data-testid="todo-tab">
       {list === undefined ? (
         <p className="todo-tab-note">Reading its list…</p>
       ) : data === undefined ? (

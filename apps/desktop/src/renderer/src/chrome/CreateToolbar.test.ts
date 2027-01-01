@@ -21,11 +21,20 @@ const props: CreateToolbarProps = {
   onTodo: noop,
   onSimulator: noop,
   ghostSize: { width: 256, height: 120 },
+  placing: {
+    landing: () => ({ zone: null, does: 'ask' }),
+    onOver: noop,
+    dropSpot: noop,
+    start: () => ({ x: 0, y: 0 }),
+    nextZone: noop,
+    show: noop,
+    say: noop,
+  },
   onDropTool: noop,
 };
 
 /** Classic's toolbar as first drawn, before the board's folds are read. */
-const toolbar = (): string => renderToStaticMarkup(createElement(CreateToolbar, props));
+const toolbar = (tool?: CreateToolbarProps['tool']): string => renderToStaticMarkup(createElement(CreateToolbar, { ...props, tool }));
 
 describe('Classic’s creation toolbar at narrow widths', () => {
   it('draws its drawing tools, and the Draw menu they fold into, so the stylesheet can show either at once', () => {
@@ -40,6 +49,15 @@ describe('Classic’s creation toolbar at narrow widths', () => {
     const html = toolbar();
     expect(html.match(/data-tour="add-zone"/g)).toHaveLength(1);
     expect(/<button[^>]*aria-label="Zone"[^>]*data-tour="add-zone"|<button[^>]*data-tour="add-zone"[^>]*aria-label="Zone"/.test(html)).toBe(true);
+  });
+});
+
+describe('the Agent and Shell buttons', () => {
+  it('cancel while their tool is armed, one at a time', () => {
+    const names = (html: string) => ['New agent', 'Cancel new agent', 'New shell', 'Cancel new shell'].filter((name) => html.includes(`aria-label="${name}"`));
+    expect(names(toolbar())).toEqual(['New agent', 'New shell']);
+    expect(names(toolbar('agent'))).toEqual(['Cancel new agent', 'New shell']);
+    expect(names(toolbar('shell'))).toEqual(['New agent', 'Cancel new shell']);
   });
 });
 

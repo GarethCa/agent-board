@@ -234,3 +234,6 @@ export function waitLeft(expiresAt: string, now: number): string {
   const minutes = Math.ceil(seconds / 60);
   return `${minutes} more minute${minutes === 1 ? '' : 's'}`;
 }
+
+/** How many need the user, in words: "1 needs you", "3 need you". */
+export const needWords = (count: number): string => `${count} need${count === 1 ? 's' : ''} you`;

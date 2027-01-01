@@ -793,7 +793,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
       },
       'boards.create': (params) => {
         const fields = paramsObject(params);
-        const look = boardLook(fields, { color: leastUsedColor(colorUse.all()), icon: null });
+        const look = iconAndColour(fields, { color: leastUsedColor(colorUse.all()), icon: null });
         const where = defaultPlace(fields, { repo: null, folder: null });
         const kind = fields.kind === undefined ? 'board' : fields.kind;
         if (!BOARD_KINDS.includes(kind as BoardKind)) throw invalidParams(`kind must be one of ${BOARD_KINDS.join(', ')}`);
@@ -805,7 +805,7 @@ export function createBoards(db: DatabaseSync, broadcast: (event: DaemonEvent) =
         const fields = paramsObject(params);
         const board = get(stringParam(fields, 'id'));
         const name = fields.name === undefined ? board.name : nameParam(fields);
-        const look = boardLook(fields, board);
+        const look = iconAndColour(fields, board);
         const where = defaultPlace(fields, { repo: board.defaultRepo, folder: board.defaultFolder });
         update.run(name, look.icon, look.color, where.repo, where.folder, board.id);
         return changed(board.id)!;
@@ -924,7 +924,7 @@ function requiredBoolean(fields: Record<string, unknown>, name: string): boolean
 }
 
 /** A board's icon and colour from params, each kept as `current` when not given. */
-function boardLook(fields: Record<string, unknown>, current: { icon: string | null; color: string }): { icon: string | null; color: string } {
+function iconAndColour(fields: Record<string, unknown>, current: { icon: string | null; color: string }): { icon: string | null; color: string } {
   const icon = fields.icon === undefined ? current.icon : fields.icon === null ? null : stringParam(fields, 'icon').trim() || null;
   if (icon !== null && [...icon].length > MAX_BOARD_ICON) throw invalidParams('icon must be an emoji or a letter');
   const color = fields.color === undefined ? current.color : colorParam(fields);

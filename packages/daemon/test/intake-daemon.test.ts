@@ -197,6 +197,8 @@ describe('intake flows in the daemon', () => {
     const [headline, ...body] = jobs[0]!.text.split('\n');
     expect(headline).toBe('Can I export to CSV?');
     expect(readSender(body.join('\n').trimStart()).from?.kind).toBe('intake');
+    // The queue knows it as a flow's, so its agent is never started on the title.
+    expect(jobs[0]!.textBy).toEqual({ kind: 'flow' });
 
     // The huddle and the job each know the flow and the item that made them.
     expect(await again.call('intake.origin', { ref: tile.sessionId })).toMatchObject({ kind: 'huddle', flowId: flow.id, itemId: bug });

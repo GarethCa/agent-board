@@ -1,4 +1,4 @@
-// A message of an agent's conversation that ⌘K found, for the agent's chat to show: ⌘↵ on a chat hit opens the
+// A message of an agent's conversation that ⌘K found, for the agent's chat to show: opening a chat hit opens the
 // agent's view, which may be in another window, and its chat scrolls to the message and flashes it. Kept in a stored
 // value every window hears, and good for a short while: a chat that opens much later starts at its end as usual.
 

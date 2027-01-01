@@ -181,7 +181,7 @@ export const BlockNode = memo(function BlockNode({ id, data, selected, dragging 
         data-testid="whiteboard-block"
         data-kind={item.kind}
         // Its code's colours are the page's, not a terminal's.
-        data-chat-theme="match"
+        data-page-theme="match"
         onDoubleClick={!editing ? () => updateNodeData(id, { editing: true }) : undefined}
       >
         {item.kind === 'mermaid' ? (

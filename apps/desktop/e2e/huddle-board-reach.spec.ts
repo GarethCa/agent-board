@@ -1,6 +1,7 @@
 import { expect, type Page } from '@playwright/test';
 import { rmSync } from 'node:fs';
 import { launch, sessionWindow, TURN_MS, windowKey } from './agent-helpers.ts';
+import { viewport } from './board-helpers.ts';
 import { removeDataDir, tempDataDir, test } from './launch.ts';
 import { scratch } from './scratch.ts';
 import { addRepoZone, startAgent } from './huddle-helpers.ts';
@@ -43,16 +44,30 @@ test("⌘K finds a helper from the main board on its huddle's tile and a note on
     await expect(window.locator(`.react-flow__node[data-id="agent:${chat.sessionId}"]`)).toHaveCount(1);
     await expect(window.locator(`.react-flow__node[data-id="agent:${helper.sessionId}"]`)).toHaveCount(0);
 
-    // ⌘K from the main board: the helper's row says the huddle it is on, and ⇧↵ shows it here.
+    // ⌘K from the main board: the helper's row says the huddle it is on, and ↵ shows it here.
     await window.keyboard.press(windowKey('k'));
     await field(window).fill('Build the watch');
     const helperRow = spotlight(window).getByTestId('spotlight-row').filter({ hasText: 'Build the watch settings' });
     await expect(helperRow).toContainText(chat.name);
     await expect(helperRow).toHaveAttribute('aria-selected', 'true');
-    await window.keyboard.press('Shift+Enter');
+    await window.keyboard.press('Enter');
     // The tile that draws it is picked: the huddle's tile, which holds the helper.
     await expect(window.locator(`.react-flow__node.selected[data-id="agent:${chat.sessionId}"]`)).toHaveCount(1);
     await expect(board).toBeHidden();
+
+    // ⇧↵ opens the helper instead, and the board goes to the huddle's tile behind its window.
+    await window.getByRole('button', { name: 'Zoom out' }).click();
+    await window.getByRole('button', { name: 'Zoom out' }).click();
+    await expect.poll(async () => (await viewport(window)).zoom).toBeLessThan(1);
+    await window.keyboard.press(windowKey('k'));
+    await field(window).fill('Build the watch');
+    await expect(helperRow).toHaveAttribute('aria-selected', 'true');
+    await window.keyboard.press('Shift+Enter');
+    await expect(sessionWindow(window)).toHaveAttribute('data-session-id', helper.sessionId);
+    await expect(window.locator(`.react-flow__node.selected[data-id="agent:${chat.sessionId}"]`)).toHaveCount(1);
+    await expect.poll(async () => (await viewport(window)).zoom).toBeGreaterThanOrEqual(1);
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
+    await expect(sessionWindow(window)).toHaveCount(0);
 
     // ⌘K finds the note on the huddle's board, under the huddle's name, and zooms in to show it there: it is on no other.
     await window.keyboard.press(windowKey('k'));

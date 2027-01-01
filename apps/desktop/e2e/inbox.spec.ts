@@ -4,7 +4,7 @@ import { createFakeGitHub, FAKE_GITHUB_STATE } from '@agent-board/tracker/testin
 import { execFileSync } from 'node:child_process';
 import { writeFileSync } from 'node:fs';
 import { join } from 'node:path';
-import { latestAgent, listFinishedTurns, pressAgain, pressThen, screen, sessionWindow, setClickOpens, spawnNew, tile, TURN_MS, withApp } from './agent-helpers.ts';
+import { latestAgent, listFinishedTurns, openNeedsYou, pressAgain, pressThen, screen, sessionWindow, setClickOpens, spawnNew, tile, TURN_MS, withApp } from './agent-helpers.ts';
 import { test } from './launch.ts';
 import { scratch, type Scratch } from './scratch.ts';
 
@@ -14,10 +14,10 @@ const count = (window: Page) => window.getByTestId('inbox-count');
 
 /**
  * Opens the inbox from the Needs-you pill if it is closed: it closes when the focus leaves it, as for a terminal.
- * Dispatched, not clicked: a session window's scrim may cover the pill.
+ * Given the app, from the menu bar: the pill fades while a session window is open.
  */
-async function openInbox(window: Page): Promise<void> {
-  if (!(await window.getByTestId('needs-you-inbox').isVisible())) await count(window).dispatchEvent('click');
+async function openInbox(window: Page, app?: ElectronApplication): Promise<void> {
+  if (!(await window.getByTestId('needs-you-inbox').isVisible())) await (app === undefined ? count(window).click() : openNeedsYou(app));
   await expect(window.getByTestId('needs-you-inbox')).toBeVisible();
 }
 
@@ -92,8 +92,8 @@ test("an orchestrator's ask to remove tiles it didn't start is one prompt: the r
       await expect(ask).toHaveCount(0);
       // The ask returned at once; the answer comes to the lead's prompt as a message, and the fake says it back in a
       // turn of its own.
-      await expect.poll(async () => (await agentNow(lead))?.lastMessage ?? '', { timeout: TURN_MS }).toContain('The user allowed it. Removed docs worker');
-      await expect.poll(async () => (await agentNow(lead))?.lastMessage ?? '').toContain('busy worker stays');
+      await expect.poll(async () => (await agentNow(lead))?.lastMessage ?? '', { timeout: TURN_MS }).toContain('The user allowed it. Removed “docs worker”');
+      await expect.poll(async () => (await agentNow(lead))?.lastMessage ?? '').toContain('“busy worker” stays');
     },
     // Each prompt plays the scenario, the answer typed at the lead's prompt too.
     { FAKE_HARNESS_REPEAT: '1' },
@@ -102,7 +102,7 @@ test("an orchestrator's ask to remove tiles it didn't start is one prompt: the r
 });
 
 test('answering a waiting agent from the inbox delivers the text and it resumes; answered in its terminal instead, it leaves the inbox too', async () => {
-  await withInbox(scratch('waiting'), async (window) => {
+  await withInbox(scratch('waiting'), async (window, app) => {
     await expect(count(window)).toHaveAttribute('data-count', '0');
     const agent = await spawnNew(window, 'Pick a database');
 
@@ -129,13 +129,13 @@ test('answering a waiting agent from the inbox delivers the text and it resumes;
     await expect(count(window)).toHaveAttribute('data-count', '0');
     await expect(screen(window)).toContainText('Done: Ship it.');
     // ...until it waits once more.
-    await openInbox(window);
+    await openInbox(window, app);
     await expect(waiting.getByTestId('inbox-last-message')).toHaveText('Done: Ship it.');
   });
 });
 
 test('opening a waiting agent marks it seen: it stops needing you until it asks again', async () => {
-  await withInbox(scratch('waiting'), async (window) => {
+  await withInbox(scratch('waiting'), async (window, app) => {
     const agent = await spawnNew(window, 'Pick a database');
     const agentTile = tile(window).and(window.locator(`[data-session-id="${agent.sessionId}"]`));
     await expect(count(window)).toHaveAttribute('data-count', '1');
@@ -147,7 +147,7 @@ test('opening a waiting agent marks it seen: it stops needing you until it asks 
     await expect(count(window)).toHaveAttribute('data-count', '0');
     await expect(agentTile).toHaveAttribute('data-seen', 'true');
     await expect(agentTile).toHaveAttribute('data-state', 'waiting');
-    await openInbox(window);
+    await openInbox(window, app);
     await expect(item(window, agent.sessionId)).toHaveAttribute('data-read', 'true');
 
     // It works on an answer and waits again: it needs you once more, though its window is still open.
@@ -374,7 +374,7 @@ test("a Claude agent's permission prompt stays answerable in the inbox long afte
 test("a Claude agent's permission prompt answered in its terminal instead leaves the inbox", async () => {
   await withInbox(
     scratch('permission'),
-    async (window) => {
+    async (window, app) => {
       const agent = await spawnNew(window, 'Clean up');
       const asking = item(window, agent.sessionId);
       await openInbox(window);
@@ -389,7 +389,7 @@ test("a Claude agent's permission prompt answered in its terminal instead leaves
       await expect(screen(window)).toContainText('Removed dist.');
       await expect(count(window)).toHaveAttribute('data-count', '0');
       // The click in its terminal marks the prompt seen, which empties the count too: the row itself must be gone.
-      await openInbox(window);
+      await openInbox(window, app);
       await expect(asking).toHaveCount(0);
     },
     {},

@@ -26,7 +26,7 @@ afterEach(() => {
 
 describe('the board view settings', () => {
   it('start with a double-click opening the pop-up, the rest as the board has always opened', () => {
-    expect(DEFAULT_VIEW_SETTINGS).toEqual({ clickOpens: 'popup', connections: 'all', tethers: false, whiteboardMarks: false, usageOnBoard: false, hiddenParts: [], captain: true, myMix: null, fromLevel: false, agentNoteLook: 'document', gpuTerminals: true, keepTerminals: false, tileShows: QUIET_TILE, chatRunsShow: 'always', huddlesOpenAs: 'card', readingWidth: 'column' });
+    expect(DEFAULT_VIEW_SETTINGS).toEqual({ clickOpens: 'popup', connections: 'all', tethers: false, whiteboardMarks: false, usageOnBoard: false, hiddenParts: [], captain: true, myMix: null, fromLevel: false, agentNoteLook: 'document', gpuTerminals: true, keepTerminals: true, tileShows: QUIET_TILE, chatRunsShow: 'always', huddlesOpenAs: 'card', readingWidth: 'column', readingContents: true });
   });
 
   it('change at once and are saved in the view state under their keys', () => {
@@ -91,5 +91,13 @@ describe('the board view settings', () => {
     expect(viewSettings()).not.toHaveProperty('agentSidebar');
     change('viewport', { x: 1 });
     expect(viewSettings()).toMatchObject({ clickOpens: 'expand', tethers: true });
+  });
+
+  it('keep no sessions off screen in a window that could not read them, as the user may have turned that off', async () => {
+    const { view } = stubView();
+    view.get.mockRejectedValue(new Error('no daemon'));
+    followViewSettings();
+    await vi.waitFor(() => expect(viewSettings().keepTerminals).toBe(false));
+    expect(view.set).not.toHaveBeenCalled();
   });
 });

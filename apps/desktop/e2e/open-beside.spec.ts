@@ -12,7 +12,7 @@ const spotlight = (page: Page) => page.getByRole('dialog', { name });
 const panes = (page: Page) => sessionWindow(page).getByTestId('window-pane');
 const divider = (page: Page) => sessionWindow(page).getByTestId('window-divider');
 
-test("⌘K's pr: rows list the repo's open PRs, review asked of you first; ⇧↵ opens one beside the agent, the divider steps on a double-click, and a pasted PR link opens its tab", async () => {
+test("⌘K's pr: rows list the repo's open PRs, review asked of you first; ⌘↵ opens one beside the agent, the divider steps on a double-click, and a pasted PR link opens its tab", async () => {
   const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [] });
   const { dir, repo, env } = scratch('waiting');
   execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git']);
@@ -51,8 +51,8 @@ test("⌘K's pr: rows list the repo's open PRs, review asked of you first; ⇧�
     await expect(spotlight(window).locator('.spotlight-group').first()).toHaveAttribute('data-group', 'Review requested from you');
     await expect(spotlight(window).getByTestId('spotlight-row').first()).toContainText('Rotate the signing keys');
 
-    // ⇧↵ opens it in a pane of its own beside the session, half and half in a window too narrow for 120 columns and the rest.
-    await window.keyboard.press('Shift+Enter');
+    // ⌘↵ opens it in a pane of its own beside the session, half and half in a window too narrow for 120 columns and the rest.
+    await window.keyboard.press('ControlOrMeta+Enter');
     await expect(spotlight(window)).toBeHidden();
     await expect(panes(window)).toHaveCount(2);
     await expect(panes(window).nth(1).getByTestId('session-tab')).toHaveText(['PR #52']);
@@ -70,6 +70,47 @@ test("⌘K's pr: rows list the repo's open PRs, review asked of you first; ⇧�
     await expect(rows.nth(1)).toContainText('Open the page instead');
     await window.keyboard.press('Enter');
     await expect(sessionWindow(window).getByRole('tab', { name: 'PR #60', exact: true })).toBeVisible();
+
+    // From a shell's window, the agent's own PR opens as a tab there. The board goes to the agent's
+    // tile behind it, from another board too, and the window stays shown over it.
+    await expect.poll(async () => (await agents(window))[0]!.pullRequests.length).toBe(1);
+    await window.evaluate(async (zoneId) => {
+      const { boards, zones, shells } = globalThis.window.agentBoard;
+      const side = await boards.create({ name: 'Side' });
+      const sideZone = await zones.addUnbound({ name: 'Side zone', x: 0, y: 0, boardId: side.id });
+      for (const [title, zone] of [['Main terminal', zoneId], ['Side terminal', sideZone.id]] as const) {
+        const shell = await shells.create({ zoneId: zone, position: { x: 40, y: 260 } });
+        await shells.setName(shell.id, title);
+      }
+    }, agent!.zoneId);
+    // Which board is behind the window. Its menu's button says so, though faded with the board's other controls.
+    const boardButton = (board: string) => window.getByTestId('board-menu').getByRole('button', { name: `Board: ${board}`, includeHidden: true });
+    const selected = window.locator('.react-flow__node.selected');
+    const pickIn = async (typed: string, row: string) => {
+      await window.keyboard.press(windowKey('k'));
+      await spotlight(window).getByRole('combobox', { name }).fill(typed);
+      await expect(rows.first()).toContainText(row);
+      await window.keyboard.press('Enter');
+      await expect(spotlight(window)).toBeHidden();
+    };
+    for (const [board, terminal] of [['My board', 'Main terminal'], ['Side', 'Side terminal']] as const) {
+      await pickIn(terminal, terminal);
+      await expect(boardButton(board)).toBeAttached();
+      await expect(sessionWindow(window).getByRole('heading', { level: 2 })).toHaveText(terminal);
+      await expect(selected.getByTestId('shell-tile')).toContainText(terminal);
+      await pickIn('https://github.com/acme/app/pull/41', 'Send users home after login');
+      await expect(sessionWindow(window).getByRole('tab', { name: 'PR #41', exact: true })).toBeVisible();
+      await expect(boardButton('My board')).toBeAttached();
+      await expect(selected.getByTestId('agent-tile')).toHaveCount(1);
+    }
+    // ⌘K opened and closed again gives the switch the time to dock the window, were it to.
+    await window.keyboard.press(windowKey('k'));
+    await expect(spotlight(window)).toBeVisible();
+    await window.keyboard.press('Escape');
+    await expect(spotlight(window)).toBeHidden();
+    await expect(boardButton('My board')).toBeAttached();
+    await expect(sessionWindow(window).getByRole('heading', { level: 2 })).toHaveText('Side terminal');
+    await expect(sessionWindow(window).getByRole('tab', { name: 'PR #41', exact: true })).toBeVisible();
   } finally {
     await app.close();
     await removeDataDir(dataDir);
@@ -78,7 +119,7 @@ test("⌘K's pr: rows list the repo's open PRs, review asked of you first; ⇧�
   }
 });
 
-test("on a wide screen ⇧↵ gives the agent's terminal 120 columns beside a PR, and a review's Open PR beside shows the findings in a pane with the PR beside them", async () => {
+test("on a wide screen ⌘↵ gives the agent's terminal 120 columns beside a PR, and a review's Open PR beside shows the findings in a pane with the PR beside them", async () => {
   const github = createFakeGitHub({ ...FAKE_GITHUB_STATE, pullRequests: [] });
   const { dir, repo, env } = scratch('review');
   execFileSync('git', ['-C', repo, 'remote', 'add', 'origin', 'https://github.com/acme/app.git']);
@@ -105,7 +146,7 @@ test("on a wide screen ⇧↵ gives the agent's terminal 120 columns beside a PR
     await window.keyboard.press(windowKey('k'));
     await spotlight(window).getByRole('combobox', { name }).fill('pr:60');
     await expect(spotlight(window).getByTestId('spotlight-row').first()).toContainText('Tidy the footer');
-    await window.keyboard.press('Shift+Enter');
+    await window.keyboard.press('ControlOrMeta+Enter');
     await expect(panes(window)).toHaveCount(2);
     await expect(divider(window)).not.toHaveAttribute('data-ratio', '0.5');
     const columns = async () => (await window.evaluate(() => globalThis.window.agentBoard.sessions.list())).find((session) => session.id === coderAgent!.sessionId)?.cols ?? 0;

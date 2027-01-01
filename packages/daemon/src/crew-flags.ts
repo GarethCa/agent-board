@@ -21,6 +21,7 @@ import { systemClock, type Clock } from './clock.ts';
 import { promptLine } from './terminal-input.ts';
 import { agentRefOf, restsFinished, type Agent, type AgentState } from './protocol.ts';
 import { markerOfMessage } from './turn-status.ts';
+import { typedName } from './typed-name.ts';
 import type { RunStart } from './schedules.ts';
 import { flagLeadOf } from './huddles.ts';
 import { AT_PROMPT, type EventSubscriptions } from './event-subscriptions.ts';
@@ -122,10 +123,11 @@ interface CaughtNews {
 /** The kind of board event a crew member's caught news is. */
 const eventOf = (news: CaughtNews) => (news.kind === 'finished' ? 'crew-done' : 'crew-stuck');
 
-const flagLine = (agent: Agent) => `${agent.name} (${refOf(agent)}) needs you: ${agent.flag!.reason}`;
-const finishLine = (agent: Agent) => `${agent.name} (${refOf(agent)}) finished${agent.status === null ? '.' : `: ${promptLine(agent.status.summary)}`}`;
+const named = (agent: Agent) => `${typedName(agent.name)} (${refOf(agent)})`;
+const flagLine = (agent: Agent) => `${named(agent)} needs you: ${agent.flag!.reason}`;
+const finishLine = (agent: Agent) => `${named(agent)} finished${agent.status === null ? '.' : `: ${promptLine(agent.status.summary)}`}`;
 const caughtLine = (agent: Agent, news: CaughtNews) =>
-  `${agent.name} (${refOf(agent)}) ${news.kind === 'finished' ? 'finished: ' : news.kind === 'needs' ? 'needs you: ' : ''}${news.line}`;
+  `${named(agent)} ${news.kind === 'finished' ? 'finished: ' : news.kind === 'needs' ? 'needs you: ' : ''}${news.line}`;
 
 /** The keys a crew member's flag and finish are kept under as board events, as all its news, by its id: the same after a restart. */
 const flagKey = (agent: Agent) => `${agent.sessionId}:flag:${agent.flag!.id}:${agent.flag!.at}`;

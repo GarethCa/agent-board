@@ -7,13 +7,14 @@ import type { DatabaseSync } from 'node:sqlite';
 import type { AgentHost } from './agents.ts';
 import { agentNoteAuthor } from './agent-notes.ts';
 import { type Point, type Size, zoneCorner } from './board-layout.ts';
-import { boardCaller, isOwnLiveSession, type BoardCallerSources, type BoardConnection } from './board.ts';
+import { boardCaller, isOwnLiveSession, type ActivityLogger, type BoardCallerSources, type BoardConnection } from './board.ts';
 import type { ImageStore } from './image-store.ts';
 import type { ImageSweeper } from './image-sweeper.ts';
 import type { PlacementTurn } from './orchestrator-layout.ts';
 import { finiteNumberParam, invalidParams, optionalBooleanParam, optionalStringParam, paramsObject, stringParam } from './params.ts';
 import {
   MAX_WHITEBOARD_IMAGE_BYTES,
+  WHITEBOARD_EXPORT_FORMATS,
   WHITEBOARD_KEPT_DAYS,
   WHITEBOARD_OBJECT_SIZE,
   type Agent,
@@ -22,17 +23,20 @@ import {
   type DaemonEvent,
   type DaemonMethods,
   type Whiteboard,
+  type WhiteboardExportFormat,
   type WhiteboardObjectData,
   type WhiteboardView,
   type WhiteboardWho,
 } from './protocol.ts';
 import type { RpcHandlers } from './rpc.ts';
+import type { WhiteboardExportHost } from './whiteboard-exports.ts';
+import { idsIn, sourcesIn, SOURCE_KINDS, type ExportScope, type SourceKind } from './whiteboard-scope.ts';
 import { createWhiteboardStore, type Applied } from './whiteboard-store.ts';
 import { USER } from './who.ts';
 
 type WhiteboardMethods = Pick<
   DaemonMethods,
-  Extract<keyof DaemonMethods, `board.${string}Whiteboard${string}` | 'board.whiteboardHistory' | `whiteboard.${string}`>
+  Extract<keyof DaemonMethods, `board.${string}Whiteboard${string}` | 'board.whiteboardHistory' | 'board.whiteboardSource' | `whiteboard.${string}`>
 >;
 
 export interface WhiteboardHostOptions extends BoardCallerSources {
@@ -48,7 +52,13 @@ export interface WhiteboardHostOptions extends BoardCallerSources {
   placementTurn: PlacementTurn;
   broadcast(event: DaemonEvent): void;
   log(message: string): void;
+  /** Has the app draw one for an agent (`whiteboard-exports.ts`). */
+  draw: WhiteboardExportHost['draw'];
+  logActivity: ActivityLogger;
 }
+
+/** What each kind of file is called in the activity log. */
+const EXPORTED_AS = { png: 'a PNG', svg: 'an SVG', pdf: 'a PDF', mermaid: 'Mermaid source', markdown: 'Markdown source' } as const;
 
 /** The fewest characters of a whiteboard's id that name it. */
 const MIN_REF = 4;
@@ -190,6 +200,29 @@ export function createWhiteboardHost(options: WhiteboardHostOptions) {
   const undo = (params: Record<string, unknown>, by: WhiteboardWho) => applied(store.undo(named(stringParam(params, 'id')).id, by, changeParam(params, 'change'), sources));
   const history = (params: Record<string, unknown>) => store.history(named(stringParam(params, 'id')).id, sources, params.before === undefined ? undefined : changeParam(params, 'before'));
 
+  /** Who exports what: an agent, from any whiteboard it may read, and only a section that is on it. */
+  const exportOf = (params: Record<string, unknown>, connection: BoardConnection) => {
+    const { me } = callerOf(params, connection);
+    if (me === undefined) throw invalidParams('only an agent exports a whiteboard this way: export it from its ⋯ menu');
+    const { whiteboard, items } = read(params);
+    const section = optionalStringParam(params, 'section');
+    if (section !== undefined && !items.some((item) => item.id === section && item.kind === 'section')) throw invalidParams(`there is no section ${JSON.stringify(section.slice(0, 80))} on “${whiteboard.title}”`);
+    const scope: ExportScope = section === undefined ? { kind: 'whole' } : { kind: 'section', id: section };
+    return { me, whiteboard, items, scope, section: section ?? null };
+  };
+  /** Runs `work`, a file being made for `me`, and writes it to the activity log, or why it was refused. */
+  const loggedExport = async <T>(me: Agent, whiteboard: Whiteboard, kind: keyof typeof EXPORTED_AS, work: () => T | Promise<T>): Promise<T> => {
+    const entry = { on: { id: `whiteboard:${whiteboard.id}`, name: whiteboard.title }, detail: `as ${EXPORTED_AS[kind]}` };
+    try {
+      const done = await work();
+      options.logActivity(me, 'export-whiteboard', entry);
+      return done;
+    } catch (error) {
+      options.logActivity(me, 'export-whiteboard', entry, (error as Error).message);
+      throw error;
+    }
+  };
+
   const placeParam = (value: unknown): BoardPlace => {
     const place = paramsObject(value);
     const boardId = optionalStringParam(place, 'boardId');
@@ -248,6 +281,29 @@ export function createWhiteboardHost(options: WhiteboardHostOptions) {
         store.setHuddle(whiteboard.id, tab === undefined ? store.get(whiteboard.id).huddle : huddle);
         if (!onBoard) await takeOff(whiteboard);
         return told(store.get(whiteboard.id));
+      },
+      'board.exportWhiteboard': async (params, connection) => {
+        const p = paramsObject(params);
+        const format = stringParam(p, 'format') as WhiteboardExportFormat;
+        if (!WHITEBOARD_EXPORT_FORMATS.includes(format)) throw invalidParams(`format must be ${WHITEBOARD_EXPORT_FORMATS.join(', ')}`);
+        const { me, whiteboard, items, scope, section } = exportOf(p, connection);
+        const draw = async () => {
+          if (idsIn(scope, items).size === 0) throw invalidParams('there is nothing in it to export');
+          return options.draw({ agent: me.sessionId, whiteboardId: whiteboard.id, format, section }, connection);
+        };
+        // A look is read, as its text is, and not logged either.
+        return format === 'look' ? draw() : loggedExport(me, whiteboard, format, draw);
+      },
+      'board.whiteboardSource': (params, connection) => {
+        const p = paramsObject(params);
+        const kind = stringParam(p, 'kind') as SourceKind;
+        if (!Object.hasOwn(SOURCE_KINDS, kind)) throw invalidParams(`kind must be ${Object.keys(SOURCE_KINDS).join(' or ')}`);
+        const { me, whiteboard, items, scope } = exportOf(p, connection);
+        return loggedExport(me, whiteboard, kind, () => {
+          const files = sourcesIn(scope, items, kind);
+          if (files.length === 0) throw invalidParams(`there is no ${kind === 'mermaid' ? 'Mermaid' : 'Markdown'} block in it`);
+          return files;
+        });
       },
       'board.undoWhiteboard': (params, connection) => {
         const p = paramsObject(params);

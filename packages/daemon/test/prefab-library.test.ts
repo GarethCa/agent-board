@@ -333,7 +333,7 @@ describe('starting a crew from a prefab', () => {
 
     const handedBack = await setup.recorder.waitFor(
       (e: DaemonEvent): e is DaemonEvent & { type: 'agent.updated' } =>
-        e.type === 'agent.updated' && e.agent.sessionId === impl.sessionId && (e.agent.lastMessage ?? '').includes('hand-off from review (round 1)'),
+        e.type === 'agent.updated' && e.agent.sessionId === impl.sessionId && (e.agent.lastMessage ?? '').includes('hand-off from “review (round 1)”'),
     );
     expect(handedBack.agent.lastMessage).toContain('(its review, round 1): # Not yet Verdict: Changes requested');
     await setup.recorder.waitFor((e: DaemonEvent): e is DaemonEvent => e.type === 'agent.removed' && e.sessionId === reviewer.sessionId);

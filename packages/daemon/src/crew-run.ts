@@ -6,6 +6,7 @@ import type { CrewBranch } from './crew-branches.ts';
 import { graphOf, type PrefabGraph } from './prefab-graph.ts';
 import { defaultFresh, REVIEWER_ROLES, type CrewClash, type CrewPrefab, type CrewRecord, type PrefabGate, type PrefabInput, type PrefabLine, type PrefabMember } from './protocol.ts';
 import { listed } from './text-words.ts';
+import { typedName } from './typed-name.ts';
 
 /**
  * Work on its way along the graph: what `from` (an agent's session) sent, from the member, loop gate or Your approval it came
@@ -44,6 +45,8 @@ export interface MemberRun {
    * notes, and goes to no one.
    */
   noted?: true;
+  /** `since` as it was before a hand-off of its that went to no one moved it: when it last had work in the run. */
+  worked?: string;
 }
 
 /** A decider's word in a loop gate's round: whether it asks for the work again, and what it wrote. */
@@ -101,6 +104,8 @@ export interface Send {
   note?: true;
   /** Close the sender once it lands: a late decider whose word was all it had left to give. */
   closeSender?: true;
+  /** The queue's job it hands over, the agent it was taken for, and when: it goes only while that agent holds it. */
+  job?: { id: string; taker: string; at: string };
   /** Why it couldn't start: `crew round`, or the sender's next item on the line, tries again. */
   failed?: string;
 }
@@ -306,7 +311,7 @@ export function decide(gate: PrefabGate, run: GateRun, missing: number): GateDec
  * of the sentence (`after 30 min`, `as the user said`).
  */
 export function missingLine(missing: readonly string[], why: string): string {
-  return `${listed(missing)} ${missing.length === 1 ? "hasn't" : "haven't"} reported yet, so this goes on without ${missing.length === 1 ? 'it' : 'them'} ${why}.`;
+  return `${listed(missing.map((name) => typedName(name)))} ${missing.length === 1 ? "hasn't" : "haven't"} reported yet, so this goes on without ${missing.length === 1 ? 'it' : 'them'} ${why}.`;
 }
 
 /** Why work went on without what is missing: its timeout ran out, or the user said so. */

@@ -60,7 +60,7 @@ export interface Confirmed {
  */
 export function settle(messages: readonly SentMessage[], transcript: Transcript | undefined): { waiting: SentMessage[]; confirmed: Confirmed[] } {
   if (transcript?.status !== 'ok') return { waiting: [...messages], confirmed: [] };
-  const copies = transcript.entries.map((entry) => (entry.kind === 'user' && entry.from === undefined ? entry : undefined));
+  const copies = transcript.entries.map((entry) => (entry.kind === 'user' && entry.from === undefined && entry.device === undefined ? entry : undefined));
   const matchable = messages.filter((message) => !message.command && message.after?.generation === transcript.generation);
   const confirmed: Confirmed[] = [];
   const done = new Set<string>();

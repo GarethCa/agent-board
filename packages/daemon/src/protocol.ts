@@ -4260,7 +4260,8 @@ export interface ClosedKept {
 export interface RemoveAskResult {
   outcome: 'allowed' | 'denied' | 'timed-out';
   removed: { sessionId: string; name: string }[];
-  kept: { sessionId: string; name: string; why: string }[];
+  /** `names` is the other agent `why` names, and where in it, so what is typed at an agent can set that name apart. */
+  kept: { sessionId: string; name: string; why: string; names?: { name: string; at: number } }[];
 }
 
 /** Most tiles one remove ask names. */
@@ -4680,6 +4681,9 @@ export const isPutOff = (job: Pick<QueueJob, 'state' | 'hiddenUntil'>, now: stri
 export type QueueJobState = 'queued' | 'taken' | 'done';
 
 /** One job, or info, of a queue, in its order. */
+/** Whose a job's text is: who wrote it, or the intake flow that added it, with words from outside. */
+export type JobWriter = StepsWho | { kind: 'flow' };
+
 export interface QueueJob {
   id: string;
   queueId: string;
@@ -4703,6 +4707,11 @@ export interface QueueJob {
   doneBy: StepsWho | null;
   doneAt: string | null;
   madeBy: StepsWho;
+  /**
+   * Whose its text and link are: the user's while only they wrote them; else an agent's that added or changed either, or an
+   * intake flow's that added it, whoever edits it after. Null when not known (a job from before it was kept): not the user's.
+   */
+  textBy: JobWriter | null;
   /** Who changed it last, and how: from its history, so a card credits the change to whoever made it. */
   changedBy: StepsWho;
   lastChange: QueueJobChange;
@@ -4965,10 +4974,10 @@ export type AgentMessageKind = 'send' | 'reply' | 'hand-off';
 /** The ref of the agent with session id `sessionId`: `agent:` and the start of the id, as a sender mark and a trailer name it. */
 export const agentRefOf = (sessionId: string): string => `agent:${sessionId.slice(0, 8)}`;
 
-/** A hand-off's head, before its payload (`Hand-off from impl (its plan.md): `): its text, and the payload's name. */
-export const HAND_OFF_HEAD = /^Hand-off from .+? \(its ([^)]+)\): /;
+/** A hand-off's head, before its payload (`Hand-off from “impl” (its plan.md): `, and with no quotation marks in older transcripts): its text, and the payload's name. */
+export const HAND_OFF_HEAD = /^Hand-off from (?:“[^“”]+”|.+?) \(its ([^)]+)\): /;
 
-/** A send's closing line on who it is from (`[agent-board] From Captain (agent:944e1234)…`), after a blank line at the very end. */
+/** A send's closing line on who it is from (`[agent-board] From “Captain” (agent:944e1234)…`), after a blank line at the very end. */
 export const SEND_TRAILER = /\n\n(\[agent-board\] From [^\n]+)$/;
 
 /** Who sent a message the board typed at an agent's prompt, as its sender mark names them (ADR-0023). */
@@ -4993,7 +5002,13 @@ export type ChatEntry = (
   /** `from` names who a message came from (an agent, a clock, the board), which the board typed; one without it is the user's. */
   /** `press`, for a press of its review page's button, which the user made: drawn as theirs, never as a notice. */
   /** `skill`, for one that runs a skill or a command file: how much of the start of `text` its name takes, its `/` included, in UTF-16 code units (JavaScript's `length`). */
-  | { kind: 'user'; text: string; from?: MessageSender; press?: PressMessage; skill?: number }
+  /** `device`, for one the user sent from a paired device: its name. Theirs, as any without `from` is. */
+  | { kind: 'user'; text: string; from?: MessageSender; press?: PressMessage; skill?: number; device?: string }
+  /**
+   * The files the images of the `user` entry just before it came from, as Claude says once it has read them: that
+   * entry's own text may have only `[Image #1]`. Of what the harness wrote, not checked: for comparing, never for reading.
+   */
+  | { kind: 'image-sources'; paths: string[] }
   | { kind: 'assistant'; text: string }
   /**
    * The model thinking before it answered or called a tool. Claude keeps the text of most of it to itself, so `text` is
@@ -5819,6 +5834,7 @@ export const ORCHESTRATOR_ACTIONS = [
   'edit-note',
   'remove-note',
   'delete-item',
+  'export-whiteboard',
   'pass',
   'add-shape',
   'add-diagram',
@@ -7225,7 +7241,7 @@ export type IntakeMessageTo = (typeof INTAKE_MESSAGE_TO)[number];
 /** What it does when that agent was removed (`config.ifGone`, `start` unless it says): starts one in its huddle, or holds the item. */
 export const INTAKE_MESSAGE_IF_GONE = ['start', 'hold'] as const;
 
-/** A source of a flow: where items come in, and the node each goes to first. Its config never holds a secret. */
+/** A source of a flow: where items come in, and the node each goes to first. Its config never holds a secret: one that looks like it does is refused (`secret-shapes.ts`). */
 export interface IntakeSource {
   id: string;
   kind: IntakeSourceKind;
@@ -9282,6 +9298,17 @@ export interface DaemonMethods {
    * tile. What is left out stays. An agent can't leave it with neither.
    */
   'board.placeWhiteboard': { params: { token: string; id: string; tab?: boolean; onBoard?: boolean }; result: Whiteboard };
+  /**
+   * Draws a whiteboard, or one section of it (an item's id), for the agent holding `token`: the app draws it, as for the
+   * user's own exports, so it must be open. Any whiteboard it may read, one at a time for each agent. Nothing is written.
+   */
+  'board.exportWhiteboard': { params: { token: string; id: string; format: WhiteboardExportFormat; section?: string }; result: WhiteboardDrawing };
+  /** The source of the Mermaid or Markdown blocks on a whiteboard, or in one section of it. Needs no app. */
+  'board.whiteboardSource': { params: { token: string; id: string; kind: 'mermaid' | 'markdown'; section?: string }; result: { name: string; text: string }[] };
+  /** Hands back the drawing a `whiteboard.exportRequested` asked for: only from the connection that was asked. */
+  'whiteboardExport.deliver': { params: WhiteboardDrawing & { id: string }; result: null };
+  /** Says that drawing can't be made, and why. */
+  'whiteboardExport.fail': { params: { id: string; message: string }; result: null };
   /** Undoes a change, leaving alone what was changed since. Fails with `conflict` when that is all of it. */
   'board.undoWhiteboard': { params: { token: string; id: string; change: number }; result: WhiteboardChanged };
   /** A whiteboard's changes, newest first: 100, from before change `before` if given. */
@@ -9381,6 +9408,8 @@ export interface DaemonMethods {
    * 64 KiB, kept across restarts. Null forgets the key.
    */
   'view.set': { params: { key: string; value: unknown }; result: null };
+  /** How the app draws the board: its tile design, characters and appearance, and the tiles resized or unfolded. */
+  'look.get': { params: undefined; result: BoardLook };
   /** Every board, in order, each with this viewer's mute. */
   'boards.list': { params: undefined; result: Board[] };
   /** Every board, in order, by what an agent may know of it: no paths, owner or look (`BoardSummary`). */
@@ -9901,6 +9930,8 @@ export const BOARD_CALLER_METHODS: ReadonlySet<DaemonMethod> = new Set<DaemonMet
   'board.placeWhiteboard',
   'board.undoWhiteboard',
   'board.whiteboardHistory',
+  'board.exportWhiteboard',
+  'board.whiteboardSource',
   'board.remind',
   'board.readTodos',
   'board.changeTodo',
@@ -10517,6 +10548,38 @@ export interface CaptureDelivery {
   height: number;
 }
 
+/** What a whiteboard is drawn as for an agent: a file of a kind, or `look`, a PNG small enough for a model to be shown. */
+export const WHITEBOARD_EXPORT_FORMATS = ['png', 'svg', 'pdf', 'look'] as const;
+export type WhiteboardExportFormat = (typeof WHITEBOARD_EXPORT_FORMATS)[number];
+
+/** The most bytes of an agent's exported file: in base64 it crosses the socket as one line (`MAX_LINE_LENGTH`), twice. */
+export const MAX_WHITEBOARD_EXPORT_BYTES = 10 * 1024 * 1024;
+
+export interface WhiteboardDrawing {
+  /** The file's bytes, in base64. */
+  data: string;
+  /** How big it is drawn, for 1 on the sheet: less than 1 to fit. */
+  scale: number;
+}
+
+/** Sent to the connection that serves captures (`capture.serve`) alone: draw the whiteboard and hand it back with `whiteboardExport.deliver`, or `.fail`. */
+export interface WhiteboardExportRequestedEvent {
+  type: 'whiteboard.exportRequested';
+  id: string;
+  whiteboardId: string;
+  format: WhiteboardExportFormat;
+  /** The section's id; null for all of it. */
+  section: string | null;
+  /** When the daemon stops waiting, ms since the epoch. */
+  deadline: number;
+}
+
+/** Sent to that connection when nobody waits for the drawing any more: it stops. */
+export interface WhiteboardExportDroppedEvent {
+  type: 'whiteboard.exportDropped';
+  id: string;
+}
+
 /** Sent to every client when a shell tile is removed. */
 export interface ShellRemovedEvent {
   type: 'shell.removed';
@@ -10537,12 +10600,35 @@ export interface TileDeleteRefusedEvent {
 }
 
 /**
- * The tiles `ids` were moved by the board's own layout (an agent's arrange): their overlaps and put-down marks are gone
+ * The tiles `ids` were moved by the daemon (an agent's move or arrange): their overlaps and put-down marks are gone
  * from the saved view state, so an open board drops them from its own copy too, and never saves them back.
  */
 export interface OverlapsFreedEvent {
   type: 'overlaps.freed';
   ids: string[];
+}
+
+/**
+ * How the app draws the board (`look.get`), for a client that draws it too. A pick is missing until the app has saved
+ * it, and may be one a client doesn't know: it then draws its own default.
+ */
+export interface BoardLook {
+  /** Which design draws an agent's tile: `porthole`, `shelf` or `current`. */
+  tileDesign?: string;
+  /** How an agent's character is drawn, or `off`. */
+  characters?: string;
+  /** Light, dark or as the system is, and the id of the theme picked. */
+  appearance?: { mode: 'light' | 'dark' | 'system'; theme: string };
+  /** The tiles resized by hand, each by its kind and id (`agent:<session id>`); any other is the default size. */
+  tileSizes: { tile: string; width: number; height: number }[];
+  /** The closed agents drawn as whole tiles, by the same ids; the other closed ones are chips. */
+  unfolded: string[];
+}
+
+/** Sent to every client when how the app draws the board changes. */
+export interface BoardLookUpdatedEvent {
+  type: 'boardLook.updated';
+  look: BoardLook;
 }
 
 /** Sent to every client when a board is added, changed, reordered or deleted: every board, in order. */
@@ -10555,6 +10641,7 @@ export type DaemonEvent =
   | NoticeShowEvent
   | NoticesUpdatedEvent
   | BoardsChangedEvent
+  | BoardLookUpdatedEvent
   | ZoneUpdatedEvent
   | ZoneRemovedEvent
   | ItemUpdatedEvent
@@ -10599,7 +10686,9 @@ export type DaemonEvent =
   | IntakeLooseEvent
   | IntakeProposalEvent
   | OverlapsFreedEvent
-  | CaptureRequestedEvent;
+  | CaptureRequestedEvent
+  | WhiteboardExportRequestedEvent
+  | WhiteboardExportDroppedEvent;
 
 export const EVENT_METHOD = 'event';
 

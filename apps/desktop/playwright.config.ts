@@ -20,6 +20,9 @@ function workers(): number | string {
   throw new Error(`AGENT_BOARD_E2E_WORKERS is ${value}: give a count such as 2, or a share of the cores such as 50%`);
 }
 
+/** The folder of the visual shots' baselines, or the one `sh scripts/visual.sh fresh` takes new pictures into. */
+const PICTURES = process.env.AGENT_BOARD_VISUAL_PICTURES ?? '{testDir}/visual.spec.ts-snapshots';
+
 export default defineConfig({
   testDir: './e2e',
   timeout: 60_000,
@@ -36,7 +39,7 @@ export default defineConfig({
     // One spec file per surface in e2e/visual/, so the shots run on several workers; the baselines stay in
     // e2e/visual.spec.ts-snapshots/, named as they were before the split. The shots launch Electron apps like the app project does.
     // The shots keep to 3 at once (see visualWorkers) unless AGENT_BOARD_E2E_WORKERS says otherwise.
-    { name: 'visual', testMatch: VISUAL, workers: visualWorkers(process.env), snapshotPathTemplate: '{testDir}/visual.spec.ts-snapshots/{arg}{-projectName}{-snapshotSuffix}{ext}' },
+    { name: 'visual', testMatch: VISUAL, workers: visualWorkers(process.env), snapshotPathTemplate: `${PICTURES}/{arg}{-projectName}{-snapshotSuffix}{ext}` },
     // The README's screenshots, written to docs/assets/screenshots by `pnpm readme:screenshots`; no test run takes them.
     { name: 'readme', testMatch: README },
     // Frame timings are only meaningful with no other app running, so the benchmark waits for the rest.

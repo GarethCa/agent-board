@@ -1,7 +1,7 @@
 import { expect, type Locator, type Page } from '@playwright/test';
 import { existsSync, readFileSync, rmSync } from 'node:fs';
 import { join } from 'node:path';
-import { agents, clickPopOut, launch, sessionWindow, setClickOpens, SHELL_ENV, spawnAgent, tile } from './agent-helpers.ts';
+import { agents, clickPopOut, launch, linkHintIn, sessionWindow, setClickOpens, SHELL_ENV, spawnAgent, tile } from './agent-helpers.ts';
 import { pan } from './bench-helpers.ts';
 import { boardZoom, expectSharp, run, settledBox, viewSettled, withDaemon, zoomUntil } from './board-helpers.ts';
 import { browseForZone, connectedDaemonPid, newShell, pickFolderNext, removeDataDir, tempDataDir, test } from './launch.ts';
@@ -9,7 +9,7 @@ import { scratch } from './scratch.ts';
 import { openSettings } from './settings-helpers.ts';
 import { GESTURE_QUIET_MS } from '../src/renderer/src/board/wheel-latch.ts';
 
-/** Keeping terminals turned on, whatever the setting, with its usual budget. */
+/** Keeping terminals, whatever the setting, with its usual budget. */
 const KEPT_ENV = { ...SHELL_ENV, AGENT_BOARD_TERMINAL_CACHE: '150000000' };
 
 const pane = (window: Page) => window.getByTestId('expanded-tile').getByTestId('session-terminal');
@@ -50,6 +50,21 @@ const sessions = (window: Page) => window.evaluate(() => globalThis.window.agent
 const seen = (window: Page, name: string) =>
   window.evaluate((asked) => (globalThis.window as unknown as { seen: { name: string; detail: unknown }[] }).seen.filter((each) => each.name === asked).map((each) => each.detail), name);
 
+/** Prints an address in the pane's shell, and puts the pointer on it. */
+async function hoverLink(window: Page): Promise<void> {
+  await run(window, 'echo https://example.com/docs');
+  await hoverLinkAgain(window);
+}
+
+/** Puts the pointer on the address `hoverLink` printed, until the terminal says what a click there does. */
+async function hoverLinkAgain(window: Page): Promise<void> {
+  const link = pane(window).locator('.xterm-rows > div').filter({ hasText: /^https:/ });
+  await expect(link).toHaveCount(1);
+  const { x, y, height } = (await link.boundingBox())!;
+  await window.mouse.move(x + 30, y + height / 2);
+  await expect.poll(() => linkHintIn(pane(window))).toMatch(/to open in/);
+}
+
 /** Pans the board until its one expanded tile is no longer drawn, and says how far, to come back by as much. */
 async function panAway(window: Page): Promise<number> {
   let steps = 0;
@@ -64,13 +79,16 @@ async function panBack(window: Page, steps: number, shows = pane(window).locator
   await expect(shows).toBeVisible();
 }
 
-test('off by default: a pane panned away detaches, and comes back with a new terminal from the snapshot', async () => {
+test('turned off: a pane panned away detaches, and comes back with a new terminal from the snapshot', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, SHELL_ENV);
   try {
+    await (await openSettings(window, 'advanced.terminals')).getByRole('switch', { name: 'Keep sessions while off screen' }).click();
     await expandedShell(window);
     await run(window, 'echo before-$((40 + 2))');
     await expect(pane(window).locator('.xterm-rows')).toContainText('before-42');
+    // A link's hint reads the same on a terminal that isn't kept.
+    await hoverLink(window);
     const connected = await connections(dataDir);
     await expect(pane(window).locator('.terminal-host')).toHaveCount(0);
 
@@ -89,27 +107,20 @@ test('off by default: a pane panned away detaches, and comes back with a new ter
   }
 });
 
-test('the setting in Settings › Advanced › Terminals keeps a pane panned away; turned off, it lets go of it', async () => {
+test('a pane panned away is kept by default; turned off in Settings › Advanced › Terminals, it is let go', async () => {
   const dataDir = tempDataDir();
   const { app, window } = await launch(dataDir, SHELL_ENV);
   try {
-    const settings = await openSettings(window, 'advanced.terminals');
-    const keep = settings.getByRole('switch', { name: 'Keep sessions while off screen' });
-    await expect(keep).not.toBeChecked();
-    await keep.click();
-    await expect(keep).toBeChecked();
-
     const id = await expandedShell(window);
     const steps = await panAway(window);
     await panBack(window, steps);
     await expect(pane(window).locator('.xterm')).toHaveAttribute('data-mark', 'kept');
 
     await panAway(window);
-    // Settings again: the window from before no longer shows its switch.
-    const reopened = (await openSettings(window, 'advanced.terminals')).getByRole('switch', { name: 'Keep sessions while off screen' });
-    await expect(reopened).toBeChecked();
-    await reopened.click();
-    await expect(reopened).not.toBeChecked();
+    const keep = (await openSettings(window, 'advanced.terminals')).getByRole('switch', { name: 'Keep sessions while off screen' });
+    await expect(keep).toBeChecked();
+    await keep.click();
+    await expect(keep).not.toBeChecked();
     await expect.poll(() => seen(window, 'terminal.letGo')).toEqual([{ sessionId: id, reason: 'setting' }]);
   } finally {
     await app.close();
@@ -172,6 +183,29 @@ test('a kept terminal on WebGL draws for a zoom that changed while it was away, 
     await expect(pane(window).locator('.xterm')).toHaveAttribute('data-mark', 'kept');
     await expect(pane(window).locator('.xterm')).toHaveAttribute('data-renderer', 'webgl');
     await expectSharp(pane(window));
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+  }
+});
+
+test('a terminal put away with the pointer on a link comes back without its hint', async () => {
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, KEPT_ENV);
+  try {
+    await expandedShell(window);
+    await hoverLink(window);
+    // Folded by the keyboard, say: the terminal goes from under the pointer, which only then moves off.
+    await window.getByTestId('expanded-tile').getByRole('button', { name: 'Back to its tile' }).evaluate((button) => (button as HTMLElement).click());
+    await expect(window.getByTestId('expanded-tile')).toHaveCount(0);
+    await expect.poll(async () => (await seen(window, 'terminal.parked')).length).toBe(1);
+    await window.mouse.move(1, 1);
+
+    await window.getByTestId('shell-tile').dispatchEvent('dblclick');
+    await expect(pane(window).locator('.xterm')).toHaveAttribute('data-mark', 'kept');
+    expect(await linkHintIn(pane(window))).toBe('');
+    // The pointer on the link again, it says so again.
+    await hoverLinkAgain(window);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

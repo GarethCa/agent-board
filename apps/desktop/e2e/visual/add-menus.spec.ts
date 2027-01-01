@@ -1,6 +1,8 @@
+import { rmSync } from 'node:fs';
 import { launch } from '../agent-helpers.ts';
-import { removeDataDir, tempDataDir, test } from '../launch.ts';
+import { browseForZone, pickFolderNext, removeDataDir, tempDataDir, test } from '../launch.ts';
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, settle } from '../render.ts';
+import { scratch } from '../scratch.ts';
 import { SHOT, THEMES, needsBaselines } from './shared.ts';
 import { expect } from '@playwright/test';
 
@@ -54,6 +56,36 @@ for (const { theme, suffix } of THEMES) {
     } finally {
       await app.close();
       await removeDataDir(dataDir);
+    }
+  });
+}
+
+// A new agent's tile before it is put down, held by the keyboard: what it says, the zone it lights, and the button that cancels.
+for (const { theme, suffix } of THEMES) {
+  test(`a new agent's tile in hand over a zone, ${theme}`, async () => {
+    const shot = `placing-agent${suffix}`;
+    needsBaselines(shot);
+    const { dir, repo, env } = scratch('waiting');
+    const dataDir = tempDataDir();
+    const { app, window } = await launch(dataDir, { ...env, ...RENDER_ENV, AGENT_BOARD_APPEARANCE: theme, SHELL: '/bin/sh', AGENT_BOARD_LOGIN_SHELL: '0' }, RENDER_ARGS);
+    try {
+      await window.setViewportSize(VIEWPORT);
+      await window.emulateMedia({ colorScheme: theme });
+      await pinFonts(window);
+      await pickFolderNext(app, repo);
+      await browseForZone(window);
+      await ignorePointer(window);
+      await window.getByRole('toolbar', { name: 'Create' }).getByRole('button', { name: 'New agent', exact: true }).focus();
+      await window.keyboard.press('Enter');
+      await expect(window.getByTestId('tool-ghost')).toContainText('↵ to start it here');
+      await window.locator('.board').evaluate(() => (document.activeElement as HTMLElement | null)?.blur());
+      await expect(window.getByRole('tooltip')).toHaveCount(0);
+      await settle(window);
+      await expect.soft(window).toHaveScreenshot(`${shot}.png`, SHOT);
+    } finally {
+      await app.close();
+      await removeDataDir(dataDir);
+      rmSync(dir, { recursive: true, force: true });
     }
   });
 }

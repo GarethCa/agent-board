@@ -27,7 +27,7 @@ export function ShellBar({ bar, runs, open, onPress, button, chatTheme }: ShellB
   const words = [bar.commands, phase].filter(Boolean).join(' · ');
   const state = bar.failed === undefined ? 'running' : 'failed';
   return (
-    <div ref={place} className="shell-bar" data-testid="shell-bar" data-chat-theme={chatTheme} data-state={state} data-open={open}>
+    <div ref={place} className="shell-bar" data-testid="shell-bar" data-page-theme={chatTheme} data-state={state} data-open={open}>
       <button ref={button} type="button" className="shell-bar-head" aria-expanded={open} title={open ? undefined : words} onClick={onPress}>
         <ShellMarkSlot state={state} />
         <b>

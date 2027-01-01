@@ -10,6 +10,12 @@ import { ReviewViewer } from './ReviewViewer';
  */
 export function ReviewTab({ implementer, onDismissed }: { implementer: Agent; onDismissed(): void }) {
   const rounds = roundsOf(useReviews(), implementer.sessionId);
-  if (rounds.length === 0) return <EmptyState title="No review yet">Its rounds show here once a reviewer starts one.</EmptyState>;
+  if (rounds.length === 0) {
+    return (
+      <div className="review-none" data-page-theme="match">
+        <EmptyState title="No review yet">Its rounds show here once a reviewer starts one.</EmptyState>
+      </div>
+    );
+  }
   return <ReviewViewer key={rounds.length} implementer={implementer} rounds={rounds} onDismissed={onDismissed} />;
 }

@@ -2,6 +2,7 @@
 // long it is, and what a chat that shows only the user's own messages makes of it.
 
 import { agentRefOf, HAND_OFF_HEAD, SEND_TRAILER, type Agent, type Harness, type MessageSender } from '@agent-board/daemon/protocol';
+import { withoutNameQuotes } from '@agent-board/daemon/typed-name';
 import type { ChatItem } from './chat';
 
 /** Past this many lines an agent's message folds, with Show all. */
@@ -14,12 +15,12 @@ export interface AgentMessageParts {
   aside?: string;
 }
 
-/** `text` split into what the sender wrote and the line the board added to it, if any. */
+/** `text` split into what the sender wrote and the line the board added to it, if any, the sender's name in it as the app writes names. */
 export function agentMessageParts(text: string, from: MessageSender): AgentMessageParts {
   const head = from.kind === 'hand-off' ? HAND_OFF_HEAD.exec(text) : null;
-  if (head !== null) return { body: text.slice(head[0].length), aside: head[0].slice(0, -': '.length) };
+  if (head !== null) return { body: text.slice(head[0].length), aside: withoutNameQuotes(head[0].slice(0, -': '.length)) };
   const trailer = SEND_TRAILER.exec(text);
-  if (trailer !== null) return { body: text.slice(0, trailer.index), aside: trailer[1]! };
+  if (trailer !== null) return { body: text.slice(0, trailer.index), aside: withoutNameQuotes(trailer[1]!) };
   return { body: text };
 }
 

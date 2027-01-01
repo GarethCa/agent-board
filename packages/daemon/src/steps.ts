@@ -40,6 +40,7 @@ import type { RpcHandlers } from './rpc.ts';
 import { answerWords, stepsProblem } from './steps-format.ts';
 import { promptLine } from './terminal-input.ts';
 import { cutText } from './text-words.ts';
+import { typedName } from './typed-name.ts';
 import type { AgentHost } from './agents.ts';
 import { USER, agentWho, sameWho, whoName, isWho } from './who.ts';
 
@@ -80,8 +81,8 @@ interface Changed {
   answersAsk?: { sessionId: string; askId: string; answers: (AskAnswer | null)[] };
 }
 
-/** Who in words, to start a sentence with. */
-const whoToStart = (who: Who) => (who.kind === 'user' ? 'The user' : who.name);
+/** Who in words, as typed at an agent: the user, or an agent by its name; `start`s a sentence. */
+const whoTyped = (who: Who, start = false) => (who.kind === 'agent' ? typedName(who.name) : start ? 'The user' : 'the user');
 
 /** Throws `invalidParams` if `data` is past an item's size cap: `what` is the change that took it there. */
 function checkSize(data: StepsData, what: string): void {
@@ -421,7 +422,7 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
     if (!done) return { data: { ...data, steps } };
     const told = data.waits
       .filter((wait) => wait.stepId === step.id && !(by.kind === 'agent' && wait.sessionId === by.sessionId))
-      .map((wait) => ({ sessionId: wait.sessionId, text: `[agent-board] Step ${placeOf(data, step)} of “${data.title}” (item:${item.id}) is done, ticked by ${whoName(by)}: ${step.text}` }));
+      .map((wait) => ({ sessionId: wait.sessionId, text: `[agent-board] Step ${placeOf(data, step)} of “${data.title}” (item:${item.id}) is done, ticked by ${whoTyped(by)}: ${step.text}` }));
     return { data: { ...data, steps, waits: data.waits.filter((wait) => wait.stepId !== step.id) }, told };
   };
 
@@ -440,7 +441,7 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
     if (telling.length === 0) throw invalidParams('nothing changed since the answers were sent');
     const lines = telling.map((step) => `${placeOf(data, step)}. ${promptLine(step.text)}\n   ${words.get(step.id)!.replace(/\n/g, '\n   ')}`);
     const what = before === undefined ? 'answered' : `updated ${telling.length === 1 ? 'an answer' : `${telling.length} answers`} on`;
-    const text = `[agent-board] ${whoToStart(by)} ${what} your steps “${data.title}” (item:${item.id}):\n\n${lines.join('\n')}`;
+    const text = `[agent-board] ${whoTyped(by, true)} ${what} your steps “${data.title}” (item:${item.id}):\n\n${lines.join('\n')}`;
     const told = [{ sessionId: data.madeBy.sessionId, text }];
     const stamp = { at: now(), answers };
     // Made from an ask whose call still waits on this card: the answers go there, and are typed only if it stopped in
@@ -471,7 +472,7 @@ export function createStepsHost(options: StepsHostOptions): StepsHost {
       .map((wait) => {
         const step = data.steps.find((each) => each.id === wait.stepId);
         const which = step === undefined ? 'the step you waited on' : `step ${placeOf(data, step)} (${step.text})`;
-        return { sessionId: wait.sessionId, text: `[agent-board] ${whoToStart(by)} closed “${data.title}” (item:${item.id}): ${which} won't be ticked there now.` };
+        return { sessionId: wait.sessionId, text: `[agent-board] ${whoTyped(by, true)} closed “${data.title}” (item:${item.id}): ${which} won't be ticked there now.` };
       });
     return { data: { ...data, closedAt: now(), waits: [] }, told, answersFlagOf: data.madeBy.kind === 'agent' ? data.madeBy.sessionId : undefined };
   };

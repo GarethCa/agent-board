@@ -154,8 +154,76 @@ test('the Agent and Shell tools drag straight off the toolbar: a ghost tile foll
     await dragTool(window, 'New shell', { x: into.x - board.x + into.width / 2, y: into.y - board.y + into.height / 2 });
     const zoneId = (await zones(window))[0]!.id;
     await expect(window.getByTestId('shell-tile')).toHaveAttribute('data-zone', zoneId);
-    // A drag never arms the tool.
-    await expect(window.getByRole('button', { name: 'New shell', exact: true })).toHaveAttribute('aria-pressed', 'false');
+    // A drag never arms the tool: its button would cancel.
+    await expect(window.getByRole('button', { name: 'New shell', exact: true })).toBeVisible();
+    await expect(window.getByTestId('board-tool')).toHaveCount(0);
+  } finally {
+    await app.close();
+    await removeDataDir(dataDir);
+    rmSync(dir, { recursive: true, force: true });
+  }
+});
+
+test('the tile says what putting it down does, lights the zone it lands in, and goes by keyboard too', async () => {
+  const { dir, repo, env } = scratch('waiting');
+  const dataDir = tempDataDir();
+  const { app, window } = await launch(dataDir, env);
+  try {
+    await pickFolderNext(app, repo);
+    await browseForZone(window);
+    const zone = zoneNamed(window, 'monorepo');
+    const into = (await zone.boundingBox())!;
+    const ghost = window.getByTestId('tool-ghost');
+    const tools = window.getByRole('toolbar', { name: 'Create' });
+
+    // Over the zone it starts at once, and the zone lights up; the button that armed it cancels, at the same width.
+    const width = (await tools.boundingBox())!.width;
+    await tools.getByRole('button', { name: 'New agent', exact: true }).click();
+    expect((await tools.boundingBox())!.width).toBe(width);
+    await window.mouse.move(into.x + into.width / 2, into.y + into.height / 2);
+    await expect(ghost).toContainText('Click to start it here');
+    await expect(zone).toHaveAttribute('data-drop-target');
+    await tools.getByRole('button', { name: 'Cancel new agent' }).click();
+    await expect(ghost).toHaveCount(0);
+    await expect(zone).not.toHaveAttribute('data-drop-target');
+
+    // From the keyboard, the pointer on an island: it starts in the zone, moves by the arrows, and ↵ puts it down.
+    await window.keyboard.press('`');
+    await expect(ghost).toContainText('↵ to start it here');
+    await expect(zone).toHaveAttribute('data-drop-target');
+    const before = (await ghost.boundingBox())!;
+    await window.keyboard.press('ArrowDown');
+    await expect.poll(async () => (await ghost.boundingBox())!.y).toBeGreaterThan(before.y);
+    await expect(window.getByTestId('placing-words')).toHaveText('In monorepo. Enter to start it here');
+
+    // Esc puts it back, and says so; so it does a tile dragged off the toolbar, let go over the zone after.
+    await window.keyboard.press('Escape');
+    await expect(ghost).toHaveCount(0);
+    await expect(window.getByTestId('placing-words')).toHaveText('Cancelled. Nothing was added.');
+    const button = (await tools.getByRole('button', { name: 'New shell', exact: true }).boundingBox())!;
+    await window.mouse.move(button.x + button.width / 2, button.y + button.height / 2);
+    await window.mouse.down();
+    await window.mouse.move(into.x + into.width / 2, into.y + into.height / 2, { steps: 8 });
+    await expect(ghost).toContainText('Let go to start it here');
+    await window.keyboard.press('Escape');
+    await expect(ghost).toHaveCount(0);
+    await window.mouse.up();
+
+    // Taken up again after a click on another tool, whose button keeps the focus, ↵ is still the tile's.
+    await tools.getByRole('button', { name: 'Hand' }).click();
+    await window.keyboard.press('`');
+    await expect(ghost).toContainText('↵ to start it here');
+    // V puts it back too, and its words go with it.
+    await window.keyboard.press('v');
+    await expect(ghost).toHaveCount(0);
+    await expect(window.getByTestId('placing-words')).toHaveText('');
+    await window.keyboard.press('`');
+    await expect(ghost).toContainText('↵ to start it here');
+    await expect(window.getByTestId('shell-tile')).toHaveCount(0);
+    await window.keyboard.press('Enter');
+    await expect(ghost).toHaveCount(0);
+    await expect(window.getByTestId('shell-tile')).toHaveCount(1);
+    await expect(window.getByTestId('shell-tile')).toHaveAttribute('data-zone', (await zones(window))[0]!.id);
   } finally {
     await app.close();
     await removeDataDir(dataDir);

@@ -151,7 +151,7 @@ export interface WindowPanesControl {
    */
   open(surface: Surface, paneId?: string): void;
   /**
-   * Shows the surface in a pane of its own right of the focused one (⇧↵ in ⌘K), the divider giving a terminal beside a
+   * Shows the surface in a pane of its own right of the focused one (⌘↵ in ⌘K), the divider giving a terminal beside a
    * page 120 columns on a wide screen, else half; one already in another pane is only shown there. The window's own
    * session, or a shell tab of its own not open here, is shown as `open` shows it.
    */

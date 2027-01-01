@@ -53,7 +53,7 @@ test("an agent's hand-off is its own bubble in the receiver's chat, in both look
     await answer(window, coder.sessionId, LONG);
     await expect
       .poll(async () => (await agents(window)).find((agent) => agent.sessionId === reviewing.sessionId)?.lastMessage, { timeout: TURN_MS })
-      .toContain('⟨hand-off from Write the code');
+      .toContain('⟨hand-off from “Write the code”');
 
     await openChat(window, reviewer);
     const chat = sessionWindow(window).getByTestId('chat-view');
@@ -76,7 +76,7 @@ test("an agent's hand-off is its own bubble in the receiver's chat, in both look
     await text.click();
     await expect(bubble.locator('.chat-agent-text')).toHaveAttribute('data-collapsed', 'true');
     // What the receiver was also told is under the badge, not in the text.
-    await expect(bubble).not.toContainText('Hand-off from Write the code');
+    await expect(bubble).not.toContainText('Hand-off from');
     await bubble.getByTestId('chat-agent-info').click();
     await expect(bubble.getByTestId('chat-agent-aside')).toHaveText('Hand-off from Write the code (its final message)');
 

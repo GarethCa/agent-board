@@ -1,5 +1,5 @@
 import { spawn } from 'node:child_process';
-import { existsSync, readdirSync, rmSync, utimesSync } from 'node:fs';
+import { existsSync, mkdirSync, readdirSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs';
 import { join } from 'node:path';
 import { describe, expect, it, onTestFinished } from 'vitest';
 import { fakeHarnessEnv, type FakeScenario } from '@agent-board/fake-harness';
@@ -8,11 +8,12 @@ import { AGENT_ERROR, type DaemonEvent, type ExternalUpdatedEvent } from '../src
 import { connectTestClient, git, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
 /** A daemon whose global hooks, and whose agents' `~`, are a temp home: never the real ~/.claude or ~/.codex. */
-async function externalDaemon() {
+async function externalDaemon(worktreesDir = tempDataDir()) {
   const home = tempDataDir();
   const daemon = await startTestDaemon({
     externalHookFiles: { claude: join(home, '.claude', 'settings.json'), codex: join(home, '.codex', 'hooks.json') },
     externalHookFile: join(tempDataDir(), 'external-hook.json'),
+    worktreesDir,
     agentEnv: fakeHarnessEnv({ scenario: 'output', home }),
   });
   const client = await connectTestClient(daemon);
@@ -187,6 +188,53 @@ describe('resuming an external session in agent-board', { timeout: 30_000 }, () 
     await showsConversation(client, recorder, agent.sessionId);
   });
 
+  it('knows the folder it works in when that was picked through a link: for its config, for a later start, and for its reviewer', async () => {
+    const worktreesDir = tempDataDir();
+    const daemon = await externalDaemon(worktreesDir);
+    const { client } = daemon;
+    const repo = tempRepo('app');
+    const web = join(repo, 'web');
+    mkdirSync(web);
+    const linked = join(tempDataDir(), 'web');
+    symlinkSync(web, linked);
+    // What another agent works on, which a link in the config of that folder leads to.
+    writeFileSync(join(worktreesDir, 'theirs.json'), '{}\n');
+    const config = join(web, '.mcp.json');
+    const external = await endedElsewhere(daemon, repo);
+    const resume = () => client.call('external.resume', { id: external.id, where: { folder: linked }, ...TERMINAL });
+
+    symlinkSync(join(worktreesDir, 'theirs.json'), config);
+    await expect(resume()).rejects.toThrow('has or uses "web/.mcp.json"');
+    rmSync(config);
+    const agent = await resume();
+    expect(agent).toMatchObject({ cwd: linked, worktree: repo });
+
+    const round = await client.call('review.start', { sessionId: agent.sessionId });
+    const reviewer = (await client.call('agent.list')).find((each) => each.sessionId === round.reviewer)!;
+    expect(reviewer.cwd).toBe(join(reviewer.worktree, 'web'));
+
+    await client.call('agent.stop', { sessionId: agent.sessionId });
+    symlinkSync(join(worktreesDir, 'theirs.json'), config);
+    await expect(client.call('agent.resume', { sessionId: agent.sessionId })).rejects.toThrow('has or uses "web/.mcp.json"');
+    // The link leads somewhere else since: that is not where it worked.
+    rmSync(linked);
+    symlinkSync(tempDataDir(), linked);
+    await expect(client.call('agent.resume', { sessionId: agent.sessionId })).rejects.toThrow('is not in its checkout');
+  });
+
+  it('resumes in the folder that `..` after a link really leads to, and keeps that as its path', async () => {
+    const daemon = await externalDaemon();
+    const { client } = daemon;
+    const repo = tempRepo('app');
+    for (const folder of ['web', 'apps/web', 'apps/x']) mkdirSync(join(repo, folder), { recursive: true });
+    symlinkSync('apps/x', join(repo, 'l'));
+    const external = await endedElsewhere(daemon, repo);
+
+    const agent = await client.call('external.resume', { id: external.id, where: { folder: `${repo}/l/../web` }, ...TERMINAL });
+
+    expect(agent).toMatchObject({ cwd: join(repo, 'apps', 'web'), worktree: repo });
+  });
+
   it('resumes in a folder the user picks', async () => {
     const daemon = await externalDaemon();
     const { client, recorder } = daemon;
@@ -231,5 +279,20 @@ describe('resuming an external session in agent-board', { timeout: 30_000 }, () 
     expect((await client.call('agent.list'))[0]!.notice).toBeNull();
     const rollouts = readdirSync(join(home, '.codex', 'sessions'), { recursive: true }).filter((f) => String(f).endsWith('.jsonl'));
     expect(rollouts).toHaveLength(1);
+  });
+
+  it('asks before it resumes a codex session in a folder picked through a link, when the repo has Codex config above it', async () => {
+    const daemon = await externalDaemon();
+    const { client } = daemon;
+    const repo = tempRepo('app');
+    const external = await endedElsewhere(daemon, repo, 'codex', ['exec', '--dangerously-bypass-hook-trust', 'Tidy the README']);
+    mkdirSync(join(repo, 'web'));
+    const linked = join(tempDataDir(), 'web');
+    symlinkSync(join(repo, 'web'), linked);
+    mkdirSync(join(repo, '.codex'));
+
+    const resumed = client.call('external.resume', { id: external.id, where: { folder: linked }, ...TERMINAL });
+
+    await expect(resumed).rejects.toMatchObject({ code: AGENT_ERROR.projectCodexConfig, message: expect.stringContaining(join(repo, '.codex')) });
   });
 });

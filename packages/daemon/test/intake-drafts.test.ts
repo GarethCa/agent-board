@@ -151,6 +151,19 @@ describe('dry runs', () => {
     return item;
   };
 
+  /** The drafts' own handlers, called by the agent `agent-1`, replaying with `dry`. */
+  const agentHandlers = (dry: IntakeDryRunner) =>
+    createIntakeDrafts(db).handlers({
+      store,
+      clock,
+      broadcast: () => {},
+      dry,
+      runner: { wake: () => {} },
+      sessions: { sessionForBoardToken: () => 'agent-1' },
+      agents: { get: () => ({ sessionId: 'agent-1', name: 'Claude', endedAt: null }), fallbackOwner: () => undefined },
+      shells: { list: () => [] },
+    } as unknown as Parameters<ReturnType<typeof createIntakeDrafts>['handlers']>[0]);
+
   /**
    * The drafts' own handlers on a live flow with one ended item, called by an agent, with each dry run held until the
    * test lets it go. A dry run is named by the name its graph gives the hold step.
@@ -168,15 +181,7 @@ describe('dry runs', () => {
         return real.run(which, item, past);
       },
     };
-    const handlers = createIntakeDrafts(db).handlers({
-      store,
-      clock,
-      broadcast: () => {},
-      dry,
-      sessions: { sessionForBoardToken: () => 'agent-1' },
-      agents: { get: () => ({ sessionId: 'agent-1', name: 'Claude', endedAt: null }), fallbackOwner: () => undefined },
-      shells: { list: () => [] },
-    } as unknown as Parameters<ReturnType<typeof createIntakeDrafts>['handlers']>[0]);
+    const handlers = agentHandlers(dry);
     const named = (name: string) => ({ ...GRAPH.nodes[2]!, name });
     const settled = () => new Promise((resolve) => setImmediate(resolve));
     return {
@@ -196,6 +201,84 @@ describe('dry runs', () => {
       },
     };
   };
+
+  describe('with a secret in a script', () => {
+    /** A made-up token, put together here so that no file holds one whole. */
+    const TOKEN = ['gh', 'p_', 'aB3dE5gH7j'.repeat(4).slice(0, 36)].join('');
+    /** GRAPH with its spam rule as a script step of `config`. */
+    const scripted = (config: Record<string, unknown>): IntakeGraph => ({
+      sources: GRAPH.sources,
+      nodes: GRAPH.nodes.map((node) => (node.id === 'spam' ? ({ ...node, kind: 'function', config } as IntakeGraph['nodes'][number]) : node)),
+    });
+    const LEAKY = `const token = "${TOKEN}";\nreturn "no"`;
+    /** As a version saved before settings were looked at: the script, and the copy kept of it. */
+    const SAVED = scripted({ script: LEAKY, keptScript: LEAKY, authoredBy: 'claude' });
+    const clean = (keptScript?: string) => scripted({ script: 'return "no"', ...(keptScript === undefined ? {} : { keptScript }) }).nodes[0]!;
+    /** Every row of `table`, as text. */
+    const rows = (table: string) => JSON.stringify(db.prepare(`SELECT * FROM ${table}`).all());
+    const handlers = () => agentHandlers(dryRunner());
+
+    it.each([
+      ['alone', undefined],
+      ['with the kept script sent back as it was read', LEAKY],
+    ])('takes an agent’s clean script for a live flow, %s, keeps the secret out of the proposal, and the user applies it', async (_, kept) => {
+      const on = handlers();
+      const flow = store.create('fb', 'Inbox', SAVED, { kind: 'user' });
+      const { proposal } = await on['board.setIntake']({ token: 't', flowId: flow.id, node: clean(kept) } as never, {} as never);
+      expect(rows('intake_proposals')).not.toContain(TOKEN);
+      expect(proposal!.replay.scripts![0]!.diff).toEqual(["- (the old script isn't shown: it looks like it holds a GitHub token)", '+ return "no"']);
+
+      await on['intake.apply']({ id: proposal!.id } as never, {} as never);
+      expect(store.mustFlow(flow.id)).toMatchObject({ version: 2, graph: { nodes: [{ config: { script: 'return "no"', keptScript: 'return "no"' } }, {}, {}] } });
+    });
+
+    it('takes an agent’s clean script for its draft, the new version without the secret', async () => {
+      const draft = { assumptions: [], drafter: { tileId: 'agent-1', name: 'Claude' }, closesDrafter: false };
+      const flow = store.create('fb', 'Inbox', SAVED, { kind: 'user' }, draft);
+      expect(await handlers()['board.setIntake']({ token: 't', flowId: flow.id, node: clean() } as never, {} as never)).toMatchObject({ proposal: null, flow: { version: 2 } });
+      expect(JSON.stringify(store.mustFlow(flow.id).graph)).not.toContain(TOKEN);
+    });
+
+    it('refuses one in an agent’s new draft and in its change to a live flow, keeping nothing', async () => {
+      const on = handlers();
+      const refused = "step spam's script looks like it holds a GitHub token";
+      await expect((async () => on['board.draftIntake']({ token: 't', boardId: 'fb', name: 'Triage', graph: scripted({ script: LEAKY }) } as never, {} as never))()).rejects.toThrow(refused);
+      expect(store.list('fb')).toEqual([]);
+      const flow = store.create('fb', 'Inbox', GRAPH, { kind: 'user' });
+      await expect((async () => on['board.setIntake']({ token: 't', flowId: flow.id, node: scripted({ script: LEAKY }).nodes[0] } as never, {} as never))()).rejects.toThrow(refused);
+      expect(store.mustFlow(flow.id).version).toBe(1);
+      expect(rows('intake_proposals') + rows('intake_flow_versions')).not.toContain(TOKEN);
+      expect(rows('intake_proposals')).toBe('[]');
+    });
+
+    it.each<[string, Record<string, unknown>, string]>([
+      ['the name', { name: TOKEN }, "the flow's name"],
+      ['an assumption', { assumptions: [`It posts with ${TOKEN}`] }, 'an assumption'],
+      ['what an assumption is about', { assumptions: [{ text: 'It posts', about: TOKEN }] }, 'what an assumption is about'],
+      ['why', { why: `Uses ${TOKEN}` }, 'why'],
+    ])('refuses one in %s of an agent’s new draft, keeping nothing and never saying it', async (_, given, where) => {
+      const sent = (async () => handlers()['board.draftIntake']({ token: 't', boardId: 'fb', name: 'Triage', graph: GRAPH, ...given } as never, {} as never))();
+      const said = await sent.then(() => 'taken', (error: unknown) => (error as Error).message);
+      expect(said).toMatch(new RegExp(`^${where} looks like it holds a GitHub token: `));
+      expect(said).not.toContain(TOKEN);
+      expect(store.list('fb')).toEqual([]);
+    });
+
+    it('refuses one in a change’s why, and a change to a flow named with one, as the proposal and the log would hold it', async () => {
+      const on = handlers();
+      const change = async (flowId: string, why: string) => on['board.setIntake']({ token: 't', flowId, node: { ...GRAPH.nodes[2]!, name: 'Ask me' }, why } as never, {} as never);
+      const flow = store.create('fb', 'Inbox', GRAPH, { kind: 'user' });
+      await expect(change(flow.id, `Uses ${TOKEN}`)).rejects.toThrow(/^why looks like it holds a GitHub token: /);
+      // Named so before names were looked at.
+      const named = store.create('fb', TOKEN, GRAPH, { kind: 'user' });
+      await expect(change(named.id, '')).rejects.toThrow(/^the flow's name looks like it holds a GitHub token: /);
+      expect(rows('intake_proposals')).toBe('[]');
+      // The agent's way out: a name of its own with the change.
+      const renamed = await on['board.draftIntake']({ token: 't', flowId: named.id, name: 'Triage', graph: HOLD_ALL } as never, {} as never);
+      expect(renamed.proposal).toMatchObject({ name: 'Triage' });
+      expect(rows('intake_proposals')).not.toContain(TOKEN);
+    });
+  });
 
   it('replays the changes to a flow one at a time, the user’s own before the agents’ that wait', async () => {
     const { ran, propose, tally, letGo } = heldReplays();

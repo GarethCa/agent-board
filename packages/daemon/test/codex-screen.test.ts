@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { codexAsksAnything, codexAsksEdit, codexComposerUp, codexHolds, codexSessionKey } from '../src/codex-screen.ts';
+import { codexAsksAnything, codexAsksEdit, codexComposerUp, codexHolds, codexNoEndsTurn, codexSessionKey } from '../src/codex-screen.ts';
 
 // Screens the real Codex TUI (codex-cli 0.162.0-alpha.17.2) drew as it started, no prompt given, as `screenLines`
 // reads them: box drawing taken out, runs of spaces joined, its logo left out.
@@ -237,4 +237,50 @@ describe('codexSessionKey', () => {
     ['a prompt already answered, its footer cut off', [...asking({ footer: [] }), '› Ask Codex to do anything'], false],
     ["another thread's, answered", [...asking({ footer: ['Press enter to confirm or esc to cancel or o to open thread'] }), '› Ask Codex to do anything'], false],
   ])('codexAsksAnything of %s', (_what, lines, asks) => expect(codexAsksAnything(lines)).toBe(asks));
+
+  const onNo = ['1. Yes, proceed (y)', "2. Yes, and don't ask again for these files (a)", '› 3. No, and tell Codex what to do differently (esc)'];
+  const COMMAND = ['Would you like to run the following command?', '', '$ rm -rf dist', ''];
+  const PERMISSIONS = ['› 1. Yes, grant these permissions for this turn (y)', '4. No, continue without permissions (d)', ...FOOTER];
+  const REQUEST = ['› 1. Accept without optional fields (y)', '2. Decline and continue (n)', '3. Cancel this request (esc)', ...FOOTER];
+  const OLD_REQUEST = ['› 1. Yes, provide the requested info (y)', '2. No, but continue without it (n)', '3. Cancel this request (esc)', ...FOOTER];
+  /** A subagent's edit, `choices` its rows. */
+  const theirs = (choices = CHOICES, footer = ['', 'Press enter to confirm or esc to cancel or o to open thread']) =>
+    asking({ header: ['Thread: Robie [explorer]', '', 'Description: Apply proposed file edits'], choices, footer });
+  const BOTH = [...COMMAND, '› 1. Yes, proceed (y)', '2. No, continue without running it (d)', '3. No, and tell Codex what to do differently (esc)', ...FOOTER];
+
+  it.each([
+    ['n over an edit', asking(), 'n', true],
+    ['Ctrl-C over an edit', asking(), '\x03', true],
+    ['Escape over an edit', asking(), '\x1b', true],
+    ['n over an edit that names a thread in its reason', asking({ header: ['Description: Fix Thread: Robie'] }), 'n', true],
+    ["the no row's number", asking(), '3', true],
+    ['Enter on the no row', asking({ choices: onNo }), '\r', true],
+    ['Enter on it, wrapped and its end cut off', ['1. Yes,', 'proceed (y)', '› 3. No, and', 'tell Codex'], '\r', true],
+    ['the key the user bound to it', asking({ choices: [CHOICES[0]!, '2. No, and tell Codex what to do differently (x)'] }), 'x', true],
+    ['n, the no row cut off', ['› 1. Yes, proceed (y)'], 'n', true],
+    ['n over a command that can also go on without it', BOTH, 'n', true],
+    ['n over a command with the words of another prompt in it', [...COMMAND, "$ echo '9. Cancel this request'", ...onNo, ...FOOTER], 'n', true],
+    ['Enter on a yes', asking(), '\r', false],
+    ['y', asking(), 'y', false],
+    ["a yes row's number", asking(), '2', false],
+    ['Down', asking(), '\x1b[B', false],
+    ['d, which goes on without the command', BOTH, 'd', false],
+    ['the number of the row that goes on without it', BOTH, '2', false],
+    ['Ctrl-C over permissions, which goes on without them', PERMISSIONS, '\x03', false],
+    ["n over an MCP server's question, which goes on", REQUEST, 'n', false],
+    ["Ctrl-C over an MCP server's question, which cancels only that", REQUEST, '\x03', false],
+    ["Escape over an MCP server's question", REQUEST, '\x1b', false],
+    ["n over one as older versions word it, its last row cut off", OLD_REQUEST.slice(0, 2), 'n', false],
+    ['Escape over permissions', PERMISSIONS, '\x1b', false],
+    ["n over another thread's edit, which ends only that thread's turn", theirs(), 'n', false],
+    ["Escape over another thread's edit", theirs(), '\x1b', false],
+    ["the no row's number over another thread's edit", theirs(), '3', false],
+    ["Enter on the no row of another thread's edit", theirs(onNo), '\r', false],
+    ["n over another thread's edit, its key to open the thread unbound", theirs(CHOICES, FOOTER), 'n', false],
+    ["n over another thread's edit, its header cut off", theirs().slice(-5), 'n', false],
+    ["n over another thread's edit, its title cut off and that key unbound", theirs(CHOICES, FOOTER).slice(1), 'n', false],
+  ])('codexNoEndsTurn of %s', (_what, lines, data, ends) => {
+    expect(codexAsksAnything(lines)).toBe(true);
+    expect(codexNoEndsTurn(lines, data)).toBe(ends);
+  });
 });

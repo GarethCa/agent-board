@@ -6,7 +6,7 @@ import { randomUUID } from 'node:crypto';
 import type { DatabaseSync } from 'node:sqlite';
 import type { Clock } from './clock.ts';
 import { transaction } from './db-transaction.ts';
-import { stampScripts } from './intake-function.ts';
+import { stampScripts, withoutKeptSecret } from './intake-function.ts';
 import { heldWay, type IntakeHoldBack } from './intake-held.ts';
 import { DAY_MS, HOUR_MS, withHuddleLimits } from './intake-limits.ts';
 import { withInstructionCheck } from './intake-nodes.ts';
@@ -65,6 +65,7 @@ import {
 import type { RpcHandlers } from './rpc.ts';
 import { USER } from './who.ts';
 import { isObject } from './json.ts';
+import { findSecret, secretShape } from './secret-shapes.ts';
 
 /** Where a huddle's new agent starts: its chat's name, zone (null for none), repo and harness. */
 export interface IntakeHuddlePlace {
@@ -102,6 +103,8 @@ const GRAPH_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,39}$/;
 const MAX_GRAPH_NAME = 80;
 const MAX_ANSWER = 40;
 const MAX_CONFIG_BYTES = 16 * 1024;
+/** How much is told of where in a config a secret is. */
+const MAX_TOLD_PATH = 120;
 /** What an item may carry: its title, sender and link are cut to fit; a body or fields past their cap are refused. */
 const MAX_ITEM_TITLE = 200;
 const MAX_ITEM_FROM = 200;
@@ -118,6 +121,32 @@ const MAX_LIST_LIMIT = 200;
 const iso = (ms: number) => new Date(ms).toISOString();
 const bytes = (value: unknown) => Buffer.byteLength(JSON.stringify(value));
 
+/**
+ * Refuses text kept with a flow (a name, an answer, a reason) that has the shape of a token, never saying it. Such text
+ * is what people read, so a word like "password" in it says nothing. Called before any other refusal that repeats it.
+ */
+export function refuseToken(text: string, what: string): void {
+  const shape = secretShape(text);
+  if (shape === undefined) return;
+  throw invalidParams(`${what} looks like it holds ${shape}: a flow keeps every version of its steps, and what is said of them, so no secret may be there. Take it out. If it was saved before, replace it where it came from.`);
+}
+
+/** Refuses a token in the ids, answers and lines of `raw`, a graph not checked yet: most refusals of a graph repeat those. */
+function refuseTokensInLines(raw: { sources: unknown[]; nodes: unknown[] }): void {
+  for (const [kind, list] of [['source', raw.sources], ['step', raw.nodes]] as const) {
+    list.forEach((each, index) => {
+      if (!isObject(each)) return;
+      if (typeof each.id === 'string') refuseToken(each.id, `${kind} ${index + 1}'s id`);
+      const what = `${kind} ${typeof each.id === 'string' && GRAPH_ID.test(each.id) ? each.id : index + 1}`;
+      const lines = isObject(each.next) ? Object.entries(each.next) : [['', each.next] as const];
+      for (const [answer, to] of lines) {
+        refuseToken(answer, `${what}'s answer`);
+        if (typeof to === 'string') refuseToken(to, `${what}'s line`);
+      }
+    });
+  }
+}
+
 /** A name in a graph: one line, no control characters and none of the board's ⟨ ⟩ marks, 1 to 80 characters. */
 function graphName(value: unknown, what: string): string {
   if (typeof value !== 'string') throw invalidParams(`${what} needs a name`);
@@ -125,6 +154,7 @@ function graphName(value: unknown, what: string): string {
   const name = plainLine(value);
   if (name === '') throw invalidParams(`${what} needs a name`);
   if (name.length > MAX_GRAPH_NAME) throw invalidParams(`${what}'s name is at most ${MAX_GRAPH_NAME} characters`);
+  refuseToken(name, `${what}'s name`);
   return name;
 }
 
@@ -135,10 +165,22 @@ function graphId(value: unknown, what: string, seen: Set<string>): string {
   return value;
 }
 
+/** Refuses a config that looks like it holds a secret: every version of a flow is kept, so it would stay after it is taken out. Never says the secret. */
+function refuseSecret(value: Record<string, unknown>, what: string): void {
+  const found = findSecret(value);
+  if (found === undefined) return;
+  const where = `${what}'s ${found.path.slice(0, MAX_TOLD_PATH)}`;
+  throw invalidParams(
+    `${where} ${found.shape === undefined ? 'is named as a secret is' : `looks like it holds ${found.shape}`}: a flow keeps every version of its settings, so no secret may be in them. ` +
+      `Take it out${what.startsWith('source ') ? ' (a source gets its own from the keychain)' : ''}. If it was saved before, replace it where it came from: older versions keep it.`,
+  );
+}
+
 function config(value: unknown, what: string): Record<string, unknown> {
   if (value === undefined) return {};
   if (!isObject(value)) throw invalidParams(`${what}'s config must be an object`);
   if (bytes(value) > MAX_CONFIG_BYTES) throw invalidParams(`${what}'s config is at most ${MAX_CONFIG_BYTES / 1024} KB`);
+  refuseSecret(value, what);
   return value;
 }
 
@@ -177,13 +219,15 @@ function limitConfig(value: unknown, what: string): IntakeLimitConfig {
 /**
  * `raw` as a flow's graph, checked whole: unique ids, every source and line going to a node of the flow, deciders
  * with at least one line out and outcomes with none, and no loop, so every item ends. Anything else is refused,
- * saying why. A node's config is its kind's to read: only its size is checked here, and whom a message outcome messages.
+ * saying why. A node's config is its kind's to read: only its size is checked here, that it holds no secret, and whom a
+ * message outcome messages. Names, ids and answers hold no token either.
  */
 export function parseIntakeGraph(raw: unknown): IntakeGraph {
   if (!isObject(raw)) throw invalidParams('graph must be an object of sources and nodes');
   if (!Array.isArray(raw.sources) || !Array.isArray(raw.nodes)) throw invalidParams('graph needs a list of sources and a list of nodes');
   if (raw.sources.length > MAX_INTAKE_SOURCES) throw invalidParams(`a flow has at most ${MAX_INTAKE_SOURCES} sources`);
   if (raw.nodes.length > MAX_INTAKE_NODES) throw invalidParams(`a flow has at most ${MAX_INTAKE_NODES} steps`);
+  refuseTokensInLines({ sources: raw.sources, nodes: raw.nodes });
   const seen = new Set<string>();
   const nodes: IntakeNode[] = raw.nodes.map((each: unknown, index) => {
     if (!isObject(each)) throw invalidParams(`step ${index + 1} must be an object`);
@@ -202,6 +246,8 @@ export function parseIntakeGraph(raw: unknown): IntakeGraph {
     }
     if (each.kind === 'limit') {
       if (typeof each.next !== 'string') throw invalidParams(`${what} is a limit: it has one line out, the step it goes to`);
+      // Looked at whole first: a limit's refusal of a setting it doesn't take says that setting's name.
+      if (isObject(each.config)) config(each.config, what);
       return { id, kind: 'limit', name, config: limitConfig(each.config, what), next: each.next };
     }
     const kind = oneOfList(each.kind, [...INTAKE_DECIDER_KINDS, 'limit', 'outcome'], `${what}'s kind`) as IntakeDeciderKind;
@@ -217,7 +263,7 @@ export function parseIntakeGraph(raw: unknown): IntakeGraph {
       next[answer] = to;
     }
     if (Object.keys(next).length === 0) throw invalidParams(`${what} needs at least one line out: an answer and the step it goes to`);
-    return { id, kind, name, config: config(each.config, what), next };
+    return { id, kind, name, config: config(withoutKeptSecret(kind, each.config), what), next };
   });
   const byId = new Map(nodes.map((node) => [node.id, node]));
   const goesTo = (to: string, from: string) => {
@@ -260,6 +306,7 @@ const LOOSE_END = 'loose-end';
  */
 function parseLooseGraph(raw: unknown): IntakeGraph {
   if (!isObject(raw) || !Array.isArray(raw.sources) || !Array.isArray(raw.nodes)) return parseIntakeGraph(raw);
+  refuseTokensInLines({ sources: raw.sources, nodes: raw.nodes });
   const ids = new Set([...raw.sources, ...raw.nodes].map((each: unknown) => (isObject(each) ? each.id : undefined)));
   let end = LOOSE_END;
   for (let n = 2; ids.has(end); n++) end = `${LOOSE_END}-${n}`;

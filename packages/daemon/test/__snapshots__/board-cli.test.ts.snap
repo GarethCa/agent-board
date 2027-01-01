@@ -162,6 +162,9 @@ they stay, and the command says where and why. The user's Stop in the app keeps 
 As an agent, close one the user started by hand only by asking them (--remove --ask).
 A huddle's chat closes with its helpers, and none closes while a helper holds unsaved work; as
 an agent, only when you started each helper yourself.
+As an agent, with or without --remove, not while it, or one going with it, holds the security
+review of a pull request still open: a file .agent-board/security-review-<name>.md in its
+worktree, whose first heading names the pull request, as (#123). Ask the user instead.
 
   --remove   Delete it with its worktree and branch, keeping nothing: in a shell, or outside
              agent-board, any. As an agent, one you did not start, or with a reviewer or
@@ -614,9 +617,9 @@ Every session gets these:
   whoami, board, boards, usage, connections, handoff, ask, show_doc, set_status, rest,
   needs_you, subscribe, unsubscribe, alert, open_pr, record_pr, record_doc, pin, unpin,
   steps_new, steps_read, steps_update, queue_new, queue_read, queue_update, whiteboard_new,
-  whiteboard_read, whiteboard_update, remind, remind_read, remind_update, set_page, set_review,
-  review_reply, reviews_read, clock_add, clock_set, save_clock_template, list_clock_templates,
-  remove_clock_template
+  whiteboard_read, whiteboard_update, whiteboard_export, remind, remind_read, remind_update,
+  set_page, set_review, review_reply, reviews_read, clock_add, clock_set, save_clock_template,
+  list_clock_templates, remove_clock_template
 An agent's own live session, and a shell on the board (acting for the user), get the ones that
 lead other agents and lay out the board too (\`agent-board help orchestrate\`):
   new_agent, send, wait, read, interrupt, set_effort, rename, pin_expanded, huddle_watches,
@@ -1425,6 +1428,8 @@ commands do:
   board.placeWhiteboard
   board.undoWhiteboard
   board.whiteboardHistory
+  board.exportWhiteboard
+  board.whiteboardSource
   board.remind
   board.readTodos
   board.changeTodo
@@ -1601,7 +1606,7 @@ marked a reply, and the answer opens no way back.
 Any agent may send the Captain a message, as any other agent. The Captain is told who it is from.
 
 What the agent reads starts with your sender mark, so it and its chat know the message is
-yours, not the user's: \`⟨send from impl · agent:944e1234⟩ Fix the review points: ...\`
+yours, not the user's: \`⟨send from “impl” · agent:944e1234⟩ Fix the review points: ...\`
 (\`reply\` instead of \`send\` when it answers the agent's message, flag or question). send
 prints how it starts, as typed (with --json, all of it).
 
@@ -1942,7 +1947,7 @@ while one is on, and once straight after the huddle pushes; it stops once merged
 `;
 
 exports[`agent-board --help > has help for whiteboard 1`] = `
-"usage: agent-board whiteboard new <title>... [--on-board] | whiteboard ls [--all] | whiteboard read <whiteboard> [--item <id> | --from <n>] | whiteboard change <whiteboard> [--seen <n>] ('<steps>' | --file <path>|-) | whiteboard undo <whiteboard> <change> | whiteboard place <whiteboard> tab|board|both | whiteboard history <whiteboard> [--before <n>]
+"usage: agent-board whiteboard new <title>... [--on-board] | whiteboard ls [--all] | whiteboard read <whiteboard> [--item <id> | --from <n>] | whiteboard change <whiteboard> [--seen <n>] ('<steps>' | --file <path>|-) | whiteboard undo <whiteboard> <change> | whiteboard place <whiteboard> tab|board|both | whiteboard history <whiteboard> [--before <n>] | whiteboard export <whiteboard> --out <file> [--section <name>] [--replace]
 
 A whiteboard is a sheet you, other agents and the user draw and write on together: shapes joined
 by connectors, sticky notes, sections, code. It is a tab in a huddle, an object on the board, or
@@ -1966,6 +1971,14 @@ agent reads and writes any whiteboard, at the same time as others.
                                 One in neither is kept for 30 days: this puts it back.
   whiteboard history <whiteboard>
                                 Its changes, newest first, each with who made it (--before <n>: older).
+  whiteboard export <whiteboard> --out <file>
+                                Save it as a file, or only one section (--section <name>, or its id). The
+                                file's ending says what: .png, .svg or .pdf as the app draws it (it must be
+                                open), .mmd or .md for the source of its Mermaid or Markdown blocks. Several
+                                blocks go in a new folder of that name. A file goes only inside your own
+                                worktree, never in .git or what an agent is set up by (.claude, .codex,
+                                .agents, .mcp.json, CLAUDE.md, AGENTS.md, or a file those name), and over
+                                one already there only with --replace. At most 10 MB.
 
 <whiteboard> is its ref (whiteboard:3f2a…), its title, or the ref of its object on the board.
 
@@ -2337,7 +2350,8 @@ COMMANDS
   whiteboard new <title>... [--on-board] | whiteboard ls [--all] | whiteboard read
       <whiteboard> [--item <id> | --from <n>] | whiteboard change <whiteboard> [--seen <n>]
       ('<steps>' | --file <path>|-) | whiteboard undo <whiteboard> <change> | whiteboard place
-      <whiteboard> tab|board|both | whiteboard history <whiteboard> [--before <n>]
+      <whiteboard> tab|board|both | whiteboard history <whiteboard> [--before <n>] | whiteboard
+      export <whiteboard> --out <file> [--section <name>] [--replace]
         A whiteboard is a sheet you, other agents and the user draw and write on together:
         shapes joined by connectors, sticky notes, sections, code.
   schedule add '<cron>' (--to <ref> [--conversation carry-on|fresh] | --fresh [--zone <ref>]

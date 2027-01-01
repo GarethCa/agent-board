@@ -1,6 +1,6 @@
 import { expect } from '@playwright/test';
 import { rmSync } from 'node:fs';
-import { agents, launch, listFinishedTurns, spawnAgent, tile, TURN_MS, zones } from '../agent-helpers.ts';
+import { agents, launch, listFinishedTurns, spawnAgent, tile, TURN_MS, windowKey, zones } from '../agent-helpers.ts';
 import { test, pickFolderNext, removeDataDir, tempDataDir, browseForZone } from '../launch.ts';
 import { RENDER_ARGS, RENDER_ENV, VIEWPORT, ignorePointer, pinFonts, pinNow, pinRandomText, settle } from '../render.ts';
 import { scratch } from '../scratch.ts';
@@ -382,8 +382,8 @@ for (const { theme, suffix } of THEMES) {
     }
   });
 
-  test(`a document an agent shows: its card beside the tile, open and as a slim bar, and its Document tab, read and in Edit, ${theme}`, async () => {
-    needsBaselines(`doc-card${suffix}`, `doc-card-bar${suffix}`, `doc-tab${suffix}`, `doc-tab-edit${suffix}`);
+  test(`a document an agent shows: its card beside the tile, open and as a slim bar, and its Document tab, read, searched with ⌘F and in Edit, ${theme}`, async () => {
+    needsBaselines(`doc-card${suffix}`, `doc-card-bar${suffix}`, `doc-tab${suffix}`, `doc-tab-find${suffix}`, `doc-tab-edit${suffix}`);
     const { dir, repo, env } = scratch('ask-plan');
     const dataDir = tempDataDir();
     const { app, window } = await launch(
@@ -426,8 +426,20 @@ for (const { theme, suffix } of THEMES) {
       await expect.soft(window.locator('body')).toHaveScreenshot(`doc-tab${suffix}.png`, meta);
       await restorePointer();
 
+      // ⌘F: every match tinted and underlined, the one it is on filled.
+      // The document takes the keyboard first: ⌘F is for the tab with the keyboard or the pointer.
+      await doc.getByTestId('doc-body').focus();
+      await window.keyboard.press(windowKey('f'));
+      await window.getByTestId('find-field').fill('the');
+      await expect(window.getByTestId('find-count')).toHaveText(/^1 of ([2-9]|\d\d)$/);
+      restorePointer = await ignorePointer(window);
+      await settle(window);
+      await expect.soft(window.locator('body')).toHaveScreenshot(`doc-tab-find${suffix}.png`, meta);
+      await restorePointer();
+      await window.getByTestId('find-field').press('Escape');
+
       await doc.getByRole('button', { name: 'Edit' }).click();
-      await doc.getByLabel('Markdown of Release 1.4 plan').fill('# Release 1.4 plan\n\n## Order\nHold the pin bump to 1.5, then merge the flake fix.\n');
+      await doc.getByLabel('Markdown of Release 1.4 plan').fill('# Release 1.4 plan\n\n## Order\nHold the pin bump to 1.5, then merge the [flake fix](https://example.com/fix).\n\n## Findings\n\n1. [minor] A typo in the notes.\n');
       await doc.getByLabel('Markdown of Release 1.4 plan').evaluate((field) => (field as HTMLTextAreaElement).blur());
       restorePointer = await ignorePointer(window);
       await settle(window);

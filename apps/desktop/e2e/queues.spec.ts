@@ -162,3 +162,47 @@ test('Q puts a queue at the pointer ready to type; it queues jobs and notes, sho
     await removeDataDir(dataDir);
   }
 });
+
+test('editing a job on the board changes its headline and keeps its body, and saves nothing when nothing changed', async () => {
+  const dataDir = tempDataDir();
+  const app = await launchApp(dataDir);
+  try {
+    const window = await app.firstWindow();
+    await connectedDaemonPid(window);
+    const pane = (await window.locator('.react-flow__pane').boundingBox())!;
+    await window.mouse.move(pane.x + 400, pane.y + 300);
+    await window.keyboard.press('q');
+    const card = window.getByTestId('queue-card');
+    await expect(card.getByTestId('queue-add')).toBeFocused();
+    const { item } = await storedQueue(dataDir);
+    const body = 'It fails on Safari.\n\n- See the logs.';
+    await withDaemon(dataDir, (client) => client.call('queue.change', { id: item.id, change: { action: 'add', headline: 'Fix the login', body } }));
+    await expect(card.locator('.listcard-row')).toHaveCount(1);
+    await card.getByRole('button', { name: 'Open ↗' }).click();
+    const peek = window.getByTestId('queue-peek');
+    const row = peek.getByRole('button', { name: /^Edit Fix the login/ });
+    const edit = peek.getByRole('textbox', { name: /^Edit Fix the login/ });
+
+    await row.click();
+    await expect(edit).toHaveValue('Fix the login');
+    await edit.press('Enter');
+    await expect(edit).toBeHidden();
+    await row.click();
+    await edit.fill('Fix the login page');
+    await edit.press('Enter');
+    await expect.poll(() => openTexts(dataDir)).toEqual([`Fix the login page\n\n${body}`]);
+    // One edit, for the save that changed something.
+    const history = await withDaemon(dataDir, async (client) => client.call('queue.history', { id: item.id, job: (await client.call('queue.read', { id: item.id })).jobs[0]!.id }));
+    expect(history.map((version) => version.action)).toEqual(['edit', 'add']);
+
+    // Removed elsewhere while it is edited, it comes back whole, with the edit.
+    await row.click();
+    await edit.fill('Fix the sign-in page');
+    await withDaemon(dataDir, async (client) => client.call('queue.change', { id: item.id, change: { action: 'remove', job: (await client.call('queue.read', { id: item.id })).jobs[0]!.id } }));
+    await window.locator('.ui-toast', { hasText: 'was removed while you edited it' }).getByRole('button', { name: 'Add your text back' }).click();
+    await expect.poll(() => openTexts(dataDir)).toEqual([`Fix the sign-in page\n\n${body}`]);
+  } finally {
+    await app.close();
+    removeDataDir(dataDir);
+  }
+});

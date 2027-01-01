@@ -128,10 +128,10 @@ const PRESSES: [string, ReviewButtonState][] = [
   ['Approve', { kind: 'off', reason: 'it has ended' }],
 ];
 
-/** Blocks as a review page draws them, in the dark session window; `onCard` for what the press's dialog shows. */
+/** Blocks as a review page draws them, in the app's theme inside the session window; `onCard` for what the press's dialog shows. */
 function Column({ title, onCard = false, children }: { title: string; onCard?: boolean; children: ReactNode }) {
   return (
-    <section className="review-blocks-gallery-column" data-surface={onCard ? undefined : 'window'} aria-label={title}>
+    <section className="review-blocks-gallery-column" data-surface={onCard ? undefined : 'window'} data-page-theme={onCard ? undefined : 'match'} aria-label={title}>
       <h2>{title}</h2>
       {children}
     </section>

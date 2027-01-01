@@ -67,14 +67,14 @@ describe('a crew run along its graph', () => {
     expect(Date.parse(waiting.waiting![0]!.until!) - Date.parse(waiting.waiting![0]!.since)).toBe(30 * MINUTES);
 
     setup.clock.advance(30 * MINUTES);
-    const handedBack = await promptWith(setup, impl.sessionId, "tests (round 1) hasn't reported yet, so this goes on without it after 30 min.");
+    const handedBack = await promptWith(setup, impl.sessionId, "“tests (round 1)” hasn't reported yet, so this goes on without it after 30 min.");
     expect(handedBack).toContain('Verdict: Changes requested');
     // No cap: round 2 opens as the builder hands over again, and nothing stops.
     await crewWhen(setup.client, crewId, (crew) => crew.gates![0]!.round === 2 && crew.reviewers.some((each) => each.round === 2));
     expect((await crewWhen(setup.client, crewId, () => true)).stopped).toBeNull();
 
     await reviews(setup, tests!, APPROVE);
-    const late = await promptWith(setup, impl.sessionId, "Late: tests (round 1)'s review of round 1, after loop gate loop went on without it.");
+    const late = await promptWith(setup, impl.sessionId, "Late: “tests (round 1)”'s review of round 1, after loop gate loop went on without it.");
     expect(late).toContain('Verdict: Approve');
     // Its word was all it had left to give: the late reviewer closes once it lands.
     await setup.recorder.waitFor((e: DaemonEvent): e is DaemonEvent => e.type === 'agent.removed' && e.sessionId === tests);
@@ -90,7 +90,7 @@ describe('a crew run along its graph', () => {
     await crewWhen(setup.client, crewId, (crew) => (crew.waiting ?? []).length === 1 && crew.reviewers.some((each) => each.verdict !== null));
     setup.clock.advance(30 * MINUTES);
     // Named by its member, as it is the same agent each round.
-    await promptWith(setup, impl.sessionId, "slow hasn't reported yet, so this goes on without it after 30 min.");
+    await promptWith(setup, impl.sessionId, "“slow” hasn't reported yet, so this goes on without it after 30 min.");
 
     // The builder hands over again: round 2 reaches the same slow agent, and its word now is round 2's.
     const round2 = await crewWhen(setup.client, crewId, (crew) => crew.gates![0]!.round === 2 && crew.reviewers.filter((each) => each.round === 2).length === 2);

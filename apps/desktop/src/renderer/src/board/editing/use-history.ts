@@ -37,7 +37,11 @@ export type BoardState =
   | { type: 'shellPlace'; to: ShellPlace; order: number | null }
   | { type: 'panePlace'; in: { shellId: string; layout: PaneLayout } }
   | { type: 'panePlace'; alone: { shellId: string; to: ShellPlace } }
-  | { type: 'surfacePlace'; surface: Surface; in: { owner: WindowOwner; placement?: Placement } | null; from: WindowOwner | null };
+  | { type: 'surfacePlace'; surface: Surface; in: { owner: WindowOwner; placement?: Placement } | null; from: WindowOwner | null }
+  // The huddle a whiteboard is a tab of, by its chat's session, or none; `from`, the one it is taken out of for it.
+  | { type: 'whiteboardHuddle'; huddle: string | null; from: string | null }
+  // Beside the making of a whiteboard's frame from its tab: the item and its whiteboard.
+  | { type: 'whiteboardFrame'; itemId: string; whiteboardId: string };
 
 /** What a zone's colour and fill opacity (null for the theme's own) were or became. */
 export type ZoneLook = Pick<Zone, 'color' | 'fillOpacity'>;
@@ -73,6 +77,8 @@ export const historyKey = {
   shell: (id: string) => `shell:${id}`,
   pane: (sessionId: string) => `pane:${sessionId}`,
   surface: (key: string) => `surface:${key}`,
+  whiteboardHuddle: (id: string) => `whiteboard-huddle:${id}`,
+  whiteboardFrame: (itemId: string) => `whiteboard-frame:${itemId}`,
 };
 
 /** One object's change: its key, and what it was and became. */

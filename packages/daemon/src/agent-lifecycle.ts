@@ -14,11 +14,13 @@ import { storedPrompt } from './issue-prompt.ts';
 import { invalidParams } from './params.ts';
 import type { PermissionHolds } from './permissions.ts';
 import { AGENT_ERROR, INTERRUPTIBLE_STATES, type Agent, type Harness, type SessionState, type TerminalSize } from './protocol.ts';
+import { configLinkRefusal } from './config-links.ts';
 import { laterStartRefusal } from './project-config.ts';
 import { readTranscriptTailSync, turnInterruptedInTranscript } from './quiet-turns.ts';
 import { leftReview } from './review-files.ts';
 import { RpcMethodError } from './rpc.ts';
 import type { RunStart } from './schedules.ts';
+import { breakDeviceMark } from './sender-marker.ts';
 import type { SessionHost } from './sessions.ts';
 import { RESET_MODES } from './shells.ts';
 import type { SubagentStore } from './subagents.ts';
@@ -26,6 +28,9 @@ import type { TranscriptReader } from './transcripts.ts';
 import { heldLaunchSettings, removeLaunchSettingsFile } from './launch-settings.ts';
 import { cleanedUpOf, copyBoardFiles, processesIn, whyLeft, type CleanedUpRecord } from './worktree-cleanup.ts';
 import { checkLeftover, checkNoneInside, checkRemovalPath, isRegistered, moveAside, moveWorktree, removalPath, removeLeftover, removeWorktree, repairWorktree, sayingWhatToDo, unsavedWork, WorktreeRefused } from './worktrees.ts';
+
+/** Why an agent isn't paused while another pause of it is under way. */
+export const BEING_PAUSED = 'it is already being paused';
 
 /** The tile's notice for an agent that had turns, relaunched without the conversation to carry on; cleared once a turn begins. */
 export const NO_CONVERSATION_NOTICE = 'No earlier conversation: started fresh';
@@ -102,6 +107,7 @@ interface AgentLifecycleOptions
     | 'env'
     | 'onRemoving'
     | 'onTurnGone'
+    | 'startedOn'
     | 'endTabs'
     | 'deleteHeld'
     | 'beforeWorktreeRemoved'
@@ -112,6 +118,8 @@ interface AgentLifecycleOptions
   > {
   sessions: Pick<SessionHost, 'kill' | 'ending' | 'forget' | 'list' | 'shellHarnessNow' | 'savedScreen' | 'createShell' | 'shellState'>;
   getRow(sessionId: string): AgentRow | undefined;
+  /** The agents being launched with a message as their first prompt, not the prompt they start on: each while it is launched. */
+  wakesWithMessage: Set<string>;
   get(sessionId: string): Agent | undefined;
   /** The agent, or an invalid-params error if there is none. */
   requireAgent(sessionId: string): Agent;
@@ -289,7 +297,8 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
       return options.harnessPaths.notFound(row.harness);
     }
     // Every later start of a reviewer comes through here, so its checkout never brings it the branch's settings.
-    return laterStartRefusal(row);
+    // Where the links in anyone's config lead can change while it is ended: what matters now is what is there.
+    return laterStartRefusal(row) ?? configLinkRefusal({ worktreesDir: options.worktreesDir, worktree: row.worktree, cwd: row.cwd }, false);
   };
 
   /**
@@ -331,7 +340,14 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
       const now = getRow(sessionId);
       if (now === undefined || options.deleteHeld?.(sessionId) === true) return { started: false, reason: 'the agent has been deleted' };
       if (now.ended_at === null) return { started: false, reason: 'it was started meanwhile', busy: true };
-      return relaunch(now, prompt, why, codexSessionId);
+      // A retry's prompt is the one it was to start on; any other is a message, a run or a hand-off that wakes it.
+      if (prompt === undefined || retry) return relaunch(now, prompt, why, codexSessionId);
+      options.wakesWithMessage.add(sessionId);
+      try {
+        return relaunch(now, prompt, why, codexSessionId);
+      } finally {
+        options.wakesWithMessage.delete(sessionId);
+      }
     };
     const refusal = wakeRefusal(agent, false, retry);
     // A shell its pane drops into as that exit finishes is not looked at: nobody has typed in it, and the relaunch ends it.
@@ -383,7 +399,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
     // resume types nothing a turn has already had: only a task that never reached it.
     const task =
       prompt ??
-      (noConversation ? (quiet && row.had_turn === 1 ? undefined : storedPrompt(row)) : carryOn ? CONTINUE_LINE : undefined);
+      (noConversation ? (quiet && row.had_turn === 1 ? undefined : storedPrompt(row, options.startedOn?.(row.session_id, row.description))) : carryOn ? CONTINUE_LINE : undefined);
     let bypassed: boolean;
     try {
       bypassed = options.launch({
@@ -943,7 +959,7 @@ export function createAgentLifecycle(options: AgentLifecycleOptions): Pick<
       const why = `${how}, for ${asked}`;
       // Told to carry on only by a resume in its own conversation, and only once; a quiet one keeps its cut-off turn.
       const carryOn = fresh === undefined && !quiet && row.turn_cut_off === 1;
-      const resumed = relaunch(row, fresh?.prompt, why, fresh === undefined ? undefined : null, fresh !== undefined, carryOn, quiet);
+      const resumed = relaunch(row, fresh?.prompt === undefined ? undefined : breakDeviceMark(fresh.prompt), why, fresh === undefined ? undefined : null, fresh !== undefined, carryOn, quiet);
       if (fresh !== undefined) {
         if (!resumed.started) restoreConversation.run(previous.conversation, previous.transcript, previous.hadTurn, sessionId);
         else {

@@ -7,7 +7,7 @@ import { cleanedUpOf, keptCopyOf } from './worktree-cleanup.ts';
 import { createAgentRecordStore, guessedDocOf, recordHandlers } from './agent-records.ts';
 import { runGit } from './git.ts';
 import { stateAfterExit } from './claude-state.ts';
-import { CONTINUE_LINE, createAgentLifecycle, NO_CONVERSATION_NOTICE, onlyUserClears } from './agent-lifecycle.ts';
+import { BEING_PAUSED, CONTINUE_LINE, createAgentLifecycle, NO_CONVERSATION_NOTICE, onlyUserClears } from './agent-lifecycle.ts';
 import { CLOSE_WAIT_MS } from './agent-close.ts';
 import { isClosed } from './board-layout.ts';
 import { isSkillName } from './claude-skills.ts';
@@ -18,11 +18,14 @@ import { createCodexUsageWatch } from './codex-usage.ts';
 import { createAgentSpawns, issueColumns, issueWords } from './agent-spawns.ts';
 import { createDeliveries, type UnsentSent } from './deliveries.ts';
 import { clockOfKey, createOutbox } from './outbox.ts';
-import { readSender } from './sender-marker.ts';
+import { breakDeviceMark, readSender, startsAsCommand } from './sender-marker.ts';
 import { refOf } from './crew-flags.ts';
+import { undeliveredNotice } from './undelivered-notice.ts';
 import { draftLine, sendTrail } from './send-log.ts';
 import { createHookStates } from './hook-states.ts';
 import { launchSettingKeys, launchSettingNames, launchSettingsParam, MAX_LAUNCH_SETTINGS_BYTES, removeLaunchSettingsFile, tooLong } from './launch-settings.ts';
+import { readResumeScreen } from './resume-screen.ts';
+import { createResumedClaude, type Resuming } from './resumed-claude.ts';
 import { answerTrustScreen, readStartupScreen, screenTail, type StartupScreen } from './startup-screen.ts';
 import {
   dimensionParam,
@@ -93,7 +96,7 @@ import {
 import { folderPath, repoZoneOf } from './repo-zone.ts';
 import { RpcMethodError, type RpcHandlers } from './rpc.ts';
 import type { SessionHost } from './sessions.ts';
-import { createBackgroundCommands } from './background-commands.ts';
+import { COMMANDS_UNREAD, createBackgroundCommands } from './background-commands.ts';
 import { createStuckWatch, type Stall } from './stuck-watch.ts';
 import { promptsIn } from './transcript-adapters.ts';
 import {
@@ -150,11 +153,12 @@ export const ANSWERS_DROPPED_FLAG =
 
 /** How long after output a starting agent's screen is read for Claude's trust screen or its prompt, at most. */
 const PROBE_MS = 250;
-/** How much of a message not delivered its sender's notice quotes, in characters. */
-const NOTICE_EXCERPT = 120;
 
 /** How long a trust screen answered by its zone's setting may take to leave the screen before the user is asked. */
 const TRUST_GONE_WAIT_MS = 3_000;
+
+/** The tile's notice for an agent whose Claude carried on from a summary of its conversation as it woke; cleared as its first turn ends. */
+export const WOKE_FROM_SUMMARY_NOTICE = 'Woke from a summary of its conversation';
 
 /** How often a Codex agent's screen is read for whether it asks about an edit it was told not to ask about again. */
 const PASSED_ON_READ_MS = 1_000;
@@ -535,6 +539,11 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
    * shows it again once it restarts.
    */
   const undelivered = new Map<string, Folding & { items: UndeliveredMessage[] }>();
+  /** One as its tile shows it: a message from a paired device without its mark, as `what` names the device. Resend sends it with it. */
+  const asShown = (item: UndeliveredMessage): UndeliveredMessage => {
+    const { text, device } = readSender(item.text);
+    return device === undefined ? item : { ...item, text };
+  };
   const insertUndelivered = db.prepare('INSERT INTO undelivered_messages (session_id, what, text, reason, at) VALUES (?, ?, ?, ?, ?)');
   const deleteUndelivered = db.prepare('DELETE FROM undelivered_messages WHERE session_id = ?');
   const selectUndelivered = db.prepare('SELECT session_id, what, text, reason, at FROM undelivered_messages ORDER BY id');
@@ -577,17 +586,12 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     options.log(`a message from ${from} to ${to} was not delivered (${reason}): ${from} is told`);
     if (getRow(from) === undefined) return options.log(`${from} has been deleted: the message to ${to} is dropped`);
     const lost = deliveries.dropNotices(from, to) + 1;
-    const sent = promptLine(readSender(text).text.replace(SEND_TRAILER, ''));
-    const excerpt = sent.length > NOTICE_EXCERPT ? `${sent.slice(0, NOTICE_EXCERPT).trimEnd()}…` : sent;
-    const ref = refOf({ sessionId: to });
-    const messages = lost === 1 ? 'Your message' : `Your ${lost} messages`;
-    const send = `\`agent-board send ${ref} -- '…'\``;
-    const notice = [
-      `[agent-board] ${messages} to ${receiver.name} (${ref}) ${lost === 1 ? 'was' : 'were'} not delivered: ${reason}. The last began: "${excerpt}"`,
-      receiver.ended_at === null
-        ? `Send it again with ${send} if it still matters.`
-        : `Restart it with \`agent-board restart ${ref}\`, then send it again with ${send}, if it still matters.`,
-    ].join('\n');
+    const notice = undeliveredNotice({
+      to: { name: receiver.name, ref: refOf({ sessionId: to }), ended: receiver.ended_at !== null },
+      lost,
+      reason,
+      said: promptLine(readSender(text).text.replace(SEND_TRAILER, '')),
+    });
     const told = (why: string) => options.log(`the notice to ${from} that its message to ${to} was not delivered: ${why}`);
     deliveries.queueAfterTurn(from, {
       text: notice,
@@ -708,7 +712,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       flagId: number | null;
       cancel: () => void;
       watchScreen: boolean;
-    }
+    } & Resuming
   >();
   type FirstPrompt = typeof firstPrompts extends Map<string, infer Entry> ? Entry : never;
   /**
@@ -720,7 +724,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     const kept = flags.get(sessionId);
     if (kept === undefined) return false;
     const entry = firstPrompts.get(sessionId);
-    return (entry?.trust === true && kept.id === entry.flagId) || kept.keepsEnded === true || kept.id === notSentFlags.get(sessionId)?.id;
+    return ((entry?.trust === true || entry?.waitsOn !== undefined) && kept.id === entry.flagId) || kept.keepsEnded === true || kept.id === notSentFlags.get(sessionId)?.id;
   };
   const settleFirstPrompt = (sessionId: string, ready: boolean) => {
     const entry = firstPrompts.get(sessionId);
@@ -743,9 +747,15 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     entry.flagId = ++lastFlagId;
     flags.set(sessionId, { id: entry.flagId, reason: reason.slice(0, MAX_FLAG_LENGTH), at: new Date().toISOString(), via: null, forUser });
   };
-  /** The flag the agent whose session never said it was up raises, with what its terminal shows (`lines`). */
-  const stalledFlag = (entry: FirstPrompt, lines: readonly string[]) =>
-    `${entry.prompt === undefined ? STALLED_START : STALLED_FIRST_PROMPT}${screenTail(lines) || 'nothing'}`;
+  /**
+   * The flag the agent whose session never said it was up raises, with what its terminal shows (`lines`). Not for its
+   * orchestrator, at whose prompt it is typed as the board's own words: what is on a screen may be anyone's.
+   */
+  const stalledFlag = (sessionId: string, entry: FirstPrompt, lines: readonly string[]) => {
+    const row = getRow(sessionId);
+    const shows = row !== undefined && led(row) !== null ? 'look at it there' : screenTail(lines) || 'nothing';
+    return `${entry.prompt === undefined ? STALLED_START : STALLED_FIRST_PROMPT}${shows}`;
+  };
   /** Takes down the flag the agent's waiting first prompt raised, if it is still up. */
   const unflagFirstPrompt = (sessionId: string, entry: FirstPrompt) => {
     takeDownFirstPromptFlag(sessionId, entry.flagId);
@@ -768,6 +778,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     // Codex's screens are its composer watch's to read (`createComposerWatch`): only what it shows is of use here.
     if (entry.harness !== 'claude') return { screen: { kind: 'other' } as StartupScreen, lines };
     const screen = readStartupScreen(lines);
+    if (entry.resuming === true) return { screen, lines };
     if (screen.kind === 'trust') {
       // Its zone's setting is answering it, or the user's flag is up already.
       if (entry.trust || trusting.has(sessionId)) return { screen, lines };
@@ -794,7 +805,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     }
     // Given up on already, its trust screen answered, and still neither its prompt nor that screen: it asks for a look.
     if (entry.stalled && entry.trusted && entry.flagId === null && screen.kind === 'other') {
-      flagFirstPrompt(sessionId, entry, stalledFlag(entry, lines));
+      flagFirstPrompt(sessionId, entry, stalledFlag(sessionId, entry, lines));
       announce(sessionId);
     }
     if (screen.kind === 'prompt' && (entry.stalled || stalling || entry.trusted)) {
@@ -867,6 +878,32 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       trusting.delete(sessionId);
     }
   };
+  /** What a resumed Claude shows before its prompt, waited out before anything is typed at it. */
+  const resumedClaude = createResumedClaude<FirstPrompt>({
+    waits: firstPrompts,
+    awaitsUp: (sessionId): boolean => deliveries.awaitsUp(sessionId),
+    screenLines: (sessionId) => sessions.screenLines(sessionId),
+    write: (sessionId, data) => sessions.write(sessionId, data),
+    promptNow(sessionId) {
+      const row = getRow(sessionId);
+      return row === undefined || row.ended_at !== null ? undefined : hookStates.promptNow(row);
+    },
+    waitsOn(sessionId, entry, reason) {
+      if (reason === undefined) unflagFirstPrompt(sessionId, entry);
+      else flagFirstPrompt(sessionId, entry, reason, true);
+      announce(sessionId);
+    },
+    wokeFromSummary(sessionId) {
+      options.log(`${sessionId} carried on from a summary of its conversation`);
+      updateNotice.run(WOKE_FROM_SUMMARY_NOTICE, sessionId);
+      announce(sessionId);
+    },
+    up: (sessionId) => settleFirstPrompt(sessionId, true),
+    notUp: (sessionId) => awaitUp(sessionId, undefined, 'claude'),
+    typingFirst: (sessionId): boolean => deliveries.isTypingFirst(sessionId),
+    log: options.log,
+    compactMs: options.resumeCompactMs,
+  });
   /** Per agent, a read of its screen due soon (`probeFirstPrompt`), once for all the output that comes meanwhile. */
   const probesDue = new Set<string>();
   const probeSoon = (sessionId: string) => {
@@ -885,7 +922,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
    */
   const stallFirstPrompt = async (sessionId: string) => {
     const entry = firstPrompts.get(sessionId);
-    if (entry === undefined || entry.stalled) return;
+    if (entry === undefined || entry.stalled || entry.resuming === true) return;
     // Its trust screen is being answered: look again once that is done, so a hang after it still raises its flag.
     if (trusting.has(sessionId)) return void clock.setTimer(() => stallSoon(sessionId), PROBE_MS);
     const shown = await probeFirstPrompt(sessionId, true);
@@ -900,7 +937,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
         ? `${sessionId}'s session never said it was up: nothing is typed at it until it does`
         : `${sessionId}'s session never said it was up: its first prompt is not typed until it does, or the user sends it`,
     );
-    flagFirstPrompt(sessionId, entry, stalledFlag(entry, shown?.lines ?? []));
+    flagFirstPrompt(sessionId, entry, stalledFlag(sessionId, entry, shown?.lines ?? []));
     announce(sessionId);
   };
   const stallSoon = (sessionId: string) =>
@@ -1026,6 +1063,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     log: options.log,
   });
   const backgroundCommands = createBackgroundCommands({
+    ...(options.processes === undefined ? {} : { list: options.processes }),
     turnOver: () =>
       (selectAll.all() as unknown as AgentRow[])
         .filter((row) => hookStates.isTurnOver(row) && !hookStates.isStarting(row.session_id))
@@ -1091,6 +1129,10 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
   const refusedAsDeleted = (sessionId: string): RunStart | undefined =>
     options.deleteHeld?.(sessionId) === true ? { started: false, reason: 'the agent has been deleted' } : undefined;
   const deliveries = createDeliveries({
+    pressing: options.onPressing,
+    firstPromptOver: (sessionId, text) => options.startedOn?.(sessionId, text.slice(0, MAX_DESCRIPTION_LENGTH)) === null,
+    firstPromptDropped: options.onFirstPromptDropped,
+    jobGone: options.jobGone,
     write: (sessionId, data) => sessions.write(sessionId, data),
     getRow: (sessionId) => getRow(sessionId),
     requireAgent: (sessionId) => requireAgent(sessionId),
@@ -1129,6 +1171,9 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       if (row === undefined || path === null || start === undefined) return undefined;
       return () => readTranscriptFromSync(path, start).flatMap((line) => promptsIn(row.harness, line));
     },
+    compactions: resumedClaude.compactions,
+    stillUp: resumedClaude.stillUp,
+    emptyAfterCompaction: resumedClaude.emptyAfterCompaction,
     transcriptMark(sessionId) {
       const path = getRow(sessionId)?.transcript_path ?? null;
       const at = path === null ? undefined : transcriptSizeSync(path);
@@ -1284,6 +1329,18 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     return true;
   };
   const startupLines = createStartupLines(options.sessions, (sessionId) => hookStates.isStarting(sessionId), (sessionId) => announce(sessionId));
+  /** The agents being launched with a message as their first prompt (`AgentLifecycleOptions.wakesWithMessage`). */
+  const wakesWithMessage = new Set<string>();
+  /** Nothing is typed at the agent until its session is up: then `prompt`, if it has one, before anything else. */
+  function awaitUp(sessionId: string, prompt: string | undefined, harness: Harness): void {
+    // A launch before this one's session came up (a quick retry) types nothing: this one's prompt is typed instead.
+    settleFirstPrompt(sessionId, false);
+    const { promise: ready, resolve: settle } = Promise.withResolvers<boolean>();
+    // One relaunched (woken, restarted) shows no `starting` to give up: it is given up on after as long.
+    const cancel = (options.clock ?? systemClock).setTimer(() => stallSoon(sessionId), options.startLimitMs ?? FIRST_PROMPT_STALL_MS);
+    firstPrompts.set(sessionId, { prompt, harness, settle, stalled: false, trust: false, trusted: false, zoneTried: false, flagId: null, cancel, watchScreen: harness === 'codex' });
+    deliveries.firstPrompt(sessionId, prompt, ready, !wakesWithMessage.has(sessionId));
+  }
   const spawns = createAgentSpawns({
     ...options,
     records,
@@ -1294,19 +1351,12 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     repoZoneFor: (zoneId, repoRoot) => repoZoneFor(zoneId, repoRoot),
     announce: (sessionId) => announce(sessionId),
     promptQueued: (sessionId) => hookStates.promptQueued(sessionId),
-    typeFirstPrompt(sessionId, prompt, harness) {
-      // A launch before this one's session came up (a quick retry) types nothing: this one's prompt is typed instead.
-      settleFirstPrompt(sessionId, false);
-      const { promise: ready, resolve: settle } = Promise.withResolvers<boolean>();
-      // One relaunched (woken, restarted) shows no `starting` to give up: it is given up on after as long.
-      const cancel = (options.clock ?? systemClock).setTimer(() => stallSoon(sessionId), options.startLimitMs ?? FIRST_PROMPT_STALL_MS);
-      firstPrompts.set(sessionId, { prompt, harness, settle, stalled: false, trust: false, trusted: false, zoneTried: false, flagId: null, cancel, watchScreen: harness === 'codex' });
-      deliveries.firstPrompt(sessionId, prompt, ready);
-    },
+    typeFirstPrompt: awaitUp,
     watch: (...launched) => lifecycle.watchLaunched(...launched),
   });
   const lifecycle = createAgentLifecycle({
     ...options,
+    wakesWithMessage,
     getRow: (sessionId) => getRow(sessionId),
     get: (sessionId) => get(sessionId),
     requireAgent: (sessionId) => requireAgent(sessionId),
@@ -1327,6 +1377,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     hookStates: {
       relaunched(sessionId, prompted) {
         startupLines.forget(sessionId);
+        resumedClaude.forget(sessionId);
         hookStates.relaunched(sessionId);
         // A clock's agent sent a prompt as it is started again shows starting, not scheduled, until its turn.
         if (prompted && options.schedules.forAgent(sessionId)?.enabled === true) hookStates.relaunchPromptQueued(sessionId);
@@ -1337,6 +1388,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
         startupLines.forget(sessionId);
         spawns.forget(sessionId);
         settleFirstPrompt(sessionId, false);
+        resumedClaude.forget(sessionId);
         notSentFlags.delete(sessionId);
         undelivered.delete(sessionId);
         stuckFlags.delete(sessionId);
@@ -1602,7 +1654,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       // Kept for its next session too, while it is ended or paused: shown, never hidden.
       messagesWaiting: deliveries.waitingAfterTurn(row.session_id),
       ...messageWaitOf(row.session_id),
-      undelivered: undelivered.get(row.session_id)?.items ?? [],
+      undelivered: (undelivered.get(row.session_id)?.items ?? []).map(asShown),
     };
   };
 
@@ -1748,6 +1800,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     // Its next turn has begun: a cut-off turn is over, carried on or not (the continue line, or any other message, began it).
     // A turn has begun: its new conversation has started, so "no earlier conversation" is over.
     if (AT_WORK.has(state) && row.notice === NO_CONVERSATION_NOTICE) updateNotice.run(null, row.session_id);
+    if (AT_WORK.has(row.state) && !AT_WORK.has(state) && row.notice === WOKE_FROM_SUMMARY_NOTICE) updateNotice.run(null, row.session_id);
     if (AT_WORK.has(state) && row.turn_cut_off === 1) updateCutOff.run(row.session_id);
     poseAfterMove(row, state);
     update.run(state, row.session_id);
@@ -1926,8 +1979,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     const refusal =
       (wanted() ? undefined : 'it is no longer asked to pause') ??
       pauseRefusal(agent) ??
-      (looked || !mayHaveCommands(sessionId) ? undefined : "a command it left running may still run: the list of running processes couldn't be read, so try again") ??
-      (lifecycle.pausing(sessionId) === undefined ? undefined : 'it is already being paused') ??
+      (looked || !mayHaveCommands(sessionId) ? undefined : COMMANDS_UNREAD) ??
+      (lifecycle.pausing(sessionId) === undefined ? undefined : BEING_PAUSED) ??
       (deliveries.unsent(sessionId) === undefined ? undefined : 'a message typed at its prompt was never sent') ??
       (holdsNothing ? undefined : (notUp ?? (deliveries.busy(sessionId) ? 'a message is being sent to it: wait for its turn' : undefined))) ??
       hookStates.whyNotReady(row, true);
@@ -1950,7 +2003,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       if (row.ended_at === null || !hookStates.startFailed(sessionId)) throw invalidParams(`${row.name} did not fail to start`);
       refuseWhileFresh(sessionId, row.name);
       // Its first message with its role's template and issue too, not only its task; the issue it has now, if that changed.
-      const first = spawns.firstMessage(row) ?? storedPrompt(row);
+      const job = options.startedOn?.(sessionId, row.description);
+      const first = job === null ? undefined : (spawns.firstMessage(row) ?? storedPrompt(row, job));
       // Woken as Wake wakes it, never over a shell its pane dropped into that runs something; a reviewer too.
       const started = await lifecycle.wake(row, first, 'to retry its start', null, true);
       if (!started.started) throw invalidParams(`${row.name} can't be started again: ${started.reason}`);
@@ -2056,11 +2110,13 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
     deliveryOf: (key, sessionId) => outbox.state(key, sessionId),
     dropNotices: deliveries.dropNotices,
     deliverAfterTurn: deliveries.deliverAfterTurn,
+    deliverNow: deliveries.deliverNow,
+    withdraw: deliveries.withdraw,
     retryHeld: deliveries.retryHeld,
     keepsRun: (sessionId, clockId) => outbox.all().some((kept) => kept.sessionId === sessionId && clockOfKey(kept.key) === clockId),
     userTyping: deliveries.userTyping,
 
-    runScheduled: (sessionId, ...run) => refusedAsDeleted(sessionId) ?? deliveries.runScheduled(sessionId, ...run),
+    runScheduled: (sessionId, prompt, ...run) => refusedAsDeleted(sessionId) ?? deliveries.runScheduled(sessionId, breakDeviceMark(prompt), ...run),
 
     isWaking: (sessionId) => lifecycle.isWaking(sessionId) || wakingFresh.has(sessionId),
 
@@ -2078,7 +2134,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       const watching = firstPrompts.get(sessionId)?.watchScreen === true && composerWatch.seenUp(sessionId);
       if (watching && submitsDraft(hookStates.isDrafting(sessionId), data)) stopWatchingScreen(sessionId);
       const cols = sessions.list().find((session) => session.id === sessionId)?.cols;
-      hookStates.typed(sessionId, data, getRow(sessionId), cols);
+      // Keys that answer a menu of a resumed Claude's leave no draft at its prompt.
+      if (firstPrompts.get(sessionId)?.shows !== true) hookStates.typed(sessionId, data, getRow(sessionId), cols);
       deliveries.typed(sessionId, data);
     },
 
@@ -2141,6 +2198,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
         if (deliveries.unsent(sessionId) !== undefined) return 'a message typed at its prompt was never sent';
         // Its startup screens take one key too. Claude's session may never say it is up, and its user may type there.
         if (row.harness === 'codex' && deliveries.whyNotUp(sessionId) !== undefined) return "its session isn't up yet. Try again in a moment";
+        if (firstPrompts.get(sessionId)?.shows === true) return 'Claude is showing a menu in its terminal: answer it there first';
         const now = hookStates.promptNow(row);
         if (now === 'typing') return 'something is already typed at its prompt, in its terminal';
         if (now === 'moved-on') return 'it is not at its prompt';
@@ -2172,6 +2230,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       if (shown?.screen.kind === 'trust') throw invalidParams(`${agent.name} is on Claude's trust screen: answer it (Trust folder) before its first prompt is typed`);
       // Typed meanwhile, its prompt seen on its screen.
       if (!firstPrompts.has(sessionId)) return get(sessionId)!;
+      const shows = agent.harness === 'claude' ? readResumeScreen(shown?.lines ?? []).kind : 'other';
+      if (shows === 'resume' || shows === 'menu') throw invalidParams(`${agent.name} is showing a menu of Claude's: answer it in its terminal before its first prompt is typed`);
       // The user says its session is up: it is typed now, as on its first hook.
       options.log(`typing ${sessionId}'s first prompt as the user asked: its session never said it was up`);
       settleFirstPrompt(sessionId, true);
@@ -2283,7 +2343,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
         if (wasLive) await lifecycle.stop(sessionId, `a fresh start, for ${why}`);
         // An orchestrator keeps its crew, its clocks and its edges: its new conversation is pointed at its handover.
         const handover = host.hasCrew(sessionId) ? guessedDocOf(agent.worktree) : null;
-        const first = prompt ?? storedPrompt(requireRow(sessionId));
+        const row = requireRow(sessionId);
+        const first = prompt ?? storedPrompt(row, options.startedOn?.(sessionId, row.description));
         const withHandover = handover === null ? first : [first, `Your handover from your last conversation: ${handover}`].filter(Boolean).join('\n\n');
         return await resumeNow(sessionId, why, false, { prompt: withHandover });
       } finally {
@@ -2453,7 +2514,8 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       const same = issue !== null && issue.provider === row.issue_provider && issue.id === row.issue_id;
       // Only words known to be its issue's are replaced: any others may be a task typed for it.
       const description = issue !== null && row.issue_words === 1 ? issueWords(issue).slice(0, MAX_DESCRIPTION_LENGTH) : row.description;
-      const unsure = row.issue_words === null && row.issue_provider !== null && row.description !== '';
+      // With no issue, one that starts as a command may still be an old issue's words, as `storedPrompt` takes it: never said to be typed.
+      const unsure = row.issue_words === null && row.description !== '' && (row.issue_provider !== null || startsAsCommand(row.description));
       const words = unsure ? (same ? null : KEPT_WORDS) : (row.issue_words ?? 0);
       updateIssue.run(...issueColumns(issue), words, description, sessionId);
       return announced(sessionId);
@@ -2788,8 +2850,20 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       // With no first prompt to paste into a turn begun by hand, any hook of its own says its session is up: but its
       // `SessionEnd`, which says it is going.
       const waiting = firstPrompts.get(sessionId);
-      const upWithout = waiting !== undefined && waiting.prompt === undefined && payload.hook_event_name !== 'SessionEnd';
-      if (payload.agent_id === undefined && (started || upWithout)) settleFirstPrompt(sessionId, true);
+      // Nor its compaction, or a notice, while its resume menu is up or being answered: only a turn begun there says so then.
+      const says = waiting?.resuming === true ? payload.hook_event_name === 'UserPromptSubmit' : payload.hook_event_name !== 'SessionEnd';
+      const upWithout = waiting !== undefined && waiting.prompt === undefined && says;
+      if (row.harness === 'claude') resumedClaude.onHook(sessionId, payload);
+      if (payload.agent_id === undefined && (started || upWithout)) {
+        if (started && payload.source === 'resume' && waiting !== undefined) {
+          resumedClaude.open(sessionId).catch((error: unknown) => {
+            options.log(`reading ${sessionId}'s screen failed: ${(error as Error).message}`);
+            // Not left waiting unsaid: read once more as a stalled start's is, then flagged.
+            waiting.resuming = false;
+            stallSoon(sessionId);
+          });
+        } else settleFirstPrompt(sessionId, true);
+      }
       // Codex fires `SessionStart` only with a prompt: one while its first is due is of a turn the user began by hand,
       // under which its composer stays drawn. Its screen is no longer watched: the task waits on its tile for Send.
       const handTyped = payload.hook_event_name === 'SessionStart' || payload.hook_event_name === 'UserPromptSubmit';
@@ -2804,6 +2878,7 @@ export function createAgentHost(options: AgentHostOptions): AgentHost {
       codexUsage.outputSeen(sessionId);
       if (firstPrompts.get(sessionId)?.watchScreen === true) composerWatch.outputSeen(sessionId);
       probeSoon(sessionId);
+      resumedClaude.onOutput(sessionId);
       // Its startup's lines, not its prompt as its first prompt is typed there.
       if (hookStates.isStarting(sessionId) && !hookStates.isUp(sessionId)) startupLines.soon(sessionId);
       deliveries.outputSeen(sessionId);
@@ -2937,8 +3012,8 @@ export function agentHandlers<Context>(
 ): RpcHandlers<Pick<DaemonMethods, Exclude<Extract<keyof DaemonMethods, `agent.${string}`>, 'agent.setSchedule' | 'agent.delete' | 'agent.skills' | 'agent.skillsAt' | 'agent.skillUses' | 'agent.skillUsed'>>, Context> {
   return {
     ...recordHandlers<Context>({ records: agents.records, agents }),
-    'agent.spawn': (params) => agents.spawn(spawnParams(params), undefined, undefined, { template: null, byUser: true }),
-    'agent.start': (params) => agents.start(spawnParams(params), { template: null, byUser: true }),
+    'agent.spawn': (params) => agents.spawn(spawnParams(params), undefined, undefined, { template: null, byUser: true, usersStart: true }),
+    'agent.start': (params) => agents.start(spawnParams(params), { template: null, byUser: true, usersStart: true }),
     'agent.starts': () => agents.starts(),
     'agent.retryStart': async (params) => {
       const p = paramsObject(params);

@@ -3,7 +3,7 @@ import {
   gitGuardGlobalSetup,
   harnessGuardGlobalSetup,
   runEveryTeardown,
-  scrubBoardEnv,
+  scrubPlaywrightEnv,
   shimGuardGlobalSetup,
   useTempHome,
 } from '@agent-board/fake-harness';
@@ -22,7 +22,7 @@ export default function globalSetup(): () => Promise<void> {
   // The electron package downloads its binary on first require. Do it once here: left to the test workers, two of
   // them race to unpack the same Electron.app and one launches a half-installed binary ("Process failed to launch!").
   createRequire(import.meta.url)('electron');
-  scrubBoardEnv();
+  scrubPlaywrightEnv();
   compileCacheGlobalSetup();
   const teardownGuard = harnessGuardGlobalSetup();
   // git in a spec must not see a GIT_DIR from the run's own environment, and this checkout's core config must come out as it went in.

@@ -29,6 +29,17 @@ const limited = (config: unknown, name = 'Two at a time'): IntakeGraph & Record<
   graph.nodes.push({ id: 'slots', kind: 'limit', name, config: config as IntakeLimitConfig, next: 'hold' });
   return graph as IntakeGraph & Record<string, unknown>;
 };
+/** A made-up token, put together here so that no file holds one whole. */
+const TOKEN = ['gh', 'p_', 'aB3dE5gH7j'.repeat(4).slice(0, 36)].join('');
+/** What `graph` is refused with. */
+const refusal = (graph: IntakeGraph): string => {
+  try {
+    parseIntakeGraph(graph);
+  } catch (error) {
+    return (error as Error).message;
+  }
+  throw new Error('the graph was not refused');
+};
 const ITEM = { title: 'Login fails', body: 'It says 500.', from: 'sam@example.com', link: null, fields: {} };
 
 describe('parseIntakeGraph', () => {
@@ -54,6 +65,55 @@ describe('parseIntakeGraph', () => {
     const graph = clone(GRAPH) as IntakeGraph & Record<string, unknown>;
     change(graph);
     expect(() => parseIntakeGraph(graph)).toThrow(error);
+  });
+
+  it.each<[string, (graph: IntakeGraph) => void, string]>([
+    ['a source’s setting named as one', (graph) => (graph.sources[0]!.config = { apiKey: 'hunter2' }), 'source hook\'s apiKey is named as a secret is: a flow keeps every version'],
+    ['a token in a step’s text', (graph) => (graph.nodes[0]!.config = { script: `post("${TOKEN}")` }), "step spam's script looks like it holds a GitHub token: "],
+    ['a token in an outcome', (graph) => (graph.nodes[2]!.config = { tag: TOKEN }), "step hold's tag looks like it holds a GitHub token: "],
+  ])('refuses %s, and never says it', (_, change, error) => {
+    const graph = clone(GRAPH);
+    change(graph);
+    const said = refusal(graph);
+    expect(said).toContain(error);
+    expect(said).not.toMatch(/hunter2|gh[p]_/);
+  });
+
+  it.each<[string, (graph: IntakeGraph) => void, string]>([
+    ['a step’s name', (graph) => (graph.nodes[1]!.name = `Drop ${TOKEN}`), "step drop's name"],
+    ['a source’s name', (graph) => (graph.sources[0]!.name = TOKEN), "source hook's name"],
+    ['an id two steps share', (graph) => (graph.nodes[0]!.id = graph.nodes[1]!.id = TOKEN), "step 1's id"],
+    ['an answer that goes nowhere', (graph) => ((graph.nodes[0] as { next: Record<string, string> }).next[TOKEN] = 'nowhere'), "step spam's answer"],
+    ['a line to no step', (graph) => ((graph.nodes[0] as { next: Record<string, string> }).next.yes = TOKEN), "step spam's line"],
+    ['a source’s line to no step', (graph) => (graph.sources[0]!.next = TOKEN), "source hook's line"],
+  ])('refuses a token in %s before anything that would repeat it', (_, change, where) => {
+    const graph = clone(GRAPH);
+    change(graph);
+    const said = refusal(graph);
+    expect(said).toMatch(new RegExp(`^${where} looks like it holds a GitHub token: `));
+    expect(said).not.toContain(TOKEN);
+  });
+
+  it('leaves names and answers that only speak of secrets', () => {
+    const graph = clone(GRAPH);
+    graph.nodes[0]!.name = 'Does it ask for a password or API key?';
+    (graph.nodes[0] as { next: Record<string, string> }).next = { 'has a token': 'drop', secret: 'hold' };
+    expect(parseIntakeGraph(graph)).toEqual(graph);
+  });
+
+  it('drops a script step’s kept script that holds a secret, as it is not the caller’s to set, and no other’s', () => {
+    const graph = clone(GRAPH);
+    const step = graph.nodes[0] as { kind: string; config: Record<string, unknown> };
+    step.kind = 'function';
+    step.config = { script: 'return "no"', keptScript: `return "${TOKEN}"` };
+    expect(parseIntakeGraph(graph).nodes[0]!.config).toEqual({ script: 'return "no"' });
+    step.config = { builtin: 'x', keptScript: TOKEN };
+    expect(refusal(graph)).toContain("step spam's keptScript looks like it holds a GitHub token");
+  });
+
+  it('refuses a secret in a limit before it says which setting a limit doesn’t take', () => {
+    expect(refusal(limited({ atATime: 1, [TOKEN]: 1 }))).toMatch(/^step slots's … looks like it holds a GitHub token: /);
+    expect(refusal(limited({ atATime: 1, every: 1 }))).toContain('config has "every"');
   });
 
   it('folds a name of two lines to one', () => {
@@ -250,6 +310,32 @@ describe('the intake store and its methods', () => {
     expect(store.mustFlow(made.id).name).toBe('Inbox');
   });
 
+  it('loads and runs a flow saved with a secret before, and refuses its next save until it is out', async () => {
+    const graph = clone(GRAPH);
+    graph.nodes[0]!.config = { script: TOKEN };
+    // Straight to the store, as a version saved before settings were looked at.
+    const flow = store.create('fb', 'Triage', graph, { kind: 'user' });
+    expect((await call('intake.get', { id: flow.id })).graph).toEqual(graph);
+    await call('intake.pause', { id: flow.id, paused: true });
+    expect((await call('intake.pause', { id: flow.id, paused: false })).paused).toBe(false);
+    expect(woken).toEqual([flow.id]);
+
+    const renamed = { id: flow.id, baseVersion: flow.version, name: 'Bugs', graph };
+    await expect(call('intake.save', renamed)).rejects.toThrow(/^step spam's script looks like it holds a GitHub token: /);
+    expect(store.mustFlow(flow.id)).toMatchObject({ name: 'Triage', version: flow.version });
+    expect(await call('intake.save', { ...renamed, graph: GRAPH })).toMatchObject({ name: 'Bugs', version: flow.version + 1 });
+  });
+
+  it('refuses a token in the flow’s own name, new or renamed, saving and logging nothing of it', async () => {
+    const refused = /^the flow's name looks like it holds a GitHub token: (?!.*gh[p]_)/;
+    await expect(call('intake.save', { boardId: 'fb', name: `Inbox ${TOKEN}`, graph: GRAPH })).rejects.toThrow(refused);
+    expect(await call('intake.list', { boardId: 'fb' })).toEqual({ flows: [] });
+    const made = await call('intake.save', { boardId: 'fb', name: 'Inbox', graph: GRAPH });
+    await expect(call('intake.save', { id: made.id, baseVersion: 1, name: TOKEN, graph: GRAPH })).rejects.toThrow(refused);
+    expect(store.mustFlow(made.id)).toMatchObject({ name: 'Inbox', version: 1 });
+    expect(JSON.stringify(await call('intake.log', { flowId: made.id }))).not.toContain(TOKEN);
+  });
+
   it('refuses a flow for no board, a board of zones, past fifty on a flow board, or with a bad graph, saving nothing', async () => {
     await expect(call('intake.save', { boardId: 'gone', name: 'Inbox', graph: GRAPH })).rejects.toThrow('no board gone');
     const plain = (db.prepare("SELECT id FROM boards WHERE kind = 'board'").get() as { id: string }).id;
@@ -331,6 +417,13 @@ describe('the intake store and its methods', () => {
     const unnamed = clone(LOOSE);
     unnamed.nodes[0]!.name = ' ';
     await expect(call('intake.setLoose', { boardId: 'fb', graph: unnamed, places: {} })).rejects.toThrow('needs a name');
+    const secret = clone(LOOSE);
+    secret.nodes[2]!.config = { tag: TOKEN };
+    await expect(call('intake.setLoose', { boardId: 'fb', graph: secret, places: {} })).rejects.toThrow("step queue's tag looks like it holds a GitHub token");
+    // A loose step joined to another is refused by its id, so a token there is looked for first.
+    const joined = clone(LOOSE);
+    Object.assign(joined.sources[0]!, { id: TOKEN, next: 'rule' });
+    await expect(call('intake.setLoose', { boardId: 'fb', graph: joined, places: {} })).rejects.toThrow(/^source 1's id looks like it holds a GitHub token: /);
     await expect(call('intake.setLoose', { boardId: 'nowhere', graph: LOOSE, places: {} })).rejects.toThrow('no board nowhere');
     expect(await call('intake.loose', { boardId: 'fb' })).toMatchObject({ graph: { sources: [], nodes: [] } });
   });

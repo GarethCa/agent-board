@@ -168,6 +168,33 @@ test('a long Markdown document reads with its contents rail, its findings fold a
     await window.keyboard.press('ControlOrMeta+Backslash');
     await expect(rail).toBeVisible();
 
+    // So does the button in its corner, which stays where it is and keeps the keyboard.
+    const hide = docView(window).getByRole('button', { name: 'Hide contents' });
+    const show = docView(window).getByRole('button', { name: 'Show contents' });
+    const corner = await hide.boundingBox();
+    await hide.click();
+    await expect(rail).toHaveCount(0);
+    await expect(show).toBeFocused();
+    expect(await show.boundingBox()).toEqual(corner);
+
+    // Hidden is remembered: a document opened again comes back without its contents.
+    await sessionWindow(window).getByRole('button', { name: 'Back to its tile' }).click();
+    await expect(sessionWindow(window)).toHaveCount(0);
+    await agentTile(window, agent).getByTestId('tile-docs').click();
+    await expect(body).toContainText('Step 12');
+    await expect(rail).toHaveCount(0);
+    await show.click();
+    await expect(rail).toBeVisible();
+
+    // Scaled, as an expanded tile is with the board: it goes by its own width, not by what it takes on the screen.
+    const scale = (by: string) => sessionWindow(window).evaluate((element, by) => (element.style.scale = by), by);
+    await scale('0.5');
+    await hide.click();
+    await expect(rail).toHaveCount(0);
+    await show.click();
+    await expect(rail).toBeVisible();
+    await scale('');
+
     // The agent writes it again: the open findings stay open.
     writeFileSync(path, `${long}\n## Step 13\n\nOne more.\n`);
     await expect(body).toContainText('One more.');
@@ -189,6 +216,64 @@ test('a long Markdown document reads with its contents rail, its findings fold a
     await expect(body).toContainText('Step 13');
     await expect.poll(() => body.evaluate((scroller) => scroller.scrollTop)).toBeCloseTo(top, -1);
     await expect(blocker).toHaveAttribute('open', '');
+  });
+});
+
+test("a document split beside its terminal is light in the app's light theme and dark in its dark one, its strip with it, while the terminal and its strip are dark in both", async () => {
+  await withDocs(async (window) => {
+    const agent = await spawnNew(window, 'Doc: plan.md');
+    await agentTile(window, agent).getByTestId('tile-docs').click();
+    await expect(docView(window).getByTestId('doc-body')).toContainText('Merge the flake fix first');
+    /** The page's own colour and its ink, as drawn, and what the app's cards and text are in the theme now. */
+    const colours = (selector: string) =>
+      docView(window).evaluate((view, selector) => {
+        const drawn = getComputedStyle(view.querySelector(selector) ?? view);
+        const probe = document.body.appendChild(document.createElement('i'));
+        probe.style.cssText = 'color: var(--text); background: var(--raised)';
+        const app = getComputedStyle(probe);
+        const both = { page: [drawn.backgroundColor, drawn.color], app: [app.backgroundColor, app.color], scheme: drawn.colorScheme };
+        probe.remove();
+        return both;
+      }, selector);
+    await sessionWindow(window).getByTestId('session-tab').filter({ hasText: 'plan.md' }).click({ button: 'right' });
+    await window.getByRole('menuitem', { name: 'Split right' }).click();
+    const panes = sessionWindow(window).getByTestId('window-pane');
+    const documentsTab = window.getByRole('tab', { name: 'plan.md' });
+    const sides = { document: panes.filter({ has: documentsTab }), terminal: panes.filter({ hasNot: documentsTab }) };
+    await expect(panes).toHaveCount(2);
+    await expect(screen(window)).toBeVisible();
+    await expect(docView(window)).toBeVisible();
+    /** A pane's strip and edge, and the terminal's own ground, as drawn. */
+    const strip = (side: 'document' | 'terminal') => sides[side].evaluate((element) => [getComputedStyle(element.querySelector('.session-tabs')!).backgroundColor, getComputedStyle(element).borderTopColor]);
+    /** What is painted behind the terminal's text: the nearest ground round it that isn't clear. */
+    const ground = () =>
+      screen(window).evaluate((element) => {
+        for (let at: Element | null = element; at; at = at.parentElement) {
+          const { backgroundColor } = getComputedStyle(at);
+          if (!/^(transparent|rgba\(.*, 0\))$/.test(backgroundColor)) return backgroundColor;
+        }
+        throw new Error('nothing is painted behind the terminal');
+      });
+    const terminal = async () => [...(await strip('terminal')), await ground()];
+    // The app's own setting decides, not the light mode Playwright pins.
+    await window.emulateMedia({ colorScheme: null });
+    const drawn: string[][] = [];
+    for (const theme of ['light', 'dark'] as const) {
+      await window.evaluate((mode) => globalThis.window.agentBoard.appearance.set({ mode, theme: 'agent-board' }), theme);
+      await expect.poll(() => window.evaluate(() => document.documentElement.dataset.theme)).toBe(theme);
+      for (const part of ['.doc-viewer', '.read-view']) {
+        const { page, app, scheme } = await colours(part);
+        expect(page, `${part}, ${theme}`).toEqual(app);
+        expect(scheme, `${part}, ${theme}`).toBe(theme);
+      }
+      drawn.push(await strip('document'));
+      // Each theme has a dark of its own for the terminal: every channel is well under half in both.
+      for (const colour of await terminal()) expect(Math.max(...colour.match(/\d+/g)!.slice(0, 3).map(Number)), `${colour}, ${theme}`).toBeLessThan(96);
+      const path = test.info().outputPath(`beside-its-terminal-${theme}.png`);
+      await window.screenshot({ path });
+      await test.info().attach(`beside-its-terminal-${theme}`, { path });
+    }
+    for (const part of [0, 1]) expect(drawn[0]![part]).not.toBe(drawn[1]![part]);
   });
 });
 

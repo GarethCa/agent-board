@@ -11,6 +11,7 @@ import { tokenNumber } from '../theme';
 import { HeldPromptsNotice } from '../inbox/Inbox';
 import { Pin, SquareArrowOutUpRight } from 'lucide-react';
 import { useDock } from '../dock';
+import type { DockMode } from '../../../shared/dock';
 import { HarnessMark } from '../board/HarnessMark';
 import { TileActionsContext } from '../board/tile';
 import { Button, CloseButton, IconButton, Island, StatusPill, scrollIntoTrack, useSidewaysScroll, useToast } from '../ui';
@@ -310,6 +311,32 @@ function useDockScroll(ids: readonly string[]): RefObject<HTMLDivElement | null>
   return track;
 }
 
+/** Whether the dock holds the window shown on the board once it is minimised. */
+const goesInDock = (shown: SessionWindowEntry, dock: DockMode): boolean => inDock({ ...shown, placement: 'docked' }, dock);
+
+/** Whether this window has said where a minimised one goes: once is enough. */
+let toldWhere = false;
+
+/**
+ * Minimises the window shown on the board. One the dock leaves out goes with nothing to show where: the first time, a
+ * toast says how to bring it back.
+ */
+export function useMinimiseSaying(): (shown: SessionWindowEntry) => void {
+  const { minimise, pin } = useSessionWindows();
+  const dock = useDock();
+  const toasts = useToast();
+  return (shown) => {
+    minimise(shown.id);
+    if (toldWhere || goesInDock(shown, dock)) return;
+    toldWhere = true;
+    toasts.show({
+      id: 'minimised-away',
+      message: 'Minimised: ⇧↵ on it in ⌘K, or Window › Minimised, brings it back',
+      action: dock === 'pinned' ? { label: 'Pin to dock', onClick: () => pin(shown.id, true) } : undefined,
+    });
+  };
+}
+
 /**
  * The session window shown on the board, and the dock along the board's bottom edge with every other one: minimised
  * windows to restore, and popped-out ones to bring forward. `agents` gives an agent's window its live controls, and
@@ -336,7 +363,7 @@ export function SessionWindowsLayer({
   /** Shown at the top of the window shown on the board, such as the restart banner. */
   notice?: ReactNode;
 }) {
-  const { windows, restored, show, minimise, pin, close, popOut, switchTo } = useSessionWindows();
+  const { windows, restored, show, pin, close, popOut, switchTo } = useSessionWindows();
   const dock = useDock();
   const shows = useNeedsYouShows();
   const toasts = useToast();
@@ -410,20 +437,8 @@ export function SessionWindowsLayer({
       </span>
     );
   };
-  // A window the dock leaves out goes from the board with nothing to show where: the first time, a toast says.
-  const goesToDock = shown === undefined || inDock({ ...shown, placement: 'docked' }, dock);
-  const toldWhere = useRef(false);
-  const minimiseShown = () => {
-    if (shown === undefined) return;
-    minimise(shown.id);
-    if (goesToDock || toldWhere.current) return;
-    toldWhere.current = true;
-    toasts.show({
-      id: 'minimised-away',
-      message: 'Minimised: ⌘K or Window › Minimised brings it back',
-      action: dock === 'pinned' ? { label: 'Pin to dock', onClick: () => pin(shown.id, true) } : undefined,
-    });
-  };
+  const goesToDock = shown === undefined || goesInDock(shown, dock);
+  const minimiseSaying = useMinimiseSaying();
   const content = shown && contentOf(shown);
   const shownAgent = content?.kind === 'session' ? content.agent : undefined;
   const nav = shown && navOf(shown);
@@ -466,8 +481,8 @@ export function SessionWindowsLayer({
   const shared = shown &&
     frame !== undefined && {
       onClose: () => close(shown.id),
-      onMinimise: minimiseShown,
-      minimiseTip: goesToDock ? undefined : 'It keeps running. Find it in ⌘K or Window › Minimised',
+      onMinimise: () => minimiseSaying(shown),
+      minimiseTip: goesToDock ? undefined : 'It keeps running. Find it with ⇧↵ in ⌘K, or in Window › Minimised',
       pin: dock === 'pinned' ? { pinned: shown.pinned === true, onToggle: () => pin(shown.id, shown.pinned !== true) } : undefined,
       nav,
       frame: {

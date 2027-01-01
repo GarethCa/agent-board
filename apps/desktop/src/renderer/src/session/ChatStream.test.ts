@@ -252,6 +252,12 @@ describe('a message sent with an image and a file, read back from the transcript
     });
   }
 
+  test('shows them where the text has only a placeholder and the transcript says where the image came from', () => {
+    const shown = (from: string) => render(createElement(ChatStream, { items: [{ ...said('Which one? [Image #1] /docs/plan.pdf'), images: [from] }] }), { sentRecords });
+    expect(shown(image)).toMatch(/data-kind="image"[^>]*title="shot.png"/);
+    expect(shown('/data/elsewhere/7.png')).toContain('[Image #1]');
+  });
+
   test('a path typed in a sentence stays in it', () => {
     const html = render(createElement(ChatStream, { items: [said('Read /docs/plan.pdf first')] }), { sentRecords });
     expect(html).toContain('Read /docs/plan.pdf first');

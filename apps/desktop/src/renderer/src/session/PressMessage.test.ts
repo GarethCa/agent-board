@@ -55,6 +55,19 @@ describe('what a press was on', () => {
   });
 });
 
+describe('a message the user sent from a paired device, in the chat', () => {
+  for (const style of CHAT_STYLES) {
+    test(`as ${style}: is the user's own bubble, saying which device`, () => {
+      const items = chatItems([{ kind: 'user', text: 'Fix the login test', device: 'Work phone' }]);
+      const html = renderToStaticMarkup(createElement(ChatSettingContext.Provider, { value: setting({ style }) }, createElement(ChatStream, { items })));
+      expect(html.match(/data-testid="chat-user"/g)).toHaveLength(1);
+      expect(html).toContain('You, from Work phone');
+      expect(html).toContain('Fix the login test');
+      expect(html).not.toContain('chat-agent-message');
+    });
+  }
+});
+
 describe('a press in the chat', () => {
   test('is carried on the user’s chat item', () => {
     expect(chatItems([{ kind: 'user', text: TEXT, press }])).toEqual([{ kind: 'user', key: 'user-0', text: TEXT, press }]);

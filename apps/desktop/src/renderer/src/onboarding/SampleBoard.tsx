@@ -51,7 +51,7 @@ export function SampleBoard({ onLeave }: { onLeave(): void }) {
           </section>
         ))}
       </div>
-      <Island className="sample-board-bar island-top-centre">
+      <Island className="sample-board-bar view-control island-top-centre">
         <span className="sample-board-label">
           <Eye />
           Sample board

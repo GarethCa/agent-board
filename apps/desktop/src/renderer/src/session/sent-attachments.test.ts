@@ -162,10 +162,67 @@ describe('the copy a chat notes for a message, where only placeholders stand for
     expect(read('[Image #2]', records, { at: later(65) })).toBeUndefined();
   });
 
+  test('is the one Claude took mid-turn, which shows once, with its image, its bubble gone', () => {
+    const chat = createSentMessages(() => Promise.resolve({ queued: false }));
+    chat.read('s', { generation: 1, end: 1 });
+    void chat.send('s', `look ${SHOT}`, [SHOT], true, { words: 'look', attachments: [], record: 'k' });
+    // Stamped with when it was queued, before the lines it lands among.
+    const transcript = transcriptOf([{ text: 'Go', at: later(-60) }, { text: 'Done so far', at: later(30) }, { text: '[Image #1]\n\nlook', at: later(0) }]);
+    const { waiting, confirmed } = settle(chat.get('s'), transcript);
+    expect(waiting).toEqual([]);
+    const records = withCopies(sent('look', image('first.png')), 's', chat.get('s'), confirmed, transcript);
+    expect(transcript.entries.map((entry) => ('text' in entry ? read(entry.text, records, { at: entry.at }) : undefined))).toEqual([undefined, undefined, { words: 'look', names: ['first.png'] }]);
+  });
+
   test('is not taken by a message sent just after it came', () => {
     const entries = [{ text: '[Image #1]', at: later(3) }];
     const records = once([first!], entries);
     expect(copies(once([...records, another(5)], entries))).toEqual([later(3), undefined]);
+  });
+});
+
+describe('a message whose images the transcript says the source of', () => {
+  const plain = (path: string) => path.replaceAll('\\', '');
+  const [lost] = sent('', image('first.png'));
+  const at = later(65);
+  /** What shows for a message with this text, once a chat has read it with where its images came from just after it. */
+  const shows = (records: readonly SentRecord[], text: string, ...images: string[]) => {
+    const transcript = transcriptOf([{ text, at }]);
+    const seen = withCopies(records, 's', [], [], { ...transcript, entries: [...transcript.entries, { kind: 'image-sources', paths: images, at }] });
+    return { names: attachmentsIn({ session: 's', text, images, at }, seen)?.attachments.map(({ name }) => name), copies: seen.map(({ copy }) => copy) };
+  };
+
+  test('shows its own, after one with the same words that never came', () => {
+    expect(shows([lost!, another(60)], '[Image #2]', plain(OTHER))).toEqual({ names: ['second.png'], copies: [undefined, at] });
+    // The one that never came, had it come instead.
+    expect(shows([lost!, another(60)], '[Image #2]', plain(SHOT))).toEqual({ names: ['first.png'], copies: [at, undefined] });
+  });
+
+  test('shows none of a message that never came, for an image pasted in the terminal', () => {
+    expect(shows([lost!], '[Image #1]', '/data/elsewhere/7.png')).toEqual({ names: undefined, copies: [undefined] });
+  });
+
+  test('shows none of it either where the chat took the message for its copy before it read the source', () => {
+    const [taken] = once([lost!], [{ text: '[Image #1]', at }]);
+    expect(taken?.copy).toBe(at);
+    expect(attachmentsIn({ session: 's', text: '[Image #1]', images: ['/data/elsewhere/7.png'], at }, [taken!])).toBeUndefined();
+  });
+
+  test('has all of its images from there and no others, those left in its text aside', () => {
+    const two = sent('both', image('first.png'), image('second.png', OTHER));
+    expect(shows(two, 'both [Image #1] [Image #2]', plain(SHOT), plain(OTHER)).names).toEqual(['first.png', 'second.png']);
+    expect(shows(two, `both ${SHOT} [Image #1]`, plain(OTHER)).names).toEqual(['first.png', 'second.png']);
+    expect(shows(two, 'both [Image #1] [Image #2]', plain(SHOT)).names).toBeUndefined();
+    expect(shows(two, 'both [Image #1] [Image #2]', plain(SHOT), plain(OTHER), '/data/elsewhere/7.png').names).toBeUndefined();
+  });
+
+  test("stays as it is with its path in the text and another image's as the source", () => {
+    expect(shows([lost!], `${SHOT} [Image #1]`, '/data/elsewhere/7.png')).toEqual({ names: undefined, copies: [undefined] });
+    expect(shows([lost!], `${SHOT} [Image #1]`, plain(SHOT)).names).toEqual(['first.png']);
+  });
+
+  test('is not another message with the same image and other words', () => {
+    expect(shows([lost!], 'look [Image #1]', plain(SHOT)).names).toBeUndefined();
   });
 });
 

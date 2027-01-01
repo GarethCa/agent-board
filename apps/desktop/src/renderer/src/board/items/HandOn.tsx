@@ -1,7 +1,7 @@
 // Handing a job on: the user picks an idle agent in the queue's scope (or dropped the job's row on its tile) and says
 // what to send it. Only that text is typed at the agent's prompt, as the user's message, and the job is taken for it.
 import { useEffect, useState } from 'react';
-import { jobBrief } from '@agent-board/daemon/queue-lines';
+import { jobBrief, leavesLinkOut } from '@agent-board/daemon/queue-lines';
 import { MAX_JOB_TEXT, isQueueWork, takesHandOn, type Agent, type BoardItem, type QueueJob } from '@agent-board/daemon/protocol';
 import { Button, Dialog } from '../../ui';
 import { stateLabel } from '../../states';
@@ -10,7 +10,7 @@ import { jobLine, queueData } from './queue-card';
 import { errorMessage } from '../../../../shared/errors';
 
 interface HandOnViewProps {
-  job: Pick<QueueJob, 'text'>;
+  job: Pick<QueueJob, 'text' | 'textBy' | 'link'>;
   /** The agents in scope: an idle one can be picked, a busy one says why not. */
   agents: readonly Agent[];
   chosen: string | undefined;
@@ -69,10 +69,14 @@ export function HandOnView({ job, agents, chosen, text, onChoose, onText, onSend
           <span>Message, sent as you</span>
           <textarea value={text} maxLength={MAX_JOB_TEXT} rows={6} onChange={(event) => onText(event.target.value)} />
         </label>
+        {leavesLinkOut(job) && <p className="hand-on-rule">A command goes without its link: {job.link}</p>}
       </div>
     </Dialog>
   );
 }
+
+/** The message Hand on opens with for `job`. */
+export const handOnText = (queue: Pick<BoardItem, 'id' | 'data'>, job: QueueJob) => jobBrief({ title: queueData(queue.data).title, ref: `item:${queue.id}` }, job, 'handed to you');
 
 /** Hand on, when a job's row asked for it: the job read from its queue, the agents in its scope, then the send. */
 function HandOnFor({ queue, jobId, sessionId, board, onError }: { queue: BoardItem; jobId: string; sessionId?: string; board: QueueBoard; onError(message: string): void }) {
@@ -94,7 +98,7 @@ function HandOnFor({ queue, jobId, sessionId, board, onError }: { queue: BoardIt
           return;
         }
         setJob(found);
-        setText(jobBrief({ title: data.title, ref: `item:${queue.id}` }, found.id, found.text, found.link, 'handed to you'));
+        setText(handOnText(queue, found));
       },
       (error: unknown) => current && (onError(`Could not read “${data.title}”: ${errorMessage(error)}`), close()),
     );

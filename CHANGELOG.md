@@ -1,5 +1,63 @@
 # Changelog
 
+## v0.18.0 (2027-01-01)
+
+- Close three gaps in how jobs leave a queue
+- Say why the Electron fuses stay as they are
+- A queue job's message puts the job first, and a ! job the user added runs once
+- Refuse a flow that looks like it holds a secret
+- Put agents' names in quotation marks in the board's messages
+- Linking an issue doesn't say an old command was typed by the user
+- Keep sessions while off screen by default, at most 8 terminals a window
+- Quote other people's words between the board's own marks, and say whose a queue job is
+- A tile an agent moves is no longer marked as put down by hand
+- Keep a security review while its pull request is open
+- Keep whiteboard exports off files the setup names, and find a repo made later above a linked start folder
+- Count what a drawn picture's links draw
+- A tile's name never gives way to the line under it
+- A tile shows whole lines of text only
+- Words copied from a whiteboard's PDF keep all their letters
+- Remake the 46 baselines with the old logo's pixels, and keep a stray pictures folder out of the gates
+- The board waits longer after each try that fails, up to 30 seconds
+- Have lint leave out what git does
+- Say in the ADR which two writes of a crew's merge a swapped link can still lead outside, and why they stay
+- Check an agent's folder by where it really is
+- List every visual baseline that differs from a fresh run by any amount
+- An agent's messages are typed in the order they were sent
+- Know the folder of an agent resumed through a link
+- The undo hint gives a whiteboard's ref, and save dialogs ask before replacing a file
+- In a menu, Enter right after a letter picks the row the letter goes to
+- Keep whiteboard exports out of config folders
+- Keep a new tile clear of a folded agent's whole tile
+- Waking an agent with a message tries to wake it once
+- Agents export a whiteboard
+- Keep the picked theme and dock after Restart daemon
+- Update ws, js-yaml and tar to the versions with their security fixes
+- The board as the desktop draws it, as a page for the app
+- The board's layout steps and what its cards read are in modules of their own
+- Check config links in Claude Code's worktrees folder too as an agent starts
+- Draw a closed agent that never got a place, in a free spot
+- Fix what fails in main's full check after the merges of 31 December
+- A menu's Enter or Space picks the row the arrow key just moved to
+- A message that wakes an agent is not lost to Claude's resume menu
+- The rest of a window's tabs follow the app's light or dark theme
+- The Review and pull request tabs follow the app's light or dark theme
+- Fade the board's controls while a window is open over it
+- Let a new agent's tile say what a click will do, and place it by keyboard
+- Start no agent whose project config links to where other agents work
+- Export a whiteboard as a PNG, SVG or PDF, or as its Mermaid and Markdown source
+- Name a commit or a ref in the commands written for an agent, and quote a branch in a flag
+- Move the board to the agent picked in ⌘K whatever opens, and drop its Windows group
+- A clock pauses its agent once the running processes can be read again
+- Drag a whiteboard's tab onto the board, and its frame onto a huddle
+- Documents follow the app's light or dark theme, with a button to hide their contents
+- Let an agent start a reviewer of a branch that changes the files behind a project config link
+- Know that Codex puts a queued line back for every No that ends its turn
+- A message with an image sent while Claude works shows in the chat
+- Match a sent picture by where Claude says it came from, not by its message's words alone
+- Wait for what a busy machine starts or ends late, in two tests
+- Let Enter in ⌘K stay on the side you are on, and Shift+Enter go to the other
+
 ## v0.17.0 (2026-12-31)
 
 - Draw a robot's new look in the same frame as it starts to come up

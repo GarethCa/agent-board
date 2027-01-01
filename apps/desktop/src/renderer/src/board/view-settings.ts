@@ -41,6 +41,8 @@ export interface ViewSettings {
   huddlesOpenAs: HuddlesOpenAs;
   /** How wide a Markdown document's text reads: in its column, or at the view's full width. */
   readingWidth: ReadingWidth;
+  /** Whether a Markdown document shows its contents beside it, where there is room. */
+  readingContents: boolean;
 }
 
 /** Each setting's view state key and the reader of what was saved under it (read back untyped). */
@@ -61,6 +63,7 @@ const SETTINGS = {
   chatRunsShow: { key: VIEW_KEYS.chatRunsShow, from: chatRunsShowFrom },
   huddlesOpenAs: { key: VIEW_KEYS.huddlesOpenAs, from: huddlesOpenAsFrom },
   readingWidth: { key: VIEW_KEYS.readingWidth, from: readingWidthFrom },
+  readingContents: { key: VIEW_KEYS.readingContents, from: (saved) => saved !== false },
 } satisfies { [Name in keyof ViewSettings]: { key: string; from(saved: unknown): ViewSettings[Name] } };
 const SETTING_NAMES = Object.keys(SETTINGS) as (keyof ViewSettings)[];
 
@@ -112,7 +115,8 @@ export function followViewSettings(): () => void {
     SETTING_NAMES.map((name) => window.agentBoard.view.get(SETTINGS[name].key).then((saved) => [name, saved] as const)),
   ).then(
     (read) => restoreViewSettings(Object.fromEntries(read)),
-    () => {},
+    // Unread, keeping sessions off screen stays off: the user may have turned it off, and it costs memory.
+    () => update({ keepTerminals: false }),
   ).finally(() => {
     loaded = true;
     for (const listener of listeners) listener();

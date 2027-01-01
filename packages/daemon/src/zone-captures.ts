@@ -31,6 +31,8 @@ export type Captured = Omit<CaptureDelivery, 'id'>;
 
 export interface CaptureHost {
   handlers: RpcHandlers<CaptureMethods, SessionSubscriber & BoardConnection>;
+  /** The connection that takes pictures, the app's, while it is open. */
+  app(): (SessionSubscriber & BoardConnection) | undefined;
   /** Whether `connection` is the one that takes pictures: the app's. */
   serves(connection: BoardConnection): boolean;
   /** Asks the app for a picture and waits for it. Rejects at once with no app to ask, and after the timeout. */
@@ -82,6 +84,7 @@ export function createCaptureHost({ timeoutMs = DEFAULT_CAPTURE_TIMEOUT_MS, cloc
         return null;
       },
     },
+    app: () => server,
     serves: (connection) => connection === server,
     request(job) {
       const to = server;

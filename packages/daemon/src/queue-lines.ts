@@ -1,6 +1,8 @@
 // How a queue's jobs are typed, as one line or many: read the same by the CLI, the MCP and the board.
 
-import { MAX_JOB_HEADLINE } from './protocol.ts';
+import { betweenMarks, dataLine, quotedInFull, quotedLine } from './intake-text.ts';
+import { MAX_JOB_HEADLINE, type JobWriter, type QueueJob } from './protocol.ts';
+import { BOARD_LEAD, leadingRunMark, startsAsCommand } from './sender-marker.ts';
 
 /**
  * A queue's lines as typed: one job (or note) a line, a bullet or `[ ]` before it dropped, and ` -> link` at its end its
@@ -19,18 +21,53 @@ export function jobsFrom(text: string): { text: string; link: string | null }[] 
 }
 
 /**
- * A job's brief, as it goes to the agent that is to do it: its text, its link, and how to finish it or put it back. A
- * drained agent is started with it; the user's hand-on starts from it, and sends what they make of it.
+ * A job's text as its agent reads it, with any words from outside in a quote. An intake flow's job quotes its item, title
+ * and all, under the flow's mark: its headline, the title as the queue shows it, is left out, or follows in a quote of its
+ * own when the item's doesn't have it (one edited since). Other jobs go as they were written.
  */
-export function jobBrief(queue: { title: string; ref: string }, jobId: string, text: string, link: string | null, how: 'taken for you' | 'handed to you'): string {
-  const short = jobId.slice(0, 8);
+function workOf({ text, textBy }: Pick<QueueJob, 'text' | 'textBy'>): string {
+  // An edit on the board once put a job on one line, its headline right before the mark.
+  const at = text.search(/\n|\s(?=⟨intake from )/);
+  const rest = at < 0 ? '' : text.slice(at + 1).trimStart();
+  if (!leadingRunMark(rest).startsWith('⟨intake ')) return textBy?.kind === 'flow' ? betweenMarks(quotedInFull(text)) : text;
+  const headline = dataLine(text.slice(0, at));
+  const has = dataLine(rest.replace(/^> ?/gm, '')).includes(headline.replace(/…$/, ''));
+  return has ? rest : `${rest}\n\nIts headline on the queue:\n\n${betweenMarks(quotedLine(headline))}`;
+}
+
+/** What the board's first line says of whose a job's text is. */
+const WRITERS: Record<JobWriter['kind'], string> = { user: '', agent: ', written by an agent', flow: ', from an intake flow' };
+
+/** Whether `text` runs in a shell where it is typed: with nothing after it, as a shell would run that too. */
+export const runsInShell = (text: string): boolean => text.trimStart().startsWith('!');
+
+/** Whether `job` is a command the user wrote for a shell: it goes alone, its agent told nothing, and only when they hand it on or a crew takes it. */
+export const goesAlone = (job: Pick<QueueJob, 'text' | 'textBy'>): boolean => job.textBy?.kind === 'user' && runsInShell(job.text);
+
+/** Whether the link of `job` is left out of its brief: after a command the user wrote it would be an argument. */
+export const leavesLinkOut = (job: Pick<QueueJob, 'text' | 'textBy' | 'link'>): boolean => job.link !== null && job.textBy?.kind === 'user' && startsAsCommand(job.text);
+
+/**
+ * A job's brief, as it goes to the agent that is to do it: its text, its link, and how to finish it or put it back. A
+ * drained agent is started with it; the user's hand-on starts from it, and sends what they make of it. A job the user wrote
+ * goes as they typed it, a command too: one with `!` alone, one with `/` without its link. For any other
+ * (`textBy`), a short line of the board's own comes first, never the job's text.
+ */
+export function jobBrief(queue: { title: string; ref: string }, job: Pick<QueueJob, 'id' | 'text' | 'textBy' | 'link'>, how: 'taken for you' | 'handed to you'): string {
+  const short = job.id.slice(0, 8);
+  const users = job.textBy?.kind === 'user';
+  const work = users ? job.text : workOf(job);
+  const by = job.textBy === null ? '' : WRITERS[job.textBy.kind];
   // The commands name the queue by its ref: unique where its title may not be, and nothing in it a shell reads.
-  return [
-    text,
-    ...(link === null ? [] : ['', `Link: ${link}`]),
-    '',
-    `This is job #${short} from the queue “${queue.title}”, ${how}. When it is done: agent-board queue done ${queue.ref} ${short}. To put it back for someone else: agent-board queue drop ${queue.ref} ${short}.`,
-  ].join('\n');
+  const named = `#${short} from the queue “${queue.title}”`;
+  const finish = `When it is done: agent-board queue done ${queue.ref} ${short}. To put it back for someone else: agent-board queue drop ${queue.ref} ${short}.`;
+  // A shell runs all that follows a `!`: that command goes alone, and the board marks it done (`QueueHost.pressing`).
+  if (goesAlone(job)) return job.text;
+  // An intake job's link is in its quote already.
+  const linked = job.link === null || leavesLinkOut(job) || (work !== job.text && work.includes(`Link: ${job.link}`));
+  const said = [work, ...(linked ? [] : ['', `Link: ${job.link}`])];
+  const told = users ? [...said, '', `This is job ${named}, ${how}. ${finish}`] : [`${BOARD_LEAD}Job ${named}${by}:`, '', ...said, '', `This job was ${how}. ${finish}`];
+  return told.join('\n');
 }
 
 /**

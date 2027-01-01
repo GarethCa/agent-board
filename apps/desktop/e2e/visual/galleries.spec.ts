@@ -128,6 +128,7 @@ for (const { theme, suffix } of THEMES) {
     try {
       await expect(window.getByTestId('reading-gallery')).toBeVisible();
       await expect(window.getByTestId('reading-narrow').getByTestId('reading-rail')).toHaveCount(0);
+      await expect(window.getByTestId('reading-narrow').getByRole('button', { name: 'Show contents' })).toHaveCount(0);
       // The read is scrolled, and an overlay scrollbar shows a while after a scroll: hide it, as the chat's shots do.
       await window.addStyleTag({ content: '.read-scroll { scrollbar-width: none; }' });
       const findings = window.getByTestId('reading-wide-findings');
@@ -740,7 +741,7 @@ const QUEUE_SHOTS = ['card', 'inbox', 'empty', 'icons', 'peek', 'full-agents', '
  * A queue handed on, on its own page: the user's with a Needs-you row, one no one takes from, a ticket on its taker's
  * tile, the focus view, Hand on and the drain sheet.
  */
-const HAND_ON_SHOTS = ['look', 'idle', 'ticket', 'going', 'going-needs', 'going-narrow', 'hand', 'drain'];
+const HAND_ON_SHOTS = ['look', 'idle', 'command', 'ticket', 'going', 'going-needs', 'going-narrow', 'hand', 'drain'];
 
 for (const { theme, suffix } of THEMES) {
   const named = (shot: string) => `queue-${shot}${suffix}`;

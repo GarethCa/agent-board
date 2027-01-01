@@ -116,6 +116,10 @@ export const clickPopOut = (scope: Locator): Promise<void> => pickInMore(scope, 
 /** Minimises the page's session window to the dock, from its ⋯ menu. */
 export const minimiseWindow = (page: Page): Promise<void> => pickInMore(sessionWindow(page), /^Minimise/);
 
+/** Opens Needs you from the menu bar's Window menu: its pill fades while a window is over the board. */
+export const openNeedsYou = (app: ElectronApplication): Promise<void> =>
+  app.evaluate(({ Menu }) => Menu.getApplicationMenu()!.items.find((item) => item.label === 'Window')!.submenu!.items.find((item) => item.label === 'Needs You')!.click());
+
 /** Restores the window and drags its bottom-right corner in, leaving the board's right and bottom showing. */
 export async function shrinkWindow(page: Page): Promise<void> {
   await page.getByRole('button', { name: 'Restore session window' }).click();
@@ -343,13 +347,20 @@ export async function pressThen(window: Page, first: Locator, next: Locator): Pr
 }
 
 export const tile = (window: Page) => window.getByTestId('agent-tile');
+/**
+ * The hint on the terminal in `pane` (`session-terminal`) for the link under the pointer, '' with none. It is on the
+ * element the terminal draws into: the pane's own, or, for a terminal kept while off screen, the one inside it.
+ */
+export const linkHintIn = (pane: Locator): Promise<string> =>
+  pane.evaluate((element) => [element, ...element.querySelectorAll<HTMLElement>('.terminal-host')].map((each) => (each as HTMLElement).title).join(''));
+
 export const screen = (window: Page) => window.getByTestId('session-terminal').locator('.xterm-rows');
 
 /** Opens the board menu if it is closed, and returns it. */
 async function openBoardMenu(window: Page): Promise<Locator> {
   const panel = window.getByRole('dialog', { name: 'Board menu' });
-  // Dispatched, not clicked: a session window's scrim may cover the island (⌘\\ reaches it from the keyboard).
-  if (!(await panel.isVisible())) await window.getByRole('button', { name: 'Board menu' }).dispatchEvent('click');
+  // Dispatched, not clicked, and looked for though hidden: the island fades while a window is over the board (⌘\\ reaches it from the keyboard).
+  if (!(await panel.isVisible())) await window.getByRole('button', { name: 'Board menu', includeHidden: true }).dispatchEvent('click');
   return panel;
 }
 
@@ -558,13 +569,13 @@ export async function startBadgedAgent(page: Page): Promise<void> {
   await startPlainAgent(page, 'claude-opus-5-5', 'Implementer');
 }
 
-/** Selects the tile `of` with a click on its body and drags its right edge by `dx` screen pixels (negative narrows it). */
-export async function narrowBy(page: Page, of: Locator, dx: number): Promise<void> {
+/** Selects the tile `of` with a click on its body and drags its right edge by `dx` screen pixels (negative narrows it), and its bottom by `dy`. */
+export async function narrowBy(page: Page, of: Locator, dx: number, dy = 0): Promise<void> {
   const box = await of.boundingBox();
   await page.mouse.click(box!.x + box!.width - 12, box!.y + box!.height / 2);
   const handle = (await page.locator('.item-handles .tile-resize.bottom.right').boundingBox())!;
   const [x, y] = [handle.x + handle.width / 2, handle.y + handle.height / 2];
-  await drag(page, { x, y }, { x: x + dx, y });
+  await drag(page, { x, y }, { x: x + dx, y: y + dy });
 }
 
 /**

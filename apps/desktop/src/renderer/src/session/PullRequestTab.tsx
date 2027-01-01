@@ -38,7 +38,7 @@ export function PullRequestTab({ pr, visible }: { pr: PullRequestRef; visible: b
     if (confirmed && asking !== undefined) state.act(asking);
   };
   return (
-    <div className="pr-view" data-testid="pr-view" aria-busy={state.busy}>
+    <div className="pr-view" data-page-theme="match" data-testid="pr-view" aria-busy={state.busy}>
       <header className="pr-head">
         <div className="pr-title-row">
           <GitPullRequest aria-hidden className="pr-title-icon" />

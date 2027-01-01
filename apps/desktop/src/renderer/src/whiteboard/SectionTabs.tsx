@@ -1,9 +1,10 @@
 import { useEffect, useRef, type CSSProperties } from 'react';
 import { ChevronLeft, ChevronRight, Plus, Presentation, X } from 'lucide-react';
 import type { WhiteboardItem } from '@agent-board/daemon/protocol';
+import { sectionTitleOf } from '@agent-board/daemon/whiteboard-scope';
 import { keyText } from '../keys/registry';
 import { Button, Island, IslandSeparator, scrollIntoTrack, ToolButton, useSidewaysScroll } from '../ui';
-import { sectionTitleOf, tabPaint } from './sections';
+import { tabPaint } from './sections';
 import type { ShownSection } from './use-shown-section';
 
 const paintOf = (section: WhiteboardItem, at: number): CSSProperties => {

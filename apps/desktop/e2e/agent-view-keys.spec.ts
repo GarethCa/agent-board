@@ -36,7 +36,7 @@ async function switcherFrom(page: Page, scope: string): Promise<void> {
   await expect.poll(() => terminalFocusedIn(page, scope)).toBe(true);
 }
 
-test("on the board ⇧↵ flies to the tile picked and ↵ opens its view; from the pop-up's terminal ⌘K and ⌘⇧P open, ↵ opens the agent picked in the pop-up's place, and a zone closes it onto the board", async () => {
+test("on the board ↵ flies to the tile picked and ⇧↵ opens its view; from the pop-up's terminal ⌘K and ⌘⇧P open, ↵ opens the agent picked in the pop-up's place, and ⇧↵ or a zone closes it onto the board", async () => {
   const { dir, repo, env } = scratch('output');
   const dataDir = tempDataDir();
   // The app's own default, the pop-up.
@@ -53,11 +53,11 @@ test("on the board ⇧↵ flies to the tile picked and ↵ opens its view; from 
     const popup = window.getByTestId('agent-popup');
     const inPopUp = '[data-testid="agent-popup"]';
 
-    // On the board, ⇧↵ flies to the tile picked and selects it; nothing opens.
+    // On the board, ↵ flies to the tile picked and selects it; nothing opens.
     await window.keyboard.press(windowKey('k'));
-    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText('↵ open · ⇧↵ show');
+    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText('↵ show · ⇧↵ open');
     await window.keyboard.type('tidy');
-    await window.keyboard.press('Shift+Enter');
+    await window.keyboard.press('Enter');
     await expect(spotlight(window)).toHaveCount(0);
     await expect(window.locator('.react-flow__node.selected')).toContainText('Tidy the docs');
     await expect(popup).toHaveCount(0);
@@ -74,10 +74,10 @@ test("on the board ⇧↵ flies to the tile picked and ↵ opens its view; from 
     await window.mouse.wheel(0, 600);
     await expect.poll(zoneWhollyInView).toBe(false);
 
-    // ↵ opens the view of the tile picked, another one selected, as a double-click on it does: here, its pop-up.
+    // ⇧↵ opens the view of the tile picked, another one selected, as a double-click on it does: here, its pop-up.
     await window.keyboard.press(windowKey('k'));
     await window.keyboard.type('databa');
-    await window.keyboard.press('Enter');
+    await window.keyboard.press('Shift+Enter');
     await expect(spotlight(window)).toHaveCount(0);
     await expect(popup).toHaveAttribute('data-session-id', idOf('Pick a database'));
     await focusTerminal(window, inPopUp);
@@ -85,7 +85,7 @@ test("on the board ⇧↵ flies to the tile picked and ↵ opens its view; from 
     // The pop-up is a dialog, and its terminal has the focus: ⌘K opens all the same, ↵ here opening in the pop-up.
     await window.keyboard.press(windowKey('k'));
     await expect(field(window)).toBeFocused();
-    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText('↵ switch here');
+    await expect(spotlight(window).getByTestId('spotlight-where')).toHaveText('↵ switch · ⇧↵ show');
     await window.keyboard.press('Escape');
     await expect(spotlight(window)).toHaveCount(0);
     await expect(popup).toHaveAttribute('data-session-id', idOf('Pick a database'));
@@ -117,6 +117,20 @@ test("on the board ⇧↵ flies to the tile picked and ↵ opens its view; from 
     await window.keyboard.press('Enter');
     await expect(popup).toHaveCount(0);
     await expect.poll(zoneWhollyInView).toBe(true);
+
+    // Opened again with ⇧↵, and ⇧↵ in it goes back to a tile, its own agent's too: the pop-up closes, for it to be seen.
+    for (const [typed, name] of [['tidy', 'Tidy the docs'], ['databa', 'Pick a database']] as const) {
+      await window.keyboard.press(windowKey('k'));
+      await window.keyboard.type('databa');
+      await window.keyboard.press('Shift+Enter');
+      await expect(popup).toHaveAttribute('data-session-id', idOf('Pick a database'));
+      await window.keyboard.press(windowKey('k'));
+      await window.keyboard.type(typed);
+      await window.keyboard.press('Shift+Enter');
+      await expect(spotlight(window)).toHaveCount(0);
+      await expect(popup).toHaveCount(0);
+      await expect(window.locator('.react-flow__node.selected')).toContainText(name);
+    }
   } finally {
     await app.close();
     await removeDataDir(dataDir);

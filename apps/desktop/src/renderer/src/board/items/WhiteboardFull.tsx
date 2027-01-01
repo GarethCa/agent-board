@@ -1,6 +1,7 @@
 import { useContext, useSyncExternalStore } from 'react';
 import { Presentation } from 'lucide-react';
 import type { Agent } from '@agent-board/daemon/protocol';
+import { ExportButton } from '../../whiteboard/export/ExportMenu';
 import { WhiteboardSheet } from '../../whiteboard/WhiteboardSheet';
 import { WhiteboardStoreContext } from '../../whiteboard/whiteboards';
 import { FullScreen } from './FullScreen';
@@ -36,6 +37,7 @@ function WhiteboardFull({ open: { id, nodeId }, boardName = 'Board', boardId, ag
       within={boardName}
       face={<Presentation />}
       sub={whiteboard === undefined ? undefined : itemsText(whiteboard.items)}
+      headEnd={<ExportButton id={id} named />}
       onClose={closeWhiteboard}
       initialFocus={sheetOf}
       escapeStays={escIsTheSheets}

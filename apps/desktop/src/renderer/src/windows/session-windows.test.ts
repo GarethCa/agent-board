@@ -3,7 +3,6 @@ import {
   closeWindow,
   inDock,
   minimisedWindows,
-  outOfDock,
   pinWindow,
   minimiseWindow,
   popInWindow,
@@ -219,13 +218,6 @@ describe('pinning to the dock', () => {
     const windows = pinWindow(three(), 'b', true);
     expect(windows.filter((entry) => inDock(entry, 'pinned')).map((entry) => entry.id)).toEqual(['b']);
     expect(windows.some((entry) => inDock(entry, 'off'))).toBe(false);
-  });
-
-  it('leaves out of the dock what ⌘K must list: nothing with Show everything, the rest otherwise', () => {
-    const windows = pinWindow(three(), 'b', true);
-    expect(outOfDock(windows, 'all')).toEqual([]);
-    expect(outOfDock(windows, 'pinned').map((entry) => entry.id)).toEqual(['a', 'c']);
-    expect(outOfDock(windows, 'off').map((entry) => entry.id)).toEqual(['a', 'b', 'c']);
   });
 
   it('lists the minimised windows for the Window menu, pinned or not', () => {

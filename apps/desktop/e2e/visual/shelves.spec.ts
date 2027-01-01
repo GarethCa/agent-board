@@ -203,7 +203,7 @@ test('a zone of about 30 agents on status shelves (at a glance, a stack fanned o
       await page.keyboard.press(windowKey('k'));
       await page.getByTestId('spotlight').getByRole('combobox').fill(NEEDS_YOU[1]!);
       await watchPulse(page);
-      await page.keyboard.press('Shift+Enter');
+      await page.keyboard.press('Enter');
       // Its stack of three, open: the three tiles fanned out below the shelves, the rest of the zone stepped back.
       const stack = page.getByTestId('shelf-stack').filter({ hasText: NEEDS_YOU[0]! });
       await expect(stack).toHaveAttribute('aria-expanded', 'true');

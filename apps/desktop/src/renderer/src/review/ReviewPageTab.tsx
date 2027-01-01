@@ -36,7 +36,7 @@ export function ReviewPageTab({ surface, agent, visible, actions, onJump }: Revi
   const { details, head } = usePullRequest(surface, visible, (read) => writesAfter(pages, surface, read));
   const jumped = useDiffJump(surface);
   const press = useAction();
-  if (page === undefined) return <div className="review-page" data-testid="review-page" aria-busy />;
+  if (page === undefined) return <div className="review-page" data-page-theme="match" data-testid="review-page" aria-busy />;
   return (
     <ReviewPageView
       page={page}
@@ -119,7 +119,7 @@ export function ReviewPageView({ page, agent, pullRequest, head, jumped, actions
   ];
   const older = commitStanding(page, head) === 'older';
   return (
-    <div className="review-page" data-testid="review-page">
+    <div className="review-page" data-page-theme="match" data-testid="review-page">
       <header className="review-page-head">
         <div className="review-page-about">
           <h3 className="review-page-title">

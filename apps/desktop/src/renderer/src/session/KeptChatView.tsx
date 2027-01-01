@@ -2,12 +2,9 @@ import { StrictMode, useLayoutEffect, useRef, useState } from 'react';
 import { createRoot } from 'react-dom/client';
 import { TooltipProvider } from '../ui';
 import { ChatView, type ChatViewProps } from './ChatView';
-import { keepingOffScreen, letGoWhenTurnedOff, timing } from './keep-off-screen';
+import { keepingOffScreen, letGoWhenTurnedOff, MOST_KEPT_CHATS, timing } from './keep-off-screen';
 import { backTo, keptReading } from './chat-reading';
 import { keptChats, type KeptChat } from './kept-chats';
-
-/** How many chat views a page keeps parked: past it, the longest unseen is let go. */
-const KEPT_CHATS = 12;
 
 /**
  * A chat view drawn in a root of its own, which moves from pane to pane and waits, still drawn, while it is in none. A
@@ -61,7 +58,7 @@ function chatRoot(sessionId: string): ChatRoot {
   };
 }
 
-const kept = keptChats<ChatRoot>({ limit: KEPT_CHATS, make: chatRoot });
+const kept = keptChats<ChatRoot>({ limit: MOST_KEPT_CHATS, make: chatRoot });
 
 /** From the first kept chat view: turned off, the setting lets them all go. */
 const followSetting = letGoWhenTurnedOff(() => kept.forgetAll('setting'));
@@ -123,7 +120,7 @@ function KeptChatPane(props: ChatViewProps) {
       // Parked, it reads no more of its transcript until it shows again.
       chat.render({ ...latest.current, active: false });
       kept.park(sessionId);
-      timing('chat.parked', performance.now(), { count: kept.parked() });
+      queueMicrotask(() => timing('chat.parked', performance.now(), { count: kept.parked() }));
     };
   }, [sessionId]);
 

@@ -16,6 +16,7 @@ describe('the background tasks a transcript line says ended', () => {
     ['queued as it ends', enqueued(notice('w1')), ['w1']],
     ['starting a turn', JSON.stringify({ type: 'user', message: { role: 'user', content: notice('w1', 'odd') } }), ['w1']],
     ['taken in a turn', JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', commandMode: 'task-notification', prompt: notice('w1') } }), ['w1']],
+    ['taken in a turn, as a list of blocks', JSON.stringify({ type: 'attachment', attachment: { type: 'queued_command', commandMode: 'task-notification', prompt: [{ type: 'text', text: notice('w1') }] } }), ['w1']],
     ['without a status', enqueued(notice('w1', null)), []],
     ['taken off the queue', JSON.stringify({ type: 'queue-operation', operation: 'remove', content: notice('w1') }), []],
     ["in a subagent's part", JSON.stringify({ type: 'user', isSidechain: true, message: { content: notice('w1') } }), []],

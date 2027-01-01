@@ -1,5 +1,8 @@
+import { join } from 'node:path';
+import { DatabaseSync } from 'node:sqlite';
 import { describe, expect, it } from 'vitest';
 import { fakeHarnessEnv, type FakeScenario } from '@agent-board/fake-harness';
+import { createOutbox } from '../src/outbox.ts';
 import { RPC_ERROR, type DaemonEvent, type Harness, type HookEvent } from '../src/protocol.ts';
 import { connectTestClient, recordEvents, startTestDaemon, tempDataDir, tempRepo } from './helpers.ts';
 
@@ -9,15 +12,17 @@ const SIZE = { cols: 100, rows: 30 };
 async function pauseDaemon(scenario: FakeScenario, options: { dataDir?: string; home?: string; stepDelayMs?: number; repeat?: boolean } = {}) {
   const home = options.home ?? tempDataDir();
   const dataDir = options.dataDir ?? tempDataDir();
+  const log: string[] = [];
   const daemon = await startTestDaemon({
     dataDir,
+    log: (line) => void log.push(line),
     worktreesDir: tempDataDir(),
     agentEnv: fakeHarnessEnv({ scenario, home, idleNotifyMs: 200, stepDelayMs: options.stepDelayMs, repeat: options.repeat }),
   });
   const client = await connectTestClient(daemon);
   const recorder = recordEvents(client);
   const zone = await client.call('zone.add', { path: tempRepo(), x: 0, y: 0 });
-  return { daemon, client, recorder, zone, home, dataDir };
+  return { daemon, client, recorder, zone, home, dataDir, log };
 }
 
 type Setup = Awaited<ReturnType<typeof pauseDaemon>>;
@@ -94,7 +99,11 @@ describe('a paused agent woken by a message', () => {
     const before = setup.recorder.events.length;
 
     await setup.client.call('agent.answer', { sessionId: agent.sessionId, text: 'Check it again' });
-    await hookAfter(setup, agent.sessionId, 'Notification', before);
+    // Not the one that says it is idle, which may come before its message is typed.
+    await setup.recorder.waitFor(
+      (e): e is HookEvent => e.type === 'hook' && e.sessionId === agent.sessionId && e.event === 'Notification' && e.payload.notification_type !== 'idle_prompt',
+      before,
+    );
     expect(await listed(setup, agent.sessionId)).toMatchObject({ state: 'needs-permission', lastMessage: 'Claude wants to use your computer' });
 
     await setup.client.call('session.write', { sessionId: agent.sessionId, data: 'y\r' });
@@ -180,6 +189,46 @@ describe.each<Harness>(['claude', 'codex'])('waking a paused %s agent', (harness
     expect(await listed(setup, agent.sessionId)).toMatchObject({ state: 'idle' });
     expect(await setup.client.call('agent.pause', { sessionId: agent.sessionId })).toMatchObject({ state: 'hibernated' });
   });
+
+  it('is woken once by one message, and logs each step of it once', async () => {
+    const setup = await pauseDaemon('output');
+    const { sessionId } = await idleAgent(setup, harness);
+    await setup.client.call('agent.pause', { sessionId });
+    const [from, logged] = [setup.recorder.events.length, setup.log.length];
+
+    await setup.client.call('agent.answer', { sessionId, text: 'Carry on' });
+
+    await hookAfter(setup, sessionId, 'Stop', from);
+    // Past the time a second try would be made in.
+    await new Promise((resolve) => setTimeout(resolve, 2_500));
+    const lines = setup.log.slice(logged).filter((line) => line.includes(sessionId));
+    const count = (words: string) => lines.filter((line) => line.includes(words)).length;
+    expect(count('to wake it for a message')).toBe(1);
+    expect(count('typing at its prompt, its session up')).toBe(1);
+    expect(count('could not wake')).toBe(0);
+    const prompts = setup.recorder.events.slice(from).filter((e) => e.type === 'hook' && e.sessionId === sessionId && e.event === 'UserPromptSubmit');
+    expect(prompts).toHaveLength(1);
+  });
+
+  it('types what waited for it over a restart before a message sent as the daemon is back, in the order sent', async () => {
+    const setup = await pauseDaemon('output');
+    const { sessionId } = await idleAgent(setup, harness);
+    await setup.client.call('agent.pause', { sessionId });
+    await setup.daemon.stop();
+    // As the daemon leaves two messages whose wake was refused for now.
+    const db = new DatabaseSync(join(setup.dataDir, 'agent-board.db'));
+    const outbox = createOutbox(db);
+    for (const text of ['First', 'Second']) outbox.add(sessionId, { text, wakes: true });
+    db.close();
+
+    const again = await pauseDaemon('output', { dataDir: setup.dataDir, home: setup.home });
+    await again.client.call('agent.answer', { sessionId, text: 'Third' });
+
+    const prompts = () =>
+      again.recorder.events.flatMap((e) => (e.type === 'hook' && e.sessionId === sessionId && e.event === 'UserPromptSubmit' ? [e.payload.prompt] : []));
+    await expect.poll(prompts, { timeout: 20_000 }).toHaveLength(3);
+    expect(prompts()).toEqual(['First', 'Second', 'Third']);
+  }, 30_000);
 
   it('wakes with a message as its first, in its own conversation', async () => {
     const setup = await pauseDaemon('output');

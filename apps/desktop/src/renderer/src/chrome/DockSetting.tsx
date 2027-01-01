@@ -6,7 +6,7 @@ const DOCK_OPTIONS = DOCK_MODES.map((id) => ({ id, label: DOCK_LABELS[id] }));
 
 /**
  * Settings › Board › What shows › Dock: what the dock along the board's bottom edge holds. Every window follows a pick at once.
- * Whatever the dock leaves out is still found in ⌘K's Windows group and the Window menu.
+ * Whatever the dock leaves out is still found in ⌘K, as any session is, and in the Window menu.
  */
 export function DockSetting({ onError }: { onError: (action: string) => (error: unknown) => void }) {
   const dock = useDock();
@@ -18,7 +18,7 @@ export function DockSetting({ onError }: { onError: (action: string) => (error: 
         value={dock}
         onChange={(mode) => void window.agentBoard.dock.set(mode).catch(onError('change the dock'))}
       />
-      <Hint>All keeps every minimised or popped-out window in the dock; Pinned only, just the ones you pin. Windows the dock leaves out are under Windows in ⌘K and in Window › Minimised.</Hint>
+      <Hint>All keeps every minimised or popped-out window in the dock; Pinned only, just the ones you pin. Find the rest in ⌘K, or in Window › Minimised.</Hint>
     </Fieldset>
   );
 }

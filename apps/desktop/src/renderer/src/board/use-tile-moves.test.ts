@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { arrowsReachBoard } from './use-tile-moves';
+import { arrowsReachBoard, arrowTaker } from './use-tile-moves';
 
 /** The focus inside elements matched by these selectors, as `closest` sees it. */
 const focusIn = (...within: string[]) => ({
@@ -22,5 +22,22 @@ describe('the arrow keys that nudge what is selected on the board', () => {
     expect(arrowsReachBoard(focusIn())).toBe(false);
     expect(arrowsReachBoard(focusIn('.react-flow', '[role="menu"]'))).toBe(false);
     expect(arrowsReachBoard(focusIn('.react-flow', '.expanded-tile-body'))).toBe(false);
+  });
+});
+
+describe('what an arrow moves', () => {
+  const onTile = focusIn('.react-flow', '.react-flow__node');
+
+  it("is the selection, or the Agent or Shell tool's tile while it is carried", () => {
+    expect(arrowTaker(onTile, { blocked: false, carrying: false })).toBe('selection');
+    expect(arrowTaker(onTile, { blocked: false, carrying: true })).toBe('carried');
+  });
+
+  it('is nothing with a dialog or a window open over the board, a tile carried or not', () => {
+    for (const carrying of [true, false]) expect(arrowTaker(onTile, { blocked: true, carrying })).toBe('nothing');
+  });
+
+  it('is what is focused off the board', () => {
+    expect(arrowTaker(focusIn(), { blocked: false, carrying: true })).toBe('focused');
   });
 });
